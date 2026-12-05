@@ -59,7 +59,7 @@
     <Card v-else-if="error">
       <CardContent class="py-8 text-center">
         <p class="mb-3 text-sm text-destructive">{{ error }}</p>
-        <Button variant="outline" size="sm" @click="load()">
+        <Button variant="outline" size="sm" @click="project ? load() : bootstrap()">
           <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
           Retry
         </Button>
@@ -260,6 +260,7 @@ export default {
   data() {
     return {
       isLoading: true,
+      ignoreProjectEvent: false,
       noProject: false,
       isAll: false,
       project: null,
@@ -347,23 +348,29 @@ export default {
       this.noProject = false
       this.isAll = false
       try {
-        const context = await loadActiveProject()
+        let context = await loadActiveProject()
+        // Alert emails link here with `?project=<id>` (to turn alerts off for that project): switch to it.
+        // The query stays until the switch succeeded, so Retry after a failure still switches.
+        const wanted = typeof this.$route.query.project === 'string' ? this.$route.query.project : ''
+        if (wanted) {
+          if (wanted !== context?.project?.id || context?.scope === 'all') {
+            await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
+            clearDashboardBootstrapCache()
+            // Refreshes the sidebar; this page loads the new project itself below, within this same load.
+            this.ignoreProjectEvent = true
+            try {
+              window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId: wanted } }))
+            } finally {
+              this.ignoreProjectEvent = false
+            }
+            context = await loadActiveProject({ force: true })
+          }
+          await this.$router.replace({ query: { ...this.$route.query, project: undefined } })
+        }
         if (!context) {
           this.noProject = true
           this.project = null
           return
-        }
-        // Alert emails link here with `?project=<id>` (to turn alerts off for that project): switch to it.
-        const wanted = typeof this.$route.query.project === 'string' ? this.$route.query.project : ''
-        if (wanted) {
-          await this.$router.replace({ query: { ...this.$route.query, project: undefined } })
-          if (wanted !== context.project?.id || context.scope === 'all') {
-            await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
-            clearDashboardBootstrapCache()
-            // The event refreshes the sidebar and the cached project, and runs bootstrap again here.
-            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId: wanted } }))
-            return
-          }
         }
         this.project = context.project
         this.isAll = context.scope === 'all'
@@ -422,6 +429,7 @@ export default {
       if (document.visibilityState === 'visible') this.refresh()
     },
     async onProjectChanged() {
+      if (this.ignoreProjectEvent) return
       this.monitors = []
       await this.bootstrap()
     },

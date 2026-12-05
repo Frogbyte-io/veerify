@@ -27,13 +27,17 @@ export const CHECK_DEADLINE_MS = 45_000
 /** Sockets a check opened; all are destroyed when the check ends or its deadline passes. */
 type SocketSet = Set<{ destroy: () => void }>
 
-async function withDeadline<T>(label: string, run: (sockets: SocketSet) => Promise<T>): Promise<T> {
+async function withDeadline<T>(
+  label: string,
+  run: (sockets: SocketSet) => Promise<T>,
+  { network = true }: { network?: boolean } = {}
+): Promise<T> {
   const sockets: SocketSet = new Set()
   try {
     return await withTimeout(
       run(sockets),
       CHECK_DEADLINE_MS,
-      () => new MonitorTargetError(`${label} did not finish within ${CHECK_DEADLINE_MS / 1000} s`, true)
+      () => new MonitorTargetError(`${label} did not finish within ${CHECK_DEADLINE_MS / 1000} s`, network)
     )
   } finally {
     for (const socket of sockets) socket.destroy()
@@ -79,8 +83,11 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
         )
       }
       case 'mail_delivery':
-        return await withDeadline(label, () =>
-          checkMailDelivery(monitor.projectId, readMonitorConfig('mail_delivery', monitor.config), now)
+        // A database timeout, not a network failure: the network guard must not discard it.
+        return await withDeadline(
+          label,
+          () => checkMailDelivery(monitor.projectId, readMonitorConfig('mail_delivery', monitor.config), now),
+          { network: false }
         )
     }
   } catch (error) {
@@ -375,7 +382,8 @@ async function checkMailDelivery(
   now: Date
 ): Promise<CheckResult> {
   const since = new Date(now.getTime() - config.windowMinutes * 60_000)
-  // The database stops the query itself if it runs long, so it cannot outlive the check's deadline.
+  // The database stops the query itself after 30 s. That does not cover waiting for a pool connection, so the
+  // check's deadline may report a timeout while the transaction is still waiting.
   const [row] = await db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
     return tx

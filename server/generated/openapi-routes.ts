@@ -10815,7 +10815,7 @@ export const openapiPaths = {
         "Status"
       ],
       "summary": "Send a heartbeat ping",
-      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL. Pings to a paused monitor are accepted and ignored.\n",
+      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL and 300 per minute per client. Pings to a paused monitor are accepted and ignored.\n",
       "operationId": "statusHeartbeatPing",
       "security": [],
       "parameters": [
@@ -12083,7 +12083,7 @@ export const openapiPaths = {
         "Status"
       ],
       "summary": "Check a status monitor now",
-      "description": "Runs the check immediately and applies the result like a scheduled check (it can open or resolve an incident and send alerts). At most 6 per minute per monitor. 409 when the monitor is paused or a check is already running. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Runs the check immediately and applies the result like a scheduled check (it can open or resolve an incident and send alerts). At most 6 per minute per monitor. 409 when the monitor is paused, a check is already running, or the monitor was paused or edited (or Status switched off) during the check, in which case the result is not kept. 404 when the monitor was deleted during the check. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "checkStatusMonitorNow",
       "security": [
         {
@@ -12127,7 +12127,8 @@ export const openapiPaths = {
         },
         "409": {
           "description": "Paused",
-          "or a check is already running": null
+          "a check is already running": null,
+          "or the monitor changed during the check": null
         },
         "429": {
           "description": "Too many checks"

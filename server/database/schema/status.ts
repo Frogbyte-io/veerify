@@ -159,6 +159,11 @@ export const statusIncident = pgTable(
       'status_incident_resolution_check',
       sql`${table.resolution} is null or ${table.resolution} in ('recovered','paused','deleted')`
     ),
+    // A closed incident always says why it closed (recovery alerts look for 'recovered').
+    resolvedCheck: check(
+      'status_incident_resolved_check',
+      sql`(${table.resolvedAt} is null) = (${table.resolution} is null)`
+    ),
     // At most one open incident per monitor.
     oneOpenIdx: uniqueIndex('status_incident_one_open_idx')
       .on(table.monitorId)

@@ -165,6 +165,14 @@
             </text>
             <path :d="latencyArea" class="fill-primary/10" />
             <path :d="latencyLine" fill="none" class="stroke-primary" stroke-width="1.5" stroke-linejoin="round" />
+            <circle
+              v-for="point in latencyDots"
+              :key="point.t"
+              :cx="point.x"
+              :cy="point.y"
+              r="2"
+              class="fill-primary"
+            />
           </svg>
           <p class="text-xs text-muted-foreground">Milliseconds. Gaps are hours without a measured response.</p>
         </CardContent>
@@ -379,6 +387,10 @@ export default {
         else segments.push([coord])
       }
       return segments
+    },
+    /** Points with no neighbour on either side draw no line, so they get a dot. */
+    latencyDots() {
+      return this.latencySegments.filter((seg) => seg.length === 1).map((seg) => seg[0])
     },
     latencyLine() {
       return this.latencySegments

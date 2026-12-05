@@ -6,8 +6,9 @@
  *     summary: Check a status monitor now
  *     description: >
  *       Runs the check immediately and applies the result like a scheduled check (it can open or resolve an
- *       incident and send alerts). At most 6 per minute per monitor. 409 when the monitor is paused or a check is
- *       already running. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       incident and send alerts). At most 6 per minute per monitor. 409 when the monitor is paused, a check is
+ *       already running, or the monitor was paused or edited (or Status switched off) during the check, in which
+ *       case the result is not kept. 404 when the monitor was deleted during the check. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: checkStatusMonitorNow
  *     security:
  *       - cookieAuth: []
@@ -26,9 +27,12 @@
  *       401: { description: Not authenticated }
  *       403: { description: Not a project admin, or Status is off }
  *       404: { description: Project or monitor not found }
- *       409: { description: Paused, or a check is already running }
+ *       409: { description: Paused, a check is already running, or the monitor changed during the check }
  *       429: { description: Too many checks }
  */
+import { and, eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { statusMonitor } from '~/server/database/schema/status'
 import { getRateLimitStore } from '~/server/services/rate-limit'
 import { serializeMonitor } from '~/server/services/status/queries'
 import { checkMonitorNow } from '~/server/services/status/runner'
@@ -52,6 +56,18 @@ export default defineEventHandler(async (event) => {
 
   const outcome = await checkMonitorNow(monitor.id)
   if (outcome && !outcome.recorded) {
+    const [still] = await db
+      .select({ id: statusMonitor.id })
+      .from(statusMonitor)
+      .where(and(eq(statusMonitor.id, monitor.id), eq(statusMonitor.projectId, project.id)))
+      .limit(1)
+    if (!still) {
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Not Found',
+        data: createErrorResponse(ErrorCode.NOT_FOUND, 'The monitor was deleted during the check'),
+      })
+    }
     throw createError({
       statusCode: 409,
       statusMessage: 'Conflict',

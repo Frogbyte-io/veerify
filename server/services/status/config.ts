@@ -185,7 +185,9 @@ export function parseMonitorConfig(type: MonitorType, input: unknown): ParsedCon
 export function readMonitorConfig<T extends MonitorType>(type: T, stored: unknown): MonitorConfig<T> {
   const result = monitorConfigSchemas[type].safeParse(stored ?? {})
   if (result.success) return result.data as MonitorConfig<T>
-  throw new Error("This monitor's settings are invalid. Edit the monitor to fix them")
+  const issue = result.error.issues[0]
+  const detail = issue ? ` (${issue.path?.length ? `${issue.path.join('.')}: ` : ''}${issue.message})` : ''
+  throw new Error(`This monitor's settings are invalid${detail}. Edit the monitor to fix them`)
 }
 
 export function formatInterval(seconds: number): string {
