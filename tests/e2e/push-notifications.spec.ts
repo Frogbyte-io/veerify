@@ -21,7 +21,10 @@ test('user can enable, test and turn off push notifications on a device', async 
           options: { applicationServerKey: new Uint8Array(applicationServerKey).buffer },
           toJSON: () => ({
             endpoint,
-            keys: { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA', auth: 'tBHItJI5svbpez7KI4CCXg' },
+            keys: {
+              p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+              auth: 'tBHItJI5svbpez7KI4CCXg',
+            },
           }),
           unsubscribe: async () => {
             current = null

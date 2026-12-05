@@ -280,11 +280,13 @@ export default {
     async loadMore() {
       if (!this.nextCursor || this.isLoadingMore) return
       this.isLoadingMore = true
+      // A refresh that lands meanwhile replaces the list and cursor; this older page would then be stale.
+      const requestVersion = this.notificationFetchVersion
       try {
         const res = await $fetch('/api/notifications', {
           params: { limit: 10, cursor: this.nextCursor },
         })
-        if (res.success) {
+        if (res.success && requestVersion === this.notificationFetchVersion) {
           this.notifications.push(...res.data.notifications)
           this.hasMore = res.data.hasMore
           this.nextCursor = res.data.nextCursor
