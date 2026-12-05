@@ -46,6 +46,7 @@
             </div>
             <Switch
               :model-value="preferences.pushNotifications"
+              aria-label="Push notifications"
               data-testid="pref-push-notifications"
               @update:model-value="updatePreference('pushNotifications', $event)"
             />

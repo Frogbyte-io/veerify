@@ -186,11 +186,13 @@ export function updateAppBadge(count: number): void {
 }
 
 /**
- * Stop this device receiving the signed-in user's pushes. Call before signing out, so a shared device
- * doesn't keep showing someone else's notifications. Best effort and bounded: never blocks sign-out long.
+ * Stop this device receiving the signed-in user's pushes and clear their unread badge. Call before signing
+ * out or switching accounts, so a shared device doesn't keep showing someone else's notifications. Best
+ * effort and bounded: never blocks sign-out long.
  */
 export async function forgetPushDevice(): Promise<void> {
   if (!import.meta.client) return
+  updateAppBadge(0)
   try {
     await Promise.race([disablePush(), new Promise((resolve) => setTimeout(resolve, 3000))])
   } catch {

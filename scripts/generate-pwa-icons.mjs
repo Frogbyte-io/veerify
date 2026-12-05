@@ -1,9 +1,10 @@
 // Regenerates the PWA icons in public/icons from public/veerify.svg: node scripts/generate-pwa-icons.mjs
 import sharp from 'sharp'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 
 const svg = await readFile(new URL('../public/veerify.svg', import.meta.url))
-const out = (name) => new URL(`../public/icons/${name}`, import.meta.url).pathname
+const out = (name) => fileURLToPath(new URL(`../public/icons/${name}`, import.meta.url))
 const background = { r: 255, g: 255, b: 255, alpha: 1 }
 
 async function icon(name, size, logoRatio, bg) {

@@ -49,9 +49,16 @@ const base64url = z
   .max(256)
   .regex(/^[A-Za-z0-9_-]+=*$/)
 
+/** Decoded byte length of a base64url string. */
+const byteLength = (value: string) => Buffer.from(value, 'base64url').length
+
 const subscriptionSchema = z.object({
   endpoint: z.string().max(2048),
-  keys: z.object({ p256dh: base64url, auth: base64url }),
+  // An uncompressed P-256 public key (65 bytes) and a 16-byte auth secret (RFC 8291).
+  keys: z.object({
+    p256dh: base64url.refine((v) => byteLength(v) === 65, 'Invalid p256dh key'),
+    auth: base64url.refine((v) => byteLength(v) === 16, 'Invalid auth secret'),
+  }),
 })
 
 export default defineEventHandler(async (event) => {

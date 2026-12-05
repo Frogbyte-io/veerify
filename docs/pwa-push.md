@@ -2,13 +2,14 @@
 
 The dashboard is an installable Progressive Web App. Installed (or in a supporting browser), it receives
 push notifications for the same events as the in-app notification bell: new feedback, comments, status
-changes, inbox assignments and mentions, SLA breaches and failed replies.
+changes, inbox assignments, SLA breaches and failed replies.
 
 ## Setup (operators)
 
 1. Generate a VAPID key pair once: `npx web-push generate-vapid-keys`.
 2. Set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (and optionally `VAPID_SUBJECT`, a `mailto:` or `https:` contact;
-   defaults to `mailto:$MAIL_FROM`). Keep the keys stable: rotating them silently breaks every existing device
+   defaults to `mailto:$MAIL_FROM`, then `BETTER_AUTH_URL` if it is `https:`, then `mailto:noreply@veerify.com`; set it
+   explicitly if neither is a contact you own). Keep the keys stable: rotating them silently breaks every existing device
    subscription until each user enables push again.
 3. Serve the dashboard over HTTPS (required for service workers and push; `localhost` works for development).
 4. Run `yarn db:migrate` (adds `push_subscription`).
@@ -23,7 +24,7 @@ Without the keys everything else works and Settings → Notifications explains p
   push in Settings → Notifications. Apple only allows push for installed web apps.
 
 The per-type toggles and the _In-App Notifications_ switch apply to push as well, plus an account-wide _Push
-Notifications_ switch. Signing out removes the device's subscription.
+Notifications_ switch. Signing out or switching accounts tries to remove the device's subscription (best effort, bounded to a few seconds).
 
 ## How it works
 

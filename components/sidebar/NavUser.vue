@@ -284,6 +284,8 @@ export default {
       if (this.switchingAccount) return
       this.switchingAccount = true
       try {
+        // This device's pushes belong to the account being left; the next one opts in itself.
+        await forgetPushDevice()
         await authClient.multiSession.setActive({ sessionToken })
         clearNavUserSessionCache()
         window.location.reload()

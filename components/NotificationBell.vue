@@ -94,8 +94,12 @@ export default {
     }
   },
   watch: {
-    unreadCount(count) {
-      updateAppBadge(count)
+    unreadCount: {
+      handler(count) {
+        updateAppBadge(count)
+      },
+      // Also clears a badge left over from before this page load.
+      immediate: true,
     },
   },
   mounted() {
@@ -357,7 +361,7 @@ export default {
       return date.toLocaleDateString()
     },
     handleVisibilityChange() {
-      if (!document.hidden) this.pollUnreadCount()
+      if (!document.hidden) this.fetchNotifications()
     },
     cleanup() {
       if (import.meta.client) {

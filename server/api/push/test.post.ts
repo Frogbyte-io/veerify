@@ -19,6 +19,7 @@
  *               endpoint: { type: string, description: "PushSubscription.endpoint of the device to test" }
  *     responses:
  *       200: { description: "{ sent: number, total: number }" }
+ *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "Personal API keys cannot send test pushes" }
  *       409: { description: "Push notifications are not configured on this instance" }

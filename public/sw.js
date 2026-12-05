@@ -78,13 +78,14 @@ self.addEventListener('pushsubscriptionchange', (event) => {
         userVisibleOnly: true,
         applicationServerKey: options.applicationServerKey,
       })
-      await fetch('/api/push/subscriptions', {
+      const registered = await fetch('/api/push/subscriptions', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fresh.toJSON()),
       })
-      if (old && old.endpoint !== fresh.endpoint) {
+      // Keep the old row until the new endpoint is stored, so a failed refresh doesn't drop the device.
+      if (registered.ok && old && old.endpoint !== fresh.endpoint) {
         await fetch('/api/push/subscriptions', {
           method: 'DELETE',
           credentials: 'include',

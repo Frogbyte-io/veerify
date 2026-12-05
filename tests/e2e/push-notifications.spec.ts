@@ -84,6 +84,11 @@ test('user can enable, test and turn off push notifications on a device', async 
   failRegistration = false
   await page.getByTestId('push-enable').click()
   await expect(status).toHaveText('Push notifications are on for this device.')
+  const registration = requests.filter((r) => r.method === 'POST' && r.path === '/api/push/subscriptions').at(-1)
+  expect(registration?.body).toMatchObject({
+    endpoint: ENDPOINT,
+    keys: { p256dh: expect.any(String), auth: expect.any(String) },
+  })
 
   await panel.getByRole('button', { name: 'Send test' }).click()
   await expect(page.getByText('Test notification sent')).toBeVisible()

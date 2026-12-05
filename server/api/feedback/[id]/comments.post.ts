@@ -205,14 +205,14 @@ export default defineEventHandler(async (event) => {
       actorName: actorName,
     }
 
-    // In-app notifications for team members
-    notifyProjectMembers(fb.projectId, session?.user?.id || null, notifParams)
-
-    // In-app notifications for non-team-member subscribers (app/both channel)
-    notifyFeedbackSubscribers(id, session?.user?.id || null, [], {
-      ...notifParams,
-      projectId: fb.projectId,
-    })
+    // In-app notifications for team members, then for non-team-member subscribers (app/both
+    // channel) so a subscribed team member is not notified (and pushed) twice. Not awaited.
+    void notifyProjectMembers(fb.projectId, session?.user?.id || null, notifParams).then((memberIds) =>
+      notifyFeedbackSubscribers(id, session?.user?.id || null, memberIds, {
+        ...notifParams,
+        projectId: fb.projectId,
+      })
+    )
 
     // Email notifications for subscribers (email/both channel)
     try {

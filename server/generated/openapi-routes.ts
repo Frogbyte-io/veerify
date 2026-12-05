@@ -11106,6 +11106,9 @@ export const openapiPaths = {
         "200": {
           "description": "{ sent: number, total: number }"
         },
+        "400": {
+          "description": "Validation failed"
+        },
         "401": {
           "description": "Not authenticated"
         },
