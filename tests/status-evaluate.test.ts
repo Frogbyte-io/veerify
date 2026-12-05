@@ -77,6 +77,14 @@ describe('statuspage', () => {
     expect(evaluateStatuspage('<html>', 'minor', 1).ok).toBe(false)
     expect(evaluateStatuspage('{}', 'minor', 1).ok).toBe(false)
   })
+
+  it('treats an unknown indicator as down rather than healthy', () => {
+    expect(evaluateStatuspage(body('weird', 'Something'), 'major', 1)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('unknown status indicator "weird"'),
+    })
+    expect(evaluateStatuspage(body('maintenance', 'Scheduled work'), 'minor', 1).ok).toBe(true)
+  })
 })
 
 describe('evaluateCertificate', () => {
@@ -92,7 +100,7 @@ describe('evaluateCertificate', () => {
     ).toBe('The certificate expires in 9 days')
     expect(
       evaluateCertificate({ validTo: new Date(now.getTime() - 2 * DAY), authorized: false }, 14, 30, now).message
-    ).toBe('The certificate expired 2 days ago')
+    ).toMatch(/^The certificate expired on \d{4}-\d{2}-\d{2}$/)
     expect(
       evaluateCertificate(
         { validTo: new Date(now.getTime() + 90 * DAY), authorized: false, authorizationError: 'SELF_SIGNED_CERT' },
@@ -183,5 +191,20 @@ describe('formatDuration', () => {
     expect(formatDuration(60)).toBe('1 hour')
     expect(formatDuration(135)).toBe('2 hours 15 minutes')
     expect(formatDuration(60 * 49)).toBe('2 days 1 hour')
+  })
+})
+
+describe('review fixes', () => {
+  it('reads a null or odd RDAP body as having no expiry date', () => {
+    expect(evaluateDomainRdap('null', 30, 1, now).message).toBe(
+      'The registry does not publish an expiry date for this domain'
+    )
+    expect(evaluateDomainRdap('{"events": 5}', 30, 1, now).ok).toBe(false)
+  })
+
+  it('compares the mail failure rate without rounding', () => {
+    const config = { windowMinutes: 60, minFailures: 3, failureRatePercent: 1 }
+    expect(evaluateMailDelivery({ finished: 1000, failed: 7 }, config).ok).toBe(true)
+    expect(evaluateMailDelivery({ finished: 1000, failed: 10 }, config).ok).toBe(false)
   })
 })

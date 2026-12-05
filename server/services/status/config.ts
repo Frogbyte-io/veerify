@@ -109,7 +109,10 @@ const domainName = z
   .toLowerCase()
   .min(1, 'Domain is required')
   .max(253)
-  .refine((value) => HOSTNAME.test(value) && value.includes('.'), 'Enter a domain such as example.com')
+  .refine(
+    (value) => HOSTNAME.test(value) && value.includes('.') && isIP(value) === 0,
+    'Enter a domain such as example.com'
+  )
 
 export const monitorConfigSchemas = {
   http: z.object({
@@ -175,11 +178,14 @@ export function parseMonitorConfig(type: MonitorType, input: unknown): ParsedCon
   return { ok: true, config: result.data as Record<string, unknown> }
 }
 
-/** Reads a stored config, falling back to defaults for anything missing or invalid. */
+/**
+ * Reads a stored config, filling in defaults for missing fields. Invalid settings throw, so the check reports
+ * them (the runner turns this into a failed check) instead of probing something nobody configured.
+ */
 export function readMonitorConfig<T extends MonitorType>(type: T, stored: unknown): MonitorConfig<T> {
   const result = monitorConfigSchemas[type].safeParse(stored ?? {})
   if (result.success) return result.data as MonitorConfig<T>
-  return stored as MonitorConfig<T>
+  throw new Error("This monitor's settings are invalid. Edit the monitor to fix them")
 }
 
 export function formatInterval(seconds: number): string {

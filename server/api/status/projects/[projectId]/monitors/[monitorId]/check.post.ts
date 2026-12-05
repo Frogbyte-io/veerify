@@ -51,6 +51,16 @@ export default defineEventHandler(async (event) => {
   }
 
   const outcome = await checkMonitorNow(monitor.id)
+  if (outcome && !outcome.recorded) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(
+        ErrorCode.CONFLICT,
+        'The monitor was paused, edited or Status was switched off during the check, so the result was not kept'
+      ),
+    })
+  }
   if (!outcome) {
     throw createError({
       statusCode: 409,

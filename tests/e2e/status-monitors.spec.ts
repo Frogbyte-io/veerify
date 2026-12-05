@@ -2,8 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
 
 /**
- * Status tool smoke coverage. Only heartbeat and mail delivery monitors are used, so no test reaches an
- * external network. The tests share one project and run serially. Set STATUS_E2E_SHOTS to a directory to
+ * Status tool smoke coverage. Only heartbeat monitors are used, so no test reaches an external network. The tests share one project and run serially. Set STATUS_E2E_SHOTS to a directory to
  * save screenshots of the pages.
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
@@ -79,14 +78,16 @@ test('an admin adds a heartbeat monitor that goes up after a ping', async ({ pag
 })
 
 test('a down monitor shows an open incident that members can acknowledge', async ({ page }) => {
+  // Waits out a one-minute heartbeat interval, longer than the default per-test timeout.
+  test.setTimeout(150_000)
   await login(page)
-  // A heartbeat that was due a week ago with no grace: the first check confirms the outage.
+  // A heartbeat that never pings, with no grace: once its interval passes, one check confirms the outage.
   const created = await page.request.post(`/api/status/projects/${projectId}/monitors`, {
     data: { name: 'Weekly export', type: 'heartbeat', config: { graceSeconds: 0 }, intervalSeconds: 60 },
   })
   expect(created.status()).toBe(201)
   const monitorId = (await created.json()).data.id as string
-  // Not yet overdue: "Check now" passes. Wait out the interval so it is overdue.
+  // Not overdue until the interval has passed.
   await page.waitForTimeout(61_000)
   const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
   expect(check.ok(), await check.text()).toBeTruthy()

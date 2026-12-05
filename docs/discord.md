@@ -31,8 +31,8 @@ records directly and calls none of these sites (a unit test guards this).
 Each message is one embed: title, link to the item in the dashboard (`BETTER_AUTH_URL` is the base), a short snippet
 (500 characters at most), the project's accent colour and the project name in the footer. `allowed_mentions` is
 empty, so user text such as `@everyone` never pings anyone. The one exception: a webhook with **Mention @here on
-monitor down alerts** (`mentionOnDown`) sends `monitor_down` messages with the content `@here` and lets exactly that
-mention through. Monitor messages keep their red and green colours instead of the project accent. Inbox embeds include the sender's name and email and a
+monitor down alerts** (`mentionOnDown`) sends `monitor_down` messages whose content is exactly `@here`, with `allowed_mentions` set to the everyone group
+(which covers `@here` and `@everyone`; the content only ever holds `@here`, and embeds never ping). Monitor messages keep their red and green colours instead of the project accent. Inbox embeds include the sender's name and email and a
 snippet of their message, so only connect channels the whole audience may read.
 
 ## Delivery

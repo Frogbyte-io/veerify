@@ -388,19 +388,28 @@ export default {
       const port = ports[this.form.type]?.[this.config.security]
       if (port) this.config.port = port
     },
+    /** Codes from the text field, or null when one entry is not a status code (never silently dropped). */
+    parseExpectedCodes() {
+      const parts = this.expectedCodesText.split(/[\s,]+/).filter(Boolean)
+      const codes = []
+      for (const part of parts) {
+        const code = /^\d{3}$/.test(part) ? Number(part) : NaN
+        if (!(code >= 100 && code <= 599)) return null
+        codes.push(code)
+      }
+      return [...new Set(codes)]
+    },
     buildConfig() {
       const config = { ...this.config }
-      if (this.form.type === 'http') {
-        const codes = this.expectedCodesText
-          .split(/[\s,]+/)
-          .map((part) => Number.parseInt(part, 10))
-          .filter((code) => code >= 100 && code <= 599)
-        config.expectedStatusCodes = [...new Set(codes)]
-      }
+      if (this.form.type === 'http') config.expectedStatusCodes = this.parseExpectedCodes() || []
       return config
     },
     async save() {
       if (!this.canSave || this.saving) return
+      if (this.form.type === 'http' && this.parseExpectedCodes() === null) {
+        this.error = 'Expected status codes must be three-digit codes between 100 and 599, separated by commas'
+        return
+      }
       this.saving = true
       this.error = null
       const body = {
@@ -410,7 +419,7 @@ export default {
         emailAlerts: this.form.emailAlerts,
       }
       if (!this.typeOption?.fixedThreshold) body.failureThreshold = this.form.failureThreshold
-      const base = `/api/status/projects/${this.projectId}/monitors`
+      const base = `/api/status/projects/${encodeURIComponent(this.projectId)}/monitors`
       try {
         const response = this.monitor
           ? await $fetch(`${base}/${this.monitor.id}`, { method: 'PATCH', body })

@@ -124,6 +124,8 @@ export interface SafeHttpOptions {
   maxBodyBytes?: number
   maxRedirects?: number
   headers?: Record<string, string>
+  /** Every request is added here, so a caller's deadline can destroy it. */
+  sockets?: Set<{ destroy: () => void }>
 }
 
 /**
@@ -144,7 +146,7 @@ const USER_AGENT = 'VeerifyStatus/1.0 (+https://veerify.com)'
 
 async function requestOnce(
   url: URL,
-  options: Required<Omit<SafeHttpOptions, 'maxRedirects'>>
+  options: Required<Omit<SafeHttpOptions, 'maxRedirects' | 'sockets'>> & Pick<SafeHttpOptions, 'sockets'>
 ): Promise<SafeHttpResponse> {
   const target = await resolveTarget(url.hostname)
   const transport = url.protocol === 'https:' ? https : http
@@ -205,6 +207,7 @@ async function requestOnce(
         response.on('close', () => fail(new MonitorTargetError(`${url.host} closed the connection`, true)))
       }
     )
+    options.sockets?.add(request)
     // One deadline for connect, headers and body: a server that trickles bytes cannot hold the check open.
     const deadline = setTimeout(
       () =>
@@ -229,6 +232,7 @@ export async function safeHttpRequest(rawUrl: string, options: SafeHttpOptions =
     timeoutMs: options.timeoutMs ?? 10_000,
     maxBodyBytes: options.maxBodyBytes ?? 0,
     headers: options.headers ?? {},
+    sockets: options.sockets,
   }
   let url = new URL(rawUrl)
   for (let hop = 0; ; hop++) {

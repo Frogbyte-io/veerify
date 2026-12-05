@@ -249,6 +249,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { loadActiveProject } from '~/lib/active-project'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { formatMinutes, formatRelative, formatUptime, monitorTypeOption } from '~/lib/status-monitors'
 
 const REFRESH_MS = 30_000
@@ -297,8 +298,14 @@ export default {
     },
     summaryText() {
       const down = this.downMonitors.length
-      if (down === 0) return 'All monitors are up'
-      return down === 1 ? '1 monitor is down' : `${down} monitors are down`
+      if (down > 0) return down === 1 ? '1 monitor is down' : `${down} monitors are down`
+      const { up = 0, paused = 0, pending = 0 } = this.counts
+      if (up === this.monitors.length) return 'All monitors are up'
+      if (up === 0 && pending === 0) return 'All monitors are paused'
+      const parts = [`${up} up`]
+      if (pending) parts.push(`${pending} waiting for a first check`)
+      if (paused) parts.push(`${paused} paused`)
+      return `No monitor is down: ${parts.join(', ')}`
     },
     openIncidents() {
       return this.monitors.filter((m) => m.openIncident).map((m) => ({ monitor: m, incident: m.openIncident }))
@@ -312,8 +319,9 @@ export default {
   async mounted() {
     window.addEventListener('veerify:active-project-changed', this.onProjectChanged)
     document.addEventListener('visibilitychange', this.onVisibility)
-    await this.bootstrap()
+    // Started first, so leaving during the first load still clears it (refresh waits until the page is ready).
     this.timer = setInterval(this.tick, REFRESH_MS)
+    await this.bootstrap()
   },
 
   beforeUnmount() {
@@ -344,6 +352,18 @@ export default {
           this.noProject = true
           this.project = null
           return
+        }
+        // Alert emails link here with `?project=<id>` (to turn alerts off for that project): switch to it.
+        const wanted = typeof this.$route.query.project === 'string' ? this.$route.query.project : ''
+        if (wanted) {
+          await this.$router.replace({ query: { ...this.$route.query, project: undefined } })
+          if (wanted !== context.project?.id || context.scope === 'all') {
+            await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
+            clearDashboardBootstrapCache()
+            // The event refreshes the sidebar and the cached project, and runs bootstrap again here.
+            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId: wanted } }))
+            return
+          }
         }
         this.project = context.project
         this.isAll = context.scope === 'all'

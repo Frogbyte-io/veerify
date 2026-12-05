@@ -14,10 +14,11 @@ at `/dashboard/status`. Design notes: `docs/plans/2026-12-05-status-monitors/des
 | `imap`            | Connect (TLS or plain), read the `* OK` greeting                                  | No answer, wrong greeting, untrusted certificate                                                   |
 | `ssl`             | TLS handshake on host:port                                                        | Untrusted, expired, or expiring within `warnDays` (default 14)                                     |
 | `domain`          | RDAP expiry date via rdap.org                                                     | Expiring within `warnDays` (default 30), or no published date                                      |
-| `heartbeat`       | A job calls `GET`/`POST /api/public/heartbeat/<token>` when it finishes           | No ping within the interval plus `graceSeconds`                                                    |
+| `heartbeat`       | A job calls `GET`/`POST`/`HEAD /api/public/heartbeat/<token>` when it finishes    | No ping within the interval plus `graceSeconds`                                                    |
 | `mail_delivery`   | This project's outgoing Inbox mail over a window (default 60 min)                 | At least `minFailures` (3) failed or bounced and ≥ `failureRatePercent` (50%) of finished messages |
 
-No check logs in anywhere, so monitors store no credentials. A heartbeat's ping URL is its only secret: only project
+No check logs in anywhere, so monitors store no credentials. Do not put tokens in a monitored URL: members who are
+not admins see URLs without their query string, but admins see them in full. A heartbeat's ping URL is its only secret: only project
 admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`).
 
 ## When a monitor counts as down
@@ -46,8 +47,8 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
 - Any member can acknowledge an open incident, which stops the Discord reminders.
 - Alerts are sent after the tick has recorded its results. The incident row says what is still to be sent
   (`last_notified_at`, `recovery_notified_at`), and each alert is claimed atomically before it is sent, so concurrent
-  ticks never send one twice and a crash delays an alert rather than losing it. A recovery alert is only sent when the
-  down alert went out, and is dropped after an hour.
+  ticks never send one twice and a crash delays an alert rather than losing it. A recovery alert is dropped when it is
+  more than an hour late. A failed email is retried twice for that recipient.
 - Alert links carry `?project=<id>`, so they open while the reader has another project active.
 
 ## Running
@@ -71,7 +72,7 @@ through MCP `search_api` / `call_api`. Members read; project admins change monit
 | `POST`   | `monitors`                             | Create `{ name, type, config, intervalSeconds?, failureThreshold?, emailAlerts?, paused? }` |
 | `GET`    | `monitors/[monitorId]`                 | Detail: 90 days, hourly response times, checks, incidents                                   |
 | `PATCH`  | `monitors/[monitorId]`                 | Update, `paused: true/false`                                                                |
-| `DELETE` | `monitors/[monitorId]`                 | Delete with history                                                                         |
+| `DELETE` | `monitors/[monitorId]`                 | Delete, with its checks and incidents                                                       |
 | `POST`   | `monitors/[monitorId]/check`           | Check now (6/min per monitor)                                                               |
 | `POST`   | `monitors/[monitorId]/heartbeat-token` | New ping URL                                                                                |
 | `GET`    | `incidents`                            | Latest 50 incidents                                                                         |

@@ -49,10 +49,10 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
     const label = 'The check'
     switch (monitor.type) {
       case 'http':
-        return await withDeadline(label, () => checkHttp(readMonitorConfig('http', monitor.config)))
+        return await withDeadline(label, (sockets) => checkHttp(readMonitorConfig('http', monitor.config), sockets))
       case 'provider_status':
-        return await withDeadline(label, () =>
-          checkProviderStatus(readMonitorConfig('provider_status', monitor.config))
+        return await withDeadline(label, (sockets) =>
+          checkProviderStatus(readMonitorConfig('provider_status', monitor.config), sockets)
         )
       case 'ssl':
         return await withDeadline(label, (sockets) =>
@@ -63,7 +63,9 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
       case 'imap':
         return await withDeadline(label, (sockets) => checkImap(readMonitorConfig('imap', monitor.config), sockets))
       case 'domain':
-        return await withDeadline(label, () => checkDomain(readMonitorConfig('domain', monitor.config), now))
+        return await withDeadline(label, (sockets) =>
+          checkDomain(readMonitorConfig('domain', monitor.config), now, sockets)
+        )
       case 'heartbeat': {
         const config = readMonitorConfig('heartbeat', monitor.config)
         return evaluateHeartbeat(
@@ -77,7 +79,9 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
         )
       }
       case 'mail_delivery':
-        return await checkMailDelivery(monitor.projectId, readMonitorConfig('mail_delivery', monitor.config), now)
+        return await withDeadline(label, () =>
+          checkMailDelivery(monitor.projectId, readMonitorConfig('mail_delivery', monitor.config), now)
+        )
     }
   } catch (error) {
     if (error instanceof MonitorTargetError) return down(error.message, null, { networkError: error.network })
@@ -85,8 +89,9 @@ export async function runMonitorCheck(monitor: StatusMonitorRow, now = new Date(
   }
 }
 
-async function checkHttp(config: MonitorConfig<'http'>): Promise<CheckResult> {
+async function checkHttp(config: MonitorConfig<'http'>, sockets: SocketSet): Promise<CheckResult> {
   const response = await safeHttpRequest(config.url, {
+    sockets,
     method: config.method,
     timeoutMs: config.timeoutMs,
     maxBodyBytes: config.keyword && config.method === 'GET' ? 1024 * 1024 : 0,
@@ -94,8 +99,9 @@ async function checkHttp(config: MonitorConfig<'http'>): Promise<CheckResult> {
   return evaluateHttpResponse(response, config)
 }
 
-async function checkProviderStatus(config: MonitorConfig<'provider_status'>): Promise<CheckResult> {
+async function checkProviderStatus(config: MonitorConfig<'provider_status'>, sockets: SocketSet): Promise<CheckResult> {
   const response = await safeHttpRequest(statuspageJsonUrl(config.url), {
+    sockets,
     timeoutMs: 10_000,
     maxBodyBytes: 256 * 1024,
     maxRedirects: 3,
@@ -109,9 +115,10 @@ async function checkProviderStatus(config: MonitorConfig<'provider_status'>): Pr
   return evaluateStatuspage(response.body, config.failOn, response.latencyMs)
 }
 
-async function checkDomain(config: MonitorConfig<'domain'>, now: Date): Promise<CheckResult> {
+async function checkDomain(config: MonitorConfig<'domain'>, now: Date, sockets: SocketSet): Promise<CheckResult> {
   // rdap.org redirects to the registry's own RDAP server.
   const response = await safeHttpRequest(`https://rdap.org/domain/${encodeURIComponent(config.domain)}`, {
+    sockets,
     timeoutMs: 15_000,
     maxBodyBytes: 512 * 1024,
     maxRedirects: 3,
@@ -368,20 +375,24 @@ async function checkMailDelivery(
   now: Date
 ): Promise<CheckResult> {
   const since = new Date(now.getTime() - config.windowMinutes * 60_000)
-  const [row] = await db
-    .select({
-      finished: sql<number>`count(*) filter (where ${conversationMessage.deliveryStatus} in ('delivered', 'failed', 'bounced'))`,
-      failed: sql<number>`count(*) filter (where ${conversationMessage.deliveryStatus} in ('failed', 'bounced'))`,
-    })
-    .from(conversationMessage)
-    .innerJoin(conversation, eq(conversation.id, conversationMessage.conversationId))
-    .where(
-      and(
-        eq(conversation.projectId, projectId),
-        eq(conversationMessage.kind, 'outgoing'),
-        inArray(conversationMessage.deliveryStatus, ['delivered', 'failed', 'bounced']),
-        gte(conversationMessage.createdAt, since)
+  // The database stops the query itself if it runs long, so it cannot outlive the check's deadline.
+  const [row] = await db.transaction(async (tx) => {
+    await tx.execute(sql`SET LOCAL statement_timeout = '30s'`)
+    return tx
+      .select({
+        finished: sql<number>`count(*) filter (where ${conversationMessage.deliveryStatus} in ('delivered', 'failed', 'bounced'))`,
+        failed: sql<number>`count(*) filter (where ${conversationMessage.deliveryStatus} in ('failed', 'bounced'))`,
+      })
+      .from(conversationMessage)
+      .innerJoin(conversation, eq(conversation.id, conversationMessage.conversationId))
+      .where(
+        and(
+          eq(conversation.projectId, projectId),
+          eq(conversationMessage.kind, 'outgoing'),
+          inArray(conversationMessage.deliveryStatus, ['delivered', 'failed', 'bounced']),
+          gte(conversationMessage.createdAt, since)
+        )
       )
-    )
+  })
   return evaluateMailDelivery({ finished: Number(row?.finished ?? 0), failed: Number(row?.failed ?? 0) }, config)
 }

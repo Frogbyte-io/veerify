@@ -61,6 +61,9 @@ async function emailRecipients(projectId: string): Promise<{ email: string; proj
   return members.filter((m) => wanted.has(m.userId) && m.email).map((m) => ({ email: m.email, projectName: row.name }))
 }
 
+/** Retries for a refused or failed email: SMTP hiccups are usually brief. */
+const EMAIL_RETRY_DELAYS_MS = [2_000, 5_000]
+
 async function sendEmails(
   monitor: AlertMonitor,
   incident: Pick<StatusIncidentRow, 'startedAt'>,
@@ -70,36 +73,58 @@ async function sendEmails(
 ) {
   if (!monitor.emailAlerts) return
   const recipients = await emailRecipients(monitor.projectId)
-  const manageUrl = `${appBaseUrl().replace(/\/+$/, '')}/dashboard/status`
-  await Promise.allSettled(
+  const manageUrl = `${appBaseUrl().replace(/\/+$/, '')}/dashboard/status?project=${encodeURIComponent(monitor.projectId)}`
+  await Promise.all(
     recipients.map(async (recipient) => {
-      try {
-        await sendStatusMonitorAlertEmail({
-          to: recipient.email,
-          kind,
-          projectName: recipient.projectName,
-          monitorName: monitor.name,
-          target: describeMonitorTarget(monitor.type, monitor.config),
-          message,
-          startedAt: incident.startedAt,
-          downFor,
-          monitorUrl: monitorUrl(monitor),
-          manageUrl,
-        })
-      } catch (error) {
-        logger.error('Status alert email failed', {
-          monitorId: monitor.id,
-          kind,
-          error: error instanceof Error ? error.message : error,
-        })
+      // Retried per recipient, so a retry never repeats an email someone already received.
+      let lastError: unknown = null
+      for (let attempt = 0; attempt <= EMAIL_RETRY_DELAYS_MS.length; attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, EMAIL_RETRY_DELAYS_MS[attempt - 1]))
+        try {
+          const result = await sendStatusMonitorAlertEmail({
+            to: recipient.email,
+            kind,
+            projectName: recipient.projectName,
+            monitorName: monitor.name,
+            target: describeMonitorTarget(monitor.type, monitor.config),
+            message,
+            startedAt: incident.startedAt,
+            downFor,
+            monitorUrl: monitorUrl(monitor),
+            manageUrl,
+          })
+          if (!result || !('accepted' in result) || result.accepted !== false) return
+          lastError = result
+        } catch (error) {
+          lastError = error
+        }
       }
+      logger.error('Status alert email failed', {
+        monitorId: monitor.id,
+        kind,
+        error: lastError instanceof Error ? lastError.message : lastError,
+      })
     })
   )
 }
 
+/** Runs the channels side by side and logs any that failed outright. */
+async function allChannels(monitorId: string, kind: string, channels: Promise<unknown>[]) {
+  const results = await Promise.allSettled(channels)
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      logger.error('Status alert channel failed', {
+        monitorId,
+        kind,
+        error: result.reason instanceof Error ? result.reason.message : result.reason,
+      })
+    }
+  }
+}
+
 export async function sendMonitorDownAlerts(monitor: AlertMonitor, incident: StatusIncidentRow) {
   try {
-    await Promise.allSettled([
+    await allChannels(monitor.id, 'down', [
       dispatchDiscordEvent(monitor.projectId, {
         type: 'monitor_down',
         monitor: monitorRef(monitor),
@@ -137,7 +162,7 @@ export async function sendMonitorUpAlerts(monitor: AlertMonitor, incident: Statu
   try {
     const end = incident.resolvedAt ?? new Date()
     const downMinutes = Math.max(0, (end.getTime() - incident.startedAt.getTime()) / 60000)
-    await Promise.allSettled([
+    await allChannels(monitor.id, 'up', [
       dispatchDiscordEvent(monitor.projectId, {
         type: 'monitor_up',
         monitor: monitorRef(monitor),
@@ -171,7 +196,7 @@ async function claimNextAlert(kind: AlertKind, now: Date, incidentId?: string): 
         ? sql`i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND m.paused = false AND m.status = 'down'
             AND i.last_notified_at IS NOT NULL
             AND i.last_notified_at <= ${new Date(now.getTime() - REMINDER_INTERVAL_MS).toISOString()}::timestamp`
-        : sql`i.resolution = 'recovered' AND i.recovery_notified_at IS NULL AND i.last_notified_at IS NOT NULL
+        : sql`i.resolution = 'recovered' AND i.recovery_notified_at IS NULL
             AND i.resolved_at >= ${new Date(now.getTime() - RECOVERY_ALERT_WINDOW_MS).toISOString()}::timestamp`
   const set = kind === 'recovery' ? sql`recovery_notified_at = ${at}` : sql`last_notified_at = ${at}`
   const result = await db.execute<{ id: string }>(sql`

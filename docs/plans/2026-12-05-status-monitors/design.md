@@ -7,23 +7,23 @@ it stays down, and when it recovers. Internal only: no public status page yet, b
 
 ## Decisions (from the exploration)
 
-| Topic            | Decision                                                                                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scope            | Per project tool, `statusEnabled` in `lib/modules.ts` (default off). Dashboard at `/dashboard/status`.                                      |
-| Public page      | Not in v1. Bare `/status` stays free for it (same reason Changelog lives under `/dashboard`).                                               |
-| v1 monitor types | HTTP(S) + keyword, heartbeat, provider status page (Atlassian Statuspage), SSL expiry, SMTP, IMAP, domain expiry, Veerify outbound mail     |
-| Later            | Email round trip (v2), TCP, DNS, RSS status feeds, in-app bell alerts, Slack/webhook channels                                               |
-| Interval         | Per monitor: 1, 5, 15, 60 min, 6 h, 24 h. Scheduler ticks every minute.                                                                     |
-| Down after       | N failed checks in a row, default 3, 1-10 per monitor. A failing monitor is re-checked after 1 min.                                         |
-| Location         | The Veerify server. If most network monitors fail in the same tick, failures are not counted (we are probably the problem).                 |
-| Watching Veerify | Coolify health checks (out of scope here).                                                                                                  |
-| Discord          | Existing project webhooks. New events `monitor_down` and `monitor_up`. Per-webhook `mentionOnDown` toggle adds `@here` to down alerts only. |
-| Email            | Project members opt in per project ("Email me status alerts"). A monitor can be excluded with `emailAlerts: false`.                         |
-| Reminders        | Discord every 30 min while down. Email once on down and once on recovery. Acknowledging an incident stops reminders.                        |
-| Maintenance      | Pause switch per monitor. Pausing closes an open incident without a recovery alert.                                                         |
-| Retention        | Raw checks 7 days, hourly rollups and resolved incidents 90 days.                                                                           |
-| Limits           | None for now (a soft ceiling of 200 monitors per project guards against runaway scripts).                                                   |
-| API / MCP        | Full CRUD, check now, acknowledge, pause. Documented with `@openapi`, so MCP `search_api`/`call_api` reach it.                              |
+| Topic            | Decision                                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scope            | Per project tool, `statusEnabled` in `lib/modules.ts` (default off). Dashboard at `/dashboard/status`.                                                                                                 |
+| Public page      | Not in v1. Bare `/status` stays free for it (same reason Changelog lives under `/dashboard`).                                                                                                          |
+| v1 monitor types | HTTP(S) + keyword, heartbeat, provider status page (Atlassian Statuspage), SSL expiry, SMTP, IMAP, domain expiry, Veerify outbound mail                                                                |
+| Later            | Email round trip (v2), TCP, DNS, RSS status feeds, in-app bell alerts, Slack/webhook channels                                                                                                          |
+| Interval         | Per monitor: 1, 5, 15, 60 min, 6 h, 24 h. Scheduler ticks every minute.                                                                                                                                |
+| Down after       | N failed checks in a row, 1-10 per monitor. Defaults: 3 (HTTP, SMTP, IMAP), 2 (provider status, SSL, domain); heartbeat and mail delivery are fixed at 1. A failing monitor is re-checked after 1 min. |
+| Location         | The Veerify server. If most network monitors fail in the same tick and public canaries (1.1.1.1, 8.8.8.8) are unreachable too, failures are not counted (we are the problem).                          |
+| Watching Veerify | Coolify health checks (out of scope here).                                                                                                                                                             |
+| Discord          | Existing project webhooks. New events `monitor_down` and `monitor_up`. Per-webhook `mentionOnDown` toggle adds `@here` to down alerts only.                                                            |
+| Email            | Project members opt in per project ("Email me status alerts"). A monitor can be excluded with `emailAlerts: false`.                                                                                    |
+| Reminders        | Discord every 30 min while down. Email once on down and once on recovery. Acknowledging an incident stops reminders.                                                                                   |
+| Maintenance      | Pause switch per monitor. Pausing closes an open incident without a recovery alert.                                                                                                                    |
+| Retention        | Raw checks 7 days, hourly rollups and resolved incidents 90 days.                                                                                                                                      |
+| Limits           | No plan limits. An enforced cap of 200 monitors per project (409 beyond it) guards against runaway scripts.                                                                                            |
+| API / MCP        | Full CRUD, check now, acknowledge, pause. Documented with `@openapi`, so MCP `search_api`/`call_api` reach it.                                                                                         |
 
 ## Data model (`server/database/schema/status.ts`)
 
@@ -64,10 +64,12 @@ address (as `server/utils/webhook-url.ts` does). Self-hosters monitoring their o
 
 1. Claim up to 200 due monitors in projects with the tool on (`FOR UPDATE SKIP LOCKED`, lease 3 min).
 2. Run checks, 10 at a time, within a 50 s budget.
-3. Network guard: with 4+ network checks in the tick and 80%+ of them failing with a network error, skip counting.
+3. Network guard: with 4+ network checks in the tick, 80%+ of them failing with a network error, and neither public
+   canary (1.1.1.1, 8.8.8.8) reachable over TCP, skip counting.
 4. Apply each result with the pure state machine (`state.ts`): record check + hourly rollup, open or resolve
    incidents, schedule the next check.
-5. Alerts: down (Discord + email), recovery (Discord + email), reminders (Discord, 30 min, until acknowledged).
+5. Alerts, after all results are recorded: down (Discord + email), recovery (Discord + email), reminders (Discord,
+   30 min, until acknowledged). The incident row is the outbox; each alert is claimed atomically before sending.
 
 `status:retention` hourly prunes old checks, rollups and incidents.
 
@@ -75,18 +77,18 @@ address (as `server/utils/webhook-url.ts` does). Self-hosters monitoring their o
 
 Any project member with the tool on reads; project admins change monitors.
 
-| Route                                     | Purpose                                                  |
-| ----------------------------------------- | -------------------------------------------------------- | ---------------------------------------- |
-| `GET monitors`                            | List with state, 24 h / 30 d uptime, recent bars         |
-| `POST monitors`                           | Create (admin)                                           |
-| `GET monitors/[monitorId]`                | Detail: rollups, recent checks, incidents                |
-| `PATCH monitors/[monitorId]`              | Update, pause/resume (admin)                             |
-| `DELETE monitors/[monitorId]`             | Delete (admin)                                           |
-| `POST monitors/[monitorId]/check`         | Check now (admin, 6/min per monitor)                     |
-| `GET incidents`                           | Recent incidents                                         |
-| `POST incidents/[incidentId]/acknowledge` | Stop reminders (member)                                  |
-| `PUT subscription`                        | Email opt-in for the caller (state is in `GET monitors`) |
-| `GET                                      | POST /api/public/heartbeat/[token]`                      | Heartbeat ping, public, 30/min per token |
+| Route                                                   | Purpose                                                  |
+| ------------------------------------------------------- | -------------------------------------------------------- |
+| `GET monitors`                                          | List with state, 24 h / 30 d uptime, recent bars         |
+| `POST monitors`                                         | Create (admin)                                           |
+| `GET monitors/[monitorId]`                              | Detail: rollups, recent checks, incidents                |
+| `PATCH monitors/[monitorId]`                            | Update, pause/resume (admin)                             |
+| `DELETE monitors/[monitorId]`                           | Delete (admin)                                           |
+| `POST monitors/[monitorId]/check`                       | Check now (admin, 6/min per monitor)                     |
+| `GET incidents`                                         | Recent incidents                                         |
+| `POST incidents/[incidentId]/acknowledge`               | Stop reminders (member)                                  |
+| `PUT subscription`                                      | Email opt-in for the caller (state is in `GET monitors`) |
+| `GET`, `POST` or `HEAD` `/api/public/heartbeat/[token]` | Heartbeat ping, public, 30/min per URL                   |
 
 ## UI
 

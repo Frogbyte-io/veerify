@@ -77,6 +77,11 @@ export default defineEventHandler(async (event) => {
   if (body.name !== undefined) changes.name = body.name
   if (body.events !== undefined) changes.events = normalizeDiscordEvents(body.events)
   if (body.mentionOnDown !== undefined) changes.mentionOnDown = body.mentionOnDown
+  // Only meaningful with down alerts: cleared when the webhook does not (or no longer does) get them.
+  const finalEvents = changes.events ?? existing.events ?? []
+  if (!finalEvents.includes('monitor_down') && (changes.mentionOnDown ?? existing.mentionOnDown)) {
+    changes.mentionOnDown = false
+  }
 
   let reset = body.enabled === true && !existing.enabled
   if (body.url !== undefined) {

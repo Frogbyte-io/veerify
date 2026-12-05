@@ -293,7 +293,7 @@ export async function runStatusChecks(now = new Date()): Promise<StatusTickSumma
 /** "Check now": runs one monitor immediately, outside the tick, and applies the result. */
 export async function checkMonitorNow(
   monitorId: string
-): Promise<{ result: CheckResult; monitor: StatusMonitorRow } | null> {
+): Promise<{ result: CheckResult; monitor: StatusMonitorRow; recorded: boolean } | null> {
   const now = new Date()
   const leaseUntil = new Date(now.getTime() + LEASE_MS)
   const [claimed] = await db
@@ -312,9 +312,11 @@ export async function checkMonitorNow(
   const result = await runMonitorCheck(claimed, checkedAt)
   const applied = await recordCheckResult(claimed, result, checkedAt, leaseUntil)
   if (applied?.incident) {
-    await deliverDueAlerts(new Date(), { incidentId: applied.incident.id }).catch((error) =>
+    // In the background: a slow mail server must not hold the request. If this process stops first, the
+    // incident row still says the alert is owed and the next tick sends it.
+    void deliverDueAlerts(new Date(), { incidentId: applied.incident.id }).catch((error) =>
       logger.error('Status alerts failed', { monitorId, error: error instanceof Error ? error.message : error })
     )
   }
-  return { result: applied?.result ?? result, monitor: applied?.monitor ?? claimed }
+  return { result: applied?.result ?? result, monitor: applied?.monitor ?? claimed, recorded: Boolean(applied) }
 }

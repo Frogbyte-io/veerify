@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyCheckResult, isReminderDue, suspectLocalNetwork, type MonitorState } from '~/server/services/status/state'
+import { applyCheckResult, suspectLocalNetwork, type MonitorState } from '~/server/services/status/state'
 import {
   effectiveFailureThreshold,
   isAllowedInterval,
@@ -69,17 +69,6 @@ describe('applyCheckResult', () => {
 })
 
 describe('reminders and the network guard', () => {
-  it('reminds every 30 minutes until acknowledged', () => {
-    const startedAt = new Date(now.getTime() - 40 * 60_000)
-    expect(
-      isReminderDue({ startedAt, lastNotifiedAt: new Date(now.getTime() - 31 * 60_000), acknowledgedAt: null }, now)
-    ).toBe(true)
-    expect(
-      isReminderDue({ startedAt, lastNotifiedAt: new Date(now.getTime() - 10 * 60_000), acknowledgedAt: null }, now)
-    ).toBe(false)
-    expect(isReminderDue({ startedAt, lastNotifiedAt: null, acknowledgedAt: now }, now)).toBe(false)
-  })
-
   it('suspects the local network only when most of enough network checks fail on the network', () => {
     const net = (networkError: boolean) => ({ network: true, networkError })
     expect(suspectLocalNetwork([net(true), net(true), net(true)])).toBe(false)

@@ -92,6 +92,7 @@ export default defineEventHandler(async (event) => {
 
   const id = crypto.randomUUID()
   const now = new Date()
+  const events = normalizeDiscordEvents(body.events)
   const [created] = await db
     .insert(discordWebhook)
     .values({
@@ -100,9 +101,10 @@ export default defineEventHandler(async (event) => {
       name: body.name,
       encryptedUrl: encryptDiscordWebhookUrl(id, parsed.url),
       urlHint: maskDiscordWebhookUrl(parsed.url),
-      events: normalizeDiscordEvents(body.events),
+      events,
       enabled: true,
-      mentionOnDown: body.mentionOnDown ?? false,
+      // Only meaningful with down alerts: never stored on a webhook that would later gain them silently.
+      mentionOnDown: (body.mentionOnDown ?? false) && events.includes('monitor_down'),
       createdByUserId: session.user.id,
       createdAt: now,
       updatedAt: now,

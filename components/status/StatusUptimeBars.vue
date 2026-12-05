@@ -23,11 +23,16 @@ export default {
     days: { type: Array, required: true },
   },
   computed: {
+    /** Screen readers get the bars as one image: the label names the days with failures (worst first). */
     summary() {
-      const bad = this.days.filter((d) => d.failures > 0).length
-      return bad
-        ? `${bad} of the last ${this.days.length} days had failed checks`
-        : `No failed checks in the last ${this.days.length} days`
+      const bad = this.days.filter((d) => d.failures > 0)
+      if (!bad.length) return `No failed checks in the last ${this.days.length} days`
+      const worst = [...bad]
+        .sort((a, b) => b.failures / b.checks - a.failures / a.checks)
+        .slice(0, 5)
+        .map((d) => `${this.formatDay(d.date)}: ${this.describe(d)}`)
+      const more = bad.length > worst.length ? `, and ${bad.length - worst.length} more` : ''
+      return `${bad.length} of the last ${this.days.length} days had failed checks. ${worst.join('; ')}${more}`
     },
   },
   methods: {

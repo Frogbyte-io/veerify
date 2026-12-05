@@ -10815,7 +10815,7 @@ export const openapiPaths = {
         "Status"
       ],
       "summary": "Send a heartbeat ping",
-      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET or POST, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL. Pings to a paused monitor are accepted and ignored.\n",
+      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL. Pings to a paused monitor are accepted and ignored.\n",
       "operationId": "statusHeartbeatPing",
       "security": [],
       "parameters": [

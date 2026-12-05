@@ -364,17 +364,35 @@ export default {
       const start = new Date(hours[0].hour).getTime()
       const end = Math.max(start + 1, new Date(hours[hours.length - 1].hour).getTime())
       return this.latencyPoints.map((p) => ({
+        t: new Date(p.hour).getTime(),
         x: CHART.left + ((new Date(p.hour).getTime() - start) / (end - start)) * (CHART.right - CHART.left),
         y: this.yFor(p.avgLatencyMs),
       }))
     },
+    /** Runs of points without a missing hour between them: the chart does not draw across a gap. */
+    latencySegments() {
+      const maxGap = Math.max(3_600_000, (this.monitor?.intervalSeconds || 0) * 1000) * 1.5
+      const segments = []
+      for (const coord of this.latencyCoords) {
+        const current = segments[segments.length - 1]
+        if (current && coord.t - current[current.length - 1].t <= maxGap) current.push(coord)
+        else segments.push([coord])
+      }
+      return segments
+    },
     latencyLine() {
-      return this.latencyCoords.map((c, i) => `${i ? 'L' : 'M'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ')
+      return this.latencySegments
+        .map((seg) => seg.map((c, i) => `${i ? 'L' : 'M'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' '))
+        .join(' ')
     },
     latencyArea() {
-      const coords = this.latencyCoords
-      if (!coords.length) return ''
-      return `${this.latencyLine} L${coords[coords.length - 1].x.toFixed(1)},${CHART.bottom} L${coords[0].x.toFixed(1)},${CHART.bottom} Z`
+      return this.latencySegments
+        .filter((seg) => seg.length > 1)
+        .map((seg) => {
+          const line = seg.map((c, i) => `${i ? 'L' : 'M'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ')
+          return `${line} L${seg[seg.length - 1].x.toFixed(1)},${CHART.bottom} L${seg[0].x.toFixed(1)},${CHART.bottom} Z`
+        })
+        .join(' ')
     },
   },
 
@@ -389,10 +407,11 @@ export default {
   },
 
   async mounted() {
-    await this.load()
+    // Started first, so leaving during the first load still clears it (refresh waits for the project).
     this.timer = setInterval(() => {
       if (document.visibilityState === 'visible') this.refresh()
     }, REFRESH_MS)
+    await this.load()
   },
 
   beforeUnmount() {
@@ -415,7 +434,7 @@ export default {
       })
     },
     url(path = '') {
-      return `/api/status/projects/${this.projectId}/monitors/${this.monitorId}${path}`
+      return `/api/status/projects/${encodeURIComponent(this.projectId)}/monitors/${encodeURIComponent(this.monitorId)}${path}`
     },
     async load() {
       this.isLoading = true
@@ -437,7 +456,10 @@ export default {
       }
     },
     async fetchMonitor() {
+      const key = `${this.projectId}/${this.monitorId}`
       const response = await $fetch(this.url())
+      // A late answer for a monitor the page has since left must not replace the one on screen.
+      if (key !== `${this.projectId}/${this.monitorId}`) return
       this.monitor = response.data
       this.canManage = Boolean(response.data?.canManage)
       this.now = Date.now()
@@ -479,7 +501,10 @@ export default {
     async acknowledge(incident) {
       this.busy = true
       try {
-        await $fetch(`/api/status/projects/${this.projectId}/incidents/${incident.id}/acknowledge`, { method: 'POST' })
+        await $fetch(
+          `/api/status/projects/${encodeURIComponent(this.projectId)}/incidents/${encodeURIComponent(incident.id)}/acknowledge`,
+          { method: 'POST' }
+        )
         toast.success('Acknowledged. Discord reminders stop for this incident.')
         await this.refresh()
       } catch (err) {

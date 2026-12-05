@@ -81,6 +81,10 @@ export function evaluateStatuspage(body: string, failOn: 'minor' | 'major', late
   const failing = failOn === 'minor' ? ['minor', 'major', 'critical'] : ['major', 'critical']
   const text = `${name}${description ?? indicator}`
   if (failing.includes(indicator)) return down(text, latencyMs)
+  // `maintenance` is listed by Statuspage alongside the documented none/minor/major/critical.
+  if (!['none', 'minor', 'maintenance'].includes(indicator)) {
+    return down(`${name}unknown status indicator "${indicator.slice(0, 40)}"`, latencyMs)
+  }
   return up(text, latencyMs)
 }
 
@@ -92,7 +96,9 @@ export function evaluateCertificate(
 ): CheckResult {
   if (!cert.validTo || Number.isNaN(cert.validTo.getTime())) return down('No certificate was presented', latencyMs)
   const daysLeft = Math.floor((cert.validTo.getTime() - now.getTime()) / DAY_MS)
-  if (daysLeft < 0) return down(`The certificate expired ${plural(-daysLeft, 'day')} ago`, latencyMs)
+  if (cert.validTo.getTime() <= now.getTime()) {
+    return down(`The certificate expired on ${cert.validTo.toISOString().slice(0, 10)}`, latencyMs)
+  }
   if (!cert.authorized) {
     return down(`The certificate is not trusted (${cert.authorizationError || 'verification failed'})`, latencyMs)
   }
@@ -108,7 +114,8 @@ export function evaluateDomainRdap(body: string, warnDays: number, latencyMs: nu
   } catch {
     return down('The registry returned an unreadable answer', latencyMs)
   }
-  const event = (parsed.events ?? []).find((e) => e?.eventAction === 'expiration')
+  const events = Array.isArray(parsed?.events) ? parsed.events : []
+  const event = events.find((e) => e?.eventAction === 'expiration')
   const date = typeof event?.eventDate === 'string' ? new Date(event.eventDate) : null
   if (!date || Number.isNaN(date.getTime())) {
     return down('The registry does not publish an expiry date for this domain', latencyMs)
@@ -146,9 +153,10 @@ export function evaluateMailDelivery(
 ): CheckResult {
   const window = formatDuration(config.windowMinutes)
   if (counts.finished === 0) return up(`No outgoing mail finished in the last ${window}`, null)
-  const rate = Math.round((counts.failed / counts.finished) * 100)
   const summary = `${counts.failed} of ${counts.finished} outgoing messages failed or bounced in the last ${window}`
-  if (counts.failed >= config.minFailures && rate >= config.failureRatePercent) return down(summary, null)
+  // Compared without rounding, so 0.7% never trips a 1% threshold.
+  const overThreshold = counts.failed * 100 >= config.failureRatePercent * counts.finished
+  if (counts.failed >= config.minFailures && overThreshold) return down(summary, null)
   return up(summary, null)
 }
 

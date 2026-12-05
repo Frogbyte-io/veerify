@@ -79,17 +79,8 @@ export function applyCheckResult(
   }
 }
 
-/** Reminder cadence while a monitor stays down (Discord only; email is sent once). */
+/** Reminder cadence while a monitor stays down (Discord only; email is sent once). Used by `alerts.ts`. */
 export const REMINDER_INTERVAL_MS = 30 * 60_000
-
-export function isReminderDue(
-  incident: { lastNotifiedAt: Date | null; startedAt: Date; acknowledgedAt: Date | null },
-  now: Date
-): boolean {
-  if (incident.acknowledgedAt) return false
-  const last = incident.lastNotifiedAt ?? incident.startedAt
-  return now.getTime() - last.getTime() >= REMINDER_INTERVAL_MS
-}
 
 /**
  * The runner's network guard: when most network checks in one tick fail with a network error, the problem is

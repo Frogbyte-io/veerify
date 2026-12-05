@@ -57,6 +57,15 @@ import {
 } from '~/server/utils/status-monitor-input'
 import { validateBody } from '~/server/utils/validation'
 
+/** JSON with sorted object keys, so equal configs compare equal whatever their key order. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  )
+}
+
 export default defineEventHandler(async (event) => {
   const { project } = await requireStatusAccess(event, { admin: true })
   const existing = await requireStatusMonitor(event, project.id)
@@ -69,17 +78,18 @@ export default defineEventHandler(async (event) => {
   let restart = false
   if (body.name !== undefined) changes.name = body.name
   if (body.emailAlerts !== undefined) changes.emailAlerts = body.emailAlerts
+  // The edit dialog sends every field: only a real change to what is checked restarts the failure count.
   if (body.config !== undefined) {
     changes.config = resolveMonitorConfig(type, { ...existing.config, ...body.config })
-    restart = true
+    if (stableJson(changes.config) !== stableJson(existing.config)) restart = true
   }
   if (body.intervalSeconds !== undefined) {
     changes.intervalSeconds = resolveInterval(type, body.intervalSeconds)
-    restart = true
+    if (changes.intervalSeconds !== existing.intervalSeconds) restart = true
   }
   if (body.failureThreshold !== undefined) {
     changes.failureThreshold = body.failureThreshold
-    restart = true
+    if (changes.failureThreshold !== existing.failureThreshold) restart = true
   }
 
   const pausing = body.paused === true && !existing.paused

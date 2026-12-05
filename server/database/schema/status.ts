@@ -1,4 +1,17 @@
-import { pgTable, text, timestamp, boolean, integer, jsonb, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core'
+import {
+  pgTable,
+  text,
+  timestamp,
+  boolean,
+  integer,
+  jsonb,
+  index,
+  uniqueIndex,
+  primaryKey,
+  foreignKey,
+  check,
+  unique,
+} from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { user } from './auth'
 import { project } from './feedback'
@@ -56,6 +69,17 @@ export const statusMonitor = pgTable(
     projectIdx: index('status_monitor_project_idx').on(table.projectId),
     dueIdx: index('status_monitor_due_idx').on(table.paused, table.nextCheckAt),
     heartbeatTokenIdx: uniqueIndex('status_monitor_heartbeat_token_idx').on(table.heartbeatToken),
+    // Target of the incident's (project, monitor) foreign key.
+    projectIdUnique: unique('status_monitor_project_id_unique').on(table.projectId, table.id),
+    createdByIdx: index('status_monitor_created_by_idx').on(table.createdByUserId),
+    typeCheck: check(
+      'status_monitor_type_check',
+      sql`${table.type} in ('http','provider_status','ssl','smtp','imap','domain','heartbeat','mail_delivery')`
+    ),
+    statusCheck: check('status_monitor_status_check', sql`${table.status} in ('pending','up','down','paused')`),
+    intervalCheck: check('status_monitor_interval_check', sql`${table.intervalSeconds} between 60 and 604800`),
+    thresholdCheck: check('status_monitor_threshold_check', sql`${table.failureThreshold} between 1 and 10`),
+    failuresCheck: check('status_monitor_failures_check', sql`${table.consecutiveFailures} >= 0`),
   })
 )
 
@@ -104,9 +128,8 @@ export const statusIncident = pgTable(
   'status_incident',
   {
     id: text('id').primaryKey(),
-    monitorId: text('monitor_id')
-      .notNull()
-      .references(() => statusMonitor.id, { onDelete: 'cascade' }),
+    // With project_id, references the monitor (status_incident_project_monitor_fk), so both always agree.
+    monitorId: text('monitor_id').notNull(),
     projectId: text('project_id')
       .notNull()
       .references(() => project.id, { onDelete: 'cascade' }),
@@ -117,7 +140,7 @@ export const statusIncident = pgTable(
     cause: text('cause').notNull(),
     // Last down alert or reminder (null: the first down alert is still to be sent). Set when claimed for sending.
     lastNotifiedAt: timestamp('last_notified_at'),
-    // Recovery alert claimed for sending (only for incidents whose down alert went out).
+    // Recovery alert claimed for sending.
     recoveryNotifiedAt: timestamp('recovery_notified_at'),
     acknowledgedAt: timestamp('acknowledged_at'),
     acknowledgedByUserId: text('acknowledged_by_user_id').references(() => user.id, { onDelete: 'set null' }),
@@ -126,6 +149,16 @@ export const statusIncident = pgTable(
     monitorStartedIdx: index('status_incident_monitor_started_idx').on(table.monitorId, table.startedAt),
     projectStartedIdx: index('status_incident_project_started_idx').on(table.projectId, table.startedAt),
     openIdx: index('status_incident_open_idx').on(table.resolvedAt),
+    projectMonitorFk: foreignKey({
+      columns: [table.projectId, table.monitorId],
+      foreignColumns: [statusMonitor.projectId, statusMonitor.id],
+      name: 'status_incident_project_monitor_fk',
+    }).onDelete('cascade'),
+    acknowledgedByIdx: index('status_incident_acknowledged_by_idx').on(table.acknowledgedByUserId),
+    resolutionCheck: check(
+      'status_incident_resolution_check',
+      sql`${table.resolution} is null or ${table.resolution} in ('recovered','paused','deleted')`
+    ),
     // At most one open incident per monitor.
     oneOpenIdx: uniqueIndex('status_incident_one_open_idx')
       .on(table.monitorId)
@@ -149,6 +182,7 @@ export const statusAlertSubscriber = pgTable(
   },
   (table) => ({
     pk: primaryKey({ columns: [table.projectId, table.userId] }),
+    userIdx: index('status_alert_subscriber_user_idx').on(table.userId),
   })
 )
 

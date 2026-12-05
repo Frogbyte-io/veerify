@@ -30,6 +30,7 @@
  */
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
 import { statusIncident } from '~/server/database/schema/status'
 import { serializeIncident } from '~/server/services/status/queries'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
@@ -59,11 +60,24 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.CONFLICT, 'This incident is already resolved'),
     })
   }
-  if (incident.acknowledgedAt) return createSuccessResponse(serializeIncident(incident))
+  if (incident.acknowledgedAt) {
+    const [by] = incident.acknowledgedByUserId
+      ? await db.select({ name: user.name }).from(user).where(eq(user.id, incident.acknowledgedByUserId)).limit(1)
+      : []
+    return createSuccessResponse(serializeIncident(incident, { acknowledgedByName: by?.name ?? null }))
+  }
   const [updated] = await db
     .update(statusIncident)
     .set({ acknowledgedAt: new Date(), acknowledgedByUserId: session.user.id })
     .where(and(eq(statusIncident.id, incident.id), isNull(statusIncident.resolvedAt)))
     .returning()
-  return createSuccessResponse(serializeIncident(updated ?? incident, { acknowledgedByName: session.user.name }))
+  if (!updated) {
+    // The monitor recovered (or was paused) between the read and the update.
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(ErrorCode.CONFLICT, 'This incident is already resolved'),
+    })
+  }
+  return createSuccessResponse(serializeIncident(updated, { acknowledgedByName: session.user.name }))
 })

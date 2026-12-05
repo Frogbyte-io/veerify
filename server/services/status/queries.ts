@@ -38,14 +38,31 @@ export function serializeIncident(
   }
 }
 
+/** Drops a URL's query and fragment, which may carry an API token. */
+function redactUrl(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    const url = new URL(value)
+    if (!url.search && !url.hash) return value
+    return `${url.origin}${url.pathname}?…`
+  } catch {
+    return value
+  }
+}
+
 export function serializeMonitor(row: StatusMonitorRow, options: { canManage: boolean }) {
   const type = isMonitorType(row.type) ? row.type : 'http'
+  // A monitored URL can carry a token in its query: only admins (who can edit it) see it in full.
+  const config =
+    options.canManage || !row.config || typeof row.config.url !== 'string'
+      ? row.config
+      : { ...row.config, url: redactUrl(row.config.url) }
   return {
     id: row.id,
     name: row.name,
     type: row.type,
-    target: describeMonitorTarget(row.type, row.config),
-    config: row.config,
+    target: describeMonitorTarget(row.type, config),
+    config,
     intervalSeconds: row.intervalSeconds,
     failureThreshold: effectiveFailureThreshold(type, row.failureThreshold),
     paused: row.paused,
@@ -69,9 +86,14 @@ function uptimePercent(checks: number, failures: number): number | null {
   return Math.round(((checks - failures) / checks) * 10000) / 100
 }
 
-/** Per monitor: checks and failures since `since`. */
-async function sumsSince(monitorIds: string[], since: Date) {
+/**
+ * Per monitor: checks and failures from the hour bucket that contains `since` onwards. Rollups are hourly, so
+ * the window starts at that hour (up to 59 minutes longer than asked) rather than dropping the partial hour.
+ */
+async function sumsSince(monitorIds: string[], cutoff: Date) {
   if (monitorIds.length === 0) return new Map<string, { checks: number; failures: number }>()
+  const since = new Date(cutoff)
+  since.setUTCMinutes(0, 0, 0)
   const rows = await db
     .select({
       monitorId: statusCheckHourly.monitorId,

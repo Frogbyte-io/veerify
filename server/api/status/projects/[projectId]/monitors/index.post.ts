@@ -52,6 +52,7 @@
  */
 import { count, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { project as projectTable } from '~/server/database/schema/feedback'
 import { statusMonitor } from '~/server/database/schema/status'
 import { MAX_MONITORS_PER_PROJECT } from '~/server/services/status/config'
 import { serializeMonitor } from '~/server/services/status/queries'
@@ -72,37 +73,47 @@ export default defineEventHandler(async (event) => {
   const config = resolveMonitorConfig(body.type, body.config)
   const intervalSeconds = resolveInterval(body.type, body.intervalSeconds)
 
-  const [existing] = await db.select({ n: count() }).from(statusMonitor).where(eq(statusMonitor.projectId, project.id))
-  if (Number(existing?.n ?? 0) >= MAX_MONITORS_PER_PROJECT) {
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'Conflict',
-      data: createErrorResponse(ErrorCode.CONFLICT, `A project can have at most ${MAX_MONITORS_PER_PROJECT} monitors`),
-    })
-  }
-
   const now = new Date()
   const paused = body.paused ?? false
-  const [created] = await db
-    .insert(statusMonitor)
-    .values({
-      id: crypto.randomUUID(),
-      projectId: project.id,
-      name: body.name,
-      type: body.type,
-      config,
-      intervalSeconds,
-      failureThreshold: resolveThreshold(body.type, body.failureThreshold),
-      emailAlerts: body.emailAlerts ?? true,
-      paused,
-      status: paused ? 'paused' : 'pending',
-      nextCheckAt: now,
-      heartbeatToken: body.type === 'heartbeat' ? newHeartbeatToken() : null,
-      createdByUserId: session.user.id,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning()
+  // Count and insert under a lock on the project row, so concurrent creates cannot pass the cap together.
+  const created = await db.transaction(async (tx) => {
+    await tx.select({ id: projectTable.id }).from(projectTable).where(eq(projectTable.id, project.id)).for('update')
+    const [existing] = await tx
+      .select({ n: count() })
+      .from(statusMonitor)
+      .where(eq(statusMonitor.projectId, project.id))
+    if (Number(existing?.n ?? 0) >= MAX_MONITORS_PER_PROJECT) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(
+          ErrorCode.CONFLICT,
+          `A project can have at most ${MAX_MONITORS_PER_PROJECT} monitors`
+        ),
+      })
+    }
+    const [row] = await tx
+      .insert(statusMonitor)
+      .values({
+        id: crypto.randomUUID(),
+        projectId: project.id,
+        name: body.name,
+        type: body.type,
+        config,
+        intervalSeconds,
+        failureThreshold: resolveThreshold(body.type, body.failureThreshold),
+        emailAlerts: body.emailAlerts ?? true,
+        paused,
+        status: paused ? 'paused' : 'pending',
+        nextCheckAt: now,
+        heartbeatToken: body.type === 'heartbeat' ? newHeartbeatToken() : null,
+        createdByUserId: session.user.id,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+    return row
+  })
 
   setResponseStatus(event, 201)
   return createSuccessResponse(serializeMonitor(created, { canManage: true }))

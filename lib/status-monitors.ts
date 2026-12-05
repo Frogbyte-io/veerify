@@ -106,15 +106,7 @@ export const INTERVAL_OPTIONS = [
   { value: 86400, label: 'Every day' },
 ]
 
-export const HEARTBEAT_INTERVAL_OPTIONS = [
-  { value: 60, label: 'Every minute' },
-  { value: 300, label: 'Every 5 minutes' },
-  { value: 900, label: 'Every 15 minutes' },
-  { value: 3600, label: 'Every hour' },
-  { value: 21600, label: 'Every 6 hours' },
-  { value: 86400, label: 'Every day' },
-  { value: 604800, label: 'Every week' },
-]
+export const HEARTBEAT_INTERVAL_OPTIONS = [...INTERVAL_OPTIONS, { value: 604800, label: 'Every week' }]
 
 /** Form defaults per type (match the server defaults). */
 export function defaultMonitorConfig(type: MonitorType): Record<string, unknown> {
@@ -177,7 +169,7 @@ export function formatMinutes(total: number): string {
   return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`
 }
 
-/** Colour class for one day bar: no data, all good, some failures, mostly down. */
+/** Colour class for one day bar: grey no checks, green all passed, amber up to 10% failed, red more than 10%. */
 export function dayBarClass(day: { checks: number; failures: number }): string {
   if (!day.checks) return 'bg-muted'
   if (day.failures === 0) return 'bg-emerald-500'

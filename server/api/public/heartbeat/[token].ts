@@ -5,7 +5,7 @@
  *     tags: [Status]
  *     summary: Send a heartbeat ping
  *     description: >
- *       Public. A scheduled job calls its heartbeat monitor's URL (GET or POST, no body needed) every time it
+ *       Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it
  *       finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers
  *       within a minute of the next ping. At most 30 pings per minute per URL. Pings to a paused monitor are
  *       accepted and ignored.
@@ -51,7 +51,7 @@ export default defineEventHandler(async (event) => {
     throw createError({
       statusCode: 405,
       statusMessage: 'Method Not Allowed',
-      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Use GET or POST'),
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Use GET, POST or HEAD'),
     })
   }
   setResponseHeader(event, 'cache-control', 'no-store')
@@ -64,7 +64,15 @@ export default defineEventHandler(async (event) => {
     })
   if (!TOKEN.test(token)) throw notFound()
 
-  const allowed = await getRateLimitStore().consume(`status-heartbeat:${token}`, 60_000, PINGS_PER_MINUTE)
+  // Look the token up first, so random tokens never create rate limiter entries.
+  const [known] = await db
+    .select({ id: statusMonitor.id })
+    .from(statusMonitor)
+    .where(and(eq(statusMonitor.heartbeatToken, token), eq(statusMonitor.type, 'heartbeat')))
+    .limit(1)
+  if (!known) throw notFound()
+
+  const allowed = await getRateLimitStore().consume(`status-heartbeat:${known.id}`, 60_000, PINGS_PER_MINUTE)
   if (!allowed) {
     throw createError({
       statusCode: 429,
