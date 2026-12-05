@@ -43,6 +43,7 @@ import { feedback, feedbackCategory, vote } from '~/server/database/schema/feedb
 import { createAutomaticFeedbackLink } from '~/server/utils/support-auto-link'
 import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachments'
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 
 const submitFeedbackSchema = z.object({
   title: z.string().min(1, 'Title is required').max(200, 'Title too long'),
@@ -150,6 +151,13 @@ export default defineEventHandler(async (event) => {
     }
 
     return createdFeedback
+  })
+
+  queueDiscordEvent(proj.id, {
+    type: 'new_feedback',
+    feedback: { id: created.id, title: created.title, body: created.body },
+    authorName: created.authorName,
+    productName: prod.name,
   })
 
   setResponseStatus(event, 201)

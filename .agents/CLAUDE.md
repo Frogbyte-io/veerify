@@ -237,6 +237,19 @@ Public boards load their data in the browser, so the server adds a machine-reada
   items), published changelog entries, and only tools that are on. Snapshots are cached for 60 s per project.
 - New public pages: add them to `lib/public-site-path.ts` and the renderers in `server/services/public-site/render.ts`.
 
+### Discord notifications
+
+Projects post events to Discord through incoming webhooks (Project settings → Integrations). Details: `docs/discord.md`.
+
+- Code lives in `server/services/discord/`; rows in `discord_webhook` (`server/database/schema/integrations.ts`). URLs
+  are encrypted (`SECRETS_ENCRYPTION_KEY`, AAD `discord:<id>`) and never returned, only `urlHint`.
+- Event sites call `queueDiscordEvent(projectId, event)` (fire-and-forget, never throws) next to their
+  `notifyProjectMembers` call. It is per project, separate from `createNotification`; do not move it in there.
+- New event: add the key to `DISCORD_EVENT_TYPES` (`events.ts`), the embed in `payload.ts`, the option in
+  `components/project/ProjectSettingsIntegrations.vue`, and the OpenAPI enums of the webhook routes.
+- Only `https://discord.com/api/webhooks/<id>/<token>` (or discordapp.com) URLs are accepted (`url.ts`); the URL is
+  rebuilt on `discord.com`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
+
 ### Route Guard — `middleware/auth.global.ts`
 
 Runs on the **client only** (`process.server` check skips SSR/build). Categorises routes:
@@ -494,6 +507,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/v1/forms/[formSlug]/submissions`                                                 | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`      |
 | `POST /api/public/forms/[publicId]/submissions`                                             | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`     |
 | `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                   | Required | Project admins manage website forms (Inbox settings → Website forms)                                            |
+| `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)             | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                 |
 | `/api/user/api-keys` (+ `/[keyId]`)                                                         | Required | Browser session only (`requireInteractiveSession`); 403 for personal keys. Max 25 active keys per user          |
 | `POST /api/device/code`, `POST /api/device/token`                                           | Public   | Device login start and poll; rate limited per IP; errors are RFC 8628 bodies                                    |
 | `/api/device/requests/[userCode]` (+ `/approve`, `/deny`)                                   | Required | Browser session only; approving mints a 90-day personal key                                                     |

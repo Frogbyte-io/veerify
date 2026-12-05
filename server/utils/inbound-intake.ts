@@ -45,6 +45,7 @@ import { resolveConversationSender } from '~/server/utils/conversation-sender'
 import { resumeSlaDeadlines } from '~/server/utils/sla-timers'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import { createLogger } from '~/server/utils/logger'
+import { queueDiscordInboundMessage } from '~/server/services/discord/dispatch'
 
 // Same logger name as before the extraction, so existing log filters keep matching.
 const logger = createLogger('support-inbound')
@@ -503,6 +504,8 @@ export async function announceInboundMessage(
   // Spam (and anything filed into Spam) runs no automation. The engine also
   // skips `mail` conversations and conversations in Spam or Trash itself.
   if (!result.quiet) {
+    // Fire-and-forget; spam and other quietly filed mail never reaches Discord.
+    queueDiscordInboundMessage(inbox.projectId, result)
     await triggerAutomationEvent({
       conversationId: result.conversationId,
       trigger: result.isNewConversation ? 'conversation_created' : 'message_created',

@@ -34,6 +34,7 @@ import { feedback, projectApiKey } from '~/server/database/schema/feedback'
 import { deriveTitle, requireAppKey, toFeedbackType } from '~/server/utils/app-keys'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers } from '~/server/utils/notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { rateLimits, requireRateLimit } from '~/server/utils/rate-limit'
 import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
@@ -113,6 +114,12 @@ export default defineEventHandler(async (event) => {
     link: `/feedback?id=${id}`,
     feedbackId: id,
     actorName: authorName,
+  })
+  queueDiscordEvent(key.projectId, {
+    type: 'new_feedback',
+    feedback: { id, title, body: body.description },
+    authorName,
+    source: key.name,
   })
 
   setResponseStatus(event, 201)

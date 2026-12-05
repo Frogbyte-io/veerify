@@ -59,6 +59,7 @@ import { sendFeedbackConfirmationEmail } from '~/lib/email'
 import { buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers } from '~/server/utils/notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { createAutomaticFeedbackLink } from '~/server/utils/support-auto-link'
 import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachments'
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
@@ -390,6 +391,12 @@ export default defineEventHandler(async (event) => {
     feedbackId: createdFeedback.id,
     actorUserId: session?.user?.id,
     actorName: authorName,
+  })
+  queueDiscordEvent(createdFeedback.projectId, {
+    type: 'new_feedback',
+    feedback: { id: createdFeedback.id, title: createdFeedback.title, body: createdFeedback.body },
+    authorName,
+    productName: targetProduct.name,
   })
 
   setResponseStatus(event, 201)
