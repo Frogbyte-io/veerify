@@ -70,6 +70,7 @@ export async function recordDiscordDelivery(
             consecutiveFailures: streak,
             enabled: sql`CASE WHEN ${disable} THEN false ELSE ${discordWebhook.enabled} END`,
             disabledReason: sql`CASE WHEN ${disable} THEN ${DISABLED_REASON_GONE} ELSE ${discordWebhook.disabledReason} END`,
+            updatedAt: sql`CASE WHEN ${disable} THEN ${now} ELSE ${discordWebhook.updatedAt} END`,
           }
         : { consecutiveFailures: 0 }),
     })

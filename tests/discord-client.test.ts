@@ -126,6 +126,7 @@ describe('sendDiscordMessage', () => {
     }
     const result = await sendDiscordMessage(URL_, message, { ...h.options, maxAttempts: 1 })
     expect(result.ok).toBe(true)
+    expect(h.sleeps).toEqual([500])
     expect(h.calls).toHaveLength(1)
   })
 

@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SQL } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 
 // A minimal drizzle stand-in: records every update's `set()` and hands back a failure count.
 const state = vi.hoisted(() => ({ sets: [] as Array<Record<string, unknown>>, failuresAfterIncrement: 1 }))
@@ -33,6 +35,9 @@ vi.mock('~/server/utils/secrets', () => ({
 }))
 
 const dispatch = await import('~/server/services/discord/dispatch')
+
+/** Renders a drizzle SQL value as `{ sql, params }`, so the auto-disable expression can be checked. */
+const render = (value: unknown) => new PgDialect().sqlToQuery(value as SQL)
 
 const URL_ = 'https://discord.com/api/webhooks/123456789012345678/token-token-token-token-token'
 const message = { username: 'Veerify', embeds: [], allowed_mentions: { parse: [] as [] } }
@@ -74,8 +79,17 @@ describe('discord dispatch', () => {
     expect(state.sets[0].lastError).toContain('Unknown Webhook')
     // Streak and auto-disable are SQL expressions evaluated in the same statement
     expect(typeof state.sets[0].consecutiveFailures).toBe('object')
-    expect(state.sets[0]).toHaveProperty('enabled')
-    expect(state.sets[0]).toHaveProperty('disabledReason')
+    // Auto-disable is conditional on the incremented streak reaching the threshold, in the same UPDATE
+    const enabled = render(state.sets[0].enabled)
+    expect(enabled.sql).toBe(
+      'CASE WHEN ("discord_webhook"."consecutive_failures" + 1) >= $1 THEN false ELSE "discord_webhook"."enabled" END'
+    )
+    expect(enabled.params).toEqual([dispatch.GONE_FAILURES_TO_DISABLE])
+    expect(render(state.sets[0].disabledReason).params).toEqual([
+      dispatch.GONE_FAILURES_TO_DISABLE,
+      dispatch.DISABLED_REASON_GONE,
+    ])
+    expect(render(state.sets[0].updatedAt).params[0]).toBe(dispatch.GONE_FAILURES_TO_DISABLE)
   })
 
   it('resets the gone streak on other failures and never disables for them', async () => {
