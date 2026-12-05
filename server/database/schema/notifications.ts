@@ -41,3 +41,26 @@ export const notification = pgTable(
     feedbackIdx: index('notification_feedback_idx').on(table.feedbackId),
   })
 )
+
+// Web Push subscriptions: one row per browser/device that opted in to push notifications.
+// The endpoint is the push service URL; p256dh/auth are the browser's public key and auth
+// secret used to encrypt payloads (RFC 8291). Not secrets on their own, but scoped to a user.
+export const pushSubscription = pgTable(
+  'push_subscription',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    endpoint: text('endpoint').notNull().unique(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    userAgent: text('user_agent'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    userIdx: index('push_subscription_user_idx').on(table.userId),
+  })
+)

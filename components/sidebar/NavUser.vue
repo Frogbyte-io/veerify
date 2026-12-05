@@ -106,6 +106,7 @@
 <script>
 import { mobileShell } from '~/lib/mobile-shell'
 import { authClient } from '~/lib/auth-client'
+import { forgetPushDevice } from '~/lib/push-client'
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,
@@ -303,6 +304,7 @@ export default {
 
     async handleLogout() {
       try {
+        await forgetPushDevice()
         await authClient.signOut()
         clearNavUserSessionCache()
         clearDashboardBootstrapCache()

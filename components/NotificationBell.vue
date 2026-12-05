@@ -71,6 +71,8 @@
 
 <script>
 import { fetchDashboardBootstrap, getCachedDashboardBootstrap } from '~/lib/dashboard-bootstrap-client'
+import { PUSH_RECEIVED_EVENT } from '~/lib/pwa-events'
+import { updateAppBadge } from '~/lib/push-client'
 
 export default {
   name: 'NotificationBell',
@@ -91,8 +93,17 @@ export default {
       notificationFetchVersion: 0,
     }
   },
+  watch: {
+    unreadCount(count) {
+      updateAppBadge(count)
+    },
+  },
   mounted() {
     this.initializeFromBootstrap()
+    // A push arrived (service worker) or the app came back to the foreground: an installed app's
+    // socket is often dropped in the background, so catch up instead of waiting for a reconnect.
+    window.addEventListener(PUSH_RECEIVED_EVENT, this.fetchNotifications)
+    document.addEventListener('visibilitychange', this.handleVisibilityChange)
   },
   beforeUnmount() {
     this.cleanup()
@@ -345,7 +356,14 @@ export default {
       if (diffDays < 7) return `${diffDays}d ago`
       return date.toLocaleDateString()
     },
+    handleVisibilityChange() {
+      if (!document.hidden) this.pollUnreadCount()
+    },
     cleanup() {
+      if (import.meta.client) {
+        window.removeEventListener(PUSH_RECEIVED_EVENT, this.fetchNotifications)
+        document.removeEventListener('visibilitychange', this.handleVisibilityChange)
+      }
       this.stopPolling()
       this.stopPing()
       if (this.wsReconnectTimer) {

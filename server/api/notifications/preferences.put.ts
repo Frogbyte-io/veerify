@@ -19,6 +19,7 @@
  *             properties:
  *               emailNotifications: { type: boolean }
  *               inAppNotifications: { type: boolean }
+ *               pushNotifications: { type: boolean, description: "Send in-app notifications to subscribed devices as push notifications" }
  *               newFeedback: { type: boolean }
  *               statusChanges: { type: boolean }
  *               newComments: { type: boolean }
@@ -45,6 +46,7 @@ import { user } from '~/server/database/schema/auth'
 const preferencesSchema = z.object({
   emailNotifications: z.boolean().optional(),
   inAppNotifications: z.boolean().optional(),
+  pushNotifications: z.boolean().optional(),
   newFeedback: z.boolean().optional(),
   statusChanges: z.boolean().optional(),
   newComments: z.boolean().optional(),

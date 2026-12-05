@@ -90,6 +90,23 @@ export default {
       return this.isCompact !== false && !mobileShell.header.hidden
     },
   },
+  created() {
+    // Installable dashboard (PWA). Only here, not in nuxt.config, so public project sites on workspace
+    // subdomains and custom domains are not offered as an installable Veerify app.
+    useHead({
+      link: [
+        { rel: 'manifest', href: '/manifest.webmanifest' },
+        { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
+      ],
+      meta: [
+        { name: 'theme-color', content: '#2a6cff' },
+        { name: 'mobile-web-app-capable', content: 'yes' },
+        { name: 'apple-mobile-web-app-capable', content: 'yes' },
+        { name: 'apple-mobile-web-app-title', content: 'Veerify' },
+        { name: 'apple-mobile-web-app-status-bar-style', content: 'default' },
+      ],
+    })
+  },
   mounted() {
     if (!import.meta.client || typeof window.matchMedia !== 'function') {
       mobileShell.isCompact = false

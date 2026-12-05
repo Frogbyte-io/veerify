@@ -6,6 +6,7 @@ import { user } from '~/server/database/schema/auth'
 import { listProjectMembers } from '~/server/utils/project-summary'
 import { createLogger } from '~/server/utils/logger'
 import { publishRealtime, userChannel } from '~/server/services/realtime'
+import { sendPushToUser } from '~/server/services/push'
 
 const logger = createLogger('notifications')
 
@@ -102,6 +103,16 @@ export async function createNotification(params: CreateNotificationParams) {
       void publishRealtime(userChannel(params.userId), {
         type: 'notification.created',
         userId: params.userId,
+      })
+
+      // Mirror to the user's subscribed devices (installed PWA / browser push). Fire and forget:
+      // a slow push service must never hold up the request that caused the notification.
+      void sendPushToUser(params.userId, {
+        title: params.title,
+        body: params.body,
+        link: params.link,
+        tag: created.id,
+        type: params.type,
       })
     }
 

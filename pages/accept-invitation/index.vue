@@ -77,6 +77,7 @@
 
 <script>
 import { authClient } from '~/lib/auth-client'
+import { forgetPushDevice } from '~/lib/push-client'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { toast } from 'vue-sonner'
 
@@ -199,6 +200,7 @@ export default {
     async switchAccount() {
       try {
         this.isSwitching = true
+        await forgetPushDevice()
         await authClient.signOut()
         await navigateTo(this.loginLink)
       } catch {
