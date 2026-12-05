@@ -94,7 +94,7 @@ function conversationLabel(conversation: { displayId: number; subject: string | 
 }
 
 function feedbackLink(baseUrl: string, id: string) {
-  return joinUrl(baseUrl, `/feedback?id=${encodeURIComponent(id)}`)
+  return joinUrl(baseUrl, `/feedback/${encodeURIComponent(id)}`)
 }
 
 function conversationLink(baseUrl: string, id: string) {

@@ -95,15 +95,18 @@ export async function sendDiscordMessage(
   const key = bucketKey(url)
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const blockedUntil = buckets.get(key)
-    if (blockedUntil !== undefined) {
+    // Wait out a cooldown (ours or a concurrent sender's) within one bounded budget. Waiting never costs an
+    // attempt; only POSTs do. The entry is deleted only if nobody replaced it meanwhile.
+    let waited = 0
+    for (;;) {
+      const blockedUntil = buckets.get(key)
+      if (blockedUntil === undefined) break
       const wait = blockedUntil - now()
       if (wait <= 0) {
-        buckets.delete(key)
-      } else if (wait <= maxWait) {
-        await sleep(wait)
-        buckets.delete(key)
-      } else {
+        if (buckets.get(key) === blockedUntil) buckets.delete(key)
+        break
+      }
+      if (waited + wait > maxWait) {
         return {
           ok: false,
           gone: false,
@@ -111,6 +114,8 @@ export async function sendDiscordMessage(
           error: `Rate limited by Discord; skipped (retry in ${Math.ceil(wait / 1000)}s)`,
         }
       }
+      await sleep(wait)
+      waited += wait
     }
 
     let response: Response

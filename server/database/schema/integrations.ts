@@ -23,6 +23,7 @@ export const discordWebhook = pgTable(
     enabled: boolean('enabled').notNull().default(true),
     // Set when Veerify switched the webhook off itself, e.g. 'webhook_gone' after repeated 404/401.
     disabledReason: text('disabled_reason'),
+    // Consecutive 401/404 answers; any other outcome resets it (server/services/discord/dispatch.ts).
     consecutiveFailures: integer('consecutive_failures').notNull().default(0),
     lastError: text('last_error'),
     lastErrorAt: timestamp('last_error_at'),

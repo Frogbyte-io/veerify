@@ -66,22 +66,24 @@ describe('discord dispatch', () => {
     expect(state.sets[0].lastDeliveredAt).toBeInstanceOf(Date)
   })
 
-  it('records the error on a failed delivery without disabling', async () => {
+  it('counts a 404 toward the gone streak in the same write as the error', async () => {
     const row = { id: 'w1', projectId: 'p1', encryptedUrl: dispatch.encryptDiscordWebhookUrl('w1', URL_) }
-    state.failuresAfterIncrement = 1
     const result = await dispatch.deliverToDiscordWebhook(row, message, respond(404, { message: 'Unknown Webhook' }))
     expect(result).toMatchObject({ ok: false, gone: true })
     expect(state.sets).toHaveLength(1)
     expect(state.sets[0].lastError).toContain('Unknown Webhook')
-    expect(state.sets.some((s) => s.enabled === false)).toBe(false)
+    // Streak and auto-disable are SQL expressions evaluated in the same statement
+    expect(typeof state.sets[0].consecutiveFailures).toBe('object')
+    expect(state.sets[0]).toHaveProperty('enabled')
+    expect(state.sets[0]).toHaveProperty('disabledReason')
   })
 
-  it('switches the webhook off after repeated 404s', async () => {
+  it('resets the gone streak on other failures and never disables for them', async () => {
     const row = { id: 'w1', projectId: 'p1', encryptedUrl: dispatch.encryptDiscordWebhookUrl('w1', URL_) }
-    state.failuresAfterIncrement = dispatch.GONE_FAILURES_TO_DISABLE
-    await dispatch.deliverToDiscordWebhook(row, message, respond(404))
-    expect(state.sets).toHaveLength(2)
-    expect(state.sets[1]).toMatchObject({ enabled: false, disabledReason: dispatch.DISABLED_REASON_GONE })
+    await dispatch.deliverToDiscordWebhook(row, message, respond(500))
+    expect(state.sets).toHaveLength(1)
+    expect(state.sets[0]).toMatchObject({ consecutiveFailures: 0 })
+    expect(state.sets[0]).not.toHaveProperty('enabled')
   })
 
   it('never switches a webhook off for rate limits or server errors', () => {

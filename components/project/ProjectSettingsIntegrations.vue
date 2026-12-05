@@ -13,7 +13,13 @@
               Integrations → Webhooks, create a webhook and copy its URL.
             </CardDescription>
           </div>
-          <Button v-if="canAdmin" size="sm" :disabled="isLoading || atLimit" @click="openCreateDialog">
+          <Button
+            v-if="canAdmin"
+            size="sm"
+            :disabled="isLoading || atLimit"
+            data-testid="discord-webhook-add"
+            @click="openCreateDialog"
+          >
             <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
             Add webhook
           </Button>
@@ -61,7 +67,12 @@
                   </Badge>
                   <Badge v-else-if="!hook.enabled" variant="secondary" class="text-xs">Off</Badge>
                 </div>
-                <p class="text-xs font-mono text-muted-foreground truncate">{{ hook.urlHint }}</p>
+                <p
+                  class="text-xs font-mono text-muted-foreground truncate"
+                  :data-testid="`discord-webhook-hint-${hook.id}`"
+                >
+                  {{ hook.urlHint }}
+                </p>
               </div>
               <div class="flex items-center gap-1 shrink-0">
                 <Switch
@@ -83,7 +94,14 @@
                   />
                   Send test
                 </Button>
-                <Button variant="ghost" size="icon" class="h-8 w-8" title="Edit" @click="openEditDialog(hook)">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8"
+                  title="Edit"
+                  :data-testid="`discord-webhook-edit-${hook.id}`"
+                  @click="openEditDialog(hook)"
+                >
                   <Icon name="lucide:pencil" class="w-4 h-4" />
                 </Button>
                 <Button
@@ -91,6 +109,7 @@
                   size="icon"
                   class="h-8 w-8 text-destructive hover:text-destructive"
                   title="Remove"
+                  :data-testid="`discord-webhook-remove-${hook.id}`"
                   @click="openDeleteDialog(hook)"
                 >
                   <Icon name="lucide:trash-2" class="w-4 h-4" />
@@ -131,7 +150,13 @@
         <form class="space-y-4 py-2" @submit.prevent="saveWebhook">
           <div class="space-y-2">
             <Label for="discord-webhook-name">Name</Label>
-            <Input id="discord-webhook-name" v-model="form.name" maxlength="80" placeholder="e.g. #feedback" />
+            <Input
+              id="discord-webhook-name"
+              v-model="form.name"
+              data-testid="discord-webhook-name"
+              maxlength="80"
+              placeholder="e.g. #feedback"
+            />
           </div>
           <div class="space-y-2">
             <Label for="discord-webhook-url">Webhook URL</Label>
@@ -152,6 +177,7 @@
                 type="checkbox"
                 class="h-4 w-4 mt-0.5 rounded border-input"
                 :checked="form.events.includes(option.value)"
+                :data-testid="`discord-webhook-event-${option.value}`"
                 @change="toggleEvent(option.value, $event.target.checked)"
               />
               <span>
@@ -183,7 +209,12 @@
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" @click="showDeleteDialog = false">Cancel</Button>
-          <Button variant="destructive" :disabled="isDeleting" @click="deleteWebhook">
+          <Button
+            variant="destructive"
+            :disabled="isDeleting"
+            data-testid="discord-webhook-remove-confirm"
+            @click="deleteWebhook"
+          >
             <Icon v-if="isDeleting" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
             Remove
           </Button>

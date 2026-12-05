@@ -31,7 +31,7 @@ describe('buildDiscordMessage', () => {
       embeds: [
         {
           title: 'New feedback: Dark mode',
-          url: 'https://app.veerify.test/feedback?id=fb-1',
+          url: 'https://app.veerify.test/feedback/fb-1',
           description: 'Please add dark mode',
           color: 0xff8800,
           footer: { text: 'Dotmatrixlabs · Veerify' },
@@ -142,7 +142,7 @@ describe('buildDiscordMessage', () => {
       { type: 'new_comment', feedback: { id: 'a b&c', title: 't' }, comment: { body: 'hi' } },
       ctx
     ).embeds
-    expect(embed.url).toBe('https://app.veerify.test/feedback?id=a%20b%26c')
+    expect(embed.url).toBe('https://app.veerify.test/feedback/a%20b%26c')
   })
 })
 

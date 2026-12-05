@@ -37,38 +37,47 @@ export function appBaseUrl(): string {
   return process.env.BETTER_AUTH_URL || 'http://localhost:3000'
 }
 
-/** Should this failure switch the webhook off? `failures` counts this one. */
-export function shouldAutoDisable(result: DiscordDeliveryResult, failures: number): boolean {
-  return !result.ok && result.gone && failures >= GONE_FAILURES_TO_DISABLE
+/** Should this failure switch the webhook off? `goneStreak` counts consecutive 401/404s, this one included. */
+export function shouldAutoDisable(result: DiscordDeliveryResult, goneStreak: number): boolean {
+  return !result.ok && result.gone && goneStreak >= GONE_FAILURES_TO_DISABLE
 }
 
-/** Writes the outcome onto the webhook row (last error, failure count, auto-disable). */
-export async function recordDiscordDelivery(webhookId: string, result: DiscordDeliveryResult): Promise<void> {
+/**
+ * Writes the outcome onto the webhook row in one statement: last error, the 401/404 streak
+ * (`consecutiveFailures`, reset by any other outcome) and auto-disable. Only applies while the row still holds the
+ * URL that was used, so a late failure from an old URL never marks a newly saved one.
+ */
+export async function recordDiscordDelivery(
+  row: Pick<DiscordWebhookRow, 'id' | 'encryptedUrl'>,
+  result: DiscordDeliveryResult
+): Promise<void> {
   const now = new Date()
+  const sameConfig = and(eq(discordWebhook.id, row.id), eq(discordWebhook.encryptedUrl, row.encryptedUrl))
   if (result.ok) {
-    await db
-      .update(discordWebhook)
-      .set({ consecutiveFailures: 0, lastDeliveredAt: now })
-      .where(eq(discordWebhook.id, webhookId))
+    await db.update(discordWebhook).set({ consecutiveFailures: 0, lastDeliveredAt: now }).where(sameConfig)
     return
   }
 
+  const streak = sql`${discordWebhook.consecutiveFailures} + 1`
+  const disable = sql`(${streak}) >= ${GONE_FAILURES_TO_DISABLE}`
   const [updated] = await db
     .update(discordWebhook)
     .set({
-      consecutiveFailures: sql`${discordWebhook.consecutiveFailures} + 1`,
       lastError: result.error,
       lastErrorAt: now,
+      ...(result.gone
+        ? {
+            consecutiveFailures: streak,
+            enabled: sql`CASE WHEN ${disable} THEN false ELSE ${discordWebhook.enabled} END`,
+            disabledReason: sql`CASE WHEN ${disable} THEN ${DISABLED_REASON_GONE} ELSE ${discordWebhook.disabledReason} END`,
+          }
+        : { consecutiveFailures: 0 }),
     })
-    .where(eq(discordWebhook.id, webhookId))
+    .where(sameConfig)
     .returning({ consecutiveFailures: discordWebhook.consecutiveFailures })
 
   if (updated && shouldAutoDisable(result, updated.consecutiveFailures)) {
-    await db
-      .update(discordWebhook)
-      .set({ enabled: false, disabledReason: DISABLED_REASON_GONE, updatedAt: now })
-      .where(eq(discordWebhook.id, webhookId))
-    logger.warn('Discord webhook disabled after repeated 401/404', { webhookId, status: result.status })
+    logger.warn('Discord webhook disabled after repeated 401/404', { webhookId: row.id, status: result.status })
   }
 }
 
@@ -106,7 +115,7 @@ export async function deliverToDiscordWebhook(
   }
 
   try {
-    await recordDiscordDelivery(row.id, result)
+    await recordDiscordDelivery(row, result)
   } catch (error) {
     logger.error('Failed to record Discord delivery', {
       webhookId: row.id,

@@ -101,6 +101,34 @@ describe('sendDiscordMessage', () => {
     expect(h.sleeps).toEqual([500])
   })
 
+  it('honours a newer cooldown set while it slept', async () => {
+    const h = harness([reply(204)])
+    h.options.buckets.set('123456789012345678', 1_000_500)
+    const realSleep = h.options.sleep
+    h.options.sleep = async (ms: number) => {
+      await realSleep(ms)
+      // A concurrent 429 pushed the cooldown further out
+      if (h.sleeps.length === 1) h.options.buckets.set('123456789012345678', 1_001_500)
+    }
+    const result = await sendDiscordMessage(URL_, message, h.options)
+    expect(result.ok).toBe(true)
+    expect(h.sleeps).toEqual([500, 1000])
+    expect(h.calls).toHaveLength(1)
+  })
+
+  it('does not spend an attempt when another sender cleared the cooldown while it slept', async () => {
+    const h = harness([reply(204)])
+    h.options.buckets.set('123456789012345678', 1_000_500)
+    const realSleep = h.options.sleep
+    h.options.sleep = async (ms: number) => {
+      await realSleep(ms)
+      h.options.buckets.delete('123456789012345678')
+    }
+    const result = await sendDiscordMessage(URL_, message, { ...h.options, maxAttempts: 1 })
+    expect(result.ok).toBe(true)
+    expect(h.calls).toHaveLength(1)
+  })
+
   it.each([401, 404])('marks %i as gone', async (status) => {
     const h = harness([reply(status, { message: 'Unknown Webhook', code: 10015 })])
     const result = await sendDiscordMessage(URL_, message, h.options)

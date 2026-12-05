@@ -40,9 +40,11 @@ Code: `server/services/discord/` (`url.ts` validation, `payload.ts` embeds, `cli
 - Each attempt times out after 5 s. A 429 is retried in place when `retry_after` is at most 5 s (3 attempts in all);
   longer waits fail the delivery. An empty bucket (`X-RateLimit-Remaining: 0`) makes the next send to that webhook
   wait briefly or skip.
-- Every outcome is recorded on the `discord_webhook` row: `lastError`/`lastErrorAt`, `lastDeliveredAt` and
-  `consecutiveFailures`. Settings shows the last error when it is newer than the last delivery.
-- After 3 consecutive failures ending in a 401 or 404 (webhook deleted in Discord) the webhook is switched off with
+- Every outcome is recorded on the `discord_webhook` row in one statement: `lastError`/`lastErrorAt`,
+  `lastDeliveredAt` and `consecutiveFailures` (the current run of 401/404 answers; any other outcome resets it).
+  The write only applies while the row still holds the URL that was used. Settings shows the last error when it is
+  newer than the last delivery.
+- After 3 consecutive 401/404 answers (webhook deleted in Discord) the webhook is switched off with
   `disabledReason = 'webhook_gone'`. Switching it back on, or saving a new URL, clears the failure count.
 - Deliveries are not queued or retried later; a failed notification is dropped after it is logged.
 
