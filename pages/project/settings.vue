@@ -89,6 +89,7 @@ import ProjectSettingsAppearance from '~/components/project/ProjectSettingsAppea
 import ProjectSettingsDomain from '~/components/project/ProjectSettingsDomain.vue'
 import ProjectSettingsEmail from '~/components/project/ProjectSettingsEmail.vue'
 import ProjectSettingsEmbed from '~/components/project/ProjectSettingsEmbed.vue'
+import ProjectSettingsIntegrations from '~/components/project/ProjectSettingsIntegrations.vue'
 import ProjectSettingsDanger from '~/components/project/ProjectSettingsDanger.vue'
 
 const TAB_COMPONENTS = {
@@ -100,6 +101,7 @@ const TAB_COMPONENTS = {
   domain: 'ProjectSettingsDomain',
   email: 'ProjectSettingsEmail',
   embed: 'ProjectSettingsEmbed',
+  integrations: 'ProjectSettingsIntegrations',
   danger: 'ProjectSettingsDanger',
 }
 
@@ -115,6 +117,7 @@ export default {
     ProjectSettingsDomain,
     ProjectSettingsEmail,
     ProjectSettingsEmbed,
+    ProjectSettingsIntegrations,
     ProjectSettingsDanger,
   },
   data() {
@@ -159,6 +162,7 @@ export default {
         { id: 'domain', label: 'Domain', icon: 'lucide:globe' },
         { id: 'email', label: 'Email', icon: 'lucide:mail' },
         { id: 'embed', label: 'Embed', icon: 'lucide:code-2' },
+        { id: 'integrations', label: 'Integrations', icon: 'lucide:plug' },
         { id: 'danger', label: 'Danger zone', icon: 'lucide:alert-triangle', requiresDelete: true },
       ]
       return all.filter((tab) => !tab.requiresDelete || this.canDelete)

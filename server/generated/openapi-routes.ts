@@ -8525,6 +8525,341 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/projects/{slug}/discord-webhooks": {
+    "get": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "List Discord webhooks",
+      "description": "Returns the project's Discord webhooks, oldest first. The webhook URL is never returned, only a masked `urlHint`. Project admins only (organization owners and admins count as project admins). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listProjectDiscordWebhooks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Webhook summaries"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Add a Discord webhook",
+      "description": "Adds a Discord incoming webhook that receives the chosen project events. Only `https://discord.com/api/webhooks/...` (or discordapp.com) URLs are accepted. The URL is stored encrypted and never returned; responses carry a masked `urlHint`. At most 10 webhooks per project. Needs `SECRETS_ENCRYPTION_KEY` on the server (503 otherwise). Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createProjectDiscordWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "url",
+                "events"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "description": "Discord webhook URL (Channel settings > Integrations > Webhooks > Copy Webhook URL)"
+                },
+                "events": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "new_feedback",
+                      "new_comment",
+                      "status_change",
+                      "new_conversation",
+                      "inbound_message",
+                      "sla_breach"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Webhook created"
+        },
+        "400": {
+          "description": "Validation failed (including a non-Discord URL)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project not found in the active workspace"
+        },
+        "409": {
+          "description": "The project already has the maximum number of webhooks"
+        },
+        "503": {
+          "description": "SECRETS_ENCRYPTION_KEY is not configured"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/discord-webhooks/{webhookId}": {
+    "delete": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Remove a Discord webhook",
+      "description": "Deletes the webhook from Veerify. The webhook itself stays in Discord until it is deleted there. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteProjectDiscordWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "webhookId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Webhook removed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project or webhook not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Update a Discord webhook",
+      "description": "Renames the webhook, replaces its URL, changes its events, or switches it on or off. Switching a webhook on (including one Veerify switched off after Discord answered 401/404 repeatedly) clears its failure count. Saving a new URL also switches it on. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateProjectDiscordWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "webhookId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "description": "New Discord webhook URL; omit to keep the current one"
+                },
+                "events": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "new_feedback",
+                      "new_comment",
+                      "status_change",
+                      "new_conversation",
+                      "inbound_message",
+                      "sla_breach"
+                    ]
+                  }
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Updated webhook"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project or webhook not found"
+        },
+        "503": {
+          "description": "SECRETS_ENCRYPTION_KEY is not configured (only when changing the URL)"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/discord-webhooks/{webhookId}/test": {
+    "post": {
+      "tags": [
+        "Projects"
+      ],
+      "summary": "Send a Discord test message",
+      "description": "Posts a test message to the webhook now and reports whether Discord accepted it. The outcome is recorded on the webhook like any delivery (a 401/404 counts toward switching it off). Works on switched-off webhooks too. Limited to 5 tests per webhook per minute. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "testProjectDiscordWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Project slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "webhookId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ delivered, error, webhook }`: `delivered` false with `error` when Discord refused or could not be reached"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not a project admin"
+        },
+        "404": {
+          "description": "Project or webhook not found"
+        },
+        "429": {
+          "description": "Too many test messages"
+        }
+      }
+    }
+  },
   "/api/projects/{slug}/github": {
     "get": {
       "tags": [

@@ -49,6 +49,8 @@ export default defineConfig({
           // `??` keeps any value the caller already exported, including an explicit empty string.
           SUPPORT_SENDING_DOMAINS_ENABLED: process.env.SUPPORT_SENDING_DOMAINS_ENABLED ?? 'true',
           SUPPORT_SENDING_DOMAIN_PROVIDER: process.env.SUPPORT_SENDING_DOMAIN_PROVIDER ?? 'fake',
+          // Test-only key so encrypted settings (Discord webhooks) can be saved; never a production value.
+          SECRETS_ENCRYPTION_KEY: process.env.SECRETS_ENCRYPTION_KEY || 'e2e0'.repeat(16),
         },
       },
   projects: [

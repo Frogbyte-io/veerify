@@ -46,6 +46,7 @@ import { onFeedbackStatusChanged } from '~/server/services/marketing/reviews/hoo
 import { SYSTEM_STATUSES } from '~/server/utils/project-statuses'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { notifyLinkedFeedbackContacts } from '~/server/utils/feedback-support-notifications'
 
 const logger = createLogger('feedback')
@@ -119,6 +120,13 @@ export default defineEventHandler(async (event) => {
 
     // In-app notifications for team members
     notifyProjectMembers(fb.projectId, session.user.id, notifParams)
+    queueDiscordEvent(fb.projectId, {
+      type: 'status_change',
+      feedback: { id, title: updated.title },
+      from: fb.status,
+      to: updated.status,
+      actorName: session.user.name,
+    })
 
     // In-app notifications for non-team-member subscribers (app/both channel)
     notifyFeedbackSubscribers(id, session.user.id, [], {

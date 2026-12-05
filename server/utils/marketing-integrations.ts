@@ -85,7 +85,7 @@ export async function getIntegrationStatus(organizationId: string): Promise<Inte
   const outdated = secretsReady ? await countOutdatedSecrets() : null
   const secretsDetail =
     outdated && outdated > 0
-      ? `${outdated} ${outdated === 1 ? 'key is' : 'keys are'} still encrypted with the previous key — keep SECRETS_ENCRYPTION_KEY_PREVIOUS until this reaches 0`
+      ? `${outdated} ${outdated === 1 ? 'secret is' : 'secrets are'} still encrypted with the previous key — keep SECRETS_ENCRYPTION_KEY_PREVIOUS until this reaches 0`
       : 'API keys are encrypted at rest'
   const result: IntegrationStatus[] = [
     {

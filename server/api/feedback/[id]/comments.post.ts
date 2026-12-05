@@ -53,6 +53,7 @@ import { user } from '~/server/database/schema/auth'
 import { sendNewCommentNotificationEmail } from '~/lib/email'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { requirePublicFeedback } from '~/server/utils/feedback-access'
 
 const logger = createLogger('feedback')
@@ -207,6 +208,12 @@ export default defineEventHandler(async (event) => {
 
     // In-app notifications for team members
     notifyProjectMembers(fb.projectId, session?.user?.id || null, notifParams)
+    queueDiscordEvent(fb.projectId, {
+      type: 'new_comment',
+      feedback: { id, title: fb.title },
+      comment: { body: created.body },
+      authorName: actorName,
+    })
 
     // In-app notifications for non-team-member subscribers (app/both channel)
     notifyFeedbackSubscribers(id, session?.user?.id || null, [], {

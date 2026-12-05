@@ -10,6 +10,7 @@ import {
   supportInboxMember,
 } from '~/server/database/schema/support'
 import { notifyUser } from './notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { helpdeskAppliesTo, helpdeskConversationFilter } from './conversation-behaviour'
 import type { SlaMetric } from './sla'
 
@@ -38,6 +39,13 @@ function dueMetrics(row: Candidate, now: Date): SlaMetric[] {
     metrics.push('resolution')
   }
   return metrics
+}
+
+/** The conversation's priority after the escalation's `raisePriority` (which only ever raises it). */
+function effectivePriority(row: Candidate): string | null {
+  const raised = row.policy.escalation?.raisePriority
+  const current = row.conversation.priority
+  return raised && (PRIORITY_RANK[raised] ?? 0) > (PRIORITY_RANK[current ?? ''] ?? 0) ? raised : current
 }
 
 function metricLabel(metric: SlaMetric): string {
@@ -151,6 +159,16 @@ export async function runSlaBreachSweep(input: { now?: Date } = {}) {
 
       if (!created) continue
       breached += 1
+      queueDiscordEvent(row.conversation.projectId, {
+        type: 'sla_breach',
+        conversation: {
+          id: row.conversation.id,
+          displayId: row.conversation.displayId,
+          subject: row.conversation.subject,
+          priority: effectivePriority(row),
+        },
+        metric,
+      })
       notifications += await dispatchEscalation(row, metric)
       await db
         .update(slaBreach)

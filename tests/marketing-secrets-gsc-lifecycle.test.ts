@@ -79,23 +79,25 @@ beforeEach(() => {
 
 type Row = { id: string; payload: string; aad: string }
 
-function memoryStore(tables: Record<'organization_api_credential' | 'gsc_connection', Row[]>) {
+function memoryStore(
+  tables: Record<'organization_api_credential' | 'gsc_connection', Row[]> & { discord_webhook?: Row[] }
+) {
   const replaced: string[] = []
   const store: import('~/server/services/marketing/secrets-rotation').RotationStore = {
     loadOutdated: async (table, keyId, afterId, limit) =>
-      tables[table]
+      (tables[table] ?? [])
         .filter((r) => !r.payload.startsWith(`v1.${keyId}.`) && r.id > afterId)
         .sort((a, b) => a.id.localeCompare(b.id))
         .slice(0, limit),
     replace: async (table, id, previous, next) => {
-      const row = tables[table].find((r) => r.id === id)
+      const row = (tables[table] ?? []).find((r) => r.id === id)
       if (!row || row.payload !== previous) return false
       row.payload = next
       replaced.push(`${table}:${id}`)
       return true
     },
     countOutdated: async (keyId) =>
-      [...tables.organization_api_credential, ...tables.gsc_connection].filter(
+      [...tables.organization_api_credential, ...tables.gsc_connection, ...(tables.discord_webhook ?? [])].filter(
         (r) => !r.payload.startsWith(`v1.${keyId}.`)
       ).length,
   }
