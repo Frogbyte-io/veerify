@@ -53,6 +53,7 @@ import { user } from '~/server/database/schema/auth'
 import { sendNewCommentNotificationEmail } from '~/lib/email'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { requirePublicFeedback } from '~/server/utils/feedback-access'
 
 const logger = createLogger('feedback')
@@ -213,6 +214,12 @@ export default defineEventHandler(async (event) => {
         projectId: fb.projectId,
       })
     )
+    queueDiscordEvent(fb.projectId, {
+      type: 'new_comment',
+      feedback: { id, title: fb.title },
+      comment: { body: created.body },
+      authorName: actorName,
+    })
 
     // Email notifications for subscribers (email/both channel)
     try {

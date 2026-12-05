@@ -1,6 +1,8 @@
 import { and, asc, eq, gt, notLike, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { gscConnection, organizationApiCredential } from '~/server/database/schema/marketing'
+import { discordWebhook } from '~/server/database/schema/integrations'
+import { discordAad } from '~/server/services/discord/webhooks'
 import { gscAad } from '~/server/services/marketing/search/connection'
 import { createLogger } from '~/server/utils/logger'
 import {
@@ -16,7 +18,8 @@ import {
  * SECRETS_ENCRYPTION_KEY, so SECRETS_ENCRYPTION_KEY_PREVIOUS can eventually be dropped.
  *
  * Covers organization_api_credential.encryptedKey (AAD `org:<organizationId>:<provider>`, see org-credentials.ts)
- * and gsc_connection.encryptedRefreshToken (AAD `gsc:<siteId>`, see search/connection.ts).
+ * gsc_connection.encryptedRefreshToken (AAD `gsc:<siteId>`, see search/connection.ts) and
+ * discord_webhook.encryptedUrl (AAD `discord:<id>`, see server/services/discord/dispatch.ts).
  * Idempotent: rows already on the current key are never selected. Rows are updated only if the
  * stored value is unchanged since it was read, so a concurrent re-save of the secret wins.
  * Plaintext is never logged; undecryptable rows are reported by id in the summary (counts only in logs) and left untouched.
@@ -27,7 +30,12 @@ const logger = createLogger('marketing-secrets-rotation')
 export const ROTATION_BATCH_SIZE = 100
 export const ROTATION_MAX_ROWS = 2000
 
-export type RotationTable = 'organization_api_credential' | 'gsc_connection'
+export type RotationTable = 'organization_api_credential' | 'gsc_connection' | 'discord_webhook'
+export const ROTATION_TABLES: readonly RotationTable[] = [
+  'organization_api_credential',
+  'gsc_connection',
+  'discord_webhook',
+]
 
 /** A row holding one secret; `id` is the row id (credential id or site id). */
 export interface RotationRow {
@@ -77,6 +85,15 @@ export const dbRotationStore: RotationStore = {
         .limit(limit)
       return rows.map((r) => ({ id: r.id, payload: r.payload, aad: `org:${r.organizationId}:${r.provider}` }))
     }
+    if (table === 'discord_webhook') {
+      const rows = await db
+        .select({ id: discordWebhook.id, payload: discordWebhook.encryptedUrl })
+        .from(discordWebhook)
+        .where(and(notLike(discordWebhook.encryptedUrl, prefix(keyId)), gt(discordWebhook.id, afterId)))
+        .orderBy(asc(discordWebhook.id))
+        .limit(limit)
+      return rows.map((r) => ({ id: r.id, payload: r.payload, aad: discordAad(r.id) }))
+    }
     const rows = await db
       .select({ siteId: gscConnection.siteId, payload: gscConnection.encryptedRefreshToken })
       .from(gscConnection)
@@ -93,6 +110,14 @@ export const dbRotationStore: RotationStore = {
         .set({ encryptedKey: nextPayload })
         .where(and(eq(organizationApiCredential.id, id), eq(organizationApiCredential.encryptedKey, previousPayload)))
         .returning({ id: organizationApiCredential.id })
+      return done.length > 0
+    }
+    if (table === 'discord_webhook') {
+      const done = await db
+        .update(discordWebhook)
+        .set({ encryptedUrl: nextPayload })
+        .where(and(eq(discordWebhook.id, id), eq(discordWebhook.encryptedUrl, previousPayload)))
+        .returning({ id: discordWebhook.id })
       return done.length > 0
     }
     const done = await db
@@ -112,7 +137,11 @@ export const dbRotationStore: RotationStore = {
       .select({ n: sql<number>`count(*)::int` })
       .from(gscConnection)
       .where(notLike(gscConnection.encryptedRefreshToken, prefix(keyId)))
-    return Number(a?.n ?? 0) + Number(b?.n ?? 0)
+    const [c] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(discordWebhook)
+      .where(notLike(discordWebhook.encryptedUrl, prefix(keyId)))
+    return Number(a?.n ?? 0) + Number(b?.n ?? 0) + Number(c?.n ?? 0)
   },
 }
 
@@ -130,7 +159,7 @@ export async function rotateSecrets(
   // One budget per table, so a table full of undecryptable rows cannot starve the other one. Rows that
   // fail to decrypt are remembered for this run and do not use up the budget; the id cursor moves past
   // them, so they are not read again within the run.
-  for (const table of ['organization_api_credential', 'gsc_connection'] as const) {
+  for (const table of ROTATION_TABLES) {
     let afterId = ''
     let budget = maxRows
     const failedIds = new Set<string>()

@@ -17,15 +17,15 @@ vi.mock('~/server/utils/secrets', () => ({
 
 const { rotateSecrets } = await import('~/server/services/marketing/secrets-rotation')
 type Store = Parameters<typeof rotateSecrets>[1]
-type Table = 'organization_api_credential' | 'gsc_connection'
+type Table = import('~/server/services/marketing/secrets-rotation').RotationTable
 
-function makeStore(rows: Record<Table, Array<{ id: string; payload: string }>>) {
+function makeStore(rows: Partial<Record<Table, Array<{ id: string; payload: string }>>>) {
   const loads: Array<{ table: Table; afterId: string }> = []
   const replaced: Array<{ table: Table; id: string }> = []
   const store: Store = {
     async loadOutdated(table, _keyId, afterId, limit) {
       loads.push({ table, afterId })
-      return rows[table]
+      return (rows[table] ?? [])
         .filter((r) => r.id > afterId)
         .slice(0, limit)
         .map((r) => ({ ...r, aad: `aad:${r.id}` }))
@@ -57,6 +57,20 @@ describe('rotateSecrets budgets', () => {
     expect(replaced.filter((r) => r.table === 'organization_api_credential')).toHaveLength(6)
     expect(replaced.filter((r) => r.table === 'gsc_connection')).toHaveLength(6)
     expect(summary.rewrapped).toBe(12)
+  })
+
+  it('re-wraps Discord webhook URLs too', async () => {
+    const { store, replaced } = makeStore({
+      organization_api_credential: [],
+      gsc_connection: [],
+      discord_webhook: ids('d', 2, (i) => `ok-d${i}`),
+    })
+    const summary = await rotateSecrets({ batchSize: 4, maxRows: 6 }, store)
+    expect(replaced).toEqual([
+      { table: 'discord_webhook', id: 'd000' },
+      { table: 'discord_webhook', id: 'd001' },
+    ])
+    expect(summary.rewrapped).toBe(2)
   })
 
   it('does not let undecryptable rows use up the budget or starve the other table', async () => {
