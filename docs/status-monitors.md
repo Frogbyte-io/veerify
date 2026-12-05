@@ -1,0 +1,79 @@
+# Status monitors
+
+The **Status** tool checks things a project depends on and alerts by email and Discord when one goes down, again
+while it stays down, and when it recovers. Switch it on per project under Project settings → Tools. The dashboard is
+at `/dashboard/status`. Design notes: `docs/plans/2026-12-05-status-monitors/design.md`.
+
+## Monitor types
+
+| Type              | What is checked                                                                   | Down when                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `http`            | GET or HEAD a URL (redirects are not followed)                                    | Wrong status (default: anything but 2xx/3xx), keyword rule fails                                   |
+| `provider_status` | An Atlassian Statuspage `…/api/v2/status.json` (Postmark, Mailgun, GitHub, …)     | Indicator `minor` or worse (or `major` or worse, configurable)                                     |
+| `smtp`            | Connect, read the `220` greeting; with `starttls`, EHLO + STARTTLS + trusted cert | No answer, wrong greeting, no STARTTLS, untrusted certificate                                      |
+| `imap`            | Connect (TLS or plain), read the `* OK` greeting                                  | No answer, wrong greeting, untrusted certificate                                                   |
+| `ssl`             | TLS handshake on host:port                                                        | Untrusted, expired, or expiring within `warnDays` (default 14)                                     |
+| `domain`          | RDAP expiry date via rdap.org                                                     | Expiring within `warnDays` (default 30), or no published date                                      |
+| `heartbeat`       | A job calls `GET`/`POST /api/public/heartbeat/<token>` when it finishes           | No ping within the interval plus `graceSeconds`                                                    |
+| `mail_delivery`   | This project's outgoing Inbox mail over a window (default 60 min)                 | At least `minFailures` (3) failed or bounced and ≥ `failureRatePercent` (50%) of finished messages |
+
+No check logs in anywhere, so monitors store no credentials. A heartbeat's ping URL is its only secret: only project
+admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`).
+
+## When a monitor counts as down
+
+- Each monitor has an interval (1, 5, 15 min, 1 h, 6 h, 1 day; heartbeats also 1 week) and a failure threshold
+  (1-10 failed checks in a row). After a first failure it is checked again within a minute to confirm.
+- Heartbeat and mail delivery monitors confirm on a single failed check.
+- If most network checks in one minute fail with network errors (4 or more checks, 80% failing) and well-known public
+  addresses (1.1.1.1, 8.8.8.8) cannot be reached either, Veerify assumes its own connection is the problem and does
+  not count those failures. A shared upstream outage with the internet still reachable alerts as usual.
+- Every network check finishes within 45 s (DNS, redirects and slow bodies included).
+- Pausing stops checks and closes an open incident without a recovery alert. Editing what is checked restarts the
+  failure count.
+
+## Alerts
+
+| Channel | Down           | While down                                               | Recovered    |
+| ------- | -------------- | -------------------------------------------------------- | ------------ |
+| Discord | `monitor_down` | `monitor_down` reminder every 30 min, until acknowledged | `monitor_up` |
+| Email   | Once           | No                                                       | Once         |
+
+- Discord: Project settings → Integrations, tick **Monitor down** / **Monitor back up** on a webhook. **Mention @here
+  on monitor down alerts** makes down alerts and reminders ping the channel. See `docs/discord.md`.
+- Email: each member turns on **Email me alerts** on the Status page (`status_alert_subscriber`). Only members who can
+  still open the project are emailed. A monitor with **Send alert emails** off never emails.
+- Any member can acknowledge an open incident, which stops the Discord reminders.
+- Alerts are sent after the tick has recorded its results. The incident row says what is still to be sent
+  (`last_notified_at`, `recovery_notified_at`), and each alert is claimed atomically before it is sent, so concurrent
+  ticks never send one twice and a crash delays an alert rather than losing it. A recovery alert is only sent when the
+  down alert went out, and is dropped after an hour.
+- Alert links carry `?project=<id>`, so they open while the reader has another project active.
+
+## Running
+
+- `status:checks` runs every minute (Nitro's in-process scheduler, or `GET /api/cron/status-checks` with
+  `CRON_SECRET`). It leases up to 200 due monitors with `FOR UPDATE SKIP LOCKED`, runs 10 at a time within 50 s, and
+  leaves the rest for the next minute.
+- `status:retention` runs hourly: raw checks are kept 7 days, hourly rollups and resolved incidents 90 days.
+- Targets that resolve to private or local addresses are refused, so a project cannot probe the server's own network.
+  A self-hosted install that should watch its own LAN sets `STATUS_MONITOR_ALLOW_PRIVATE=true`.
+- Veerify cannot report its own outage. Watch the Veerify host from outside (for example Coolify's health checks).
+
+## API and MCP
+
+All routes are under `/api/status/projects/[projectId]` and work with personal API keys, so agents can use them
+through MCP `search_api` / `call_api`. Members read; project admins change monitors.
+
+| Method   | Path                                   | Purpose                                                                                     |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GET`    | `monitors`                             | List with status, uptime (24 h, 30 d), daily bars, open incident                            |
+| `POST`   | `monitors`                             | Create `{ name, type, config, intervalSeconds?, failureThreshold?, emailAlerts?, paused? }` |
+| `GET`    | `monitors/[monitorId]`                 | Detail: 90 days, hourly response times, checks, incidents                                   |
+| `PATCH`  | `monitors/[monitorId]`                 | Update, `paused: true/false`                                                                |
+| `DELETE` | `monitors/[monitorId]`                 | Delete with history                                                                         |
+| `POST`   | `monitors/[monitorId]/check`           | Check now (6/min per monitor)                                                               |
+| `POST`   | `monitors/[monitorId]/heartbeat-token` | New ping URL                                                                                |
+| `GET`    | `incidents`                            | Latest 50 incidents                                                                         |
+| `POST`   | `incidents/[incidentId]/acknowledge`   | Stop reminders                                                                              |
+| `PUT`    | `subscription`                         | `{ subscribed }` alert emails for the caller                                                |

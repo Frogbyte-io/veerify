@@ -32,7 +32,8 @@
  *               events:
  *                 type: array
  *                 minItems: 1
- *                 items: { type: string, enum: [new_feedback, new_comment, status_change, new_conversation, inbound_message, sla_breach] }
+ *                 items: { type: string, enum: [new_feedback, new_comment, status_change, new_conversation, inbound_message, sla_breach, monitor_down, monitor_up] }
+ *               mentionOnDown: { type: boolean, description: "Mention @here on status monitor down alerts and their reminders. No other event ever pings." }
  *               enabled: { type: boolean }
  *     responses:
  *       200: { description: "Updated webhook" }
@@ -64,6 +65,7 @@ const updateSchema = z.object({
   url: z.string().max(512, 'URL is too long').optional(),
   events: discordEventsSchema.optional(),
   enabled: z.boolean().optional(),
+  mentionOnDown: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -74,6 +76,7 @@ export default defineEventHandler(async (event) => {
   const changes: Partial<typeof discordWebhook.$inferInsert> = { updatedAt: new Date() }
   if (body.name !== undefined) changes.name = body.name
   if (body.events !== undefined) changes.events = normalizeDiscordEvents(body.events)
+  if (body.mentionOnDown !== undefined) changes.mentionOnDown = body.mentionOnDown
 
   let reset = body.enabled === true && !existing.enabled
   if (body.url !== undefined) {

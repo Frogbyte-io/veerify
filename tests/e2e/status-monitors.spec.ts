@@ -1,0 +1,100 @@
+import { expect, test, type Page } from '@playwright/test'
+import { loginViaProgrammaticPage } from './helpers/auth'
+
+/**
+ * Status tool smoke coverage. Only heartbeat and mail delivery monitors are used, so no test reaches an
+ * external network. The tests share one project and run serially. Set STATUS_E2E_SHOTS to a directory to
+ * save screenshots of the pages.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+const SHOTS = process.env.STATUS_E2E_SHOTS || ''
+
+const RUN = Date.now()
+const PROJECT_SLUG = `e2e-status-${RUN}`
+
+let projectId = ''
+
+test.describe.configure({ mode: 'serial' })
+
+async function login(page: Page) {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  if (projectId) {
+    const response = await page.request.post('/api/projects/active', { data: { projectId } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+}
+
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
+}
+
+test('status is gated by the project tool switch', async ({ page }) => {
+  await login(page)
+  const createResponse = await page.request.post('/api/projects', {
+    data: { name: `E2E Status ${RUN}`, slug: PROJECT_SLUG },
+  })
+  expect(createResponse.status()).toBe(201)
+  projectId = (await createResponse.json()).data.project.id as string
+  const activate = await page.request.post('/api/projects/active', { data: { projectId } })
+  expect(activate.ok(), await activate.text()).toBeTruthy()
+
+  await page.goto('/dashboard/status', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('status-disabled')).toBeVisible({ timeout: 30_000 })
+
+  const api = await page.request.get(`/api/status/projects/${projectId}/monitors`)
+  expect(api.status()).toBe(403)
+
+  const on = await page.request.put(`/api/projects/${PROJECT_SLUG}`, { data: { settings: { statusEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  await page.goto('/dashboard/status', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('status-empty')).toBeVisible({ timeout: 30_000 })
+  await shot(page, 'status-empty')
+})
+
+test('an admin adds a heartbeat monitor that goes up after a ping', async ({ page }) => {
+  await login(page)
+  await page.goto('/dashboard/status', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('status-add-monitor').click()
+  await page.getByTestId('status-type-heartbeat').click()
+  await page.getByTestId('status-monitor-name').fill('Nightly backup')
+  await shot(page, 'status-dialog')
+  await page.getByTestId('status-monitor-save').click()
+
+  // A new heartbeat opens its page, which shows the ping URL.
+  await expect(page.getByTestId('status-heartbeat')).toBeVisible({ timeout: 30_000 })
+  const pingUrl = await page.getByTestId('status-heartbeat').locator('input').inputValue()
+  expect(pingUrl).toContain('/api/public/heartbeat/')
+
+  const ping = await page.request.post(new URL(pingUrl).pathname)
+  expect(ping.ok()).toBeTruthy()
+
+  await page.getByTestId('status-check-now').click()
+  await expect(page.locator('[data-status="up"]').first()).toBeVisible({ timeout: 30_000 })
+  await shot(page, 'status-detail')
+
+  await page.getByRole('link', { name: 'Status' }).first().click()
+  await expect(page).toHaveURL(/\/dashboard\/status$/)
+  await expect(page.getByTestId('status-summary')).toContainText('All monitors are up', { timeout: 30_000 })
+})
+
+test('a down monitor shows an open incident that members can acknowledge', async ({ page }) => {
+  await login(page)
+  // A heartbeat that was due a week ago with no grace: the first check confirms the outage.
+  const created = await page.request.post(`/api/status/projects/${projectId}/monitors`, {
+    data: { name: 'Weekly export', type: 'heartbeat', config: { graceSeconds: 0 }, intervalSeconds: 60 },
+  })
+  expect(created.status()).toBe(201)
+  const monitorId = (await created.json()).data.id as string
+  // Not yet overdue: "Check now" passes. Wait out the interval so it is overdue.
+  await page.waitForTimeout(61_000)
+  const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
+  expect(check.ok(), await check.text()).toBeTruthy()
+  expect((await check.json()).data.monitor.status).toBe('down')
+
+  await page.goto('/dashboard/status', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('status-open-incidents')).toBeVisible({ timeout: 30_000 })
+  await shot(page, 'status-down')
+  await page.getByTestId('status-open-incidents').getByRole('button', { name: 'Acknowledge' }).click()
+  await expect(page.getByTestId('status-open-incidents')).toContainText('Acknowledged', { timeout: 30_000 })
+})

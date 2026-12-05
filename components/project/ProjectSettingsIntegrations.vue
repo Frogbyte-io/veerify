@@ -9,8 +9,8 @@
               Discord
             </CardTitle>
             <CardDescription>
-              Post feedback and Inbox events into Discord channels. In Discord, open a channel's settings, choose
-              Integrations → Webhooks, create a webhook and copy its URL.
+              Post feedback, Inbox and Status events into Discord channels. In Discord, open a channel's settings,
+              choose Integrations → Webhooks, create a webhook and copy its URL.
             </CardDescription>
           </div>
           <Button
@@ -66,6 +66,13 @@
                     Switched off: webhook not found
                   </Badge>
                   <Badge v-else-if="!hook.enabled" variant="secondary" class="text-xs">Off</Badge>
+                  <Badge
+                    v-if="hook.mentionOnDown && hook.events.includes('monitor_down')"
+                    variant="outline"
+                    class="text-xs font-normal"
+                  >
+                    @here on down alerts
+                  </Badge>
                 </div>
                 <p
                   class="text-xs font-mono text-muted-foreground truncate"
@@ -188,6 +195,20 @@
               </span>
             </label>
           </fieldset>
+          <label v-if="form.events.includes('monitor_down')" class="flex items-start gap-2 text-sm">
+            <input
+              v-model="form.mentionOnDown"
+              type="checkbox"
+              class="h-4 w-4 mt-0.5 rounded border-input"
+              data-testid="discord-webhook-mention"
+            />
+            <span>
+              Mention @here on monitor down alerts
+              <span class="block text-xs text-muted-foreground">
+                Pings everyone online in the channel. Other events never ping anyone.
+              </span>
+            </span>
+          </label>
           <p v-if="formError" class="text-sm text-destructive" role="alert">{{ formError }}</p>
         </form>
         <DialogFooter>
@@ -245,6 +266,12 @@ const EVENT_OPTIONS = [
   },
   { value: 'inbound_message', label: 'Inbox reply', description: 'A customer replies on an existing conversation' },
   { value: 'sla_breach', label: 'SLA breach', description: 'A Helpdesk conversation misses an SLA target' },
+  {
+    value: 'monitor_down',
+    label: 'Monitor down',
+    description: 'A status monitor goes down, with a reminder every 30 minutes until acknowledged',
+  },
+  { value: 'monitor_up', label: 'Monitor back up', description: 'A status monitor recovers' },
 ]
 
 const DEFAULT_EVENTS = ['new_feedback', 'new_conversation', 'sla_breach']
@@ -268,7 +295,7 @@ export default {
       maxWebhooks: MAX_WEBHOOKS,
       showFormDialog: false,
       editing: null,
-      form: { name: '', url: '', events: [] },
+      form: { name: '', url: '', events: [], mentionOnDown: false },
       formError: null,
       isSaving: false,
       showDeleteDialog: false,
@@ -330,13 +357,13 @@ export default {
     },
     openCreateDialog() {
       this.editing = null
-      this.form = { name: '', url: '', events: [...DEFAULT_EVENTS] }
+      this.form = { name: '', url: '', events: [...DEFAULT_EVENTS], mentionOnDown: false }
       this.formError = null
       this.showFormDialog = true
     },
     openEditDialog(hook) {
       this.editing = hook
-      this.form = { name: hook.name, url: '', events: [...hook.events] }
+      this.form = { name: hook.name, url: '', events: [...hook.events], mentionOnDown: Boolean(hook.mentionOnDown) }
       this.formError = null
       this.showFormDialog = true
     },
@@ -350,7 +377,11 @@ export default {
       if (!this.canSave || this.isSaving) return
       this.isSaving = true
       this.formError = null
-      const body = { name: this.form.name.trim(), events: this.form.events }
+      const body = {
+        name: this.form.name.trim(),
+        events: this.form.events,
+        mentionOnDown: this.form.events.includes('monitor_down') && this.form.mentionOnDown,
+      }
       if (this.form.url.trim()) body.url = this.form.url.trim()
       try {
         if (this.editing) {

@@ -77,6 +77,7 @@ export default defineNuxtConfig({
         'marketing:audit-advance',
         'marketing:visibility-advance',
         'imports:advance',
+        'status:checks',
       ],
       '*/5 * * * *': [
         'marketing:mentions-poll',
@@ -92,6 +93,7 @@ export default defineNuxtConfig({
       '*/15 * * * *': ['example:ping', 'device-login:cleanup'],
       '0 * * * *': ['marketing:visibility-schedule'],
       '45 * * * *': ['support:trash-purge'],
+      '25 * * * *': ['status:retention'],
       '15 * * * *': ['mail:forward-usage'],
       '5 * * * *': ['marketing:audit-schedule'],
       '20 * * * *': ['marketing:search-sync'],

@@ -12,6 +12,7 @@ import {
   getNewCommentNotificationTemplate,
   marketingMentionsDigestTemplate,
   marketingCredentialInvalidTemplate,
+  statusMonitorAlertTemplate,
   marketingReviewRequestTemplate,
   getMailDomainMxNeededTemplate,
   getMailForwardingPausedTemplate,
@@ -496,4 +497,23 @@ export async function sendMailForwardingResumedEmail(options: MailForwardingResu
   const { to, ...templateOptions } = options
   const template = getMailForwardingResumedTemplate(templateOptions)
   return sendEmail({ to, subject: template.subject, html: template.html, text: template.text })
+}
+
+interface StatusMonitorAlertEmailOptions {
+  to: string
+  kind: 'down' | 'up'
+  projectName: string
+  monitorName: string
+  target: string
+  message: string
+  startedAt: Date
+  downFor?: string | null
+  monitorUrl: string
+  manageUrl: string
+}
+
+/** Status tool: a monitor went down or recovered (`server/services/status/alerts.ts`). */
+export async function sendStatusMonitorAlertEmail(options: StatusMonitorAlertEmailOptions) {
+  const template = statusMonitorAlertTemplate(options)
+  return sendEmail({ to: options.to, subject: template.subject, html: template.html, text: template.text })
 }

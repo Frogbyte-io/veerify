@@ -9,7 +9,13 @@
  */
 
 export interface VeerifyModule {
-  key: 'feedbackEnabled' | 'roadmapEnabled' | 'changelogEnabled' | 'supportEnabled' | 'marketingEnabled'
+  key:
+    | 'feedbackEnabled'
+    | 'roadmapEnabled'
+    | 'changelogEnabled'
+    | 'supportEnabled'
+    | 'marketingEnabled'
+    | 'statusEnabled'
   label: string
   icon: string
   /** One-line description in the project Tools tab and the "Add tool" flow */
@@ -62,6 +68,14 @@ export const MODULES: readonly VeerifyModule[] = [
     icon: 'lucide:megaphone',
     description: 'Audit your site, track how AI assistants recommend you, and monitor mentions',
     dataLabel: 'marketing data',
+    default: false,
+  },
+  {
+    key: 'statusEnabled',
+    label: 'Status',
+    icon: 'lucide:activity',
+    description: 'Check sites, mail servers and providers, and get alerts by email and Discord when one goes down',
+    dataLabel: 'monitors and incidents',
     default: false,
   },
 ]

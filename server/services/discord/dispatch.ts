@@ -142,7 +142,12 @@ export async function loadDiscordContext(projectId: string): Promise<DiscordMess
 export async function dispatchDiscordEvent(projectId: string, event: DiscordEvent): Promise<void> {
   try {
     const webhooks = await db
-      .select({ id: discordWebhook.id, projectId: discordWebhook.projectId, encryptedUrl: discordWebhook.encryptedUrl })
+      .select({
+        id: discordWebhook.id,
+        projectId: discordWebhook.projectId,
+        encryptedUrl: discordWebhook.encryptedUrl,
+        mentionOnDown: discordWebhook.mentionOnDown,
+      })
       .from(discordWebhook)
       .where(
         and(
@@ -155,8 +160,11 @@ export async function dispatchDiscordEvent(projectId: string, event: DiscordEven
 
     const ctx = await loadDiscordContext(projectId)
     if (!ctx) return
-    const message = buildDiscordMessage(event, ctx)
-    await Promise.allSettled(webhooks.map((row) => deliverToDiscordWebhook(row, message)))
+    const plain = buildDiscordMessage(event, ctx)
+    const mentioning = event.type === 'monitor_down' ? buildDiscordMessage(event, ctx, { mentionHere: true }) : plain
+    await Promise.allSettled(
+      webhooks.map((row) => deliverToDiscordWebhook(row, row.mentionOnDown ? mentioning : plain))
+    )
   } catch (error) {
     logger.error('Discord dispatch failed', {
       projectId,

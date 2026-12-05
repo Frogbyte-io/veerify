@@ -30,6 +30,7 @@ describe('module registry', () => {
       changelogEnabled: false,
       supportEnabled: false,
       marketingEnabled: false,
+      statusEnabled: false,
     })
   })
 
@@ -42,6 +43,7 @@ describe('module registry', () => {
       changelogEnabled: false,
       supportEnabled: true,
       marketingEnabled: false,
+      statusEnabled: false,
     })
   })
 

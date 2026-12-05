@@ -1,0 +1,164 @@
+/**
+ * Pure verdicts for checks: given what a target answered, is the monitor up? Kept free of I/O so each rule is
+ * unit tested (`tests/status-evaluate.test.ts`).
+ */
+
+export interface CheckResult {
+  ok: boolean
+  /** One sentence for lists, alerts and the incident cause. */
+  message: string
+  latencyMs: number | null
+  statusCode?: number | null
+  /** The failure was the network (DNS, refused, timeout), not a wrong answer. The runner's guard counts these. */
+  networkError?: boolean
+}
+
+export function up(message: string, latencyMs: number | null, extra: Partial<CheckResult> = {}): CheckResult {
+  return { ok: true, message, latencyMs, ...extra }
+}
+
+export function down(message: string, latencyMs: number | null, extra: Partial<CheckResult> = {}): CheckResult {
+  return { ok: false, message, latencyMs, ...extra }
+}
+
+const DAY_MS = 86_400_000
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
+
+export function evaluateHttpResponse(
+  response: { statusCode: number; body: string; latencyMs: number },
+  config: { expectedStatusCodes: number[]; keyword: string; keywordMode: 'contains' | 'not_contains' }
+): CheckResult {
+  const { statusCode, latencyMs } = response
+  const statusOk =
+    config.expectedStatusCodes.length > 0
+      ? config.expectedStatusCodes.includes(statusCode)
+      : statusCode >= 200 && statusCode < 400
+  if (!statusOk) {
+    const expected = config.expectedStatusCodes.length ? config.expectedStatusCodes.join(', ') : '2xx or 3xx'
+    return down(`HTTP ${statusCode}, expected ${expected}`, latencyMs, { statusCode })
+  }
+  const keyword = config.keyword.trim()
+  if (keyword) {
+    const found = response.body.toLowerCase().includes(keyword.toLowerCase())
+    if (config.keywordMode === 'contains' && !found) {
+      return down(`HTTP ${statusCode}, but "${keyword}" is missing from the page`, latencyMs, { statusCode })
+    }
+    if (config.keywordMode === 'not_contains' && found) {
+      return down(`HTTP ${statusCode}, but the page contains "${keyword}"`, latencyMs, { statusCode })
+    }
+  }
+  return up(`HTTP ${statusCode} in ${latencyMs} ms`, latencyMs, { statusCode })
+}
+
+/** `https://status.example.com` -> `https://status.example.com/api/v2/status.json`; a .json URL is used as is. */
+export function statuspageJsonUrl(input: string): string {
+  const url = new URL(input)
+  if (url.pathname.endsWith('.json')) return url.toString()
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/api/v2/status.json`
+  url.search = ''
+  url.hash = ''
+  return url.toString()
+}
+
+/** Atlassian Statuspage `status.json` body. */
+export function evaluateStatuspage(body: string, failOn: 'minor' | 'major', latencyMs: number): CheckResult {
+  let parsed: { status?: { indicator?: unknown; description?: unknown }; page?: { name?: unknown } }
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return down('The status page did not return Statuspage JSON (…/api/v2/status.json)', latencyMs)
+  }
+  const indicator = typeof parsed?.status?.indicator === 'string' ? parsed.status.indicator : null
+  const description =
+    typeof parsed?.status?.description === 'string' && parsed.status.description.trim()
+      ? parsed.status.description.trim()
+      : null
+  const name = typeof parsed?.page?.name === 'string' ? `${parsed.page.name}: ` : ''
+  if (!indicator) return down('The status page did not report a status indicator', latencyMs)
+  const failing = failOn === 'minor' ? ['minor', 'major', 'critical'] : ['major', 'critical']
+  const text = `${name}${description ?? indicator}`
+  if (failing.includes(indicator)) return down(text, latencyMs)
+  return up(text, latencyMs)
+}
+
+export function evaluateCertificate(
+  cert: { validTo: Date | null; authorized: boolean; authorizationError?: string | null },
+  warnDays: number,
+  latencyMs: number,
+  now: Date
+): CheckResult {
+  if (!cert.validTo || Number.isNaN(cert.validTo.getTime())) return down('No certificate was presented', latencyMs)
+  const daysLeft = Math.floor((cert.validTo.getTime() - now.getTime()) / DAY_MS)
+  if (daysLeft < 0) return down(`The certificate expired ${plural(-daysLeft, 'day')} ago`, latencyMs)
+  if (!cert.authorized) {
+    return down(`The certificate is not trusted (${cert.authorizationError || 'verification failed'})`, latencyMs)
+  }
+  if (daysLeft < warnDays) return down(`The certificate expires in ${plural(daysLeft, 'day')}`, latencyMs)
+  return up(`Valid for ${plural(daysLeft, 'more day')}`, latencyMs)
+}
+
+/** RDAP domain object: the `expiration` event. */
+export function evaluateDomainRdap(body: string, warnDays: number, latencyMs: number, now: Date): CheckResult {
+  let parsed: { events?: { eventAction?: unknown; eventDate?: unknown }[] }
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return down('The registry returned an unreadable answer', latencyMs)
+  }
+  const event = (parsed.events ?? []).find((e) => e?.eventAction === 'expiration')
+  const date = typeof event?.eventDate === 'string' ? new Date(event.eventDate) : null
+  if (!date || Number.isNaN(date.getTime())) {
+    return down('The registry does not publish an expiry date for this domain', latencyMs)
+  }
+  const daysLeft = Math.floor((date.getTime() - now.getTime()) / DAY_MS)
+  const day = date.toISOString().slice(0, 10)
+  if (daysLeft < 0) return down(`The domain expired on ${day}`, latencyMs)
+  if (daysLeft < warnDays) return down(`The domain expires in ${plural(daysLeft, 'day')} (${day})`, latencyMs)
+  return up(`Registered until ${day}`, latencyMs)
+}
+
+/** A heartbeat is down once no ping arrived within the interval plus the grace period. */
+export function evaluateHeartbeat(
+  input: { lastHeartbeatAt: Date | null; createdAt: Date; intervalSeconds: number; graceSeconds: number },
+  now: Date
+): CheckResult {
+  const allowedMs = (input.intervalSeconds + input.graceSeconds) * 1000
+  const since = input.lastHeartbeatAt ?? input.createdAt
+  const overdueMs = now.getTime() - since.getTime() - allowedMs
+  if (overdueMs <= 0) {
+    return up(input.lastHeartbeatAt ? 'Heartbeat received on time' : 'Waiting for the first heartbeat', null)
+  }
+  const minutes = Math.max(1, Math.round((now.getTime() - since.getTime()) / 60000))
+  return down(
+    input.lastHeartbeatAt
+      ? `No heartbeat for ${formatDuration(minutes)}`
+      : `No heartbeat received since the monitor was created ${formatDuration(minutes)} ago`,
+    null
+  )
+}
+
+export function evaluateMailDelivery(
+  counts: { finished: number; failed: number },
+  config: { windowMinutes: number; minFailures: number; failureRatePercent: number }
+): CheckResult {
+  const window = formatDuration(config.windowMinutes)
+  if (counts.finished === 0) return up(`No outgoing mail finished in the last ${window}`, null)
+  const rate = Math.round((counts.failed / counts.finished) * 100)
+  const summary = `${counts.failed} of ${counts.finished} outgoing messages failed or bounced in the last ${window}`
+  if (counts.failed >= config.minFailures && rate >= config.failureRatePercent) return down(summary, null)
+  return up(summary, null)
+}
+
+export function formatDuration(totalMinutes: number): string {
+  const minutes = Math.max(0, Math.round(totalMinutes))
+  if (minutes < 60) return plural(Math.max(1, minutes), 'minute')
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  if (hours < 24) return rest ? `${plural(hours, 'hour')} ${plural(rest, 'minute')}` : plural(hours, 'hour')
+  const days = Math.floor(hours / 24)
+  const restHours = hours % 24
+  return restHours ? `${plural(days, 'day')} ${plural(restHours, 'hour')}` : plural(days, 'day')
+}

@@ -21,6 +21,8 @@ export const discordWebhook = pgTable(
     urlHint: text('url_hint').notNull(),
     events: jsonb('events').$type<string[]>().notNull().default([]),
     enabled: boolean('enabled').notNull().default(true),
+    // Status monitor down alerts (and their reminders) mention @here. No other event ever pings.
+    mentionOnDown: boolean('mention_on_down').notNull().default(false),
     // Set when Veerify switched the webhook off itself, e.g. 'webhook_gone' after repeated 404/401.
     disabledReason: text('disabled_reason'),
     // Consecutive 401/404 answers; any other outcome resets it (server/services/discord/dispatch.ts).

@@ -875,3 +875,68 @@ Open Project settings → Email: ${settingsUrl}
 
   return { subject, html, text }
 }
+
+interface StatusMonitorAlertTemplateOptions {
+  kind: 'down' | 'up'
+  projectName: string
+  monitorName: string
+  /** What the monitor watches, e.g. a URL or host:port. */
+  target: string
+  /** The failing check (down) or the passing one (up). */
+  message: string
+  startedAt: Date
+  /** `up` only: how long it was down, e.g. "14 minutes". */
+  downFor?: string | null
+  monitorUrl: string
+  /** Where the recipient turns these emails off. */
+  manageUrl: string
+}
+
+export function statusMonitorAlertTemplate({
+  kind,
+  projectName,
+  monitorName,
+  target,
+  message,
+  startedAt,
+  downFor,
+  monitorUrl,
+  manageUrl,
+}: StatusMonitorAlertTemplateOptions) {
+  const since = `${startedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  const subject = kind === 'down' ? `[Down] ${monitorName}` : `[Up] ${monitorName} is back up`
+  const headline =
+    kind === 'down'
+      ? `${monitorName} has been down since ${since}`
+      : `${monitorName} is back up after ${downFor || 'an outage'}`
+  const detail =
+    kind === 'down'
+      ? `The last check failed: ${message}. We will email again when it recovers.`
+      : `The latest check passed: ${message}.`
+  const color = kind === 'down' ? '#b91c1c' : '#15803d'
+  const background = kind === 'down' ? '#fef2f2' : '#f0fdf4'
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
+      <p style="background:${background};color:${color};border-radius:6px;padding:10px 12px;font-weight:600;margin:0 0 16px">${escapeHtml(headline)}</p>
+      <p style="color:#444">${escapeHtml(detail)}</p>
+      <p style="color:#666;font-size:14px">Target: ${escapeHtml(target)}<br>Project: ${escapeHtml(projectName)}</p>
+      <p><a href="${escapeHtml(monitorUrl)}" style="color:#6366f1">Open the monitor</a></p>
+      <p style="color:#999;font-size:12px">You get these because you turned on status alert emails for ${escapeHtml(projectName)}. <a href="${escapeHtml(manageUrl)}" style="color:#999">Turn them off</a>. Powered by Veerify</p>
+    </div>
+  `
+
+  const text = `${headline}
+
+${detail}
+
+Target: ${target}
+Project: ${projectName}
+
+Open the monitor: ${monitorUrl}
+
+You get these because you turned on status alert emails for ${projectName}. Turn them off: ${manageUrl}
+`
+
+  return { subject, html, text }
+}
