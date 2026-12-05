@@ -243,12 +243,13 @@ Projects post events to Discord through incoming webhooks (Project settings → 
 
 - Code lives in `server/services/discord/`; rows in `discord_webhook` (`server/database/schema/integrations.ts`). URLs
   are encrypted (`SECRETS_ENCRYPTION_KEY`, AAD `discord:<id>`) and never returned, only `urlHint`.
-- Event sites call `queueDiscordEvent(projectId, event)` (fire-and-forget, never throws) next to their
-  `notifyProjectMembers` call. It is per project, separate from `createNotification`; do not move it in there.
+- Event sites call `queueDiscordEvent(projectId, event)` (fire-and-forget, never throws) after their write has
+  committed, usually next to `notifyProjectMembers`. Inbound mail/forms use `queueDiscordInboundMessage` from
+  `announceInboundMessage`. It is per project, separate from `createNotification`; do not move it in there.
 - New event: add the key to `DISCORD_EVENT_TYPES` (`events.ts`), the embed in `payload.ts`, the option in
   `components/project/ProjectSettingsIntegrations.vue`, and the OpenAPI enums of the webhook routes.
-- Only `https://discord.com/api/webhooks/<id>/<token>` (or discordapp.com) URLs are accepted (`url.ts`); the URL is
-  rebuilt on `discord.com`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
+- Only Discord webhook URLs are accepted (`url.ts`: discord.com, discordapp.com, ptb./canary.discord.com, optional
+  `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
 
 ### Route Guard — `middleware/auth.global.ts`
 

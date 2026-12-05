@@ -159,7 +159,6 @@ export async function runSlaBreachSweep(input: { now?: Date } = {}) {
 
       if (!created) continue
       breached += 1
-      notifications += await dispatchEscalation(row, metric)
       queueDiscordEvent(row.conversation.projectId, {
         type: 'sla_breach',
         conversation: {
@@ -170,6 +169,7 @@ export async function runSlaBreachSweep(input: { now?: Date } = {}) {
         },
         metric,
       })
+      notifications += await dispatchEscalation(row, metric)
       await db
         .update(slaBreach)
         .set({ notifiedAt: new Date(), updatedAt: new Date() })

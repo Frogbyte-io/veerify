@@ -51,7 +51,7 @@ Code: `server/services/discord/` (`url.ts` validation, `payload.ts` embeds, `cli
 ## Security
 
 - Only `https://discord.com/api/webhooks/<id>/<token>` (also `discordapp.com`, `ptb.` and `canary.`) is accepted. No
-  credentials, ports, query strings or extra path segments. The stored URL is rebuilt on `discord.com` from the
+  credentials, non-default ports, query strings or extra path segments. The stored URL is rebuilt on `discord.com` from the
   parsed id and token, so a webhook can never point the server at another host (SSRF). Redirects are refused.
 - The URL is encrypted with `server/utils/secrets.ts` (AAD `discord:<webhookId>`) and never returned by the API;
   responses carry `urlHint` (`discord.com/api/webhooks/<id>/…abcd`). The hourly secrets re-encryption sweep covers
@@ -61,13 +61,13 @@ Code: `server/services/discord/` (`url.ts` validation, `payload.ts` embeds, `cli
 
 ## API
 
-| Method   | Path                                              | Purpose                                          |
-| -------- | ------------------------------------------------- | ------------------------------------------------ |
-| `GET`    | `/api/projects/[slug]/discord-webhooks`           | List webhooks (masked)                           |
-| `POST`   | `/api/projects/[slug]/discord-webhooks`           | Add `{ name, url, events }` (max 10 per project) |
-| `PATCH`  | `/api/projects/[slug]/discord-webhooks/[id]`      | Change `name`, `url`, `events`, `enabled`        |
-| `DELETE` | `/api/projects/[slug]/discord-webhooks/[id]`      | Remove                                           |
-| `POST`   | `/api/projects/[slug]/discord-webhooks/[id]/test` | Send a test message: `{ delivered, error }`      |
+| Method   | Path                                              | Purpose                                              |
+| -------- | ------------------------------------------------- | ---------------------------------------------------- |
+| `GET`    | `/api/projects/[slug]/discord-webhooks`           | List webhooks (masked)                               |
+| `POST`   | `/api/projects/[slug]/discord-webhooks`           | Add `{ name, url, events }` (max 10 per project)     |
+| `PATCH`  | `/api/projects/[slug]/discord-webhooks/[id]`      | Change `name`, `url`, `events`, `enabled`            |
+| `DELETE` | `/api/projects/[slug]/discord-webhooks/[id]`      | Remove                                               |
+| `POST`   | `/api/projects/[slug]/discord-webhooks/[id]/test` | Send a test message: `{ delivered, error, webhook }` |
 
 ## Not built (yet)
 

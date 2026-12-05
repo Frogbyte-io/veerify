@@ -49,10 +49,10 @@ describe('getIntegrationStatus', () => {
   it('reports how many secrets are still on a previous encryption key', async () => {
     state.outdated = 3
     expect((await byId()).secrets.detail).toBe(
-      '3 keys are still encrypted with the previous key — keep SECRETS_ENCRYPTION_KEY_PREVIOUS until this reaches 0'
+      '3 secrets are still encrypted with the previous key — keep SECRETS_ENCRYPTION_KEY_PREVIOUS until this reaches 0'
     )
     state.outdated = 1
-    expect((await byId()).secrets.detail).toContain('1 key is still encrypted with the previous key')
+    expect((await byId()).secrets.detail).toContain('1 secret is still encrypted with the previous key')
     state.outdated = 0
     expect((await byId()).secrets.detail).toBe('API keys are encrypted at rest')
     state.outdated = null

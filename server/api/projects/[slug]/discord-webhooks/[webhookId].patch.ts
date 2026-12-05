@@ -28,7 +28,7 @@
  *             type: object
  *             properties:
  *               name: { type: string, minLength: 1, maxLength: 80 }
- *               url: { type: string, maxLength: 512 }
+ *               url: { type: string, maxLength: 512, description: "New Discord webhook URL; omit to keep the current one" }
  *               events:
  *                 type: array
  *                 minItems: 1
@@ -76,7 +76,7 @@ export default defineEventHandler(async (event) => {
   if (body.events !== undefined) changes.events = normalizeDiscordEvents(body.events)
 
   let reset = body.enabled === true && !existing.enabled
-  if (body.url !== undefined && body.url.trim()) {
+  if (body.url !== undefined) {
     const parsed = parseDiscordWebhookUrl(body.url)
     if (!parsed.ok) invalidDiscordUrl(parsed.error)
     requireSecretsForDiscord()

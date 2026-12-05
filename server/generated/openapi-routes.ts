@@ -8758,7 +8758,8 @@ export const openapiPaths = {
                 },
                 "url": {
                   "type": "string",
-                  "maxLength": 512
+                  "maxLength": 512,
+                  "description": "New Discord webhook URL; omit to keep the current one"
                 },
                 "events": {
                   "type": "array",

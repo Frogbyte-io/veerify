@@ -97,7 +97,7 @@ function memoryStore(
       return true
     },
     countOutdated: async (keyId) =>
-      [...tables.organization_api_credential, ...tables.gsc_connection].filter(
+      [...tables.organization_api_credential, ...tables.gsc_connection, ...(tables.discord_webhook ?? [])].filter(
         (r) => !r.payload.startsWith(`v1.${keyId}.`)
       ).length,
   }

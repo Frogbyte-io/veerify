@@ -78,7 +78,7 @@
                 <Switch
                   :model-value="hook.enabled"
                   :disabled="busyId === hook.id"
-                  :aria-label="hook.enabled ? 'Switch off' : 'Switch on'"
+                  :aria-label="`${hook.enabled ? 'Switch off' : 'Switch on'} ${hook.name}`"
                   @update:model-value="(value) => setEnabled(hook, value)"
                 />
                 <Button
@@ -99,6 +99,7 @@
                   size="icon"
                   class="h-8 w-8"
                   title="Edit"
+                  :aria-label="`Edit ${hook.name}`"
                   :data-testid="`discord-webhook-edit-${hook.id}`"
                   @click="openEditDialog(hook)"
                 >
@@ -109,6 +110,7 @@
                   size="icon"
                   class="h-8 w-8 text-destructive hover:text-destructive"
                   title="Remove"
+                  :aria-label="`Remove ${hook.name}`"
                   :data-testid="`discord-webhook-remove-${hook.id}`"
                   @click="openDeleteDialog(hook)"
                 >
