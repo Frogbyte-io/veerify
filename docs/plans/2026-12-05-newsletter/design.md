@@ -127,7 +127,7 @@ newsletter_subscription
 newsletter_consent_event
   id, subscriberId, listId, action: 'requested'|'confirmed'|'unsubscribed'|'imported'|'api_attested',
   source: 'api'|'form'|'public_site'|'import'|'admin'|'email_link', sourceDetail (form URL, key prefix, import id),
-  consentText, consentTextVersion, ipHash?, userAgent?, attestedByUserId?, lawfulBasis?, at
+  consentText, consentTextVersion?, ipHash?, userAgent?, attestedByUserId?, lawfulBasis?, at
 
 newsletter_template
   id, projectId, name, kind: 'layout'|'custom_html', layoutKey?, html?, blocks jsonb?, isDefault

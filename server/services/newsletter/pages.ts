@@ -28,7 +28,7 @@ export function wantsSignupPage(event: H3Event): boolean {
 export function signupSentPage(event: H3Event) {
   return sendPage(event, {
     title: 'Check your email',
-    body: '<p>We sent you an email. Click the link in it to confirm your subscription.</p>',
+    body: '<p>Thanks! If this address can receive our emails, a confirmation link is on its way. Click it to finish subscribing.</p>',
   })
 }
 

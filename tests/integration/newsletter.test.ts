@@ -507,6 +507,7 @@ describe('browser endpoint', () => {
     expect(subscriptions.map((row) => row.status)).toEqual(['pending', 'pending'])
     const events = await eventsOf(subscriber!.id)
     expect(events[0]).toMatchObject({ source: 'form', sourceDetail: 'https://shop.example.test/blog' })
+    await vi.waitFor(() => expect(mail.sent).toHaveLength(1))
   })
 
   it('shows a page instead of JSON when a plain HTML form posts', async () => {
@@ -518,7 +519,7 @@ describe('browser endpoint', () => {
     })
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toContain('text/html')
-    expect(response.text).toContain('Check your email')
+    expect(response.text).toContain('confirmation link is on its way')
     // The email goes out in the background; let it land before the next test resets the mailbox.
     await vi.waitFor(() => expect(mail.sent).toHaveLength(1))
   })
