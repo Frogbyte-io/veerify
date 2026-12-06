@@ -11586,6 +11586,9 @@ export const openapiPaths = {
         }
       ],
       "responses": {
+        "200": {
+          "description": "Plain HTML form post (form-encoded, accepts text/html): a \"check your email\" page (text/html)"
+        },
         "202": {
           "description": "Accepted; a confirmation email is on its way. `data: { status: 'confirmation_sent' }`"
         },

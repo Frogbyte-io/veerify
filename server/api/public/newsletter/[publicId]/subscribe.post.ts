@@ -24,6 +24,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
+ *       200: { description: "Plain HTML form post (form-encoded, accepts text/html): a \"check your email\" page (text/html)" }
  *       202: { description: "Accepted; a confirmation email is on its way. `data: { status: 'confirmation_sent' }`" }
  *       400: { description: "Invalid body, email address, or consent not given" }
  *       403: { description: "Origin not allowed (`ORIGIN_NOT_ALLOWED`)" }
