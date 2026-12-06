@@ -113,6 +113,27 @@ describe('webhook URL security', () => {
     expect(pinnedAddress).toEqual({ address: '203.0.113.10', family: 4 })
   })
 
+  it('answers list lookups (autoSelectFamily) with the pinned address', async () => {
+    lookupMock.mockResolvedValue([{ address: '2001:db8::10', family: 6 }])
+    let answer: unknown
+
+    requestMock.mockImplementation(
+      (
+        options: { hostname: string; lookup: (...args: [string, object, (...args: unknown[]) => void]) => void },
+        responseHandler: (...args: [MockResponse]) => void
+      ) => {
+        options.lookup(options.hostname, { all: true }, (_error: unknown, addresses: unknown) => {
+          answer = addresses
+        })
+        responseHandler({ statusCode: 204, resume: () => undefined })
+        return { setTimeout: () => undefined, on: () => undefined, end: () => undefined }
+      }
+    )
+
+    await expect(postWebhookJson('https://hooks.example.test/hook', { ok: true })).resolves.toBe(204)
+    expect(answer).toEqual([{ address: '2001:db8::10', family: 6 }])
+  })
+
   it('rejects private DNS answers before opening the delivery request', async () => {
     lookupMock.mockResolvedValue([{ address: '192.168.1.10', family: 4 }])
 
