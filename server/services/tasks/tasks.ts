@@ -118,12 +118,19 @@ async function lastPosition(tx: Tx, projectId: string, status: TaskStatus): Prom
   return row?.value ?? null
 }
 
-async function findTaskRow(projectId: string, taskId: string): Promise<TaskRow | null> {
-  const [row] = await db
+/** Serializes position writes within a project until the transaction ends. */
+async function lockProjectTasks(tx: Tx, projectId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'tasks:' + projectId}))`)
+}
+
+/** The live task, read after `lockProjectTasks`; 404 when it is missing or deleted. */
+async function lockedTaskRow(tx: Tx, projectId: string, taskId: string): Promise<TaskRow> {
+  const [row] = await tx
     .select()
     .from(task)
     .where(and(eq(task.id, taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
-  return row ?? null
+  if (!row) notFound()
+  return row
 }
 
 export async function createTask(
@@ -136,7 +143,7 @@ export async function createTask(
   const status = input.status ?? 'backlog'
 
   const row = await db.transaction(async (tx) => {
-    // Holds the project's counter row lock, so concurrent creates also read the column's last position in turn.
+    await lockProjectTasks(tx, project.id)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, project.id, status), null)
     const [inserted] = await tx
@@ -222,13 +229,13 @@ export async function updateTask(
   _actorUserId: string,
   patch: UpdateTaskInput
 ): Promise<{ task: TaskDto; addedAssigneeIds: string[] }> {
-  const existing = await findTaskRow(projectId, taskId)
-  if (!existing) notFound()
   await assertAssignable(projectId, patch.assigneeIds)
 
   const { assigneeIds, ...fields } = patch
   let addedAssigneeIds: string[] = []
   const row = await db.transaction(async (tx) => {
+    await lockProjectTasks(tx, projectId)
+    const existing = await lockedTaskRow(tx, projectId, taskId)
     const [updated] = await tx
       .update(task)
       .set({
@@ -266,10 +273,9 @@ export async function updateTask(
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */
 export async function moveTask(projectId: string, taskId: string, input: MoveTaskInput): Promise<TaskDto> {
-  const existing = await findTaskRow(projectId, taskId)
-  if (!existing) notFound()
-
   const row = await db.transaction(async (tx) => {
+    await lockProjectTasks(tx, projectId)
+    const existing = await lockedTaskRow(tx, projectId, taskId)
     const column = await tx
       .select({ id: task.id, position: task.position })
       .from(task)
@@ -282,12 +288,15 @@ export async function moveTask(projectId: string, taskId: string, input: MoveTas
       if (index === -1) badRequest('Neighbouring task must be in the target column')
       return index
     }
-    // A missing side is the card next to the given one; with neither, the card goes to the end of the column.
+    // Placed against the live column: right below `beforeId`, else right above `afterId`, else at the end.
+    const anchorAfter = input.afterId ? indexOf(input.afterId) : null
     let beforeIndex: number | null = input.beforeId ? indexOf(input.beforeId) : null
-    let afterIndex: number | null = input.afterId ? indexOf(input.afterId) : null
-    if (beforeIndex === null && afterIndex === null) beforeIndex = column.length ? column.length - 1 : null
-    else if (afterIndex === null) afterIndex = beforeIndex! + 1 < column.length ? beforeIndex! + 1 : null
-    else if (beforeIndex === null) beforeIndex = afterIndex > 0 ? afterIndex - 1 : null
+    let afterIndex: number | null = null
+    if (beforeIndex !== null) afterIndex = beforeIndex + 1 < column.length ? beforeIndex + 1 : null
+    else if (anchorAfter !== null) {
+      afterIndex = anchorAfter
+      beforeIndex = anchorAfter > 0 ? anchorAfter - 1 : null
+    } else beforeIndex = column.length ? column.length - 1 : null
 
     const positionAt = (index: number | null) => (index === null ? null : column[index]!.position)
     if (needsRebalance(positionAt(beforeIndex), positionAt(afterIndex))) {
