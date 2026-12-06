@@ -35,10 +35,10 @@ const tasksPageMixin = {
   },
 
   watch: {
-    // Epics belong to one project: drop the old choices and any answer still on its way.
+    // Epics belong to one project: drop the old choices. An answer for the old project is ignored by
+    // loadEpics; this runs after the new project's load has started, so it must not invalidate that one.
     'project.id'(this: Host) {
       this.epics = []
-      this.epicsRequest++
     },
   },
 
