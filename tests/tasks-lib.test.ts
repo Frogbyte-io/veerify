@@ -42,10 +42,11 @@ describe('task keys', () => {
 
   it('parses a ref case-insensitively', () => {
     expect(parseTaskRef('veer-31')).toEqual({ key: 'VEER', number: 31 })
+    expect(parseTaskRef('VEER-2147483647')).toEqual({ key: 'VEER', number: 2147483647 })
   })
 
   it('rejects refs that are not KEY-<positive int>', () => {
-    for (const ref of ['VEER-0', 'VEER', '1-2', 'VEER-1x']) {
+    for (const ref of ['VEER-0', 'VEER', '1-2', 'VEER-1x', 'VEER-2147483648', 'VEER-9999999999']) {
       expect(parseTaskRef(ref), ref).toBeNull()
     }
   })
