@@ -93,7 +93,7 @@ async function getSettings(projectId: string) {
 }
 
 /** The key prefix and Done retention of a space; null for a project whose Tasks settings do not exist yet. */
-async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRetentionDays: number } | null> {
+export async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRetentionDays: number } | null> {
   if (space.kind === 'personal') return { key: PERSONAL_TASK_KEY, doneRetentionDays: PERSONAL_DONE_RETENTION_DAYS }
   return getSettings(space.projectId)
 }
