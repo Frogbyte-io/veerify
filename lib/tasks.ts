@@ -42,7 +42,7 @@ export function parseTaskRef(ref: string): { key: string; number: number } | nul
   const match = /^([A-Za-z][A-Za-z0-9]{1,9})-([1-9][0-9]*)$/.exec(ref.trim())
   if (!match) return null
   const number = Number(match[2])
-  if (!Number.isSafeInteger(number)) return null
+  if (number > 2147483647) return null
   return { key: match[1]!.toUpperCase(), number }
 }
 
