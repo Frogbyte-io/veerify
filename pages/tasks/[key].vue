@@ -273,7 +273,9 @@ export default {
       try {
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
         if (version !== this.writeVersion || this.savesInFlight > 0) {
+          // Read again: now if nothing is being typed or saved, else when that ends.
           this.refreshPending = true
+          this.runPendingRefresh()
           return
         }
         this.applyTask(response.data)
