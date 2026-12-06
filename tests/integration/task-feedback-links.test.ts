@@ -2,18 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-// The status flow's side effects (members, subscribers, Discord, mail, reviews) are covered by its own tests.
-const sideEffects = vi.hoisted(() => ({ notifyProjectMembers: vi.fn(async () => [] as string[]) }))
-vi.mock('../../server/utils/notifications', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  notifyProjectMembers: sideEffects.notifyProjectMembers,
-  notifyFeedbackSubscribers: vi.fn(async () => {}),
-}))
-vi.mock('../../server/services/discord/dispatch', () => ({ queueDiscordEvent: vi.fn() }))
-vi.mock('../../server/utils/feedback-support-notifications', () => ({ notifyLinkedFeedbackContacts: vi.fn() }))
-vi.mock('../../server/services/marketing/reviews/hooks', () => ({ onFeedbackStatusChanged: vi.fn() }))
-vi.mock('../../lib/email', () => ({ sendStatusChangeNotificationEmail: vi.fn() }))
-
 import { db } from '../../server/database/drizzle'
 import { feedback, feedbackStatus } from '../../server/database/schema/feedback'
 import { taskFeedbackLink } from '../../server/database/schema/tasks'
@@ -27,6 +15,18 @@ import {
 import { addTaskLink, listTaskLinks, removeTaskLink } from '../../server/services/tasks/links'
 import { createTask, listTasks } from '../../server/services/tasks/tasks'
 import { taskFixture } from './task-fixtures'
+
+// The status flow's side effects (members, subscribers, Discord, mail, reviews) are covered by its own tests.
+const sideEffects = vi.hoisted(() => ({ notifyProjectMembers: vi.fn(async () => [] as string[]) }))
+vi.mock('../../server/utils/notifications', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  notifyProjectMembers: sideEffects.notifyProjectMembers,
+  notifyFeedbackSubscribers: vi.fn(async () => {}),
+}))
+vi.mock('../../server/services/discord/dispatch', () => ({ queueDiscordEvent: vi.fn() }))
+vi.mock('../../server/utils/feedback-support-notifications', () => ({ notifyLinkedFeedbackContacts: vi.fn() }))
+vi.mock('../../server/services/marketing/reviews/hooks', () => ({ onFeedbackStatusChanged: vi.fn() }))
+vi.mock('../../lib/email', () => ({ sendStatusChangeNotificationEmail: vi.fn() }))
 
 const f = taskFixture('task_feedback')
 const actor = { id: f.ownerId, name: 'Owner' }
@@ -82,6 +82,16 @@ describe('task feedback links and external links (real Postgres)', () => {
     const [row] = await db.select().from(feedback).where(eq(feedback.id, open))
     expect(row!.status).toBe('completed')
     expect(await completeLinkedFeedback(f.proj.id, t.id, actor)).toEqual([])
+  })
+
+  it('two concurrent completes change and notify each post once', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Double click', status: 'done' })
+    const id = await post(f.proj.id, f.productIds.proj, 'open')
+    await linkTaskFeedback(f.proj.id, t.id, id, f.ownerId)
+    sideEffects.notifyProjectMembers.mockClear()
+    const results = await Promise.all([1, 2].map(() => completeLinkedFeedback(f.proj.id, t.id, actor)))
+    expect(results.flat().map((p) => p.id)).toEqual([id])
+    expect(sideEffects.notifyProjectMembers).toHaveBeenCalledTimes(1)
   })
 
   it("completeLinkedFeedback is 400 when the project's custom statuses have no completed", async () => {

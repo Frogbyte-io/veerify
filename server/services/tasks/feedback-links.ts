@@ -111,7 +111,9 @@ export async function completeLinkedFeedback(
     .orderBy(asc(taskFeedbackLink.createdAt))
   const changed: LinkedFeedbackDto[] = []
   for (const { post } of pending) {
-    const updated = await changeFeedbackStatus(post, COMPLETED, actor)
+    // Only from the status read above: a concurrent second request changes (and notifies) nothing.
+    const updated = await changeFeedbackStatus(post, COMPLETED, actor, { onlyFromCurrent: true })
+    if (!updated) continue
     changed.push({
       id: updated.id,
       title: updated.title,

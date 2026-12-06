@@ -6,7 +6,7 @@ import { epic, task, taskProjectSettings, type EpicRow } from '~/server/database
 import { formatEpicKey, parseEpicRef, TASK_STATUSES, type EpicStatus, type TaskStatus } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateEpicInput, ListEpicsQuery, UpdateEpicInput } from '~/server/utils/task-input'
-import { allocateTaskNumber } from './counter'
+import { allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { ensureTaskSettings } from './settings'
 
 export type EpicDto = {
@@ -82,6 +82,7 @@ export async function createEpic(
 ): Promise<EpicDto> {
   const settings = await ensureTaskSettings(project)
   const row = await db.transaction(async (tx) => {
+    await lockProjectTasks(tx, project.id)
     const number = await allocateTaskNumber(tx, project.id)
     const [inserted] = await tx
       .insert(epic)
@@ -127,12 +128,16 @@ export async function getEpic(projectId: string, ref: string): Promise<EpicDto |
   return dto!
 }
 
-/** Whether `epicId` is an epic of the project. */
-export async function isProjectEpic(projectId: string, epicId: string): Promise<boolean> {
-  const [row] = await db
+/**
+ * Whether `epicId` is an epic of the project. Inside a transaction the row is share-locked, so the epic
+ * cannot be deleted before the caller's write that references it commits.
+ */
+export async function isProjectEpic(projectId: string, epicId: string, tx?: Tx): Promise<boolean> {
+  const [row] = await (tx ?? db)
     .select({ id: epic.id })
     .from(epic)
     .where(and(eq(epic.id, epicId), eq(epic.projectId, projectId)))
+    .for('share')
   return Boolean(row)
 }
 
