@@ -183,8 +183,8 @@ test('new project statuses tab shows the default starting workflow without decli
   expect(initialStatuses.map((status) => status.value)).not.toContain('declined')
 
   await activateProject(request, projectSlug)
-  await page.goto(`/feedback?view=settings&section=statuses`, { waitUntil: 'domcontentloaded', timeout: 180_000 })
-  await expect(page).toHaveURL(/section=statuses/)
+  await page.goto(`/feedback/settings?tab=statuses`, { waitUntil: 'domcontentloaded', timeout: 180_000 })
+  await expect(page).toHaveURL(/tab=statuses/)
   await expect(page.getByRole('heading', { name: 'Feedback Statuses' })).toBeVisible()
   await expect(
     page.getByText(
@@ -234,8 +234,8 @@ test('feedback settings categories tab reorders categories through drag and drop
   expect(featureCategory?.id).toBeTruthy()
 
   await activateProject(request, projectSlug)
-  await page.goto(`/feedback?view=settings&section=categories`, { waitUntil: 'domcontentloaded', timeout: 180_000 })
-  await expect(page).toHaveURL(/section=categories/)
+  await page.goto(`/feedback/settings?tab=categories`, { waitUntil: 'domcontentloaded', timeout: 180_000 })
+  await expect(page).toHaveURL(/tab=categories/)
   await expect(page.getByRole('heading', { name: 'Feedback Categories' })).toBeVisible()
   await expect(page.locator('[data-testid^="product-category-item-"]')).toHaveCount(2)
 

@@ -158,7 +158,8 @@ test.describe('support sending domains', () => {
     return page
   }
 
-  const settingsPath = () => `/inbox/settings?inboxId=${fixture.primaryInboxId}`
+  // Inbox settings show one section per tab: General by default, `tab` picks another.
+  const settingsPath = (tab = '') => `/inbox/settings?inboxId=${fixture.primaryInboxId}${tab ? `&tab=${tab}` : ''}`
   // Domains live in Project settings -> Email; the From address picker stays in inbox settings.
   const domainsPath = () => '/project/settings?tab=email'
   const asRole = (role: SupportPermissionRole) => fixture.users[role]
@@ -680,7 +681,7 @@ test.describe('support sending domains', () => {
 
     test('the channel card shows the platform forwarding address with a copy button', async ({ browser }) => {
       const baseURL = getPlaywrightBaseURL()
-      const page = await openStubbed(browser, { list: () => ok(listPayload()) })
+      const page = await openStubbed(browser, { list: () => ok(listPayload()) }, settingsPath('channel'))
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL })
       await page.route(/\/api\/support\/channel-status(\?.*)?$/, async (route) => {
         const response = await route.fetch()
@@ -765,13 +766,14 @@ test.describe('support sending domains', () => {
       await expect(page.getByTestId('support-from-picker')).toHaveAttribute('data-policy', 'project', {
         timeout: 20_000,
       })
+      await page.getByTestId('support-settings-tab-channel').click()
       await expect(page.getByTestId('support-settings-platform-create')).toBeVisible()
     })
 
     test('the forwarding button follows platformForwardingEnabled, not the sending-domains flag', async ({
       browser,
     }) => {
-      const page = await openStubbed(browser, { list: () => ok(listPayload()) })
+      const page = await openStubbed(browser, { list: () => ok(listPayload()) }, settingsPath('channel'))
       await stubChannelStatus(page, { platformForwardingEnabled: false, platformAddress: null })
       await page.reload({ waitUntil: 'domcontentloaded' })
       await expect(page.getByTestId('support-settings-channel-webhook')).toBeVisible({ timeout: 20_000 })
@@ -779,7 +781,7 @@ test.describe('support sending domains', () => {
     })
 
     test('platform rows cannot be removed and regenerating asks first', async ({ browser }) => {
-      const page = await openStubbed(browser, { list: () => ok(listPayload()) })
+      const page = await openStubbed(browser, { list: () => ok(listPayload()) }, settingsPath('addresses'))
       await stubChannelStatus(page, {
         platformForwardingEnabled: true,
         platformAddress: 'acme-support-k3m9qz@veerifymail.test',
@@ -825,6 +827,7 @@ test.describe('support sending domains', () => {
       await expect(addressList).toContainText('acme-support-k3m9qz@veerifymail.test')
       await expect(page.getByRole('button', { name: /^Remove receiving address/ })).toHaveCount(0)
 
+      await page.getByTestId('support-settings-tab-channel').click()
       await page.getByTestId('support-settings-platform-regenerate').click()
       await expect(page.getByRole('dialog', { name: 'Regenerate forwarding address' })).toContainText(
         'old address stops working'

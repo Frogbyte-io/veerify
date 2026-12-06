@@ -11,12 +11,28 @@
       :description="feature.description"
       :muted="!localFeatures[feature.key]"
     >
-      <Switch
-        :model-value="localFeatures[feature.key]"
-        :disabled="savingFeature === feature.key"
-        :aria-label="feature.label"
-        @update:model-value="toggleFeature(feature.key, $event)"
-      />
+      <div class="flex items-center gap-2">
+        <!-- A link, not a form control: it stays usable for members while the fieldset is disabled -->
+        <Button
+          v-if="feature.settingsUrl && localFeatures[feature.key]"
+          as-child
+          variant="ghost"
+          size="sm"
+          class="text-muted-foreground"
+        >
+          <NuxtLink :to="feature.settingsUrl" :data-testid="`project-tools-settings-${feature.key}`">
+            <Icon name="lucide:settings" class="h-4 w-4 sm:mr-1.5" />
+            <span class="sr-only sm:not-sr-only">Settings</span>
+            <span class="sr-only"> for {{ feature.label }}</span>
+          </NuxtLink>
+        </Button>
+        <Switch
+          :model-value="localFeatures[feature.key]"
+          :disabled="savingFeature === feature.key"
+          :aria-label="feature.label"
+          @update:model-value="toggleFeature(feature.key, $event)"
+        />
+      </div>
     </SettingsRow>
 
     <!-- Disable Feature Confirmation Dialog -->

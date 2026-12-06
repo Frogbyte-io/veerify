@@ -146,6 +146,43 @@ The `mail_*` tools wrap Project settings → Email. Domains and forwards need a 
 
 `forwardTo` needs `forwarding: true` in `mail_list_addresses`; without it, addresses deliver to the Inbox only.
 
+### "Change a tool's settings"
+
+Every tool with settings has one page, `/<tool>/settings`, linked from Project settings → Tools. Everything on those
+pages is in the API and works with a personal key; `search_api` with the `tag` finds the operations.
+
+| Page                                           | Tag                  | Operations                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project settings → Tools                       | `Projects`           | `PUT /api/projects/{slug}` (`settings.*Enabled`, see the note above)                                                                                                                                                                                                          |
+| Project settings → API keys                    | `Projects`           | `listProjectApiKeys` (`?kind=server`), `createProjectApiKey`, `revokeProjectApiKey`: see the server keys recipe below                                                                                                                                                         |
+| Feedback settings (`/feedback/settings`)       | `Projects`           | Categories (`listProjectCategories`, `createProjectCategory`, …), statuses (`listProjectStatuses`, `createProjectStatus`, …), GitHub (`getProjectGithubIntegration`, `updateProjectGithubIntegration`), app keys (`createProjectApiKey` with `kind: "app"` and a `productId`) |
+| Inbox settings (`/inbox/settings`)             | `Support`            | Inbox, members, canned responses, SLA, CSAT, automation, project policy, website forms (`listSupportForms`, `createSupportForm`, …)                                                                                                                                           |
+| Marketing settings (`/marketing/settings`)     | `Marketing`          | `getMarketingSite`, `putMarketingSite`, search terms under `/api/marketing/projects/{projectId}/terms`                                                                                                                                                                        |
+| Status settings (`/dashboard/status/settings`) | `Status`, `Projects` | `getStatusSubscription`, `setStatusSubscription` (your own alert emails), Discord webhooks (`listProjectDiscordWebhooks`, `updateProjectDiscordWebhook` with `monitor_down`/`monitor_up`)                                                                                     |
+| Newsletter settings (`/newsletter/settings`)   | `Newsletter`         | `listNewsletterLists`, `updateNewsletterList` (`showOnPublicSite`, `browserSignupsEnabled`, `allowedOrigins`, `apiConsentAllowed`)                                                                                                                                            |
+
+Connecting GitHub is still a browser OAuth flow; the rest of Feedback settings is not.
+
+### "Create a server key for my website"
+
+Server keys (`vfy_srv_…`) belong to the project, not to a tool: one key serves Inbox website forms and newsletter
+signups. They are secrets. A server key skips the allowed-websites check, the hidden spam field and the rate limits,
+and can start newsletter subscriptions as confirmed on lists with `apiConsentAllowed`.
+
+1. `whoami`. Project admins only.
+2. `call_api` `GET /api/projects/{slug}/api-keys` with `query: { "kind": "server" }` to see existing keys (names,
+   prefixes, last used; never the key).
+3. `call_api` `POST /api/projects/{slug}/api-keys` with `{ "name": "Shop backend", "kind": "server" }`. The response
+   carries the key once.
+4. Hand the key to the user to store as a secret on their server. Do not write it into a repository, browser code, a
+   mobile app or a chat log that others read, and do not keep it yourself.
+5. To rotate or after a leak: create the new key, let the user deploy it, then `call_api`
+   `DELETE /api/projects/{slug}/api-keys/{keyId}`.
+
+Personal keys may create and revoke server keys (a project-admin decision, the same as in the browser). Ask the user
+before creating one. Sites that post from the browser don't need a key at all: they use the form's or list's public
+ID and its allowed websites.
+
 ### "Start a newsletter and add our beta testers"
 
 The newsletter has no dedicated tools: `search_api` with `tag: "Newsletter"` lists its operations, and `call_api` runs
@@ -178,6 +215,17 @@ beta invites and product news by email." }`. Each list holds its own settings: `
 What stays closed to keys: `GET .../subscribers/{subscriberId}` (one person's full export with consent history)
 needs a browser session and returns 403, and `call_api` refuses the confirmation and unsubscribe links
 (`/api/newsletter/confirm/`, `/api/newsletter/u/`) because they act for the recipient.
+
+Newsletter settings (`/newsletter/settings`) shows every signup option, list by list. The same options through the API:
+
+- Signup box on the public site: `updateNewsletterList` with `{ "showOnPublicSite": true }`. It only appears on
+  public projects.
+- A form on your own website: `updateNewsletterList` with
+  `{ "browserSignupsEnabled": true, "allowedOrigins": ["https://www.example.com"] }`. The form posts to
+  `/api/public/newsletter/{publicId}/subscribe` with the list's `publicId`, the consent text and `consent_version`;
+  no key.
+- From your backend: a project server key (see "Create a server key for my website") and
+  `POST /api/v1/newsletter/subscribers`.
 
 ## 6. Importing feedback from another tool
 

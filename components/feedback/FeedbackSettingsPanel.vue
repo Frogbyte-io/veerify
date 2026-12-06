@@ -1,18 +1,6 @@
 <template>
-  <div class="space-y-5" data-testid="feedback-settings">
-    <div v-if="isLoading" class="space-y-5" data-testid="feedback-settings-loading">
-      <Skeleton class="h-9 w-80" />
-      <div class="space-y-3">
-        <Skeleton class="h-5 w-48" />
-        <Skeleton class="h-64 w-full rounded-lg" />
-      </div>
-    </div>
-
-    <div
-      v-else-if="error"
-      class="rounded-lg border bg-card px-4 py-8 text-center"
-      data-testid="feedback-settings-error"
-    >
+  <div data-testid="feedback-settings">
+    <div v-if="error" class="rounded-lg border bg-card px-4 py-8 text-center" data-testid="feedback-settings-error">
       <Icon name="lucide:alert-circle" class="mx-auto mb-3 h-8 w-8 text-destructive" />
       <p class="mb-2 font-medium">Failed to load feedback settings</p>
       <p class="mb-4 text-sm text-muted-foreground">{{ error }}</p>
@@ -22,59 +10,47 @@
       </Button>
     </div>
 
-    <div v-else-if="projectData" class="space-y-5">
-      <div class="flex flex-wrap gap-1 border-b" role="tablist" aria-label="Feedback settings">
-        <button
-          v-for="section in sections"
-          :key="section.id"
-          type="button"
-          role="tab"
-          :aria-selected="activeSection === section.id"
-          :data-testid="`feedback-settings-tab-${section.id}`"
-          :class="
-            cn(
-              '-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
-              activeSection === section.id
-                ? 'border-primary text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            )
-          "
-          @click="setSection(section.id)"
-          @pointerenter="prefetchSection(section.id)"
+    <SettingsTabs
+      v-else
+      :tabs="sections"
+      default-tab="defaults"
+      test-id-prefix="feedback-settings"
+      :loading="isLoading || !projectData"
+      :skeleton-count="sections.length"
+      :aliases="{ manage: 'defaults' }"
+      @prefetch="prefetchSection"
+      @change="prefetchSection"
+    >
+      <template #default="{ active, warm }">
+        <p
+          v-if="isLocked(active)"
+          class="mb-4 flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground"
+          data-testid="feedback-settings-lock"
         >
-          <Icon :name="section.icon" class="h-4 w-4" />
-          {{ section.label }}
-        </button>
-      </div>
-
-      <p
-        v-if="!isAdmin && section.adminOnly"
-        class="flex items-center gap-2 text-sm text-muted-foreground"
-        data-testid="feedback-settings-lock"
-      >
-        <Icon name="lucide:lock" class="h-4 w-4" />
-        Project admins can change this.
-      </p>
-
-      <fieldset
-        :disabled="!isAdmin && section.adminOnly"
-        :class="cn('min-w-0', !isAdmin && section.adminOnly ? 'pointer-events-none select-none opacity-70' : '')"
-      >
-        <KeepAlive>
-          <component
-            :is="section.component"
-            v-bind="sectionProps"
-            @categories-updated="onCategoriesUpdated"
-            @statuses-updated="onStatusesUpdated"
-            @feedback-default-updated="onFeedbackDefaultUpdated"
-            @feedback-default-invalidated="invalidateFeedbackDefault"
-            @feedback-default-status-replaced="onFeedbackDefaultStatusReplaced"
-            @github-integration-updated="onGithubIntegrationUpdated"
-            @github-repos-invalidated="invalidateGithubRepos"
-          />
-        </KeepAlive>
-      </fieldset>
-    </div>
+          <Icon name="lucide:lock" class="h-4 w-4" />
+          Project admins can change this.
+        </p>
+        <!-- Warm (visited or hovered) sections stay mounted, so revisiting one neither remounts nor refetches -->
+        <div v-for="id in warm" v-show="id === active" :key="id">
+          <fieldset
+            :disabled="isLocked(id)"
+            :class="cn('m-0 min-w-0 border-0 p-0', isLocked(id) ? 'pointer-events-none select-none opacity-70' : '')"
+          >
+            <component
+              :is="sectionComponent(id)"
+              v-bind="sectionProps(id, active)"
+              @categories-updated="onCategoriesUpdated"
+              @statuses-updated="onStatusesUpdated"
+              @feedback-default-updated="onFeedbackDefaultUpdated"
+              @feedback-default-invalidated="invalidateFeedbackDefault"
+              @feedback-default-status-replaced="onFeedbackDefaultStatusReplaced"
+              @github-integration-updated="onGithubIntegrationUpdated"
+              @github-repos-invalidated="invalidateGithubRepos"
+            />
+          </fieldset>
+        </div>
+      </template>
+    </SettingsTabs>
   </div>
 </template>
 
@@ -146,8 +122,8 @@ function createResources() {
 }
 
 /**
- * Feedback tool settings for the active project: manage list, categories,
- * statuses, the GitHub integration and app keys (admins). The section lives in `?section=` so it
+ * Feedback tool settings for the active project (`/feedback/settings`): manage list, categories,
+ * statuses, the GitHub integration and app keys (admins). The section lives in `?tab=` (SettingsTabs) so it
  * can be linked. Members see the admin-only sections read-only with a lock line.
  */
 export default {
@@ -178,18 +154,44 @@ export default {
 
   computed: {
     sections() {
-      return SECTIONS.filter((s) => this.isAdmin || !s.hiddenForMembers)
+      return SECTIONS.filter((s) => this.isAdmin || !s.hiddenForMembers).map(({ id, label, icon }) => ({
+        id,
+        label,
+        icon,
+      }))
     },
-    activeSection() {
-      const wanted = String(this.$route.query.section || '')
+    // The section asked for in the URL (SettingsTabs owns `?tab=`), or the default one.
+    requestedSection() {
+      const raw = Array.isArray(this.$route.query.tab) ? this.$route.query.tab[0] : this.$route.query.tab
+      const wanted = raw === 'manage' ? 'defaults' : String(raw || '')
       return this.sections.some((s) => s.id === wanted) ? wanted : 'defaults'
     },
-    section() {
-      return this.sections.find((s) => s.id === this.activeSection)
+  },
+
+  watch: {
+    projectSlug() {
+      this.loadProject()
     },
-    sectionProps() {
+  },
+
+  async mounted() {
+    await this.loadProject()
+  },
+
+  methods: {
+    cn,
+
+    sectionComponent(id) {
+      return SECTIONS.find((s) => s.id === id)?.component || 'FeedbackSettingsDefaults'
+    },
+
+    isLocked(id) {
+      return !this.isAdmin && SECTIONS.find((s) => s.id === id)?.adminOnly === true
+    },
+
+    sectionProps(id, active) {
       const base = { project: this.projectData }
-      switch (this.activeSection) {
+      switch (id) {
         case 'categories':
           return {
             ...base,
@@ -215,7 +217,7 @@ export default {
             refreshIntegration: () => this.ensureGithubIntegrationLoaded({ force: true }),
             ensureReposLoaded: () => this.ensureGithubReposLoaded(),
             refreshRepos: () => this.ensureGithubReposLoaded({ force: true }),
-            isActive: true,
+            isActive: id === active,
           }
         default:
           return {
@@ -227,25 +229,6 @@ export default {
             refresh: () => this.ensureDefaultFeedbackLoaded({ force: true }),
           }
       }
-    },
-  },
-
-  watch: {
-    projectSlug() {
-      this.loadProject()
-    },
-  },
-
-  async mounted() {
-    await this.loadProject()
-  },
-
-  methods: {
-    cn,
-
-    setSection(id) {
-      this.$router.replace({ query: { ...this.$route.query, section: id } })
-      this.prefetchSection(id)
     },
 
     prefetchSection(id) {
@@ -398,9 +381,9 @@ export default {
         if (Array.isArray(this.projectData.categories)) {
           this.setResourceReady('categories', this.cloneArray(this.projectData.categories))
         }
-        await this.warmSection(this.activeSection).catch(() => null)
+        await this.warmSection(this.requestedSection).catch(() => null)
         if (
-          this.activeSection === 'github' &&
+          this.requestedSection === 'github' &&
           (this.resources.githubIntegration.data?.hasAccessToken || this.$route.query.githubConnected === '1')
         ) {
           await this.ensureGithubReposLoaded().catch(() => null)

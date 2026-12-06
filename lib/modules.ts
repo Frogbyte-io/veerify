@@ -25,6 +25,11 @@ export interface VeerifyModule {
   dataLabel: string
   /** Value when `project.settings[key]` is unset */
   default: boolean
+  /**
+   * The tool's settings page, when it has one. Every tool with settings has exactly one, at
+   * `<tool route>/settings` with `SettingsTabs`; Project settings → Tools links to it.
+   */
+  settingsUrl?: string
 }
 
 export type ModuleKey = VeerifyModule['key']
@@ -38,6 +43,7 @@ export const MODULES: readonly VeerifyModule[] = [
     description: 'Let users submit, vote on, and discuss feedback for each product',
     dataLabel: 'feedback data',
     default: true,
+    settingsUrl: '/feedback/settings',
   },
   {
     key: 'roadmapEnabled',
@@ -62,6 +68,7 @@ export const MODULES: readonly VeerifyModule[] = [
     description: "One shared inbox for your project's email: conversations, contacts and helpdesk tools",
     dataLabel: 'inbox conversations',
     default: false,
+    settingsUrl: '/inbox/settings',
   },
   {
     key: 'marketingEnabled',
@@ -70,6 +77,7 @@ export const MODULES: readonly VeerifyModule[] = [
     description: 'Audit your site, track how AI assistants recommend you, and monitor mentions',
     dataLabel: 'marketing data',
     default: false,
+    settingsUrl: '/marketing/settings',
   },
   {
     key: 'statusEnabled',
@@ -78,6 +86,7 @@ export const MODULES: readonly VeerifyModule[] = [
     description: 'Check sites, mail servers and providers, and get alerts by email and Discord when one goes down',
     dataLabel: 'monitors and incidents',
     default: false,
+    settingsUrl: '/dashboard/status/settings',
   },
   {
     key: 'newsletterEnabled',
@@ -86,6 +95,7 @@ export const MODULES: readonly VeerifyModule[] = [
     description: 'Collect newsletter subscribers with double opt-in and a consent record',
     dataLabel: 'newsletter lists and subscribers',
     default: false,
+    settingsUrl: '/newsletter/settings',
   },
 ]
 
@@ -107,6 +117,11 @@ export function resolveProjectModules(settings: Record<string, unknown> | null |
       return [module.key, typeof value === 'boolean' ? value : module.default]
     })
   ) as ModuleSettings
+}
+
+/** The settings page of a tool, or `null` for tools without settings (Roadmap, Changelog). */
+export function moduleSettingsUrl(key: ModuleKey): string | null {
+  return MODULES.find((module) => module.key === key)?.settingsUrl ?? null
 }
 
 /** Whether a single tool is on for a project's settings. */

@@ -108,5 +108,5 @@ export default defineEventHandler(async (event) => {
     maxAge: 60 * 60 * 12,
   })
 
-  return sendRedirect(event, `/products/${stateCookie.projectSlug}?githubConnected=1#github`)
+  return sendRedirect(event, '/feedback/settings?tab=github&githubConnected=1')
 })

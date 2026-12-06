@@ -51,7 +51,20 @@ test('an admin creates a list, adds a subscriber and sees their consent history'
     const row = page.locator(`[data-testid="newsletter-list-row"][data-list-slug="product-news-${suffix}"]`)
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Connect' }).click()
-    await expect(row.getByTestId('newsletter-list-connect')).toContainText('/api/v1/newsletter/subscribers')
+    const connect = row.getByTestId('newsletter-list-connect')
+    // Website signups are off by default; the server API is the advanced option and points at the project's keys.
+    await expect(connect).toContainText('Website signups are off for this list')
+    await connect.getByText('Advanced: from your server (API)').click()
+    await expect(connect.getByTestId('newsletter-list-connect-server')).toContainText('/api/v1/newsletter/subscribers')
+    await expect(connect.getByTestId('project-server-key-notice')).toBeVisible()
+
+    // Newsletter settings: every signup option per list, and the privacy rules.
+    await page.goto('/newsletter/settings')
+    await expect(page.getByTestId('newsletter-settings-signups')).toBeVisible()
+    await expect(page.getByTestId('newsletter-settings-website')).toContainText(listName)
+    await expect(page.getByTestId('newsletter-settings-server')).toContainText(`product-news-${suffix}`)
+    await page.getByTestId('newsletter-settings-tab-privacy').click()
+    await expect(page.getByTestId('newsletter-settings-privacy')).toContainText('Unconfirmed signups')
 
     await page.goto('/newsletter')
     await expect(page.getByTestId('newsletter-subscribers-page')).toBeVisible()

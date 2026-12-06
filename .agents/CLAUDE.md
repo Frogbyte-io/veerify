@@ -490,8 +490,18 @@ The hierarchy is **Organization (UI: "workspace") → Project → Product**. The
   public/private flag (`feedback.productId` is required); roadmap and changelog are project-wide and filter/tag by
   product. A project always has ≥ 1 product; with exactly one, the UI hides the product layer.
 - Tools are switched per project only, in `project.settings` (`feedbackEnabled`, `roadmapEnabled`,
-  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `newsletterEnabled`; see `lib/modules.ts`).
-- The Support tool is called **Inbox** in the UI (dashboard routes `/inbox`, `/inbox/contacts`, `/inbox/settings`). Internal
+  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`, `newsletterEnabled`; see `lib/modules.ts`).
+- Each tool with settings has exactly one settings page, `<tool route>/settings` (`settingsUrl` in `lib/modules.ts`):
+  `/feedback/settings`, `/inbox/settings`, `/marketing/settings`, `/dashboard/status/settings`, `/newsletter/settings`.
+  It uses `SettingsTabs` and is linked from Project settings → Tools, from the tool's sidebar group when it has one
+  (Inbox, Marketing, Newsletter) and otherwise from a gear in the tool page's header (Feedback, Status). Every setting
+  on these pages has a documented API operation that works with personal keys (`tests/tool-settings.test.ts`).
+- Project server keys (`vfy_srv_`, `project_api_key.kind = 'server'`) belong to the project, not to a tool: they are
+  managed only in Project settings → API keys (`ProjectSettingsApiKeys`, project admins). Tools that take one (Inbox
+  website forms, Newsletter) show `ProjectServerKeyNotice` instead of their own key list. Feedback app keys
+  (`vfy_pub_`, product-scoped, not secret) stay in Feedback settings → App keys.
+- The Support tool is called **Inbox** in the UI (dashboard routes `/inbox`, `/inbox/contacts`, `/inbox/settings` with one
+  tab per section, `?tab=`; old `#section` links still work). Internal
   names stay `support`: the `supportEnabled` key, `/api/support/*`, `support_*` tables, `server/utils/support-*`. Each
   address has a behaviour, Mail or Helpdesk (SLAs, CSAT, auto-replies). Use "Inbox"/"Helpdesk" in user-facing text.
 - Marketing provider keys, budgets/usage, email suppression and LLM data consent are organization-level.
@@ -528,11 +538,12 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/feedback/[id]/vote`                                                               | Optional | Project and product must be public (voting is public-facing)                                                    |
 | `GET /api/dashboard/overview`                                                                | Required | Overview for the scope (`requireScopedProjects`, `?projects=`); only tools on, inboxes you can work in          |
 | `POST /api/v1/feedback`                                                                      | App key  | Creates feedback on the key's product (key is the authorization; bypasses public checks)                        |
-| `/api/projects/[slug]/api-keys`                                                              | Required | Project admins manage app keys (Feedback settings → App keys)                                                   |
+| `/api/projects/[slug]/api-keys`                                                              | Required | Project admins: server keys (`?kind=server`, Project settings → API keys) and app keys (Feedback settings)      |
 | `POST /api/v1/forms/[formSlug]/submissions`                                                  | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`      |
 | `POST /api/public/forms/[publicId]/submissions`                                              | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`     |
 | `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                    | Required | Project admins manage website forms (Inbox settings → Website forms)                                            |
 | `/api/status/projects/[projectId]/monitors` (+ `/[monitorId]`, `/check`, `/heartbeat-token`) | Required | Members read (Status tool on); project admins create, edit, pause, check now. Incidents: members acknowledge    |
+| `GET/PUT /api/status/projects/[projectId]/subscription`                                      | Required | Members read and set their own alert emails; project admins also see every subscriber (Status settings)         |
 | `GET/POST/HEAD /api/public/heartbeat/[token]`                                                | Public   | Heartbeat ping for a heartbeat monitor; 30/min per URL, 300/min per client                                      |
 | `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)              | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                 |
 | `/api/user/api-keys` (+ `/[keyId]`)                                                          | Required | Browser session only (`requireInteractiveSession`); 403 for personal keys. Max 25 active keys per user          |
@@ -552,7 +563,9 @@ A `project_member` row with role `admin` makes them a project admin.
 
 Design and milestones: `docs/plans/2026-12-05-newsletter/design.md`. Schema in `server/database/schema/newsletter.ts`,
 services in `server/services/newsletter/`. N1 (collect) is built: lists, subscribers, consent log, signup endpoints,
-confirmation and preference links, erasure and retention.
+confirmation and preference links, erasure and retention. UI: `/newsletter` (subscribers), `/newsletter/lists` (lists;
+Connect shows the browser snippet first, the server API as the advanced option) and `/newsletter/settings` (Signups:
+every signup option per list; Privacy: the fixed consent and retention rules).
 
 - Every signup goes through `subscribe()` (`server/services/newsletter/subscribe.ts`). Never insert subscriptions
   directly: it holds the suppression check, double opt-in, attestation and consent-event rules.
@@ -609,7 +622,8 @@ Veerify wins. Agent guide: `docs/mcp.md`.
 - Header actions render from the first paint (disabled while loading), skeletons match the content's shape, and each
   `v-if` loading/content branch is a single element (multi-root `<template v-if>` branches break hydration).
 - Settings-style pages use `SettingsTabs` (`?tab=` in the URL; visited and hovered tabs stay mounted; plain list on desktop,
-  underline tabs on phones). Each tab renders `SettingsSection`s, never cards inside cards.
+  underline tabs on phones). Each tab renders `SettingsSection`s, never cards inside cards. That includes every tool's
+  settings page (see Multi-Tenant Data Isolation). A tool that is off shows `ToolSwitchedOff`.
 - Pages that work in the active project read it from `lib/active-project.ts` (`loadActiveProject`), not a raw fetch.
 - The public site is one persistent `PublicProjectShell` (`PublicProjectSite`); tab data goes through
   `lib/public-cache.ts`.

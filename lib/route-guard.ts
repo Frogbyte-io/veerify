@@ -83,6 +83,27 @@ export function legacySupportRedirect(path: string, search = ''): string | null 
   return `/inbox${path.slice('/support'.length)}${search}`
 }
 
+/**
+ * Feedback settings were a view of the board (`/feedback?view=settings&section=<id>`). They are their own page
+ * now, `/feedback/settings?tab=<id>`; old links (bookmarks, the GitHub OAuth return) are forwarded with the
+ * rest of the query.
+ */
+export function legacyFeedbackSettingsRedirect(path: string, search = ''): string | null {
+  if (path !== '/feedback') return null
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+  if (params.get('view') !== 'settings') return null
+  const section = params.get('section')
+  params.delete('view')
+  params.delete('section')
+  // The product filter belongs to the board, not to settings.
+  params.delete('product')
+  const next = new URLSearchParams()
+  if (section) next.set('tab', section)
+  for (const [key, value] of params) next.append(key, value)
+  const query = next.toString()
+  return `/feedback/settings${query ? `?${query}` : ''}`
+}
+
 /** Redirect target for a path on a public host, or null to render it. */
 export function resolvePublicHostRedirect(path: string): string | null {
   return isPublicHostAppRoute(path) ? '/' : null

@@ -13135,6 +13135,47 @@ export const openapiPaths = {
     }
   },
   "/api/status/projects/{projectId}/subscription": {
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Get status alert email settings",
+      "description": "Whether the caller gets an email when a monitor of this project goes down and when it recovers (`subscribed`), and, for project admins, every member who does (`subscribers`; `null` for other members). Change your own setting with `PUT /api/status/projects/{projectId}/subscription`. Discord alerts are set per webhook (`/api/projects/{slug}/discord-webhooks`, events `monitor_down` and `monitor_up`). Any project member; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getStatusSubscription",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ subscribed, canManage, subscribers: [{ userId, name, email, image, since }] | null }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
     "put": {
       "tags": [
         "Status"
