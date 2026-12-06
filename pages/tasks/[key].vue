@@ -79,6 +79,7 @@
           ref="feedback"
           :api="taskApi"
           :project-id="project.id"
+          :project-slug="project.slug"
           :task-status="task.status"
           @changed="refreshActivity"
         />
@@ -128,8 +129,9 @@
           <select
             :value="task.epicId || ''"
             :class="selectClass"
+            :disabled="epicSaving"
             data-testid="task-epic"
-            @change="save({ epicId: $event.target.value || null })"
+            @change="saveEpic($event.target.value || null)"
           >
             <option value="">No epic</option>
             <option v-if="task.epic && !epics.some((epic) => epic.id === task.epicId)" :value="task.epicId">
@@ -245,6 +247,8 @@ export default {
       refreshPending: false,
       showDelete: false,
       showCreate: false,
+      // The epic select waits for its save, so the last pick is the one stored.
+      epicSaving: false,
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -297,12 +301,21 @@ export default {
     /** Called by the mixin before loading: the task may belong to another project of the workspace. */
     async resolveWantedProjectId() {
       this.notFound = false
+      // A link that names the project (e.g. from a feedback post of another workspace) is looked up there:
+      // the same key in the active workspace may be another task.
+      const project = this.$route.query.project
       try {
+        if (typeof project === 'string' && project) {
+          const ref = encodeURIComponent(this.routeKey)
+          const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          this.taskId = response.data.id
+          return response.data.projectId
+        }
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
         this.taskId = response.data.taskId
         return response.data.projectId
       } catch (err) {
-        if (apiErrorStatus(err) === 404) {
+        if (apiErrorStatus(err) === 404 || (project && apiErrorStatus(err) === 403)) {
           this.notFound = true
           return null
         }
@@ -416,6 +429,15 @@ export default {
 
     refreshActivity() {
       this.$refs.activity?.load()
+    },
+
+    async saveEpic(epicId) {
+      this.epicSaving = true
+      try {
+        await this.save({ epicId })
+      } finally {
+        this.epicSaving = false
+      }
     },
 
     save(patch) {

@@ -10,7 +10,7 @@
     <ul v-if="tasks.length" class="mt-4 space-y-2 text-sm">
       <li v-for="task in tasks" :key="task.id">
         <NuxtLink
-          :to="`/tasks/${task.key}`"
+          :to="{ path: `/tasks/${task.key}`, query: { project: projectId } }"
           class="flex items-center gap-2 hover:underline"
           :data-testid="`feedback-linked-task-${task.key}`"
         >

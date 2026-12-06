@@ -179,7 +179,13 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   const linked = page.getByTestId('feedback-linked-tasks').locator('[data-testid^="feedback-linked-task-"]')
   await expect(linked).toHaveCount(1)
   await expect(linked).toContainText(`Dark mode please ${RUN}`)
+  // The link names the task's project, so it opens there even from another workspace's post.
+  await expect(linked).toHaveAttribute(
+    'href',
+    `/tasks/${await linked.getAttribute('data-testid').then((id) => (id || '').replace('feedback-linked-task-', ''))}?project=${projectId}`
+  )
   await linked.click()
+  await expect(page).toHaveURL(new RegExp(`project=${projectId}`))
 
   await expect(page.getByTestId(`task-feedback-${feedbackId}`)).toContainText(`Dark mode please ${RUN}`, {
     timeout: 30_000,
@@ -192,6 +198,18 @@ test('Create task on a feedback post links it, and Done offers to complete the p
 
   const post = await page.request.get(`/api/feedback/${feedbackId}`)
   expect((await post.json()).data.status).toBe('completed')
+
+  // Another post can be found and linked with the keyboard only.
+  const second = await page.request.post('/api/feedback', {
+    data: { projectId, title: `Keyboard link ${RUN}`, body: 'From e2e', feedbackType: 'feature_request' },
+  })
+  const secondId = (await second.json()).data.id as string
+  await page.getByTestId('task-feedback-search').fill(`Keyboard link ${RUN}`)
+  await expect(page.getByTestId(`task-feedback-result-${secondId}`)).toBeVisible()
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId(`task-feedback-result-${secondId}`)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId(`task-feedback-${secondId}`)).toBeVisible()
 })
 
 test('links can be added and removed', async ({ page }) => {
