@@ -16680,7 +16680,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Resolve a task key",
-      "description": "Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace. 404 when the key is unknown, the task is deleted, the caller cannot open its project or Tasks is off there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace. 404 when the key is unknown, the task is deleted, there is no active workspace, the caller cannot open its project or Tasks is off there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "resolveTaskKey",
       "security": [
         {
@@ -16710,9 +16710,6 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Task not found"
-        },
-        "409": {
-          "description": "No project found"
         }
       }
     }
