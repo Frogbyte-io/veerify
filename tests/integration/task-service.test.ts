@@ -32,15 +32,17 @@ describe('task service (real Postgres)', () => {
       { id: orgId, name: 'Task Service Org', slug: `task-service-${suffix}` },
       { id: otherOrgId, name: 'Task Service Other Org', slug: `task-service-other-${suffix}` },
     ])
-    await db.insert(user).values(
-      [ownerId, memberId, outsiderId].map((id) => ({ id, name: id, email: `${id}@example.com` }))
-    )
+    await db
+      .insert(user)
+      .values([ownerId, memberId, outsiderId].map((id) => ({ id, name: id, email: `${id}@example.com` })))
     await db.insert(member).values([
       { id: randomUUID(), organizationId: orgId, userId: ownerId, role: 'owner' },
       { id: randomUUID(), organizationId: orgId, userId: memberId, role: 'member' },
       { id: randomUUID(), organizationId: otherOrgId, userId: outsiderId, role: 'owner' },
     ])
-    await db.insert(project).values({ ...proj, slug: `task-service-project-${suffix}`, settings: { tasksEnabled: true } })
+    await db
+      .insert(project)
+      .values({ ...proj, slug: `task-service-project-${suffix}`, settings: { tasksEnabled: true } })
   })
 
   afterAll(async () => {

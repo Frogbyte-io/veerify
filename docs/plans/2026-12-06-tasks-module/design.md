@@ -98,6 +98,7 @@ GitHub: **one GitHub App plus personal links** — chosen. The alternative was e
 ## Statuses
 
 Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from feedback statuses and not shown publicly.
+
 - Done ⇄ issue closed; every other status ⇄ issue open.
 - An issue reopened on GitHub moves its task to Todo.
 - Moving a linked task out of Done reopens the issue.
@@ -106,6 +107,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 ## GitHub sync
 
 **Setup:**
+
 - A workspace admin installs the Veerify GitHub App on their GitHub account or org. This is an interactive session only.
 - Each project admin connects repos, and optionally a label filter, a default flag and auto-import per connection.
 - **GitHub identity comes from the App's login.**
@@ -116,11 +118,13 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 **Identity:** actions a person takes use their user-to-server token, so GitHub shows them as the author. Anyone not connected acts through the App's installation token. Comments posted that way are prefixed `**Mara** (via Veerify):`.
 
 **Configuration and hosting:**
+
 - We register one Veerify GitHub App for app.veerify.io.
 - These come from env and are added to `.env.example`: App ID, slug, client ID, client secret, private key and webhook secret. The old `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` are replaced.
 - A `docs/github-app.md` setup guide explains how self-hosters register their own App: required permissions, events and callback URLs.
 
 **GitHub → Veerify:**
+
 - Webhook route verified with HMAC, handling these events:
   - `issues`: opened, edited, assigned, unassigned, labeled, unlabeled, closed, reopened, deleted, transferred;
   - `issue_comment`: created, edited, deleted;
@@ -136,6 +140,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 - A deleted or transferred issue keeps its task, with a "broken link" badge.
 
 **Veerify → GitHub (as the acting user):**
+
 - **Create an issue from a task:** pick a repo from the project's connections, defaulting to the last used. Posts title, description (with Veerify mentions turned into `@login` where known) and the `type:*` label, creating the label if it's missing.
 - Status, title, description, assignees, type and priority changes are pushed right away, debounced about 3 seconds for text.
 - **Comments:**
@@ -146,6 +151,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 - **Deleting a linked task:** after confirmation ("this will close acme/web#142"), close the issue, then soft-delete the task. The link is kept, so it is never re-imported.
 
 **Conflict rule (title, description, assignees, type, priority, open/closed):**
+
 - Compare both sides with the stored snapshot.
 - If one side changed, apply it to the other and update the snapshot.
 - If both changed to different values, change nothing. Set `task.conflict` with both versions, show a badge and a resolve dialog, and notify the assignees. The resolved value is pushed to both sides.
@@ -156,6 +162,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 **Rate limits and failures:** outbound calls go through a queue with retry and backoff. A failed push marks the task "pending sync" with the error, and the reconcile job retries.
 
 **Efficient reads, borrowed from T3 Code's PR sync** (pingdotgg/t3code at `31eda1ce`):
+
 - **Source files:**
   - `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts` and `PullRequestWatchReactor.ts`;
   - `packages/source-control-github/src/server/` (`GitHubPullRequestApi.ts`, `pullRequestBatches.graphql`, `gitHubPullRequestJson.ts`, `GitHubQuota.ts`).
@@ -193,11 +200,11 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 
 ## Views (dashboard)
 
-- **Navigation:** Tasks is an item in the project section of the sidebar, like the other tools, with Settings under it (hidden in All projects). My tasks sits under *You*.
+- **Navigation:** Tasks is an item in the project section of the sidebar, like the other tools, with Settings under it (hidden in All projects). My tasks sits under _You_.
 - **Board:** per project, with five columns and drag and drop (reuse the feedback kanban's interaction). Cards follow the existing Veerify card style (not a compact Linear-style row): key, type, priority, title, epic chip, due date, assignee avatars, issue number and badges (conflict, pending, unassigned, broken). Filters: epic, assignee, type, priority, product, repo, due. Updates live through realtime.
 - **List:** a table grouped by epic, status, priority or assignee, sortable, including Done tasks.
 - **Timeline:** tasks with a start and/or due date as bars on a week or month scale, grouped by epic, assignee or project. Drag a bar to move it, drag an edge to change start or due. Tasks without dates are listed beside it to drag on. No dependencies in v1.
-- **My tasks** (under *You* in the sidebar): every task the user can open, across all projects they can access (restricted ones included) plus their personal tasks. It starts filtered to "assigned to me". Filters: assignee (me, anyone, unassigned), project, status, type, due. Group by due date (Overdue, Today, Next 7 days, Later, No due date), project or status.
+- **My tasks** (under _You_ in the sidebar): every task the user can open, across all projects they can access (restricted ones included) plus their personal tasks. It starts filtered to "assigned to me". Filters: assignee (me, anyone, unassigned), project, status, type, due. Group by due date (Overdue, Today, Next 7 days, Later, No due date), project or status.
 - **All projects:** choosing All projects in the existing project switcher (Alt+0) shows every accessible project's tasks together, grouped by project. Personal tasks stay in My tasks.
 - **Epics:** epics with task counts and a progress bar by status; the epic page shows its tasks.
 - **Tasks settings** (`/tasks/settings`, hidden in All projects like Inbox settings): task key, where new tasks start, Done retention, GitHub App and repo routing, sync options and the project's views. Reached from a gear on the Tasks page and a Settings item under Tasks in the sidebar.
@@ -219,7 +226,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 
 Personal tasks live in a built-in **personal space**: the task belongs to a user instead of a project (`task.projectId` null, `task.ownerUserId` set). They are private to that person, including from workspace owners and admins, and never sync to GitHub. (Rejected: a private project per person, which admins could open and which would clutter the project switcher.)
 
-- They show in My tasks and on a Personal page under *You*, and are numbered per user (shown as `ME-12` or similar: builder's call).
+- They show in My tasks and on a Personal page under _You_, and are numbered per user (shown as `ME-12` or similar: builder's call).
 - They have status, priority, dates, repeat and reminders, but no assignees, epics, product or people mentions.
 - **Moving into a project:** pick the project. The task gets that project's next key, keeps its comments, dates and recurrence, and becomes visible to the project's members. The old key redirects.
 - **Moving back to personal:** only the task's creator or a project admin, only if it has no GitHub link, and it is confirmed because other people lose access. Assignees and epic are cleared; comments by other people are kept but marked as such.
@@ -243,12 +250,14 @@ Personal tasks live in a built-in **personal space**: the task belongs to a user
 ## Designed for agents later
 
 Agents are not in v1. The idea for later: you start an agent by **mentioning it in a comment with what it should do**, the same way you mention a person. There is no separate "assign to agent" step. For example `@T3 fix this and open a PR`, or `@Agent draft a reply to the customer`. A comment that mentions an agent stays internal, so `@T3` never reaches GitHub, where it would ping a GitHub user with that name. The agent answers in the thread, as internal comments by default, and does the work:
+
 - **Code and machines, through T3:** start a T3 thread in a worktree on a linked machine, reply with the thread link, move the task to In progress, link the PR and move to Review, ask in the thread when it needs input.
 - **In Veerify** (using the workspace's own AI provider keys): triage suggestions, acceptance criteria and checklists, summaries, grouping similar feedback, and drafts of changelog entries and emails.
 - **Guardrails:** agents act at read, draft or act level, set per project. Anything outward-facing (sending email, merging, closing feedback, posting publicly on GitHub) waits for a human click. Every agent action names the person who asked. Agents only see personal tasks when their owner mentions them there.
 - **T3 as the bridge to development:** T3 already has threads a human can take over, worktrees, multiple model providers, PR linking and linked machines. Make "agent runner" a general connection so T3 is the first runner, not the only one. How a mention reaches T3 (polling, a webhook to a T3 environment, or via Veerify's MCP server) is still to be checked.
 
 v1 keeps the door open with these hooks:
+
 1. Mentions are stored as structured nodes that can point at something other than a user later (a `kind` on the mention).
 2. A task activity log (who changed what, when), not only comments, so agent actions can be shown and audited.
 3. A list of external links on a task (T3 thread, PR, email draft) instead of only GitHub fields.
@@ -269,6 +278,7 @@ v1 keeps the door open with these hooks:
 ## Notifications
 
 Events go through the existing `notification` table and preferences:
+
 - assigned to a task;
 - mentioned in a task comment;
 - a sync conflict on a task I'm assigned to;

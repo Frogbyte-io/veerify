@@ -70,9 +70,7 @@ export async function updateTaskSettings(
     const [row] = await db
       .update(taskProjectSettings)
       .set({ ...patch, updatedAt: new Date() })
-      .where(
-        and(eq(taskProjectSettings.projectId, projectId), eq(taskProjectSettings.organizationId, organizationId))
-      )
+      .where(and(eq(taskProjectSettings.projectId, projectId), eq(taskProjectSettings.organizationId, organizationId)))
       .returning()
     if (!row) {
       throw createError({

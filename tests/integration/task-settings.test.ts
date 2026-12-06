@@ -20,11 +20,12 @@ describe('task settings (real Postgres)', () => {
       { id: orgId, name: 'Task Settings Org', slug: `task-settings-${randomUUID()}` },
       { id: otherOrgId, name: 'Task Settings Other Org', slug: `task-settings-other-${randomUUID()}` },
     ])
-    await db
-      .insert(project)
-      .values(
-        [veerify, veery, racer, foreign].map((p) => ({ ...p, slug: `task-settings-${p.name.toLowerCase()}-${randomUUID()}` }))
-      )
+    await db.insert(project).values(
+      [veerify, veery, racer, foreign].map((p) => ({
+        ...p,
+        slug: `task-settings-${p.name.toLowerCase()}-${randomUUID()}`,
+      }))
+    )
   })
 
   afterAll(async () => {

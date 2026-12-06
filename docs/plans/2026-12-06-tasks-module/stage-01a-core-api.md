@@ -34,11 +34,13 @@
 ### Task 1: `tasksEnabled` tool and shared constants
 
 **Files:**
+
 - Modify: `lib/modules.ts` (union + `MODULES` entry), `tests/modules.test.ts`, `server/api/projects/[slug].put.ts` (OpenAPI text/enum listing module keys)
 - Create: `lib/tasks.ts`
 - Test: `tests/tasks-lib.test.ts`
 
 **Interfaces:**
+
 - Produces (in `lib/tasks.ts`):
   - `TASK_STATUSES = ['backlog','todo','in_progress','review','done'] as const`, `type TaskStatus`
   - `TASK_TYPES = ['bug','story','task'] as const`, `type TaskType`
@@ -60,11 +62,13 @@
 ### Task 2: Schema and migration
 
 **Files:**
+
 - Create: `server/database/schema/tasks.ts`
 - Modify: `server/database/schema/index.ts` (`export * from './tasks'`)
 - Generated: `server/database/migrations/0078_*.sql` + snapshot/journal
 
 **Interfaces:**
+
 - Produces tables (Drizzle names → SQL names):
   - `taskProjectSettings` (`task_project_settings`): `projectId` PK FK→project cascade; `organizationId` FK→organization cascade, not null; `key` text not null; `doneRetentionDays` integer not null default 14; `createdAt`, `updatedAt`. `uniqueIndex('task_project_settings_org_key_idx').on(organizationId, key)`; check key matches `^[A-Z][A-Z0-9]{1,9}$`; check `done_retention_days between 1 and 365`.
   - `taskCounter` (`task_counter`): `projectId` PK FK cascade; `nextNumber` integer not null default 1.
@@ -81,10 +85,12 @@
 ### Task 3: Key settings and number allocation (services)
 
 **Files:**
+
 - Create: `server/services/tasks/settings.ts`, `server/services/tasks/counter.ts`
 - Test: `tests/integration/task-counter.test.ts`, `tests/integration/task-settings.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 `deriveTaskKey`, `TASK_KEY_PATTERN`; Task 2 tables.
 - Produces:
   - `type Tx` = same definition as `server/utils/support-counter.ts`.
@@ -106,10 +112,12 @@
 ### Task 4: Task service (create, list, get, update, move, delete)
 
 **Files:**
+
 - Create: `server/services/tasks/tasks.ts`, `server/utils/task-input.ts`
 - Test: `tests/integration/task-service.test.ts`, `tests/task-input.test.ts`
 
 **Interfaces:**
+
 - Consumes: Task 1 constants and `positionBetween`/`needsRebalance`; Task 3 `allocateTaskNumber`, `ensureTaskSettings`; `hasProjectAccess(projectId, userId)` from `server/utils/project-access.ts`.
 - Produces:
   - `type TaskDto = { id; projectId; number; key: string /* "VEER-31" */; type; status; priority; title; description; position; assignees: { id: string; name: string; image: string | null }[]; createdByUserId: string | null; createdAt: string; updatedAt: string; completedAt: string | null }`
@@ -140,10 +148,12 @@
 ### Task 5: Access guard
 
 **Files:**
+
 - Create: `server/utils/task-access.ts`
 - Test: `tests/task-access.test.ts` (pattern: `tests/support-access.test.ts` / `tests/marketing-access.test.ts`, mocking `requireAuth` and `requireProjectRole`)
 
 **Interfaces:**
+
 - Produces: `requireTasksAccess(event: H3Event, options?: { admin?: boolean }): Promise<{ session; project: ProjectRow; role: ProjectRole; canManage: boolean }>` — same shape and order as `requireStatusAccess`; tool-off message "Tasks is not enabled for this project"; admin-only message "Only project admins can change task settings". Imports h3 explicitly.
 
 - [ ] **Step 1: Write failing tests:** tool off → 403 with that message; non-admin with `admin: true` → 403; member with tool on → returns `canManage: false`; unknown project propagates 404.
@@ -155,11 +165,13 @@
 ### Task 6: Assignment notifications and realtime
 
 **Files:**
+
 - Modify: `server/utils/notifications.ts` (`NotificationType` + `PREFERENCE_KEY_BY_TYPE`), `server/api/notifications/preferences.get.ts` (`DEFAULT_PREFERENCES`), `server/api/notifications/preferences.put.ts` (zod whitelist)
 - Create: `server/utils/task-realtime.ts`
 - Test: `tests/task-notifications.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - Notification type `'task_assigned'`, gated by preference key `taskAssigned` (default `true`).
   - `notifyTaskAssigned(params: { task: TaskDto; projectId: string; assigneeIds: string[]; actor: { id: string; name: string } }): Promise<void>` in `task-realtime.ts` — calls `notifyUser` for each id except the actor; title `"<actor> assigned you <KEY-N>"`, body = task title, link `/tasks/<KEY-N>`. Never throws (log and continue).
@@ -174,6 +186,7 @@
 ### Task 7: Routes
 
 **Files (all under `server/api/tasks/`):**
+
 - `projects/[projectId]/index.get.ts` — list (`listTasksQuerySchema`), member
 - `projects/[projectId]/index.post.ts` — create, member, 201
 - `projects/[projectId]/settings.get.ts` — `ensureTaskSettings`, member
@@ -186,6 +199,7 @@
 - Test: `tests/tasks-routes.test.ts`; regenerate `server/generated/openapi-routes.ts`
 
 **Interfaces:**
+
 - Consumes: Tasks 3–6.
 - Produces: JSON `{ success: true, data }` with `data: TaskDto | TaskDto[] | TaskProjectSettingsRow | { projectId, taskId, key }`. Every mutating route calls `publishTasksChanged(projectId)` after commit.
 
