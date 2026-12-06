@@ -127,7 +127,11 @@ export function sortTasks<T extends SortableTask>(
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== 'object') return false
-  const element = target as { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown }
+  const element = target as {
+    tagName?: string
+    isContentEditable?: boolean
+    closest?: (...selectors: string[]) => unknown
+  }
   const tagName = element.tagName?.toUpperCase()
   if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true
   if (element.isContentEditable) return true
