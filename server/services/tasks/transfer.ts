@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto'
+import { createError } from 'h3'
+import { eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { task, taskAssignee, taskFeedbackLink, taskKeyRedirect, taskMention } from '~/server/database/schema/tasks'
+import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } from '~/lib/tasks'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { recordTaskActivity } from './activity'
+import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
+import { ensureTaskSettings } from './settings'
+import { lockTaskSpaces, personalSpace, projectSpace, spaceColumns } from './space'
+import { lastPosition, lockedTaskRow, spaceInfo, taskToDto, type TaskDto } from './tasks'
+
+function fail(statusCode: 403 | 409, message: string): never {
+  throw createError({
+    statusCode,
+    statusMessage: statusCode === 403 ? 'Forbidden' : 'Conflict',
+    data: createErrorResponse(statusCode === 403 ? ErrorCode.FORBIDDEN : ErrorCode.CONFLICT, message),
+  })
+}
+
+/**
+ * Whether the task is linked to a GitHub issue, which keeps it out of personal space (personal tasks never sync).
+ * There are no GitHub links before Stage 07; this is where that check goes.
+ */
+export async function taskHasGithubLink(_tx: Tx, _taskId: string): Promise<boolean> {
+  return false
+}
+
+/**
+ * Moves the owner's personal task into a project: it takes the project's next key and the end of its status
+ * column, and keeps its comments, links, activity, status, priority, type and description. The old `ME-n`
+ * redirects. The caller must have checked that the owner can open `target` and that Tasks is on there.
+ */
+export async function transferToProject(
+  ownerUserId: string,
+  taskId: string,
+  target: { id: string; organizationId: string; name: string }
+): Promise<TaskDto> {
+  const from = personalSpace(ownerUserId)
+  const to = projectSpace(target.id)
+  const settings = await ensureTaskSettings(target)
+  const row = await db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [from, to])
+    const existing = await lockedTaskRow(tx, from, taskId)
+    const number = await allocateTaskNumber(tx, target.id)
+    const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
+    const [updated] = await tx
+      .update(task)
+      .set({ ...spaceColumns(to), number, position, updatedAt: new Date() })
+      .where(eq(task.id, taskId))
+      .returning()
+    await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
+    await recordTaskActivity(tx, taskId, ownerUserId, [
+      {
+        kind: 'moved_to_project',
+        data: {
+          from: formatTaskKey(PERSONAL_TASK_KEY, existing.number),
+          to: formatTaskKey(settings.key, number),
+          projectId: target.id,
+        },
+      },
+    ])
+    return updated!
+  })
+  return taskToDto(to, row)
+}
+
+/**
+ * Moves a project task into the actor's personal space. Only its creator or a project admin may, and not while
+ * it is linked to GitHub. Assignees, epic, feedback links and mentions are cleared; comments, including other
+ * people's, stay. The old project key then redirects for the new owner only.
+ */
+export async function transferToPersonal(
+  projectId: string,
+  taskId: string,
+  actor: { id: string; canManage: boolean }
+): Promise<TaskDto> {
+  const from = projectSpace(projectId)
+  const to = personalSpace(actor.id)
+  const fromKey = (await spaceInfo(from))?.key ?? ''
+  const row = await db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [from, to])
+    const existing = await lockedTaskRow(tx, from, taskId)
+    if (existing.createdByUserId !== actor.id && !actor.canManage) {
+      fail(403, 'Only the creator of the task or a project admin can move it to personal tasks')
+    }
+    if (await taskHasGithubLink(tx, taskId)) fail(409, 'Unlink the GitHub issue first')
+    const number = await allocatePersonalTaskNumber(tx, actor.id)
+    const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
+    await tx.delete(taskAssignee).where(eq(taskAssignee.taskId, taskId))
+    await tx.delete(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
+    await tx.delete(taskMention).where(eq(taskMention.taskId, taskId))
+    const [updated] = await tx
+      .update(task)
+      .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: new Date() })
+      .where(eq(task.id, taskId))
+      .returning()
+    await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, projectId, number: existing.number })
+    await recordTaskActivity(tx, taskId, actor.id, [
+      {
+        kind: 'moved_to_personal',
+        data: { from: formatTaskKey(fromKey, existing.number), to: formatTaskKey(PERSONAL_TASK_KEY, number) },
+      },
+    ])
+    return updated!
+  })
+  return taskToDto(to, row)
+}
