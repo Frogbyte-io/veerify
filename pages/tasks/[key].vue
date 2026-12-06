@@ -315,6 +315,8 @@ export default {
 
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
+    // Leaving the page: a delete or save still in flight must not toast, navigate or touch state.
+    this.taskEpoch++
   },
 
   methods: {
@@ -549,6 +551,9 @@ export default {
     /** Another project was picked in the switcher: this task belongs to the old one, so go to the board. */
     async onTasksProjectChanged() {
       if (this.ignoreProjectEvent) return
+      // This task belongs to the old project: what is in flight for it is no longer this page's.
+      this.taskEpoch++
+      this.showDelete = false
       await navigateTo('/tasks')
     },
 
