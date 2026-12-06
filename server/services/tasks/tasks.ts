@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, eq, inArray, isNull, max, ne, notExists, exists, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, sql, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { task, taskAssignee, taskProjectSettings, type TaskRow } from '~/server/database/schema/tasks'
@@ -195,7 +195,7 @@ export async function listTasks(projectId: string, actorUserId: string, query: L
   }
   if (query.board === '1') {
     const cutoff = new Date(Date.now() - settings.doneRetentionDays * DAY_MS)
-    conditions.push(or(ne(task.status, 'done'), isNull(task.completedAt), sql`${task.completedAt} >= ${cutoff}`)!)
+    conditions.push(or(ne(task.status, 'done'), isNull(task.completedAt), gte(task.completedAt, cutoff))!)
   }
 
   const rows = await db
