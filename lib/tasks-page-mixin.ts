@@ -23,6 +23,8 @@ const tasksPageMixin = {
       gate: null as TasksGate,
       error: null as string | null,
       members: [] as { userId: string; name: string; email: string; image: string | null }[],
+      // Epic choices for filters and selects: { id, key, title, status }
+      epics: [] as { id: string; key: string; title: string; status: string }[],
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
@@ -127,6 +129,18 @@ const tasksPageMixin = {
       } catch {
         // Assignee choices stay empty; the board itself still works.
         if (run === this.bootstrapRun) this.members = []
+      }
+    },
+
+    async loadEpics(this: Host) {
+      if (!this.project?.id) return
+      const run = this.bootstrapRun
+      try {
+        const response: any = await $fetch(this.tasksApi('/epics'))
+        if (run === this.bootstrapRun) this.epics = response?.data || []
+      } catch {
+        // Epic choices stay empty; tasks still work.
+        if (run === this.bootstrapRun) this.epics = []
       }
     },
 
