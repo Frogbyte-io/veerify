@@ -241,6 +241,14 @@ test.describe.serial('support inbox responsive layout', () => {
     expect(Math.round(bar.y + bar.height)).toBe(915)
   })
 
+  test('short phone keeps the composer on screen under the verification banner', async ({ browser }) => {
+    // The fixture user is unverified, so the email banner sits above the inbox.
+    const page = await openInbox(browser, { width: 390, height: 568 })
+    await page.getByTestId(`support-conversation-${conversationId}`).click()
+    const composer = (await page.getByTestId('support-composer-input').boundingBox())!
+    expect(composer.y + composer.height).toBeLessThanOrEqual(568)
+  })
+
   test('feedback page fits an unfolded foldable without sideways scroll', async ({ browser }) => {
     const page = await openInbox(browser, { width: 768, height: 860 })
     await page.goto('/feedback', { waitUntil: 'domcontentloaded' })

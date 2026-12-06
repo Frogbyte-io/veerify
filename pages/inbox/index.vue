@@ -2,15 +2,15 @@
   <div class="contents">
     <div
       ref="pageRoot"
-      class="flex-1 basis-0"
-      :class="forceSinglePane ? 'min-h-0' : 'min-h-[420px]'"
+      class="min-h-0 flex-1 basis-0"
       data-testid="support-inbox-page"
       :data-active-project-listener-ready="activeProjectListenerReady ? 'true' : 'false'"
     >
       <!-- Loading project context -->
       <div
         v-if="isLoadingProject"
-        class="@container/panes flex h-full overflow-hidden"
+        class="flex h-full overflow-hidden"
+        :class="forceSinglePane ? '' : '@container/panes'"
         data-testid="support-inbox-skeleton"
       >
         <div class="hidden w-[232px] shrink-0 space-y-2 border-r bg-sidebar p-3 @4xl/panes:block">

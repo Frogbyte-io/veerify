@@ -129,6 +129,7 @@ export default {
     this.shortQuery = window.matchMedia(SHORT_LANDSCAPE_MEDIA_QUERY)
     this.syncShortLandscape()
     this.shortQuery.addEventListener('change', this.syncShortLandscape)
+    window.screen?.orientation?.addEventListener?.('change', this.handleOrientationChange)
     // The on-screen keyboard pushes a bottom bar up over the content; hide it while typing.
     document.addEventListener('focusin', this.handleFocusChange)
     document.addEventListener('focusout', this.handleFocusChange)
@@ -136,6 +137,7 @@ export default {
   beforeUnmount() {
     this.mediaQuery?.removeEventListener('change', this.handleMediaChange)
     this.shortQuery?.removeEventListener('change', this.syncShortLandscape)
+    if (import.meta.client) window.screen?.orientation?.removeEventListener?.('change', this.handleOrientationChange)
     mobileShell.isShortLandscape = false
     if (import.meta.client) {
       document.removeEventListener('focusin', this.handleFocusChange)
@@ -150,11 +152,18 @@ export default {
       if (!event.matches) mobileShell.moreOpen = false
       this.syncShortLandscape()
     },
-    syncShortLandscape() {
+    handleOrientationChange() {
+      // The media query may settle after the orientation event; read it on the next frame.
+      requestAnimationFrame(() => this.syncShortLandscape(true))
+    },
+    syncShortLandscape(force = false) {
       // Browsers that shrink the layout viewport for the on-screen keyboard make a portrait screen look
-      // short and landscape while typing; keep the current navigation until the keyboard closes.
-      if (this.keyboardOpen) return
-      mobileShell.isShortLandscape = Boolean(mobileShell.isCompact && this.shortQuery?.matches)
+      // short and landscape while typing; keep the current navigation until the keyboard closes, unless
+      // the device itself was turned.
+      if (this.keyboardOpen && force !== true) return
+      // Turned upright with the keyboard still shrinking the viewport, the query can still read landscape.
+      const portrait = force === true && window.screen?.orientation?.type?.startsWith('portrait')
+      mobileShell.isShortLandscape = Boolean(mobileShell.isCompact && this.shortQuery?.matches && !portrait)
     },
     handleFocusChange(event) {
       // Only touch screens get an on-screen keyboard; a narrow desktop window keeps its tab bar.
