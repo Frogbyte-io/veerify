@@ -113,3 +113,30 @@ describe('All projects', () => {
     expect(showProductSubItems({ productCount: 3 })).toBe(true)
   })
 })
+
+describe('Tasks', () => {
+  function tasksItem(extra: { isAllProjects?: boolean } = {}) {
+    const groups = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, {
+      hasActiveOrganization: true,
+      modules: { ...DEFAULT_PROJECT_MODULES, tasksEnabled: true },
+      productCount: 1,
+      isProjectAdmin: false,
+      isAllProjects: extra.isAllProjects ?? false,
+    })
+    return groups.find((group) => group.id === 'project')?.items.find((item) => item.title === 'Tasks')
+  }
+
+  it('adds Tasks with a Settings sub-item to the project section when the tool is on', () => {
+    expect(visible(true, { tasksEnabled: true }).project).toEqual(['Overview', 'Feedback', 'Tasks'])
+    expect(tasksItem()?.url).toBe('/tasks')
+    expect(tasksItem()?.subItems?.map((item) => item.title)).toEqual(['Settings'])
+  })
+
+  it('keeps Tasks but drops its Settings in All projects', () => {
+    expect(tasksItem({ isAllProjects: true })?.subItems).toEqual([])
+  })
+
+  it('hides Tasks while the tool is off', () => {
+    expect(visible(true).project).not.toContain('Tasks')
+  })
+})

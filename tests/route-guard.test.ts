@@ -69,3 +69,12 @@ describe('app host', () => {
     expect(legacyRoadmapRedirect('/acme-app/roadmap')).toBeNull()
   })
 })
+
+describe('tasks routes', () => {
+  it('protects the tasks pages and keeps them off public hosts', () => {
+    expect(isProtectedRoute('/tasks')).toBe(true)
+    expect(isProtectedRoute('/tasks/VEER-1')).toBe(true)
+    expect(isPublicHostAppRoute('/tasks')).toBe(true)
+    expect(resolvePublicHostRedirect('/tasks/settings')).toBe('/')
+  })
+})

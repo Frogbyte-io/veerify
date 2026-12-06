@@ -227,6 +227,15 @@ function productUrl(base: string, product: ProductSummary) {
                       <span class="group-data-[collapsible=icon]:hidden">{{ item.title }}</span>
                     </NuxtLink>
                   </SidebarMenuButton>
+                  <SidebarMenuSub v-if="item.subItems?.length">
+                    <SidebarMenuSubItem v-for="sub in item.subItems" :key="sub.url">
+                      <SidebarMenuSubButton as-child>
+                        <NuxtLink :to="sub.url" prefetch-on="interaction">
+                          <span>{{ sub.title }}</span>
+                        </NuxtLink>
+                      </SidebarMenuSubButton>
+                    </SidebarMenuSubItem>
+                  </SidebarMenuSub>
                   <!-- Per-product boards: only when the project has more than one product -->
                   <SidebarMenuSub v-if="item.productSubItems && hasProductSubItems">
                     <SidebarMenuSubItem v-for="product in products" :key="product.id">

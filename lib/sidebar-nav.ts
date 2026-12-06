@@ -42,6 +42,8 @@ export interface SidebarNavItem extends SidebarVisibilityRule {
   icon: string
   /** Renders one sub-item per product (`<url>?product=<slug>`), only when the project has more than one. */
   productSubItems?: boolean
+  /** Entries shown under this one (Tasks → Settings), filtered by the same visibility rules. */
+  subItems?: SidebarNavItem[]
 }
 
 export interface SidebarNavGroup extends SidebarVisibilityRule {
@@ -93,7 +95,11 @@ export function getVisibleNavGroups(
   const visible: SidebarNavGroup[] = []
   for (const group of groups) {
     if (!isNavEntryVisible(group, ctx)) continue
-    const items = group.items.filter((item) => isNavEntryVisible(item, ctx))
+    const items = group.items
+      .filter((item) => isNavEntryVisible(item, ctx))
+      .map((item) =>
+        item.subItems ? { ...item, subItems: item.subItems.filter((sub) => isNavEntryVisible(sub, ctx)) } : item
+      )
     if (items.length > 0) {
       const label = ctx.isAllProjects && group.allProjectsLabel ? group.allProjectsLabel : group.label
       visible.push({ ...group, label, items })
@@ -132,6 +138,13 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
         icon: 'lucide:activity',
         module: 'statusEnabled',
         hideInAllProjects: true,
+      },
+      {
+        title: 'Tasks',
+        url: '/tasks',
+        icon: 'lucide:square-check-big',
+        module: 'tasksEnabled',
+        subItems: [{ title: 'Settings', url: '/tasks/settings', icon: 'lucide:settings', hideInAllProjects: true }],
       },
     ],
   },
