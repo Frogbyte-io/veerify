@@ -206,8 +206,7 @@ export async function getTask(projectId: string, ref: string): Promise<TaskDto |
   const settings = await getSettings(projectId)
   if (!settings) return null
   const parsed = parseTaskRef(ref)
-  const match =
-    parsed && parsed.key === settings.key ? eq(task.number, parsed.number) : eq(task.id, ref)
+  const match = parsed && parsed.key === settings.key ? eq(task.number, parsed.number) : eq(task.id, ref)
   const [row] = await db
     .select()
     .from(task)
@@ -246,9 +245,7 @@ export async function updateTask(
       addedAssigneeIds = assigneeIds.filter((id) => !current.includes(id))
       const removed = current.filter((id) => !assigneeIds.includes(id))
       if (removed.length) {
-        await tx
-          .delete(taskAssignee)
-          .where(and(eq(taskAssignee.taskId, taskId), inArray(taskAssignee.userId, removed)))
+        await tx.delete(taskAssignee).where(and(eq(taskAssignee.taskId, taskId), inArray(taskAssignee.userId, removed)))
       }
       if (addedAssigneeIds.length) {
         await tx

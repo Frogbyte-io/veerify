@@ -23,16 +23,16 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 
 ## Stage map
 
-| Stage | Title | Depends on | Plan | Status |
-| ----- | ----- | ---------- | ---- | ------ |
-| 01A | Core data and API: module toggle, `task` tables, keys, CRUD, settings API | — | [stage-01a-core-api.md](stage-01a-core-api.md) | Active |
-| 01B | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A | outline below | Next |
-| 02 | Epics, comments, `@` mentions, feedback links, activity log | 01B | outline | Blocked |
-| 03 | Personal space, My tasks, All projects, moving tasks | 01B | outline | Blocked |
-| 04 | Saved views and Timeline | 03 | outline | Blocked |
-| 05 | Due dates, recurrence, reminders, following, task from Inbox | 02, 03 | outline | Blocked |
-| 06 | GitHub App: install, login on the App, repo connections, routing | 01A | outline | Blocked |
-| 07 | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02, 06 | outline | Blocked |
+| Stage | Title                                                                       | Depends on | Plan                                           | Status  |
+| ----- | --------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | Active  |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | outline below                                  | Next    |
+| 02    | Epics, comments, `@` mentions, feedback links, activity log                 | 01B        | outline                                        | Blocked |
+| 03    | Personal space, My tasks, All projects, moving tasks                        | 01B        | outline                                        | Blocked |
+| 04    | Saved views and Timeline                                                    | 03         | outline                                        | Blocked |
+| 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02, 03     | outline                                        | Blocked |
+| 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked |
+| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02, 06     | outline                                        | Blocked |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.

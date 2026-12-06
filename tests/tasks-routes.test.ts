@@ -153,9 +153,13 @@ describe('task routes', () => {
     mocks.getTask.mockResolvedValue(dto)
     mocks.moveTask.mockResolvedValue(dto)
     state.body = { status: 'todo', beforeId: 't0' }
-    await (await route('projects/[projectId]/[taskRef]/move.post'))(event)
+    await (
+      await route('projects/[projectId]/[taskRef]/move.post')
+    )(event)
     expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body)
-    await (await route('projects/[projectId]/[taskRef]/index.delete'))(event)
+    await (
+      await route('projects/[projectId]/[taskRef]/index.delete')
+    )(event)
     expect(mocks.softDeleteTask).toHaveBeenCalledWith('p1', 't1')
     expect(mocks.publishTasksChanged).toHaveBeenCalledTimes(2)
   })
