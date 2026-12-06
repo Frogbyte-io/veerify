@@ -11,7 +11,9 @@ import { userApiKey } from '../../server/database/schema/credentials'
  * workspace lock that stops two concurrent demotions from leaving a workspace without an owner.
  */
 
-const sendOrganizationInvitationEmail = vi.hoisted(() => vi.fn(async (_options: unknown) => undefined))
+const sendOrganizationInvitationEmail = vi.hoisted(() =>
+  vi.fn(async (_options: unknown): Promise<{ accepted: boolean }> => ({ accepted: true }))
+)
 vi.mock('../../lib/email', () => ({ sendOrganizationInvitationEmail }))
 
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
@@ -364,6 +366,44 @@ describe('inviteOrganizationMember + cancelOrganizationInvitation', () => {
         cancelOrganizationInvitation({ organizationId: orgId, actorId: admin.userId, invitationId: inv.id })
       )
     ).toMatchObject({ statusCode: 403 })
+  })
+
+  it('does not let an admin resend an owner invitation', async () => {
+    const { orgId, seats } = await newWorkspace(['owner', 'admin'])
+    const [owner, admin] = seats as [Seat, Seat]
+    const email = `owner-resend-${randomUUID().slice(0, 6)}@example.com`
+    const inv = await inviteOrganizationMember({
+      organizationId: orgId,
+      actor: { id: owner.userId, name: 'O', email: owner.email },
+      email,
+      role: 'owner',
+    })
+    expect(
+      await failure(
+        inviteOrganizationMember({
+          organizationId: orgId,
+          actor: { id: admin.userId, name: 'A', email: admin.email },
+          email,
+          role: 'member',
+          resend: true,
+        })
+      )
+    ).toMatchObject({ statusCode: 403 })
+    const [row] = await db.select().from(invitation).where(eq(invitation.id, inv.id))
+    expect(row?.expiresAt.getTime()).toBe(inv.expiresAt.getTime())
+  })
+
+  it('reports emailSent false when the transport refuses the message', async () => {
+    const { orgId, seats } = await newWorkspace(['owner'])
+    const owner = seats[0]!
+    sendOrganizationInvitationEmail.mockResolvedValueOnce({ accepted: false })
+    const inv = await inviteOrganizationMember({
+      organizationId: orgId,
+      actor: { id: owner.userId, name: 'O', email: owner.email },
+      email: `refused-${randomUUID().slice(0, 6)}@example.com`,
+      role: 'member',
+    })
+    expect(inv.emailSent).toBe(false)
   })
 
   it('keeps the invitation when the email fails', async () => {

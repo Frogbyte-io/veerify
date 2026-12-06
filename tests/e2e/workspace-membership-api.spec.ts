@@ -129,6 +129,15 @@ test('a personal API key manages workspace members and invitations through MCP',
       body: { memberIdOrEmail: owner.id },
     })
     expect(viaAuth.isError).toBe(true)
+
+    // ...and are switched off for browser sessions too, so nothing bypasses the shared rules and lock.
+    for (const path of ['update-member-role', 'remove-member', 'cancel-invitation', 'invite-member']) {
+      const direct = await cookieContext.post(`/api/auth/organization/${path}`, {
+        headers: withOriginHeaders('/workspace'),
+        data: {},
+      })
+      expect(direct.status(), path).toBe(404)
+    }
   } finally {
     if (fixture) await cleanupWorkspaceMember(fixture)
     if (keyId) {

@@ -126,6 +126,14 @@ export const auth = betterAuth({
   //   verified without calling afterEmailVerification. Better-Auth passes the endpoint context (with `path`) to
   //   database hooks; any other update (2FA toggle, update-user, internal adapter calls) never claims.
   // Fire-and-forget: a failed claim is logged and never blocks sign-up or verification. The claim is idempotent.
+  // Workspace membership changes go through /api/orgs/{slug}/... (server/services/organization-membership.ts), which
+  // applies stricter rules under a workspace lock; Better-Auth's own write endpoints would bypass both.
+  disabledPaths: [
+    '/organization/invite-member',
+    '/organization/update-member-role',
+    '/organization/remove-member',
+    '/organization/cancel-invitation',
+  ],
   databaseHooks: {
     user: {
       create: {

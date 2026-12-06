@@ -168,7 +168,10 @@ export async function inviteOrganizationMember(params: {
     }
 
     if (existing) {
-      // Resend keeps the invitation (and its role) and extends it, like Better-Auth's `resend`.
+      // Resend keeps the invitation (and its role) and extends it, like Better-Auth's `resend`, so the stored role
+      // is the one to authorize: an admin may not reissue an owner invitation.
+      const resendDenial = checkInvite({ actorRole: actor.role, role: existing.role as OrganizationRole })
+      if (resendDenial) deny(resendDenial)
       const [updated] = await tx
         .update(invitation)
         .set({ expiresAt, updatedAt: now })
@@ -221,14 +224,16 @@ export async function inviteOrganizationMember(params: {
 
   let emailSent = false
   try {
-    await sendOrganizationInvitationEmail({
+    const result = await sendOrganizationInvitationEmail({
       to: record.email,
       organizationName,
       inviterName: params.actor.name || params.actor.email,
       inviteUrl: `${getPublicBaseUrl()}/accept-invitation?id=${encodeURIComponent(record.id)}`,
       role: record.role,
     })
-    emailSent = true
+    // sendEmail reports transport failures as `{ accepted: false }` rather than throwing.
+    emailSent = 'accepted' in result && result.accepted === true
+    if (!emailSent) log.error('Organization invitation email was not accepted', { invitationId: record.id })
   } catch (error) {
     // The invitation stands and can be resent; never fail the request after the commit.
     log.error('Failed to send organization invitation email', { invitationId: record.id, error })
