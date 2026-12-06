@@ -7162,11 +7162,14 @@ export const openapiPaths = {
         "Organizations"
       ],
       "summary": "Invite member to organization",
-      "description": "Invites an email address to an organization by delegating to Better-Auth. Requires a signed-in browser session; personal API keys are not supported yet (Better-Auth only accepts the session cookie), so a key request is refused with 403 before anything else runs. A person who is already a member of any workspace, or who already has an unexpired pending invitation (unless `resend` is true), is rejected with 409 and a machine-readable `data.code`. An expired pending invitation does not block: a new invitation is created and the expired one is canceled.\n",
+      "description": "Invites an email address to an organization by id. Same rules and behaviour as `POST /api/orgs/{slug}/invitations` (prefer that route), but the response is the bare invitation record instead of `{ success, data }`. Owners and admins only; only owners can invite an `owner`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). A person who is already a member of any workspace, or who already has an unexpired pending invitation (unless `resend` is true), is rejected with 409 and a machine-readable `data.code`. An expired pending invitation does not block: a new invitation is created and the expired one is canceled.\n",
       "operationId": "inviteOrganizationMember",
       "security": [
         {
           "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
         }
       ],
       "requestBody": {
@@ -7207,19 +7210,25 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "The Better-Auth invitation record"
+          "description": "The invitation record: { id, organizationId, email, role, status, expiresAt, inviterId, createdAt, updatedAt, emailSent }"
         },
         "400": {
           "description": "email and organizationId are required"
         },
         "401": {
-          "description": "Not signed in"
+          "description": "Not authenticated"
         },
         "403": {
-          "description": "Personal API keys cannot invite, or the caller may not invite to this organization"
+          "description": "The caller may not invite to this organization, or not with this role"
+        },
+        "404": {
+          "description": "Organization not found"
         },
         "409": {
-          "description": "INVITATION_ALREADY_EXISTS or EMAIL_ALREADY_IN_ORG (see data.code)"
+          "description": "INVITATION_ALREADY_EXISTS, ALREADY_MEMBER, EMAIL_ALREADY_IN_ORG, MEMBERSHIP_LIMIT_REACHED or INVITATION_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }
@@ -7773,6 +7782,147 @@ export const openapiPaths = {
           "description": "Rate limit exceeded"
         }
       }
+    },
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Invite a member to the workspace",
+      "description": "Invites an email address to the organization (workspace) and emails them an invitation link that is valid for 48 hours. Owners and admins only; only owners can invite someone as `owner`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). A person can belong to one workspace: an existing member of this or any other workspace is rejected with 409. An unexpired pending invitation for the same address is rejected with 409 unless `resend` is true, which extends it and sends the email again (keeping its role). Expired pending invitations do not block and are canceled when the new one is created. The workspace allows at most 50 members and 100 pending invitations. `data.emailSent` is false when the invitation was created but the email could not be sent; resend it later.\n",
+      "operationId": "createOrganizationInvitation",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "email"
+              ],
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "member",
+                    "admin",
+                    "owner"
+                  ],
+                  "default": "member"
+                },
+                "resend": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "Resend an existing pending invitation instead of failing with 409"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "{ id, organizationId, email, role, status, expiresAt, inviterId, createdAt, updatedAt, emailSent }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin, or an admin tried to invite an owner"
+        },
+        "404": {
+          "description": "Organization not found"
+        },
+        "409": {
+          "description": "INVITATION_ALREADY_EXISTS, ALREADY_MEMBER, EMAIL_ALREADY_IN_ORG, MEMBERSHIP_LIMIT_REACHED or INVITATION_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/invitations/{invitationId}": {
+    "delete": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Cancel a pending invitation",
+      "description": "Cancels (revokes) a pending invitation so its link stops working. Owners and admins only; only owners can cancel an invitation for the `owner` role. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "cancelOrganizationInvitation",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "invitationId",
+          "required": true,
+          "description": "Invitation id (from GET /api/orgs/{slug}/invitations)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The invitation with status `canceled`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin, or an admin tried to cancel an owner invitation"
+        },
+        "404": {
+          "description": "Organization or invitation not found"
+        },
+        "409": {
+          "description": "INVITATION_NOT_PENDING: already accepted, rejected or canceled"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
     }
   },
   "/api/orgs/{slug}/members": {
@@ -7814,6 +7964,146 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Organization not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/members/{memberId}": {
+    "delete": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Remove a member from the workspace",
+      "description": "Removes a member from the organization (workspace); they lose access to all of its projects. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). Owners can remove anyone, including other owners and themselves, but never the last owner (409 `LAST_OWNER`). Admins can only remove plain members.\n",
+      "operationId": "removeOrganizationMember",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "memberId",
+          "required": true,
+          "description": "Member id (`id` from GET /api/orgs/{slug}/members, not the user id)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The removed member: { id, userId, organizationId, role, name, email }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller may not remove this member"
+        },
+        "404": {
+          "description": "Organization or member not found"
+        },
+        "409": {
+          "description": "LAST_OWNER: the workspace would be left without an owner"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Change a member's workspace role",
+      "description": "Sets a member's organization (workspace) role to `member`, `admin` or `owner`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). Owners can change anyone, including promoting to or demoting from `owner` and their own role, but a workspace always keeps at least one owner (409 `LAST_OWNER`). Admins can only switch plain members between `member` and `admin`; they cannot change admins or owners or grant `owner`. Project roles are separate (`/api/projects/{slug}/members`).\n",
+      "operationId": "updateOrganizationMemberRole",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "memberId",
+          "required": true,
+          "description": "Member id (`id` from GET /api/orgs/{slug}/members, not the user id)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "role"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "member",
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ id, userId, organizationId, role, previousRole, name, email }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller may not change this member or grant this role"
+        },
+        "404": {
+          "description": "Organization or member not found"
+        },
+        "409": {
+          "description": "LAST_OWNER: the workspace would be left without an owner"
         },
         "429": {
           "description": "Rate limit exceeded"

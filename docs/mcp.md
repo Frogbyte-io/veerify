@@ -71,9 +71,6 @@ request, send these headers (on the MCP connection or on direct API calls):
 
 ### Known gaps in Phase 1
 
-- Inviting members (`POST /api/organizations/invite`) needs a browser session; with a key the route returns 403.
-  Other Better-Auth organization operations (changing member roles, removing members, cancelling invitations) also
-  need a browser session and do not work with keys yet.
 - Connecting GitHub is a browser OAuth flow.
 - `PUT /api/projects/{slug}` replaces the whole `settings` object, so send every key, including the module flags
   (`feedbackEnabled`, `roadmapEnabled`, `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`,
@@ -227,6 +224,31 @@ Newsletter settings (`/newsletter/settings`) shows every signup option, list by 
   `consent_version`, the version of the text shown; no key.
 - From your backend: a project server key (see "Create a server key for my website") and
   `POST /api/v1/newsletter/subscribers`.
+
+### "Invite a teammate"
+
+Workspace membership runs through `/api/orgs/{slug}/...`; `search_api` with `query: "member"` or `tag:
+"Organizations"` lists the operations. A key acts with its owner's workspace role: owners and admins manage members,
+plain members can only list them. Better-Auth's own `/api/auth/organization/*` endpoints stay refused.
+
+1. `list_workspaces` for the workspace `slug` and your `role`.
+2. `call_api` `POST /api/orgs/{slug}/invitations` with `{ "email": "sam@example.com", "role": "member" }` (`admin`
+   and `owner` are allowed too; only owners can invite an owner). The response is the pending invitation; it expires
+   after 48 hours. Check `data.emailSent`: when `false`, the invitation exists but the email did not go out, so
+   send the same body again with `"resend": true`. A 409 carries `data.code`:
+   - `INVITATION_ALREADY_EXISTS`: send the same body with `"resend": true` to extend it and email again;
+   - `ALREADY_MEMBER`: they are already in this workspace;
+   - `EMAIL_ALREADY_IN_ORG`: a person belongs to one workspace, so they must leave their other one first;
+   - `MEMBERSHIP_LIMIT_REACHED` (50 members) or `INVITATION_LIMIT_REACHED` (100 pending).
+3. `call_api` `GET /api/orgs/{slug}/invitations` to see who has not accepted yet (expired ones carry `expired:
+true`); `DELETE /api/orgs/{slug}/invitations/{invitationId}` revokes one.
+4. Once they have joined, `GET /api/orgs/{slug}/members` lists them. Use the member `id` (not `userId`) for:
+   - `PATCH /api/orgs/{slug}/members/{memberId}` with `{ "role": "admin" }` to change their workspace role;
+   - `DELETE /api/orgs/{slug}/members/{memberId}` to remove them from the workspace.
+
+The rules are the browser's: admins invite and revoke `member` and `admin` invitations, and change or remove plain
+members only (never admins or owners, and never grant `owner`); owners can change anyone, including other owners and themselves, but a workspace always keeps
+one owner (409 `LAST_OWNER`). Project roles are separate: `/api/projects/{slug}/members`.
 
 ## 6. Importing feedback from another tool
 

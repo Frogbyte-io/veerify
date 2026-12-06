@@ -49,6 +49,11 @@ describe('normalizeApiPath + isBlockedApiPath (Review Focus 4)', () => {
     '/api/%EF%BC%8E%EF%BC%8E/auth/x',
     '/api/auth#fragment',
     '/api/%23/../auth/x',
+    // Better-Auth's organization endpoints stay out of reach; agents use /api/orgs/{slug}/... instead.
+    '/api/auth/organization/update-member-role',
+    '/api/auth/organization/remove-member',
+    '/api/auth/organization/cancel-invitation',
+    '/api/auth/organization/invite-member',
   ])('refuses %s', (path) => {
     expect(refused(path)).toBe(true)
   })
@@ -59,6 +64,12 @@ describe('normalizeApiPath + isBlockedApiPath (Review Focus 4)', () => {
     '/api/user/profile',
     '/api/feedback?x=1',
     '/api/testimonials',
+    // Workspace membership (key-friendly routes)
+    '/api/organizations/invite',
+    '/api/orgs/acme/members',
+    '/api/orgs/acme/members/member-1',
+    '/api/orgs/acme/invitations',
+    '/api/orgs/acme/invitations/inv-1',
   ])('allows %s', (path) => {
     expect(refused(path)).toBe(false)
   })
