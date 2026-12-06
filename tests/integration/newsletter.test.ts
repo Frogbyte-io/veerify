@@ -702,6 +702,11 @@ describe('dashboard routes', () => {
     const added = await call(`${base}/subscribers`, { body: { email: address, listIds: [ids.news] } })
     expect(added.status).toBe(201)
     expect(added.json.data.lists).toEqual([{ listId: ids.news, status: 'pending' }])
+    expect(added.json.data).toMatchObject({ confirmationRequired: true, confirmationSent: true })
+    expect(mail.sent).toHaveLength(1)
+    // Within the resend window nothing is mailed, so the dashboard must not claim an email went out.
+    const again = await call(`${base}/subscribers`, { body: { email: address, listIds: [ids.news] } })
+    expect(again.json.data).toMatchObject({ confirmationRequired: false, confirmationSent: false })
     expect(mail.sent).toHaveLength(1)
 
     const found = await call(

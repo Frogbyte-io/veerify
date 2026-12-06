@@ -160,10 +160,17 @@ beta invites and product news by email." }`. Each list holds its own settings: `
    `showOnPublicSite` for the signup box on the public site, `apiConsentAllowed` for server signups that are already
    confirmed, and `productIds`. Change them later with `PUT /api/projects/{slug}/newsletter/lists/{listId}`.
 3. `call_api` `POST /api/projects/{slug}/newsletter/subscribers` with `{ "email": "...", "name": "...", "listIds":
-["<list id>"] }` for each person. Every address gets a confirmation email and stays `pending` until the person
-   confirms; an agent cannot mark anyone confirmed. Limits: 100 adds per hour per user and 300 per project, so
-   import large lists through the server API (`POST /api/v1/newsletter/subscribers` with a project server key)
-   instead.
+["<list id>"] }` for each person. New subscriptions stay `pending` until the person confirms by email; an agent
+   cannot mark anyone confirmed. Read the response before reporting an invite as sent:
+   - `suppressed: true`: the address opted out of all email from the workspace; nothing was stored or sent.
+   - `lists`: `[{ listId, status }]`. Lists already `confirmed` stay confirmed and get no email.
+   - `confirmationRequired: true` means a confirmation email was due; `confirmationSent: true` means the mail server
+     accepted it. A list already mailed in the last 10 minutes is not mailed again; when no list was due, both are `false`.
+
+   Limits: 100 adds per hour per user and 300 per project. For large lists, use the server API from your own
+   backend instead: `POST /api/v1/newsletter/subscribers` with a project server key and `{ "email": "...",
+"lists": ["<list slug or id>"] }` (note `lists`, not `listIds`). It needs a server key, so `call_api` cannot use it.
+
 4. `call_api` `GET /api/projects/{slug}/newsletter/subscribers` with `query: { "listId": "...", "status":
 "confirmed" }` to see who has confirmed; `DELETE .../subscribers/{subscriberId}` removes a person and their
    consent history.

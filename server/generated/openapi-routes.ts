@@ -10537,7 +10537,7 @@ export const openapiPaths = {
       },
       "responses": {
         "201": {
-          "description": "`data: { subscriberId, suppressed, lists, confirmationRequired }`"
+          "description": "`data: { subscriberId, suppressed, lists: [{ listId, status }], confirmationRequired, confirmationSent }`. `confirmationRequired`: a confirmation email was due for at least one list (not for lists already confirmed, or mailed in the last 10 minutes). `confirmationSent`: the mail server accepted it."
         },
         "400": {
           "description": "Validation failed"

@@ -27,7 +27,7 @@
  *               name: { type: string, maxLength: 120, nullable: true }
  *               listIds: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
  *     responses:
- *       201: { description: "`data: { subscriberId, suppressed, lists, confirmationRequired }`" }
+ *       201: { description: "`data: { subscriberId, suppressed, lists: [{ listId, status }], confirmationRequired, confirmationSent }`. `confirmationRequired`: a confirmation email was due for at least one list (not for lists already confirmed, or mailed in the last 10 minutes). `confirmationSent`: the mail server accepted it." }
  *       400: { description: Validation failed }
  *       403: { description: No project access, or Newsletter is off }
  *       404: { description: A list does not exist in this project (`LIST_NOT_FOUND`) }
@@ -83,5 +83,6 @@ export default defineEventHandler(async (event) => {
     suppressed: result.suppressed,
     lists: result.lists,
     confirmationRequired: result.confirmationRequired,
+    confirmationSent: result.confirmationSent,
   })
 })

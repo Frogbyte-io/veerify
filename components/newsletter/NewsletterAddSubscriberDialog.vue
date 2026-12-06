@@ -76,8 +76,12 @@ export default {
         const data = response?.data || {}
         if (data.suppressed) {
           toast.info('This address has opted out of all email from this workspace, so it was not added.')
-        } else if (data.confirmationRequired) {
+        } else if (data.confirmationRequired && data.confirmationSent) {
           toast.success('Confirmation email sent')
+        } else if (data.confirmationRequired) {
+          toast.error('Added, but the confirmation email could not be sent. Try again in 10 minutes.')
+        } else if ((data.lists || []).some((list) => list.status === 'pending')) {
+          toast.info('Already waiting for confirmation. A new email can be sent after 10 minutes.')
         } else {
           toast.success('Already subscribed')
         }

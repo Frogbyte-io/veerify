@@ -96,6 +96,9 @@ test('an agent manages newsletter lists and subscribers through MCP', async ({ p
   let rpcId = 0
   let keyId: string | null = null
   let projectId: string | null = null
+  let newsletterWasOn = false
+  let listId: string | null = null
+  let subscriberId: string | null = null
   try {
     await loginViaProgrammatic(cookieContext, { email: TEST_EMAIL, password: TEST_PASSWORD })
     const created = await cookieContext.post('/api/user/api-keys', {
@@ -133,6 +136,7 @@ test('an agent manages newsletter lists and subscribers through MCP', async ({ p
     const slug = active.body.data.project.slug as string
     projectId = active.body.data.project.id as string
     const current = await callApi('GET', `/api/projects/${slug}`)
+    newsletterWasOn = current.body.data.settings?.newsletterEnabled === true
     const settings = { ...(current.body.data.settings ?? {}), newsletterEnabled: true }
     const enabled = await callApi('PUT', `/api/projects/${slug}`, { settings })
     expect(enabled.status).toBe(200)
@@ -144,6 +148,7 @@ test('an agent manages newsletter lists and subscribers through MCP', async ({ p
     })
     expect(createdList.status).toBe(201)
     const list = createdList.body.data.list as { id: string; consentTextVersion: number }
+    listId = list.id
 
     const edited = await callApi('PUT', `/api/projects/${slug}/newsletter/lists/${list.id}`, {
       consentText: 'Send me product news and launch invites by email.',
@@ -160,8 +165,8 @@ test('an agent manages newsletter lists and subscribers through MCP', async ({ p
       listIds: [list.id],
     })
     expect(added.status).toBe(201)
-    expect(added.body.data.confirmationRequired).toBe(true)
-    const subscriberId = added.body.data.subscriberId as string
+    expect(added.body.data).toMatchObject({ confirmationRequired: true, suppressed: false })
+    subscriberId = added.body.data.subscriberId as string
 
     const listed = await callApi('GET', `/api/projects/${slug}/newsletter/subscribers`, undefined, { listId: list.id })
     expect(listed.status).toBe(200)
@@ -187,9 +192,10 @@ test('an agent manages newsletter lists and subscribers through MCP', async ({ p
     const deletedList = await callApi('DELETE', `/api/projects/${slug}/newsletter/lists/${list.id}`)
     expect(deletedList.status).toBe(200)
   } finally {
-    if (projectId) {
-      await db.delete(newsletterList).where(eq(newsletterList.projectId, projectId))
-      await db.delete(newsletterSubscriber).where(eq(newsletterSubscriber.projectId, projectId))
+    // Remove only what this test created, and restore the flag as it was.
+    if (subscriberId) await db.delete(newsletterSubscriber).where(eq(newsletterSubscriber.id, subscriberId))
+    if (listId) await db.delete(newsletterList).where(eq(newsletterList.id, listId))
+    if (projectId && !newsletterWasOn) {
       await db
         .update(project)
         .set({ settings: sql`coalesce(${project.settings}, '{}'::jsonb) - 'newsletterEnabled'` })
