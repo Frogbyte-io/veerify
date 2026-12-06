@@ -1,0 +1,149 @@
+/**
+ * Pure helpers for the Tasks pages: the filter query string of `/tasks`, board columns, drag anchors,
+ * list sorting and the `N` quick-create shortcut.
+ */
+import {
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  TASK_TYPES,
+  type TaskPriority,
+  type TaskStatus,
+  type TaskType,
+} from '~/lib/tasks'
+
+export type TaskFilters = {
+  view: 'board' | 'list'
+  /** '' (anyone), 'me', 'none' (unassigned) or a user id */
+  assignee: string
+  type: TaskType | ''
+  priority: TaskPriority | ''
+}
+
+function stringParam(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | '' {
+  const text = stringParam(value)
+  return (allowed as readonly string[]).includes(text) ? (text as T) : ''
+}
+
+export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
+  return {
+    view: stringParam(query.view) === 'list' ? 'list' : 'board',
+    assignee: stringParam(query.assignee).slice(0, 200),
+    type: oneOf(query.type, TASK_TYPES),
+    priority: oneOf(query.priority, TASK_PRIORITIES),
+  }
+}
+
+/** The `/tasks` query for these filters; defaults are left out. */
+export function taskFiltersToQuery(filters: TaskFilters): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (filters.view === 'list') query.view = 'list'
+  if (filters.assignee) query.assignee = filters.assignee
+  if (filters.type) query.type = filters.type
+  if (filters.priority) query.priority = filters.priority
+  return query
+}
+
+/** Query for `GET /api/tasks/projects/:projectId`; the board leaves out Done tasks past retention. */
+export function taskListParams(filters: TaskFilters): Record<string, string> {
+  const params: Record<string, string> = {}
+  if (filters.assignee) params.assignee = filters.assignee
+  if (filters.type) params.type = filters.type
+  if (filters.priority) params.priority = filters.priority
+  if (filters.view === 'board') params.board = '1'
+  return params
+}
+
+export function groupBoardColumns<T extends { status: TaskStatus; position: number }>(
+  tasks: T[]
+): Record<TaskStatus, T[]> {
+  const columns = Object.fromEntries(TASK_STATUSES.map((status) => [status, [] as T[]])) as Record<TaskStatus, T[]>
+  for (const task of tasks) columns[task.status]?.push(task)
+  for (const status of TASK_STATUSES) columns[status].sort((a, b) => a.position - b.position)
+  return columns
+}
+
+/**
+ * Neighbours to send with a move, from the target column after the drop (moved card at `index`):
+ * the card above, else the card below. The server places the card right below `beforeId`.
+ */
+export function moveAnchors(
+  column: { id: string }[],
+  index: number
+): { beforeId: string | null; afterId: string | null } {
+  const above = index > 0 ? column[index - 1] : undefined
+  if (above) return { beforeId: above.id, afterId: null }
+  const below = column[index + 1]
+  return { beforeId: null, afterId: below ? below.id : null }
+}
+
+export type TaskSortKey = 'key' | 'title' | 'type' | 'status' | 'priority' | 'updatedAt'
+
+type SortableTask = {
+  number: number
+  title: string
+  type: string
+  status: string
+  priority: string
+  updatedAt: string
+}
+
+function sortValue(task: SortableTask, key: TaskSortKey): number | string {
+  switch (key) {
+    case 'key':
+      return task.number
+    case 'type':
+      return (TASK_TYPES as readonly string[]).indexOf(task.type)
+    case 'status':
+      return (TASK_STATUSES as readonly string[]).indexOf(task.status)
+    case 'priority':
+      return (TASK_PRIORITIES as readonly string[]).indexOf(task.priority)
+    case 'updatedAt':
+      return task.updatedAt
+    default:
+      return task.title
+  }
+}
+
+export function sortTasks<T extends SortableTask>(
+  tasks: readonly T[],
+  key: TaskSortKey,
+  direction: 'asc' | 'desc'
+): T[] {
+  const sign = direction === 'desc' ? -1 : 1
+  return [...tasks].sort((a, b) => {
+    const left = sortValue(a, key)
+    const right = sortValue(b, key)
+    const order =
+      typeof left === 'string' && typeof right === 'string'
+        ? left.localeCompare(right)
+        : (left as number) - (right as number)
+    return order * sign || a.number - b.number
+  })
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false
+  const element = target as { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown }
+  const tagName = element.tagName?.toUpperCase()
+  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') return true
+  if (element.isContentEditable) return true
+  return typeof element.closest === 'function' && Boolean(element.closest('[contenteditable="true"]'))
+}
+
+/** `N` without modifiers, outside any field the user is typing in. */
+export function isQuickCreateKey(event: {
+  key: string
+  ctrlKey?: boolean
+  metaKey?: boolean
+  altKey?: boolean
+  defaultPrevented?: boolean
+  target: EventTarget | null
+}): boolean {
+  if (event.key !== 'n' && event.key !== 'N') return false
+  if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return false
+  return !isTypingTarget(event.target)
+}
