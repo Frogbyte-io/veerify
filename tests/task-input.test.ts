@@ -67,3 +67,24 @@ describe('epic input', () => {
     expect(parsed.success).toBe(false)
   })
 })
+
+describe('task link input', () => {
+  it('accepts http and https URLs only', async () => {
+    const { addTaskLinkSchema } = await import('../server/utils/task-input')
+    expect(addTaskLinkSchema.safeParse({ url: 'https://example.com/x' }).success).toBe(true)
+    expect(addTaskLinkSchema.safeParse({ url: 'http://example.com' }).success).toBe(true)
+    expect(addTaskLinkSchema.safeParse({ url: 'javascript:alert(1)' }).success).toBe(false)
+    expect(addTaskLinkSchema.safeParse({ url: 'not a url' }).success).toBe(false)
+    expect(addTaskLinkSchema.safeParse({ url: 'https://x.y', kind: 'pr' }).success).toBe(false)
+  })
+})
+
+describe('comment input', () => {
+  it('rejects an empty comment and an empty patch', async () => {
+    const { createTaskCommentSchema, updateTaskCommentSchema } = await import('../server/utils/task-input')
+    expect(createTaskCommentSchema.safeParse({ body: '  ' }).success).toBe(false)
+    expect(createTaskCommentSchema.safeParse({ body: 'a'.repeat(20001) }).success).toBe(false)
+    expect(createTaskCommentSchema.safeParse({ body: 'ok', internal: true }).success).toBe(true)
+    expect(updateTaskCommentSchema.safeParse({}).success).toBe(false)
+  })
+})

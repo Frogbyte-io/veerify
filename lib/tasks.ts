@@ -37,6 +37,10 @@ export const EPIC_STATUS_LABELS: Record<EpicStatus, string> = {
   closed: 'Closed',
 }
 
+/** Kinds of external link on a task: a plain URL today (T3 threads, PRs or drafts later). */
+export const TASK_LINK_KINDS = ['url'] as const
+export type TaskLinkKind = (typeof TASK_LINK_KINDS)[number]
+
 export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/
 
 const POSITION_STEP = 1024

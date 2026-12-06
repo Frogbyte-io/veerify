@@ -1,0 +1,117 @@
+import { eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { feedback, feedbackStatus, feedbackSubscription } from '~/server/database/schema/feedback'
+import { sendStatusChangeNotificationEmail } from '~/lib/email'
+import { onFeedbackStatusChanged } from '~/server/services/marketing/reviews/hooks'
+import { SYSTEM_STATUSES } from '~/server/utils/project-statuses'
+import { createLogger } from '~/server/utils/logger'
+import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
+import { queueDiscordEvent } from '~/server/services/discord/dispatch'
+import { notifyLinkedFeedbackContacts } from '~/server/utils/feedback-support-notifications'
+
+const logger = createLogger('feedback')
+
+export type FeedbackRow = typeof feedback.$inferSelect
+
+/** The status values a project's feedback may take: its custom statuses, else the system ones. */
+export async function allowedFeedbackStatuses(projectId: string): Promise<string[]> {
+  const customStatuses = await db.select().from(feedbackStatus).where(eq(feedbackStatus.projectId, projectId))
+  return customStatuses.length > 0 ? customStatuses.map((s) => s.value) : SYSTEM_STATUSES.map((s) => s.value)
+}
+
+/**
+ * Sets a feedback post's status and, when it changed, tells everyone the feedback status route tells:
+ * project members, subscribers (in-app and email), Discord, linked support contacts and the marketing
+ * review hook. Callers check access and that `status` is allowed.
+ */
+export async function changeFeedbackStatus(
+  fb: FeedbackRow,
+  status: string,
+  actor: { id: string; name: string }
+): Promise<FeedbackRow> {
+  const id = fb.id
+  const now = new Date()
+  const [updated] = await db.update(feedback).set({ status, updatedAt: now }).where(eq(feedback.id, id)).returning()
+  if (!updated || updated.status === fb.status) return updated ?? fb
+
+  const subscribedEmails = new Set<string>()
+  const notifParams = {
+    type: 'status_change' as const,
+    title: `Status changed to "${updated.status}"`,
+    body: updated.title,
+    link: `/feedback?id=${id}`,
+    feedbackId: id,
+    actorUserId: actor.id,
+    actorName: actor.name,
+  }
+
+  // In-app notifications for team members, then for non-team-member subscribers (app/both
+  // channel) so a subscribed team member is not notified (and pushed) twice. Not awaited.
+  void notifyProjectMembers(fb.projectId, actor.id, notifParams).then((memberIds) =>
+    notifyFeedbackSubscribers(id, actor.id, memberIds, {
+      ...notifParams,
+      projectId: fb.projectId,
+    })
+  )
+  queueDiscordEvent(fb.projectId, {
+    type: 'status_change',
+    feedback: { id, title: updated.title },
+    from: fb.status,
+    to: updated.status,
+    actorName: actor.name,
+  })
+
+  // Email notifications for subscribers (email/both channel)
+  try {
+    const subscribers = await db.select().from(feedbackSubscription).where(eq(feedbackSubscription.feedbackId, id))
+    const emailRecipients = subscribers.filter((s) => s.notifyChannel === 'email' || s.notifyChannel === 'both')
+
+    const baseUrl = process.env.BETTER_AUTH_URL || 'http://localhost:3000'
+    const notificationResults = await Promise.allSettled(
+      emailRecipients.map((sub) => {
+        const unsubscribeUrl = `${baseUrl}/api/feedback/${id}/unsubscribe?token=${sub.token}`
+        const boardUrl = baseUrl
+        return sendStatusChangeNotificationEmail({
+          to: sub.email,
+          feedbackTitle: updated.title,
+          newStatus: updated.status,
+          boardUrl,
+          unsubscribeUrl,
+        })
+      })
+    )
+
+    for (const [index, result] of notificationResults.entries()) {
+      if (result.status === 'fulfilled') {
+        const email = emailRecipients[index]?.email
+        if (email) subscribedEmails.add(email.trim().toLowerCase())
+      } else {
+        logger.error('Failed to send status notification', {
+          feedbackId: id,
+          email: emailRecipients[index]?.email,
+          error: result.reason instanceof Error ? result.reason.message : result.reason,
+        })
+      }
+    }
+  } catch (err) {
+    logger.error('Failed to fetch subscribers for status notification', {
+      feedbackId: id,
+      error: err instanceof Error ? err.message : err,
+    })
+  }
+
+  await notifyLinkedFeedbackContacts({
+    feedbackId: id,
+    feedbackTitle: updated.title,
+    projectId: fb.projectId,
+    status: updated.status,
+    subscribedEmails,
+    actorUserId: actor.id,
+    actorName: actor.name,
+  })
+
+  // Marketing review requests for shipped statuses. Never throws into this flow.
+  await onFeedbackStatusChanged(id)
+
+  return updated
+}

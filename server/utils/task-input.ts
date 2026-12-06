@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { EPIC_STATUSES, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
+import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -105,6 +105,22 @@ export const updateTaskCommentSchema = createTaskCommentSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
+export const addTaskLinkSchema = z.object({
+  kind: z.enum(TASK_LINK_KINDS).optional(),
+  url: z
+    .string()
+    .trim()
+    .max(2000, 'URL must be 2000 characters or fewer')
+    .refine((value) => {
+      try {
+        return ['http:', 'https:'].includes(new URL(value).protocol)
+      } catch {
+        return false
+      }
+    }, 'Enter an http or https URL'),
+  title: z.string().trim().max(200, 'Title must be 200 characters or fewer').optional(),
+})
+
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
@@ -115,3 +131,4 @@ export type UpdateEpicInput = z.infer<typeof updateEpicSchema>
 export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
+export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
