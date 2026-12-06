@@ -241,12 +241,14 @@ describe('task service (real Postgres)', () => {
     const status = 'review' as const
     const a = await createTask(proj, ownerId, { title: 'Rev A', status })
     const b = await createTask(proj, ownerId, { title: 'Rev B', status })
+    const c = await createTask(proj, ownerId, { title: 'Rev C', status })
     const card = await createTask(proj, ownerId, { title: 'Rev card' })
     const moved = await moveTask(proj.id, card.id, { status, beforeId: b.id, afterId: a.id })
     expect(moved.position).toBeGreaterThan(b.position)
+    expect(moved.position).toBeLessThan(c.position)
     const column = await listTasks(proj.id, ownerId, { status: [status] })
-    const ours = new Set([a.id, b.id, card.id])
-    expect(column.filter((t) => ours.has(t.id)).map((t) => t.id)).toEqual([a.id, b.id, card.id])
+    const ours = new Set([a.id, b.id, c.id, card.id])
+    expect(column.filter((t) => ours.has(t.id)).map((t) => t.id)).toEqual([a.id, b.id, card.id, c.id])
   })
 
   it('concurrent moves into the same gap end with all positions distinct', async () => {
