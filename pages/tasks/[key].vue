@@ -253,6 +253,8 @@ export default {
       deleteTarget: null,
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
+      // Text edits still queued behind a save when the page left their task, by that task's epoch.
+      detachedQueues: {},
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -296,7 +298,7 @@ export default {
      */
     '$route.query.project'(next, previous) {
       if (next === previous || !this.$route.path.startsWith('/tasks/')) return
-      this.taskEpoch++
+      this.detachTask()
       this.task = null
       this.taskId = null
       this.notFound = false
@@ -323,7 +325,7 @@ export default {
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
     // Leaving the page: a delete or save still in flight must not toast, navigate or touch state.
-    this.taskEpoch++
+    this.detachTask()
   },
 
   methods: {
@@ -496,10 +498,28 @@ export default {
       else this.runPendingRefresh()
     },
 
+    /** Leaves the current task: later answers are ignored, but its queued text edits are still sent. */
+    detachTask() {
+      const queued = {}
+      for (const field of TEXT_FIELDS) {
+        if (this.fieldSaves[field].queued !== null) queued[field] = this.fieldSaves[field].queued
+      }
+      if (Object.keys(queued).length) this.detachedQueues[this.taskEpoch] = queued
+      this.taskEpoch++
+    },
+
     async sendField(field, value) {
       const epoch = this.taskEpoch
+      const url = this.tasksApi(`/${this.task.id}`)
       await this.patch({ [field]: value }, { [field]: value })
-      if (epoch !== this.taskEpoch) return
+      if (epoch !== this.taskEpoch) {
+        // The page moved on while this was saving: still send the newer edit to the same task, quietly.
+        const queued = this.detachedQueues[epoch]?.[field]
+        if (queued === undefined) return
+        this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
+        await $fetch(url, { method: 'PATCH', body: { [field]: queued } }).catch(() => {})
+        return
+      }
       const next = finishFieldSave(this.fieldSaves[field])
       this.fieldSaves[field] = next.state
       if (next.send !== null) this.sendField(field, next.send)
@@ -569,7 +589,7 @@ export default {
     async onTasksProjectChanged() {
       if (this.ignoreProjectEvent) return
       // This task belongs to the old project: what is in flight for it is no longer this page's.
-      this.taskEpoch++
+      this.detachTask()
       this.showDelete = false
       await navigateTo('/tasks')
     },

@@ -296,3 +296,30 @@ test('changing only ?project= on a task page loads that project task and saves t
   await expect(page.getByTestId('task-delete-confirm')).toHaveCount(0)
   expect((await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)).ok()).toBeTruthy()
 })
+
+test('a title edit queued behind a pending save is still saved after leaving the page', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Queued edits' })
+  await openTask(page, task.key)
+
+  // Hold the first save so the second edit waits in the queue.
+  const held: { continue: () => Promise<void> }[] = []
+  await page.route(`**/api/tasks/projects/${projectId}/${task.id}`, (route) => {
+    if (route.request().method() === 'PATCH' && held.length === 0) held.push(route)
+    else route.continue()
+  })
+  const title = page.getByTestId('task-title')
+  await title.fill('First edit')
+  await title.press('Enter')
+  await expect.poll(() => held.length).toBe(1)
+  await title.fill('Second edit')
+  await title.press('Enter')
+
+  await page.getByRole('link', { name: 'Back to tasks' }).click()
+  await expect(page.getByTestId('tasks-page')).toBeVisible({ timeout: 30_000 })
+  await held[0]!.continue()
+
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`)).json()).data.title)
+    .toBe('Second edit')
+})
