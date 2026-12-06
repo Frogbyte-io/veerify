@@ -35,8 +35,9 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
 )
 vi.stubGlobal('readBody', async () => state.body)
 
-const createInvitation = vi.hoisted(() => vi.fn(async () => ({ id: 'inv1' })))
-vi.mock('~/lib/auth', () => ({ auth: { api: { getSession, createInvitation } } }))
+const inviteOrganizationMember = vi.hoisted(() => vi.fn(async () => ({ id: 'inv1', emailSent: true })))
+vi.mock('~/lib/auth', () => ({ auth: { api: { getSession } } }))
+vi.mock('~/server/services/organization-membership', () => ({ inviteOrganizationMember }))
 vi.mock('~/server/utils/auth-headers', () => ({ getAuthHeaders: () => new Headers() }))
 vi.mock('~/server/utils/user-api-keys', () => ({ resolveUserApiKeyPrincipal }))
 vi.mock('~/server/utils/logger', () => ({ createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn() }) }))
@@ -87,7 +88,7 @@ beforeEach(() => {
   state.updated = []
   getSession.mockClear()
   resolveUserApiKeyPrincipal.mockClear()
-  createInvitation.mockClear()
+  inviteOrganizationMember.mockClear()
 })
 
 describe('requireAuth with personal keys', () => {
@@ -191,14 +192,28 @@ describe('PUT /api/user/profile', () => {
 })
 
 describe('POST /api/organizations/invite', () => {
-  it('rejects a key principal with 403 before touching Better-Auth, even with a cookie present', async () => {
+  it('lets a key principal invite, acting as the key owner without consulting the cookie', async () => {
     const handler = (await import('~/server/api/organizations/invite.post')).default as (e: unknown) => Promise<unknown>
     state.principal = keyPrincipal
     state.cookieSession = cookieSession
-    state.body = { email: 'new@example.com', organizationId: 'org-1' }
-    expect(await statusOf(handler({}))).toBe(403)
-    expect(createInvitation).not.toHaveBeenCalled()
+    state.body = { email: ' New@Example.com ', organizationId: 'org-1', role: 'admin' }
+    expect(await handler({})).toEqual({ id: 'inv1', emailSent: true })
     expect(getSession).not.toHaveBeenCalled()
+    expect(inviteOrganizationMember).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      actor: { id: 'u1', name: 'A', email: 'a@example.com' },
+      email: 'New@Example.com',
+      role: 'admin',
+      resend: undefined,
+    })
+  })
+
+  it('rejects an unknown role with 400 before inviting', async () => {
+    const handler = (await import('~/server/api/organizations/invite.post')).default as (e: unknown) => Promise<unknown>
+    state.cookieSession = cookieSession
+    state.body = { email: 'new@example.com', organizationId: 'org-1', role: 'superuser' }
+    expect(await statusOf(handler({}))).toBe(400)
+    expect(inviteOrganizationMember).not.toHaveBeenCalled()
   })
 })
 

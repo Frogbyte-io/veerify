@@ -1,3 +1,4 @@
+import type { H3Event } from 'h3'
 import { isReservedSlug } from './reserved-slugs'
 import { and, count, eq, ne } from 'drizzle-orm'
 import type { AuthSession } from './auth-middleware'
@@ -190,4 +191,25 @@ export async function getOrganizationMembers(organizationId: string): Promise<Or
     .from(member)
     .innerJoin(user, eq(member.userId, user.id))
     .where(eq(member.organizationId, organizationId))
+}
+
+/** Loads the organization named by the `slug` route param: 400 without one, 404 when it does not exist. */
+export async function requireOrganizationFromSlugParam(event: H3Event) {
+  const slug = getRouterParam(event, 'slug')
+  if (!slug) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Organization slug is required'),
+    })
+  }
+  const org = await findOrganizationBySlug(slug)
+  if (!org) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Organization not found'),
+    })
+  }
+  return org
 }

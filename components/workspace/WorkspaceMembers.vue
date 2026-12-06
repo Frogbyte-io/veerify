@@ -35,7 +35,12 @@
       </div>
 
       <div v-else class="divide-y">
-        <div v-for="m in members" :key="m.id" class="flex items-center justify-between gap-3 px-4 py-2.5">
+        <div
+          v-for="m in members"
+          :key="m.id"
+          data-testid="workspace-member-row"
+          class="flex items-center justify-between gap-3 px-4 py-2.5"
+        >
           <div class="flex min-w-0 items-center gap-3">
             <Avatar class="h-8 w-8 shrink-0">
               <AvatarImage v-if="m.image" :src="m.image" :alt="m.name" />
@@ -90,6 +95,7 @@
               variant="ghost"
               size="icon"
               class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              aria-label="Remove member"
               @click="openRemoveMemberDialog(m)"
             >
               <Icon name="lucide:user-minus" class="h-4 w-4" />
@@ -347,17 +353,16 @@ export default {
       if (!this.organization?.id) return
       try {
         this.updatingRoleMemberId = memberId
-        await authClient.organization.updateMemberRole({
-          organizationId: this.organization.id,
-          memberId,
-          role: newRole,
+        await $fetch(`/api/orgs/${this.organization.slug}/members/${encodeURIComponent(memberId)}`, {
+          method: 'PATCH',
+          body: { role: newRole },
         })
         const member = this.members.find((m) => m.id === memberId)
         if (member) member.role = newRole
         toast.success('Member role updated')
       } catch (error) {
         console.error('Error updating member role:', error)
-        toast.error(error?.data?.error?.message || 'Failed to update member role')
+        toast.error(this.errorMessage(error, 'Failed to update member role'))
       } finally {
         this.updatingRoleMemberId = null
       }
@@ -367,9 +372,8 @@ export default {
       if (!this.memberToRemove || !this.organization?.id) return
       try {
         this.isRemovingMember = true
-        await authClient.organization.removeMember({
-          organizationId: this.organization.id,
-          memberIdOrEmail: this.memberToRemove.id,
+        await $fetch(`/api/orgs/${this.organization.slug}/members/${encodeURIComponent(this.memberToRemove.id)}`, {
+          method: 'DELETE',
         })
         this.members = this.members.filter((m) => m.id !== this.memberToRemove.id)
         this.showRemoveMemberDialog = false
@@ -377,7 +381,7 @@ export default {
         toast.success('Member removed from workspace')
       } catch (error) {
         console.error('Error removing member:', error)
-        toast.error(error?.data?.error?.message || 'Failed to remove member')
+        toast.error(this.errorMessage(error, 'Failed to remove member'))
       } finally {
         this.isRemovingMember = false
       }
@@ -418,12 +422,14 @@ export default {
     async cancelInvitation(invitationId) {
       try {
         this.cancellingInvitationId = invitationId
-        await authClient.organization.cancelInvitation({ invitationId })
+        await $fetch(`/api/orgs/${this.organization.slug}/invitations/${encodeURIComponent(invitationId)}`, {
+          method: 'DELETE',
+        })
         this.pendingInvitations = this.pendingInvitations.filter((inv) => inv.id !== invitationId)
         toast.success('Invitation revoked')
       } catch (error) {
         console.error('Error cancelling invitation:', error)
-        toast.error('Failed to cancel invitation')
+        toast.error(this.errorMessage(error, 'Failed to cancel invitation'))
       } finally {
         this.cancellingInvitationId = null
       }
@@ -455,6 +461,10 @@ export default {
       } finally {
         this.resendingInvitationId = null
       }
+    },
+
+    errorMessage(error, fallback) {
+      return error?.data?.statusMessage || error?.data?.data?.error?.message || error?.statusMessage || fallback
     },
 
     formatDate(date) {

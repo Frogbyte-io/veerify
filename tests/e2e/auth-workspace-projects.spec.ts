@@ -14,7 +14,7 @@ import { projectSettingsTabSelector, selectors, workspaceTabSelector } from './h
 import { and, eq } from 'drizzle-orm'
 import { db } from './helpers/db'
 import { SEEDED_ORG_ID, cleanupWorkspaceMember, createWorkspaceMember } from './helpers/workspace-members'
-import { invitation, user } from '../../server/database/schema/auth'
+import { invitation, member, user } from '../../server/database/schema/auth'
 
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
@@ -297,6 +297,39 @@ test('workspace members tab shows pending invites and allows reminder and revoke
 
   await inviteRow.getByRole('button', { name: 'Revoke' }).click()
   await expect(inviteRow).toHaveCount(0)
+})
+
+test('workspace owner changes a member role and removes the member', async ({ page, playwright }) => {
+  const signupContext = await playwright.request.newContext()
+  const fixture = await createWorkspaceMember(signupContext)
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await ensureProjectContext(page.request)
+
+    await page.goto('/workspace?tab=members')
+    const row = page.getByTestId('workspace-member-row').filter({ hasText: fixture.email })
+    await expect(row).toBeVisible({ timeout: 20_000 })
+
+    const roleResponse = page.waitForResponse(
+      (response) => response.url().includes(`/members/${fixture.memberId}`) && response.request().method() === 'PATCH'
+    )
+    await row.getByRole('button', { name: 'member', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'admin', exact: true }).click()
+    expect((await roleResponse).ok()).toBeTruthy()
+    await expect(row.getByRole('button', { name: 'admin', exact: true })).toBeVisible()
+    const [promoted] = await db.select({ role: member.role }).from(member).where(eq(member.id, fixture.memberId))
+    expect(promoted?.role).toBe('admin')
+
+    await row.getByRole('button', { name: 'Remove member' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Remove Member' })
+    await dialog.getByRole('button', { name: 'Remove Member' }).click()
+    await expect(row).toHaveCount(0, { timeout: 20_000 })
+    const remaining = await db.select({ id: member.id }).from(member).where(eq(member.id, fixture.memberId))
+    expect(remaining).toHaveLength(0)
+  } finally {
+    await cleanupWorkspaceMember(fixture)
+    await signupContext.dispose()
+  }
 })
 
 test('expired workspace invites stay listed and can be resent', async ({ page }) => {
