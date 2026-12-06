@@ -17696,6 +17696,671 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List tasks",
+      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`. `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTasks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "description": "backlog, todo, in_progress, review or done; comma separated"
+          }
+        },
+        {
+          "in": "query",
+          "name": "assignee",
+          "schema": {
+            "type": "string",
+            "description": "A user id, me or none"
+          }
+        },
+        {
+          "in": "query",
+          "name": "type",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "story",
+              "task"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "priority",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "urgent"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "board",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, createdByUserId, createdAt, updatedAt, completedAt"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create a task",
+      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "title"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000,
+                  "description": "Markdown"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "story",
+                    "task"
+                  ],
+                  "default": "task"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "backlog",
+                    "todo",
+                    "in_progress",
+                    "review",
+                    "done"
+                  ],
+                  "default": "backlog"
+                },
+                "priority": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "urgent"
+                  ],
+                  "default": "none"
+                },
+                "assigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Task created"
+        },
+        "400": {
+          "description": "Validation failed",
+          "or an assignee cannot open the project": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete a task",
+      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Task deleted"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get a task",
+      "description": "One task by id or key (`VEER-31`, any case). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The task"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Update a task",
+      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified). Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000,
+                  "description": "Markdown"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "story",
+                    "task"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "backlog",
+                    "todo",
+                    "in_progress",
+                    "review",
+                    "done"
+                  ]
+                },
+                "priority": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "urgent"
+                  ]
+                },
+                "assigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The updated task"
+        },
+        "400": {
+          "description": "Validation failed",
+          "or an assignee cannot open the project": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/move": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Move a task on the board",
+      "description": "Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be tasks already in that column, and either may be omitted at the top or bottom. Moving into Done sets `completedAt`, moving out clears it. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "moveTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "backlog",
+                    "todo",
+                    "in_progress",
+                    "review",
+                    "done"
+                  ]
+                },
+                "beforeId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "afterId": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The moved task"
+        },
+        "400": {
+          "description": "Validation failed",
+          "or a neighbour is not in the target column": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/settings": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get task settings",
+      "description": "The project's task key and Done retention, created on first use with a key derived from the project name. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "projectId, organizationId, key, doneRetentionDays, createdAt, updatedAt"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Update task settings",
+      "description": "Changes the task key (2-10 uppercase letters or digits, starting with a letter, unique in the workspace) or how many days Done tasks stay on the board (1-365). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9]{1,9}$"
+                },
+                "doneRetentionDays": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 365
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The updated settings"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "Key already used by another project"
+        }
+      }
+    }
+  },
+  "/api/tasks/resolve/{ref}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Resolve a task key",
+      "description": "Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace. 404 when the key is unknown, the task is deleted, the caller cannot open its project or Tasks is off there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "resolveTaskKey",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "ref",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ projectId, taskId, key }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Task not found"
+        },
+        "409": {
+          "description": "No project found"
+        }
+      }
+    }
+  },
   "/api/user/api-keys": {
     "get": {
       "tags": [

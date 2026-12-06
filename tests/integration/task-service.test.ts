@@ -8,6 +8,7 @@ import { project } from '../../server/database/schema/feedback'
 import { task } from '../../server/database/schema/tasks'
 import {
   createTask,
+  findTaskByKey,
   getTask,
   listTasks,
   moveTask,
@@ -158,5 +159,13 @@ describe('task service (real Postgres)', () => {
     await expect(moveTask(proj.id, card.id, { status: 'review', beforeId: todo.id })).rejects.toMatchObject({
       statusCode: 400,
     })
+  })
+
+  it('findTaskByKey resolves a key within the organization only', async () => {
+    const found = await findTaskByKey(orgId, 'veer-2')
+    expect(found).toMatchObject({ projectId: proj.id, key: 'VEER-2' })
+    expect(await findTaskByKey(otherOrgId, 'VEER-2')).toBeNull()
+    expect(await findTaskByKey(orgId, 'VEER-99999')).toBeNull()
+    expect(await findTaskByKey(orgId, 'not a key')).toBeNull()
   })
 })

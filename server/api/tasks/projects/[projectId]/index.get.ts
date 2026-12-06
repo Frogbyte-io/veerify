@@ -1,0 +1,54 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}:
+ *   get:
+ *     tags: [Tasks]
+ *     summary: List tasks
+ *     description: >
+ *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and
+ *       position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`,
+ *       `priority`. `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member;
+ *       the Tasks tool must be on. Requires authentication: a session cookie or a personal API key
+ *       (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: listTasks
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: query
+ *         name: status
+ *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
+ *       - in: query
+ *         name: assignee
+ *         schema: { type: string, description: "A user id, me or none" }
+ *       - in: query
+ *         name: type
+ *         schema: { type: string, enum: [bug, story, task] }
+ *       - in: query
+ *         name: priority
+ *         schema: { type: string, enum: [none, low, medium, high, urgent] }
+ *       - in: query
+ *         name: board
+ *         schema: { type: string, enum: ['1'] }
+ *     responses:
+ *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, createdByUserId, createdAt, updatedAt, completedAt" }
+ *       400: { description: Invalid query parameters }
+ *       401: { description: Not authenticated }
+ *       403: { description: No access to this project, or Tasks is off }
+ *       404: { description: Project not found }
+ */
+import { listTasks } from '~/server/services/tasks/tasks'
+import { createSuccessResponse } from '~/server/utils/response'
+import { requireTasksAccess } from '~/server/utils/task-access'
+import { listTasksQuerySchema } from '~/server/utils/task-input'
+import { validateQuery } from '~/server/utils/validation'
+
+export default defineEventHandler(async (event) => {
+  const { session, project } = await requireTasksAccess(event)
+  const query = validateQuery(event, listTasksQuerySchema)
+  return createSuccessResponse(await listTasks(project.id, session.user.id, query))
+})

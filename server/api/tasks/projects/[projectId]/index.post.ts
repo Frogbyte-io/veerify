@@ -1,0 +1,63 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}:
+ *   post:
+ *     tags: [Tasks]
+ *     summary: Create a task
+ *     description: >
+ *       Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must
+ *       be able to open the project and are notified. Any project member; the Tasks tool must be on. Requires
+ *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: createTask
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [title]
+ *             properties:
+ *               title: { type: string, minLength: 1, maxLength: 300 }
+ *               description: { type: string, maxLength: 50000, description: Markdown }
+ *               type: { type: string, enum: [bug, story, task], default: task }
+ *               status: { type: string, enum: [backlog, todo, in_progress, review, done], default: backlog }
+ *               priority: { type: string, enum: [none, low, medium, high, urgent], default: none }
+ *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *     responses:
+ *       201: { description: Task created }
+ *       400: { description: Validation failed, or an assignee cannot open the project }
+ *       401: { description: Not authenticated }
+ *       403: { description: No access to this project, or Tasks is off }
+ *       404: { description: Project not found }
+ */
+import { createTask } from '~/server/services/tasks/tasks'
+import { createSuccessResponse } from '~/server/utils/response'
+import { requireTasksAccess } from '~/server/utils/task-access'
+import { createTaskSchema } from '~/server/utils/task-input'
+import { notifyTaskAssigned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { validateBody } from '~/server/utils/validation'
+
+export default defineEventHandler(async (event) => {
+  const { session, project } = await requireTasksAccess(event)
+  const body = await validateBody(event, createTaskSchema)
+  const task = await createTask(project, session.user.id, body)
+  await publishTasksChanged(project.id)
+  if (body.assigneeIds?.length) {
+    await notifyTaskAssigned({
+      task,
+      projectId: project.id,
+      assigneeIds: body.assigneeIds,
+      actor: { id: session.user.id, name: session.user.name },
+    })
+  }
+  setResponseStatus(event, 201)
+  return createSuccessResponse(task)
+})
