@@ -104,7 +104,15 @@ test('a form built in settings files submissions into the inbox and replies reac
       'href',
       '/project/settings?tab=api-keys'
     )
+    // Wait for the key list's first load, so it cannot overwrite the key created below.
+    const serverKeysLoaded = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().includes(`/api/projects/${active.slug}/api-keys`) &&
+        new URL(response.url()).searchParams.get('kind') === 'server'
+    )
     await page.goto('/project/settings?tab=api-keys', { waitUntil: 'domcontentloaded' })
+    await serverKeysLoaded
     const keys = page.getByTestId('project-api-keys')
     await expect(keys.getByTestId('project-api-keys-secret-note')).toBeVisible()
     await keys.getByTestId('project-server-key-create').click()

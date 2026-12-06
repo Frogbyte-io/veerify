@@ -170,7 +170,6 @@ export default {
       if (!import.meta.client) return
       const token = ++this.hashToken
       const id = this.focusTarget
-      this.focusTarget = ''
       if (!id) return
       const deadline = performance.now() + 2000
       const attempt = () => {
@@ -180,6 +179,8 @@ export default {
           'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href]'
         )
         if (section && field) {
+          // Consumed only once it worked, so a Retry after a failed load still focuses the section.
+          if (this.focusTarget === id) this.focusTarget = ''
           section.scrollIntoView({ behavior: 'smooth', block: 'start' })
           field.focus({ preventScroll: true })
           return

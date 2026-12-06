@@ -51,7 +51,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
     to.fullPath.slice(to.path.length).split('#')[0]
   )
   if (legacyFeedbackSettings) {
-    return navigateTo(legacyFeedbackSettings, { replace: true })
+    return navigateTo(`${legacyFeedbackSettings}${to.hash}`, { replace: true })
   }
 
   // Bare /roadmap is only public on workspace/custom domains (handled above)

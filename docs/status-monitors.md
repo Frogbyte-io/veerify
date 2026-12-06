@@ -48,7 +48,7 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
   on monitor down alerts** makes down alerts and reminders ping the channel. See `docs/discord.md`.
 - Email: each member turns on **Email me alerts** on the Status page or in Status settings
   (`status_alert_subscriber`; API `GET`/`PUT /api/status/projects/{projectId}/subscription`, where project admins also
-  see every subscriber). Only members who can still open the project are emailed. A monitor with **Send alert emails** off never emails.
+  see every current project member who subscribed). Only members who can still open the project are emailed. A monitor with **Send alert emails** off never emails.
 - Any member can acknowledge an open incident, which stops the Discord reminders.
 - Alerts are sent after the tick has recorded its results. The incident row says what is still to be sent
   (`last_notified_at`, `recovery_notified_at`), and each alert is claimed atomically before it is sent, so concurrent

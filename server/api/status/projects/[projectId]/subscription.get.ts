@@ -26,7 +26,7 @@
  *       403: { description: "No access to this project, or Status is off" }
  *       404: { description: Project not found }
  */
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { statusAlertSubscriber } from '~/server/database/schema/status'
 import { listProjectMembers } from '~/server/utils/project-summary'
@@ -38,7 +38,12 @@ export default defineEventHandler(async (event) => {
   const rows = await db
     .select({ userId: statusAlertSubscriber.userId, since: statusAlertSubscriber.createdAt })
     .from(statusAlertSubscriber)
-    .where(eq(statusAlertSubscriber.projectId, project.id))
+    // Members only learn their own setting, so they only read their own row.
+    .where(
+      canManage
+        ? eq(statusAlertSubscriber.projectId, project.id)
+        : and(eq(statusAlertSubscriber.projectId, project.id), eq(statusAlertSubscriber.userId, session.user.id))
+    )
   const since = new Map(rows.map((row) => [row.userId, row.since]))
   // Only members who can still open the project get emails (services/status/alerts.ts), so list only those.
   const subscribers = canManage

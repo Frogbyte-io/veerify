@@ -28,8 +28,8 @@ There are two ways to submit:
    optional), **Subject from** (a text or dropdown field, optional; otherwise the form name is the subject).
 3. Choose the auto-reply: the inbox's, one for this form, or none.
 4. In **Project settings → API keys**, **Create server key** (project admins). Copy the `vfy_srv_…` key (shown once)
-   into your server's secrets. Server keys belong to the project: the same key also adds newsletter subscribers. The
-   forms section links there.
+   into your server's secrets. Server keys belong to the project: the same key also adds newsletter subscribers when
+   the Newsletter tool is on. The forms section links there.
 5. **Connect** on the form row shows a ready-made `curl` for the form.
 
 Field types: `text` (≤ 500 characters), `email` (≤ 254), `textarea` (≤ 10 000), `select` (the site sends the option

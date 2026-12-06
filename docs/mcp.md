@@ -167,7 +167,8 @@ Connecting GitHub is still a browser OAuth flow; the rest of Feedback settings i
 
 Server keys (`vfy_srv_…`) belong to the project, not to a tool: one key serves Inbox website forms and newsletter
 signups. They are secrets. A server key skips the allowed-websites check, the hidden spam field and the per-visitor
-limits (it has its own per-key and per-IP limits), and can start newsletter subscriptions as confirmed on lists with `apiConsentAllowed`.
+limits (it has its own per-key and per-IP limits), and can start newsletter subscriptions as confirmed when the request sends `consent.confirmed: true` for a list
+with `apiConsentAllowed` (otherwise they stay pending until the person confirms by email).
 
 1. `whoami`. Project admins only.
 2. `call_api` `GET /api/projects/{slug}/api-keys` with `query: { "kind": "server" }` to see existing keys (names,

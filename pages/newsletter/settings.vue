@@ -179,6 +179,14 @@
       </template>
     </SettingsTabs>
 
+    <div
+      v-else-if="isAll"
+      class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground"
+      data-testid="newsletter-settings-all-projects"
+    >
+      Newsletter settings belong to one project. Pick a project in the switcher to change its settings.
+    </div>
+
     <NewsletterOff v-else-if="newsletterOff" :is-admin="isAdmin" />
 
     <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
@@ -237,12 +245,13 @@ export default {
       editing: null,
       savingId: null,
       loadToken: 0,
+      isAll: false,
     }
   },
 
   computed: {
     ready() {
-      return !this.newsletterOff && !this.error && Boolean(this.projectSlug)
+      return !this.isAll && !this.newsletterOff && !this.error && Boolean(this.projectSlug)
     },
   },
 
@@ -279,6 +288,8 @@ export default {
           this.editing = null
           this.isLoading = true
         }
+        this.isAll = context.scope === 'all'
+        if (this.isAll) return
         this.projectSlug = context.project.slug
         this.projectIsPublic = context.project.isPublic === true
         this.products = context.products || []

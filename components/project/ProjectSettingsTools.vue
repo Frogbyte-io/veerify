@@ -14,7 +14,7 @@
       <div class="flex items-center gap-2">
         <!-- A link, not a form control: it stays usable for members while the fieldset is disabled -->
         <Button
-          v-if="feature.settingsUrl && localFeatures[feature.key]"
+          v-if="feature.settingsUrl && localFeatures[feature.key] && savingFeature !== feature.key"
           as-child
           variant="ghost"
           size="sm"
