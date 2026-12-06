@@ -11,8 +11,11 @@ const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 
 const RUN = Date.now()
 const PROJECT_SLUG = `e2e-tasks-${RUN}`
+const OTHER_SLUG = `e2e-tasks-b-${RUN}`
+const OTHER_NAME = `E2E Tasks B ${RUN}`
 
 let projectId = ''
+let otherProjectCreated = false
 
 test.describe.configure({ mode: 'serial' })
 
@@ -54,6 +57,7 @@ test.afterAll(async ({ browser }) => {
   try {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await deleteProjectViaApi(page.request, PROJECT_SLUG)
+    if (otherProjectCreated) await deleteProjectViaApi(page.request, OTHER_SLUG)
   } finally {
     await page.close()
   }
@@ -220,4 +224,47 @@ test('notification settings offer a task assigned toggle', async ({ page }) => {
   await login(page)
   await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('pref-task-assigned')).toBeVisible({ timeout: 30_000 })
+})
+
+test('moves still pending when the project switches never show on the new board', async ({ page }) => {
+  await login(page)
+  // Project B, with Tasks on and one task of its own.
+  const created = await page.request.post('/api/projects', { data: { name: OTHER_NAME, slug: OTHER_SLUG } })
+  expect(created.status()).toBe(201)
+  otherProjectCreated = true
+  const otherId = (await created.json()).data.project.id as string
+  const on = await page.request.put(`/api/projects/${OTHER_SLUG}`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  const otherTask = await page.request.post(`/api/tasks/projects/${otherId}`, { data: { title: 'Only in B' } })
+  expect(otherTask.status()).toBe(201)
+  const otherKey = (await otherTask.json()).data.key as string
+
+  const first = await createTask(page, { title: 'Held move one' })
+  const second = await createTask(page, { title: 'Held move two' })
+
+  // Hold both move responses until after the switch.
+  const held: { continue: () => Promise<void> }[] = []
+  await page.route('**/move', (route) => {
+    held.push(route)
+  })
+
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  const firstCard = page.getByTestId(`task-card-${first.key}`)
+  await expect(firstCard).toBeVisible({ timeout: 30_000 })
+  await dragCard(page, firstCard, page.getByTestId('tasks-column-in_progress'))
+  await expect.poll(() => held.length).toBe(1)
+  await dragCard(page, page.getByTestId(`task-card-${second.key}`), page.getByTestId('tasks-column-review'))
+  await expect.poll(() => held.length).toBe(2)
+
+  await switchProjectFromSidebar(page, { projectName: OTHER_NAME })
+  await expect(page.getByTestId(`task-card-${otherKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`task-card-${first.key}`)).toHaveCount(0)
+  await expect(page.getByTestId(`task-card-${second.key}`)).toHaveCount(0)
+
+  for (const route of held) await route.continue()
+  await page.waitForTimeout(2_000)
+  await expect(page.getByTestId(`task-card-${otherKey}`)).toBeVisible()
+  await expect(page.getByTestId(`task-card-${first.key}`)).toHaveCount(0)
+  await expect(page.getByTestId(`task-card-${second.key}`)).toHaveCount(0)
+  await expect(page.getByText('Could not move the task')).toHaveCount(0)
 })

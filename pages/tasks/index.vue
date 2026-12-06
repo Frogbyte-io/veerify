@@ -298,6 +298,8 @@ export default {
       this.moveEpoch++
       this.movesInFlight = 0
       this.refreshPending = false
+      // A drag in progress when the board unmounted never reaches onDragEnd.
+      this.dragging = false
     },
     '$route.query'(query) {
       if (this.$route.path !== '/tasks') return
@@ -477,7 +479,8 @@ export default {
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
         Object.assign(moved, updated)
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not move the task'))
+        // Not for a move from a project the page has since left.
+        if (epoch === this.moveEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
         failed = true
       } finally {
         if (epoch === this.moveEpoch) this.movesInFlight--
