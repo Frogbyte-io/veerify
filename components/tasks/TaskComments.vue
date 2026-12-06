@@ -19,7 +19,7 @@
       <header class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span class="font-medium text-foreground">{{ authorName(comment) }}</span>
         <span>{{ formatDate(comment.createdAt) }}</span>
-        <span v-if="comment.updatedAt !== comment.createdAt">(edited)</span>
+        <span v-if="isEdited(comment)">(edited)</span>
         <Badge v-if="comment.internal" variant="secondary" data-testid="task-comment-internal-badge">Internal</Badge>
         <span class="ml-auto flex gap-2">
           <button v-if="isOwn(comment)" type="button" class="hover:text-foreground" @click="startEdit(comment)">
@@ -124,6 +124,10 @@ export default {
       } finally {
         if (request === this.request) this.loading = false
       }
+    },
+    isEdited(comment) {
+      // Created and updated times of a new comment can differ by a millisecond.
+      return new Date(comment.updatedAt).getTime() - new Date(comment.createdAt).getTime() > 1000
     },
     isOwn(comment) {
       return Boolean(this.currentUserId) && comment.author?.id === this.currentUserId

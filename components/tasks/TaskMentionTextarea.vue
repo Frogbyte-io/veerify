@@ -10,6 +10,7 @@
       :data-testid="testid"
       @update:model-value="onInput"
       @keydown="onKeydown"
+      @keyup="onKeyup"
       @click="updatePicker"
       @blur="onBlur"
     />
@@ -79,7 +80,7 @@ export default {
       this.picker = found
     },
     onKeydown(event) {
-      if (!this.picker || !this.matches.length) return
+      if (event.isComposing || !this.picker || !this.matches.length) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
@@ -92,10 +93,23 @@ export default {
         this.picker = null
       }
     },
+    /** Caret moves (arrows, Home, End) close or move the picker; Up/Down are its own keys while open. */
+    onKeyup(event) {
+      if (this.picker && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) return
+      // Escape closed the picker on keydown; its keyup must not open it again.
+      if (event.key === 'Escape') return
+      this.updatePicker()
+    },
     choose(person) {
       const el = this.element()
       if (!el || !this.picker) return
       const caret = el.selectionStart ?? el.value.length
+      // Only replace the @query still right before the caret.
+      const current = mentionQueryAt(el.value, caret)
+      if (!current || current.start !== this.picker.start) {
+        this.picker = current
+        return
+      }
       const result = insertMention(el.value, this.picker.start, caret, {
         kind: 'user',
         id: person.userId,

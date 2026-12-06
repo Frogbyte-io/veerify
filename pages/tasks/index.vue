@@ -98,7 +98,9 @@
         >
           <option value="">Any epic</option>
           <option value="none">No epic</option>
-          <option v-if="filters.epic && !epicChoice" :value="filters.epic">Unknown epic</option>
+          <option v-if="filters.epic && filters.epic !== 'none' && !epicChoice" :value="filters.epic">
+            Unknown epic
+          </option>
           <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
         </select>
         <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
@@ -318,8 +320,10 @@ export default {
   },
 
   watch: {
-    'project.id'() {
+    'project.id'(id, previous) {
       this.resetBoardMoves()
+      // Epics belong to one project: an epic filter from the old one would empty the new board.
+      if (previous && this.filters.epic && this.filters.epic !== 'none') this.setFilter('epic', '')
     },
     // All projects or a switched-off tool hides the board, even when the project stays the same.
     gate(value) {

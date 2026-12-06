@@ -128,8 +128,11 @@ export default {
       epic: null,
       form: { title: '', description: '', status: 'open', targetDate: '' },
       tasks: [],
+      // The epic as the form last took it: edits are what differs from this, and only they are sent.
+      synced: null,
       notFound: false,
       busy: false,
+      refreshPending: false,
       showDelete: false,
       request: 0,
       selectClass: SELECT_CLASS,
@@ -140,7 +143,7 @@ export default {
       return String(this.$route.params.key || '').toUpperCase()
     },
     dirty() {
-      return Boolean(this.epic) && JSON.stringify(this.form) !== JSON.stringify(formOf(this.epic))
+      return Boolean(this.synced) && JSON.stringify(this.form) !== JSON.stringify(this.synced)
     },
   },
   created() {
@@ -158,7 +161,10 @@ export default {
         const epic = epicResponse.data
         const taskResponse = await $fetch(this.tasksApi(), { query: { epic: epic.id } })
         if (request !== this.request) return
-        if (!this.dirty) this.form = formOf(epic)
+        if (!this.dirty) {
+          this.form = formOf(epic)
+          this.synced = formOf(epic)
+        }
         this.epic = epic
         this.tasks = taskResponse.data || []
       } catch (err) {
@@ -168,7 +174,11 @@ export default {
       }
     },
     async onTasksRealtimeChange() {
-      if (!this.ready || this.busy) return
+      if (!this.ready) return
+      if (this.busy) {
+        this.refreshPending = true
+        return
+      }
       try {
         await this.fetchEpic()
       } catch {
@@ -178,21 +188,35 @@ export default {
     statusLabel(status) {
       return TASK_STATUS_LABELS[status] || status
     },
+    /** Sends only the fields edited here, so a change someone else made meanwhile is not undone. */
     async save() {
+      const sent = {}
+      for (const key of Object.keys(this.form)) {
+        if (this.form[key] !== this.synced[key]) sent[key] = this.form[key]
+      }
+      const body = { ...sent }
+      if ('title' in body) body.title = body.title.trim()
+      if ('targetDate' in body) body.targetDate = body.targetDate || null
       this.busy = true
       try {
-        const response = await $fetch(this.tasksApi(`/epics/${this.epic.id}`), {
-          method: 'PATCH',
-          body: { ...this.form, title: this.form.title.trim(), targetDate: this.form.targetDate || null },
-        })
+        const response = await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'PATCH', body })
         this.request++
+        const saved = formOf(response.data)
+        // Fields typed while the save ran keep the new text.
+        for (const key of Object.keys(this.form)) {
+          if (this.form[key] === (key in sent ? sent[key] : this.synced[key])) this.form[key] = saved[key]
+        }
+        this.synced = saved
         this.epic = response.data
-        this.form = formOf(response.data)
         toast.success('Epic saved')
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save the epic'))
       } finally {
         this.busy = false
+        if (this.refreshPending) {
+          this.refreshPending = false
+          this.onTasksRealtimeChange()
+        }
       }
     },
     async remove() {

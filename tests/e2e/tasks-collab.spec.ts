@@ -143,6 +143,16 @@ test('typing @ opens the picker and the mention renders as a chip after saving',
   const comment = page.locator('[data-testid^="task-comment-"]').filter({ hasText: 'Please look' })
   await expect(comment.getByTestId('mention-chip')).toHaveText(`@${me.name}`)
 
+  // Moving the caret away from the @query closes the picker, so Enter no longer replaces text.
+  await input.pressSequentially(`hi @${me.name.slice(0, 2)}`)
+  await expect(page.getByTestId('mention-picker')).toBeVisible()
+  await page.keyboard.press('Home')
+  await expect(page.getByTestId('mention-picker')).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(input).toHaveValue(`
+hi @${me.name.slice(0, 2)}`)
+  await input.fill('')
+
   // The description has the same picker, and saved mentions show as chips under it.
   const description = page.getByTestId('task-description')
   await description.click()
