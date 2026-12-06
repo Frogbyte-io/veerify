@@ -244,6 +244,7 @@ test.describe.serial('support inbox responsive layout', () => {
   test('short phone keeps the composer on screen under the verification banner', async ({ browser }) => {
     // The fixture user is unverified, so the email banner sits above the inbox.
     const page = await openInbox(browser, { width: 390, height: 568 })
+    await expect(page.getByText(/verify your email address/i)).toBeVisible()
     await page.getByTestId(`support-conversation-${conversationId}`).click()
     const composer = (await page.getByTestId('support-composer-input').boundingBox())!
     expect(composer.y + composer.height).toBeLessThanOrEqual(568)
