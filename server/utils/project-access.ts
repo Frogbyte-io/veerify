@@ -36,6 +36,12 @@ export type ProjectRole = ProjectMemberRole
 
 const ORG_ADMIN_ROLES = new Set(['owner', 'admin'])
 
+/**
+ * Where an access lookup runs: the pool by default, or a caller's open transaction so a write that checks
+ * access does not need a second pooled connection while it holds its own.
+ */
+export type AccessExecutor = Pick<typeof db, 'select'>
+
 function notFound(message: string): never {
   throw createError({
     statusCode: 404,
@@ -52,8 +58,12 @@ function forbidden(message: string): never {
   })
 }
 
-export async function getOrganizationRole(organizationId: string, userId: string): Promise<OrganizationRole | null> {
-  const [row] = await db
+export async function getOrganizationRole(
+  organizationId: string,
+  userId: string,
+  executor: AccessExecutor = db
+): Promise<OrganizationRole | null> {
+  const [row] = await executor
     .select({ role: member.role })
     .from(member)
     .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
@@ -67,12 +77,16 @@ export function isOrganizationAdminRole(role: string | null | undefined): boolea
 }
 
 /** Effective role of `userId` on an already-loaded project, or null when they have no access. */
-export async function resolveProjectRole(proj: ProjectRow, userId: string): Promise<ProjectRole | null> {
-  const orgRole = await getOrganizationRole(proj.organizationId, userId)
+export async function resolveProjectRole(
+  proj: ProjectRow,
+  userId: string,
+  executor: AccessExecutor = db
+): Promise<ProjectRole | null> {
+  const orgRole = await getOrganizationRole(proj.organizationId, userId, executor)
   if (!orgRole) return null
   if (isOrganizationAdminRole(orgRole)) return 'admin'
 
-  const [membership] = await db
+  const [membership] = await executor
     .select({ role: projectMember.role })
     .from(projectMember)
     .where(and(eq(projectMember.projectId, proj.id), eq(projectMember.userId, userId)))
@@ -82,20 +96,28 @@ export async function resolveProjectRole(proj: ProjectRow, userId: string): Prom
   return proj.accessMode === 'restricted' ? null : 'member'
 }
 
-export async function getProjectById(projectId: string): Promise<ProjectRow | null> {
-  const [proj] = await db.select().from(project).where(eq(project.id, projectId)).limit(1)
+export async function getProjectById(projectId: string, executor: AccessExecutor = db): Promise<ProjectRow | null> {
+  const [proj] = await executor.select().from(project).where(eq(project.id, projectId)).limit(1)
   return proj ?? null
 }
 
 /** Effective role by project id; null when the project is missing or the user has no access. */
-export async function getProjectRole(projectId: string, userId: string): Promise<ProjectRole | null> {
-  const proj = await getProjectById(projectId)
+export async function getProjectRole(
+  projectId: string,
+  userId: string,
+  executor: AccessExecutor = db
+): Promise<ProjectRole | null> {
+  const proj = await getProjectById(projectId, executor)
   if (!proj) return null
-  return resolveProjectRole(proj, userId)
+  return resolveProjectRole(proj, userId, executor)
 }
 
-export async function hasProjectAccess(projectId: string, userId: string): Promise<boolean> {
-  return (await getProjectRole(projectId, userId)) !== null
+export async function hasProjectAccess(
+  projectId: string,
+  userId: string,
+  executor: AccessExecutor = db
+): Promise<boolean> {
+  return (await getProjectRole(projectId, userId, executor)) !== null
 }
 
 export async function isProjectAdmin(projectId: string, userId: string): Promise<boolean> {

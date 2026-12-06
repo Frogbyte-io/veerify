@@ -45,7 +45,7 @@ export async function syncTaskMentions(
 
   const added = wanted.filter((id) => !stored.includes(id))
   for (const userId of added) {
-    if (!(await hasProjectAccess(projectId, userId))) badRequest('Mentioned person cannot open this project')
+    if (!(await hasProjectAccess(projectId, userId, tx))) badRequest('Mentioned person cannot open this project')
   }
   if (!added.length) return []
 
