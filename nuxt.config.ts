@@ -17,7 +17,7 @@ const deploymentMode =
 // across navigation instead of being re-created inside every page. Options API pages cannot call
 // definePageMeta, hence this hook. Matched against the page file path relative to pages/.
 const DASHBOARD_PAGE =
-  /^(dashboard|feedback|reports|help|submissions|settings|workspace|project|marketing|inbox|newsletter)\//
+  /^(dashboard|feedback|reports|help|submissions|settings|workspace|project|marketing|inbox|newsletter|tasks)\//
 const NOT_DASHBOARD_PAGE = /^feedback\/\[id\]\/edit\.vue$/
 const FLUSH_DASHBOARD_PAGE = /^inbox\/index\.vue$/
 
