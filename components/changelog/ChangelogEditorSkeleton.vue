@@ -1,17 +1,17 @@
 <template>
-  <div class="space-y-6" data-testid="changelog-editor-skeleton">
+  <div class="space-y-5" data-testid="changelog-editor-skeleton">
     <!-- Status + action buttons -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <Skeleton class="h-6 w-20 rounded-full" />
+      <Skeleton class="h-5 w-20 rounded-md" />
       <div class="flex items-center gap-2">
-        <Skeleton class="h-9 w-24" />
-        <Skeleton class="h-9 w-24" />
+        <Skeleton class="h-8 w-24" />
+        <Skeleton class="h-8 w-24" />
       </div>
     </div>
     <!-- Title -->
     <div class="space-y-2">
       <Skeleton class="h-4 w-12" />
-      <Skeleton class="h-9 w-full" />
+      <Skeleton class="h-8 w-full" />
     </div>
     <!-- Summary -->
     <div class="space-y-2">
@@ -22,7 +22,7 @@
     <div class="space-y-2">
       <Skeleton class="h-4 w-14" />
       <div class="flex gap-2">
-        <Skeleton v-for="n in 4" :key="n" class="h-7 w-20 rounded-full" />
+        <Skeleton v-for="n in 4" :key="n" class="h-6 w-20 rounded-full" />
       </div>
     </div>
     <!-- Body -->

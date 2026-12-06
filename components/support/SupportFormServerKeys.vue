@@ -1,27 +1,21 @@
 <template>
-  <div class="space-y-3" data-testid="support-form-server-keys">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="min-w-0">
-        <p class="flex items-center gap-1.5 text-sm font-medium">
-          <Icon name="lucide:key-round" class="h-4 w-4" />
-          Server keys
-        </p>
-        <p class="text-xs text-muted-foreground">
-          Secret keys your website's backend sends as <code>Authorization: Bearer vfy_srv_…</code>. Never put them in
-          browser code.
-        </p>
-      </div>
+  <SettingsSection title="Server keys" data-testid="support-form-server-keys">
+    <template #description>
+      Secret keys your website's backend sends as <code>Authorization: Bearer vfy_srv_…</code>. Never put them in
+      browser code.
+    </template>
+    <template #actions>
       <Button size="sm" variant="outline" data-testid="support-form-key-create" @click="openCreateDialog">
         <Icon name="lucide:plus" class="mr-1.5 h-4 w-4" />
         Create server key
       </Button>
+    </template>
+
+    <div v-if="isLoading" class="space-y-2 p-4">
+      <Skeleton v-for="n in 2" :key="n" class="h-10 w-full" />
     </div>
 
-    <div v-if="isLoading" class="space-y-2">
-      <Skeleton v-for="n in 2" :key="n" class="h-12 w-full" />
-    </div>
-
-    <div v-else-if="error" class="py-3 text-center">
+    <div v-else-if="error" class="p-4 text-center">
       <p class="mb-2 text-sm text-destructive">{{ error }}</p>
       <Button variant="outline" size="sm" @click="loadKeys">
         <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
@@ -29,28 +23,31 @@
       </Button>
     </div>
 
-    <p v-else-if="keys.length === 0" class="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+    <p v-else-if="keys.length === 0" class="px-4 py-6 text-center text-sm text-muted-foreground">
       No server keys yet. Create one for each site that submits forms.
     </p>
 
-    <div v-else class="space-y-2">
-      <div
+    <template v-else>
+      <SettingsRow
         v-for="apiKey in keys"
         :key="apiKey.id"
+        icon="lucide:key-round"
+        :muted="Boolean(apiKey.revokedAt)"
         data-testid="support-form-key-row"
-        class="flex items-center justify-between gap-3 rounded-lg border p-3"
       >
-        <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <p class="truncate text-sm font-medium">{{ apiKey.name }}</p>
-            <Badge v-if="apiKey.revokedAt" variant="destructive" class="text-xs">Revoked</Badge>
-          </div>
-          <p class="font-mono text-xs text-muted-foreground">{{ apiKey.keyPrefix }}…</p>
-          <p class="text-xs text-muted-foreground">
+        <template #label>
+          <span class="flex min-w-0 items-center gap-2">
+            <span class="truncate">{{ apiKey.name }}</span>
+            <Badge v-if="apiKey.revokedAt" variant="danger">Revoked</Badge>
+          </span>
+        </template>
+        <template #description>
+          <span class="block font-mono">{{ apiKey.keyPrefix }}…</span>
+          <span class="block">
             Created {{ formatDate(apiKey.createdAt) }} · Last used
             {{ apiKey.lastUsedAt ? formatDate(apiKey.lastUsedAt) : 'never' }}
-          </p>
-        </div>
+          </span>
+        </template>
         <Button
           v-if="!apiKey.revokedAt"
           variant="ghost"
@@ -61,8 +58,8 @@
           <Icon name="lucide:trash-2" class="mr-1.5 h-4 w-4" />
           Revoke
         </Button>
-      </div>
-    </div>
+      </SettingsRow>
+    </template>
 
     <Dialog :open="showCreateDialog" @update:open="showCreateDialog = $event">
       <DialogContent class="sm:max-w-[450px]">
@@ -142,7 +139,7 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </div>
+  </SettingsSection>
 </template>
 
 <script>

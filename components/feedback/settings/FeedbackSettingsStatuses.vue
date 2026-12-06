@@ -1,127 +1,110 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <div class="flex items-center justify-between">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:circle-dot" class="h-5 w-5" />
-              Feedback Statuses
-            </CardTitle>
-            <CardDescription>{{ statusCardDescription }}</CardDescription>
-          </div>
-          <Button size="sm" @click="openCreateDialog">
-            <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
-            Add Status
-          </Button>
+    <SettingsSection title="Feedback Statuses" :description="statusCardDescription">
+      <template #actions>
+        <Button size="sm" @click="openCreateDialog">
+          <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
+          Add Status
+        </Button>
+      </template>
+      <!-- Loading -->
+      <div v-if="isLoading" class="divide-y">
+        <div v-for="n in 4" :key="n" class="flex items-center gap-3 px-4 py-3">
+          <Skeleton class="h-3 w-3 rounded-full" />
+          <Skeleton class="h-4 w-40" />
         </div>
-      </CardHeader>
-      <CardContent>
-        <!-- Loading -->
-        <div v-if="isLoading" class="space-y-3">
-          <Skeleton v-for="n in 4" :key="n" class="h-14 w-full" />
-        </div>
+      </div>
 
-        <!-- Error -->
-        <div v-else-if="error" class="text-center py-6">
-          <p class="text-sm text-destructive mb-2">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="refreshResource">
-            <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-            Retry
-          </Button>
-        </div>
+      <!-- Error -->
+      <div v-else-if="error" class="px-4 py-6 text-center">
+        <p class="text-sm text-destructive mb-2">{{ error }}</p>
+        <Button variant="outline" size="sm" @click="refreshResource">
+          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+          Retry
+        </Button>
+      </div>
 
-        <!-- System defaults notice (no custom statuses yet) -->
-        <div v-else-if="isUsingDefaults" class="space-y-4">
-          <div class="rounded-md bg-muted p-3 text-sm text-muted-foreground">
-            <Icon name="lucide:info" class="w-4 h-4 inline mr-1.5 align-text-bottom" />
-            Using the default starting workflow. Add a custom status to replace it with your own workflow.
+      <!-- System defaults notice (no custom statuses yet) -->
+      <div v-else-if="isUsingDefaults">
+        <div class="bg-muted/50 px-4 py-2.5 text-[13px] text-muted-foreground">
+          <Icon name="lucide:info" class="w-4 h-4 inline mr-1.5 align-text-bottom" />
+          Using the default starting workflow. Add a custom status to replace it with your own workflow.
+        </div>
+        <div class="divide-y border-t">
+          <div v-for="status in localStatuses" :key="status.value" class="flex items-center gap-3 px-4 py-3">
+            <span class="w-3 h-3 rounded-full flex-shrink-0" :style="{ backgroundColor: status.color || '#6b7280' }" />
+            <div class="flex-1">
+              <p class="font-medium text-sm">{{ status.name }}</p>
+              <p v-if="status.description" class="text-xs text-muted-foreground">{{ status.description }}</p>
+            </div>
+            <Badge variant="muted">System</Badge>
           </div>
-          <div class="space-y-2">
-            <div
-              v-for="status in localStatuses"
-              :key="status.value"
-              class="flex items-center gap-3 rounded-lg border p-3"
+        </div>
+      </div>
+
+      <!-- Empty -->
+      <div v-else-if="localStatuses.length === 0" class="px-4 py-8 text-center">
+        <Icon name="lucide:circle-dot" class="w-8 h-8 mx-auto text-muted-foreground mb-3" />
+        <p class="text-sm text-muted-foreground mb-3">No statuses yet</p>
+        <Button size="sm" @click="openCreateDialog">Add First Status</Button>
+      </div>
+
+      <!-- Custom Status List -->
+      <div v-else class="divide-y">
+        <p class="px-4 py-2 text-xs text-muted-foreground">Drag statuses to reorder how they appear in dropdowns.</p>
+        <div
+          v-for="status in localStatuses"
+          :key="status.id"
+          class="flex items-center justify-between gap-3 px-4 py-2 transition-colors"
+          :class="{
+            'bg-primary/5 shadow-[inset_2px_0_0_var(--primary)]':
+              dragOverStatusId === status.id && draggedStatusId !== status.id,
+          }"
+          @dragover.prevent="onDragOver(status.id)"
+          @dragenter.prevent="onDragOver(status.id)"
+          @dragleave="onDragLeave(status.id)"
+          @drop.prevent="onDrop(status.id)"
+        >
+          <div class="flex items-center gap-3">
+            <button
+              type="button"
+              :data-testid="`product-status-drag-handle-${status.id}`"
+              class="inline-flex h-8 w-8 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent disabled:cursor-not-allowed"
+              :aria-label="`Drag to reorder ${status.name}`"
+              :disabled="isReordering"
+              draggable="true"
+              @dragstart="onDragStart(status.id, $event)"
+              @dragend="onDragEnd"
             >
-              <span
-                class="w-3 h-3 rounded-full flex-shrink-0"
-                :style="{ backgroundColor: status.color || '#6b7280' }"
-              />
-              <div class="flex-1">
+              <Icon name="lucide:grip-vertical" class="w-4 h-4" />
+            </button>
+            <span class="w-3 h-3 rounded-full flex-shrink-0" :style="{ backgroundColor: status.color || '#6b7280' }" />
+            <div>
+              <div class="flex items-center gap-2">
                 <p class="font-medium text-sm">{{ status.name }}</p>
-                <p v-if="status.description" class="text-xs text-muted-foreground">{{ status.description }}</p>
+                <Badge v-if="status.isDefault" variant="muted">Default</Badge>
+                <code class="text-xs text-muted-foreground bg-muted px-1 py-0.5 rounded">{{ status.value }}</code>
               </div>
-              <Badge variant="secondary" class="text-xs">System</Badge>
+              <p v-if="status.description" class="text-xs text-muted-foreground">{{ status.description }}</p>
             </div>
           </div>
-        </div>
-
-        <!-- Empty -->
-        <div v-else-if="localStatuses.length === 0" class="text-center py-8">
-          <Icon name="lucide:circle-dot" class="w-10 h-10 mx-auto text-muted-foreground mb-3" />
-          <p class="text-sm text-muted-foreground mb-3">No statuses yet</p>
-          <Button size="sm" @click="openCreateDialog">Add First Status</Button>
-        </div>
-
-        <!-- Custom Status List -->
-        <div v-else class="space-y-2">
-          <p class="text-xs text-muted-foreground">Drag statuses to reorder how they appear in dropdowns.</p>
-          <div
-            v-for="status in localStatuses"
-            :key="status.id"
-            class="flex items-center justify-between rounded-lg border p-3 transition-colors"
-            :class="{
-              'border-primary bg-primary/5': dragOverStatusId === status.id && draggedStatusId !== status.id,
-            }"
-            @dragover.prevent="onDragOver(status.id)"
-            @dragenter.prevent="onDragOver(status.id)"
-            @dragleave="onDragLeave(status.id)"
-            @drop.prevent="onDrop(status.id)"
-          >
-            <div class="flex items-center gap-3">
-              <button
-                type="button"
-                :data-testid="`product-status-drag-handle-${status.id}`"
-                class="inline-flex h-8 w-8 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent disabled:cursor-not-allowed"
-                :aria-label="`Drag to reorder ${status.name}`"
-                :disabled="isReordering"
-                draggable="true"
-                @dragstart="onDragStart(status.id, $event)"
-                @dragend="onDragEnd"
-              >
-                <Icon name="lucide:grip-vertical" class="w-4 h-4" />
-              </button>
-              <span
-                class="w-3 h-3 rounded-full flex-shrink-0"
-                :style="{ backgroundColor: status.color || '#6b7280' }"
-              />
-              <div>
-                <div class="flex items-center gap-2">
-                  <p class="font-medium text-sm">{{ status.name }}</p>
-                  <Badge v-if="status.isDefault" variant="secondary" class="text-xs">Default</Badge>
-                  <code class="text-xs text-muted-foreground bg-muted px-1 py-0.5 rounded">{{ status.value }}</code>
-                </div>
-                <p v-if="status.description" class="text-xs text-muted-foreground">{{ status.description }}</p>
-              </div>
-            </div>
-            <div class="flex items-center gap-1">
-              <Button variant="ghost" size="sm" :disabled="isReordering" @click="openEditDialog(status)">
-                <Icon name="lucide:pencil" class="w-4 h-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                class="text-destructive hover:text-destructive"
-                :disabled="isReordering || status.isDefault"
-                @click="openDeleteDialog(status)"
-              >
-                <Icon name="lucide:trash-2" class="w-4 h-4" />
-              </Button>
-            </div>
+          <div class="flex items-center gap-1">
+            <Button variant="ghost" size="sm" :disabled="isReordering" @click="openEditDialog(status)">
+              <Icon name="lucide:pencil" class="w-4 h-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="text-destructive hover:text-destructive"
+              :disabled="isReordering || status.isDefault"
+              @click="openDeleteDialog(status)"
+            >
+              <Icon name="lucide:trash-2" class="w-4 h-4" />
+            </Button>
           </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
 
     <!-- Create/Edit Status Dialog -->
     <Dialog :open="showStatusDialog" @update:open="showStatusDialog = $event">
@@ -178,7 +161,7 @@
             <select
               id="replacement-status"
               v-model="replacementValue"
-              class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              class="flex h-8 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <option value="">None (keep existing status value)</option>
               <option

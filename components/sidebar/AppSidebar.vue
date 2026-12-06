@@ -175,7 +175,7 @@ function productUrl(base: string, product: ProductSummary) {
         <p
           v-if="isAllProjects && group.id === 'workspace'"
           data-testid="sidebar-all-projects-note"
-          class="mx-4 mb-1 rounded-md border border-dashed px-2.5 py-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
+          class="mx-4 mb-1 rounded-md bg-sidebar-accent/60 px-2.5 py-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden"
         >
           <Icon name="lucide:info" class="mr-1 inline size-3 align-[-2px]" />
           Marketing and project settings live in each project. Pick one in the switcher above.
@@ -188,10 +188,10 @@ function productUrl(base: string, product: ProductSummary) {
                 <SidebarMenuButton
                   :tooltip="group.label"
                   :aria-expanded="marketingOpen"
-                  class="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:!size-10 group-data-[collapsible=icon]:!p-2.5"
+                  class="group-data-[collapsible=icon]:mx-auto"
                   @click="marketingOpen = !marketingOpen"
                 >
-                  <Icon :name="group.icon || 'lucide:folder'" class="!size-5 shrink-0" />
+                  <Icon :name="group.icon || 'lucide:folder'" class="size-4 shrink-0" />
                   <span class="group-data-[collapsible=icon]:hidden">{{ group.label }}</span>
                   <Icon
                     name="lucide:chevron-right"
@@ -217,13 +217,9 @@ function productUrl(base: string, product: ProductSummary) {
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem v-for="item in group.items" :key="item.url">
-                  <SidebarMenuButton
-                    as-child
-                    :tooltip="item.title"
-                    class="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:!size-10 group-data-[collapsible=icon]:!p-2.5"
-                  >
+                  <SidebarMenuButton as-child :tooltip="item.title" class="group-data-[collapsible=icon]:mx-auto">
                     <NuxtLink :to="item.url" prefetch-on="interaction">
-                      <Icon :name="item.icon" class="!size-5 shrink-0" />
+                      <Icon :name="item.icon" class="size-4 shrink-0" />
                       <span class="group-data-[collapsible=icon]:hidden">{{ item.title }}</span>
                     </NuxtLink>
                   </SidebarMenuButton>

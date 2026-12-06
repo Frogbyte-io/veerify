@@ -12,16 +12,14 @@
 
     <ChangelogEditorSkeleton v-if="isLoading" />
 
-    <Card v-else-if="error">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">{{ error }}</p>
-        <Button variant="outline" @click="loadProject">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try again
-        </Button>
-      </CardContent>
-    </Card>
+    <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-6 w-6 text-destructive" />
+      <p class="mb-2 text-sm font-medium">{{ error }}</p>
+      <Button variant="outline" @click="loadProject">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try again
+      </Button>
+    </div>
 
     <ChangelogEntryEditor
       v-else-if="project"

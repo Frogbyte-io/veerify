@@ -3,209 +3,194 @@
     <PageContainer>
       <PageHeader title="Contact" back-to="/inbox/contacts" back-label="Contacts" />
 
-      <!-- Loading: shaped like the header card and the timeline card -->
-      <template v-if="isLoading">
-        <Card>
-          <CardContent class="p-6">
-            <div class="flex items-center gap-4">
-              <Skeleton class="h-14 w-14 shrink-0 rounded-full" />
-              <div class="space-y-2">
-                <Skeleton class="h-6 w-48" />
-                <Skeleton class="h-4 w-56" />
-              </div>
+      <!-- Loading: shaped like the profile panel and the linked section -->
+      <div v-if="isLoading" class="grid gap-6">
+        <div class="rounded-lg border bg-card p-4">
+          <div class="flex items-center gap-3">
+            <Skeleton class="h-10 w-10 shrink-0 rounded-full" />
+            <div class="space-y-1.5">
+              <Skeleton class="h-5 w-48" />
+              <Skeleton class="h-4 w-56" />
             </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent class="space-y-6 p-6">
-            <div class="space-y-2">
-              <Skeleton class="h-5 w-24" />
-              <Skeleton class="h-12 w-full" />
-            </div>
-            <Skeleton class="h-28 w-full" />
-          </CardContent>
-        </Card>
-      </template>
+          </div>
+        </div>
+        <div class="grid gap-3">
+          <Skeleton class="h-5 w-24" />
+          <div class="divide-y rounded-lg border bg-card">
+            <div v-for="i in 2" :key="i" class="px-4 py-3"><Skeleton class="h-5 w-full" /></div>
+          </div>
+        </div>
+      </div>
 
       <!-- Error -->
-      <Card v-else-if="error">
-        <CardContent class="text-center py-8">
-          <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-          <p class="font-medium mb-2">Failed to load contact</p>
-          <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
+      <Empty v-else-if="error" class="border" role="alert">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><Icon name="lucide:alert-circle" class="text-destructive" /></EmptyMedia>
+          <EmptyTitle class="text-[15px] font-semibold">Failed to load contact</EmptyTitle>
+          <EmptyDescription>{{ error }}</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
           <Button variant="outline" @click="loadAll">
             <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
             Try again
           </Button>
-        </CardContent>
-      </Card>
+        </EmptyContent>
+      </Empty>
 
-      <template v-else-if="contact">
-        <!-- Header -->
-        <Card>
-          <CardContent class="p-6">
-            <div class="flex items-start justify-between gap-4">
-              <div class="flex items-center gap-4 min-w-0">
-                <Avatar class="h-14 w-14 shrink-0">
-                  <AvatarFallback class="text-lg">{{ initials(contact.name || contact.email) }}</AvatarFallback>
-                </Avatar>
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <h2 class="text-2xl font-bold truncate">
-                      {{ contact.name || contact.email || 'Unnamed contact' }}
-                    </h2>
-                    <Badge v-if="contact.blockedAt" variant="outline">Blocked</Badge>
-                  </div>
-                  <p v-if="contact.name && contact.email" class="text-muted-foreground">{{ contact.email }}</p>
-                  <p v-if="contact.phone" class="text-sm text-muted-foreground">{{ contact.phone }}</p>
-                  <p v-if="company" class="text-sm text-muted-foreground mt-1 flex items-center gap-1">
-                    <Icon name="lucide:building-2" class="w-3.5 h-3.5" />
-                    {{ company.name }}
-                  </p>
+      <div v-else-if="contact" class="grid gap-6">
+        <!-- Profile: header and identities share one panel -->
+        <div class="overflow-hidden rounded-lg border bg-card">
+          <div class="flex items-start justify-between gap-3 p-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <Avatar class="h-10 w-10 shrink-0">
+                <AvatarFallback>{{ initials(contact.name || contact.email) }}</AvatarFallback>
+              </Avatar>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-base font-semibold truncate">
+                    {{ contact.name || contact.email || 'Unnamed contact' }}
+                  </h2>
+                  <Badge v-if="contact.blockedAt" variant="danger">Blocked</Badge>
                 </div>
+                <p v-if="contact.name && contact.email" class="text-[13px] text-muted-foreground">
+                  {{ contact.email }}
+                </p>
+                <p v-if="contact.phone" class="text-[13px] text-muted-foreground">{{ contact.phone }}</p>
+                <p v-if="company" class="text-[13px] text-muted-foreground mt-0.5 flex items-center gap-1">
+                  <Icon name="lucide:building-2" class="w-3.5 h-3.5" />
+                  {{ company.name }}
+                </p>
               </div>
-              <Button variant="outline" size="sm" @click="showMergeDialog = true">
-                <Icon name="lucide:merge" class="w-4 h-4 mr-2" />
-                Merge
-              </Button>
             </div>
-          </CardContent>
-        </Card>
+            <Button variant="outline" size="sm" @click="showMergeDialog = true">
+              <Icon name="lucide:merge" class="w-4 h-4 mr-2" />
+              Merge
+            </Button>
+          </div>
 
-        <!-- Identities -->
-        <Card v-if="identities.length > 0">
-          <CardContent class="p-6">
-            <h2 class="font-semibold mb-3">Identities</h2>
-            <div class="flex flex-wrap gap-2">
+          <!-- Identities -->
+          <div v-if="identities.length > 0" class="border-t px-4 py-3">
+            <h2 class="text-sm font-medium mb-2">Identities</h2>
+            <div class="flex flex-wrap gap-1.5">
               <Badge v-for="identity in identities" :key="identity.id" variant="secondary" class="font-normal">
                 {{ identity.kind }}: {{ identity.value }}
               </Badge>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
-        <!-- Timeline -->
-        <Card>
-          <CardContent class="p-6 space-y-6">
-            <div data-testid="linked-timeline-section">
-              <div class="flex items-center gap-2 mb-3">
-                <Icon name="lucide:link" class="w-4 h-4 text-foreground" />
-                <h2 class="font-semibold">Linked</h2>
-                <span class="text-xs text-muted-foreground"
-                  >Linked feedback, whether automatic or confirmed by an agent.</span
-                >
-              </div>
-
-              <div v-if="linkedLoading" class="space-y-2">
-                <Skeleton class="h-12 w-full" />
-              </div>
-              <div v-else-if="linkedError" class="space-y-2">
-                <p class="text-sm text-destructive">{{ linkedError }}</p>
-                <Button variant="outline" size="sm" @click="loadLinked(true)">Try again</Button>
-              </div>
-              <p v-else-if="linked.length === 0" class="text-sm text-muted-foreground">No linked feedback yet.</p>
-              <div v-else class="space-y-2">
-                <div
-                  v-for="link in linked"
-                  :key="link.id"
-                  class="flex items-center justify-between rounded-lg border bg-card p-3"
-                  data-testid="linked-timeline-row"
-                >
-                  <div class="flex min-w-0 items-center gap-2">
-                    <span class="text-sm truncate">{{ link.entityType }}: {{ link.entityId }}</span>
-                    <Badge v-if="link.source === 'auto'" variant="secondary" class="shrink-0"
-                      >Automatically linked</Badge
-                    >
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    :aria-label="link.source === 'auto' ? 'Remove automatic link' : 'Unlink feedback'"
-                    @click="unlink(link.id)"
-                  >
-                    <Icon name="lucide:x" class="w-4 h-4" />
-                  </Button>
-                </div>
-              </div>
-              <div v-if="linkedHasMore" class="pt-2">
-                <Button
-                  data-testid="load-more-linked"
-                  variant="outline"
-                  size="sm"
-                  :disabled="linkedMoreLoading"
-                  @click="loadLinked(false)"
-                >
-                  <Icon v-if="linkedMoreLoading" name="lucide:loader-2" class="w-4 h-4 mr-1.5 animate-spin" />
-                  {{ linkedMoreLoading ? 'Loading linked feedback…' : 'Load more linked feedback' }}
-                </Button>
-                <p v-if="linkedMoreError" class="mt-2 text-sm text-destructive">{{ linkedMoreError }}</p>
-                <Button v-if="linkedMoreError" variant="ghost" size="sm" @click="loadLinked(false)">Try again</Button>
-              </div>
-            </div>
-
-            <!-- Deliberately distinct styling: possible matches are a heuristic
-               suggestion, never a confirmed identity. Mixing this with the
-               Linked section visually would misrepresent a guess as fact. -->
+        <!-- Linked -->
+        <SettingsSection
+          title="Linked"
+          description="Linked feedback, whether automatic or confirmed by an agent."
+          data-testid="linked-timeline-section"
+        >
+          <div v-if="linkedLoading" class="px-4 py-3">
+            <Skeleton class="h-5 w-full" />
+          </div>
+          <div v-else-if="linkedError" class="flex items-center justify-between gap-3 px-4 py-3">
+            <p class="text-sm text-destructive">{{ linkedError }}</p>
+            <Button variant="outline" size="sm" @click="loadLinked(true)">Try again</Button>
+          </div>
+          <p v-else-if="linked.length === 0" class="px-4 py-3 text-sm text-muted-foreground">No linked feedback yet.</p>
+          <template v-else>
             <div
-              v-if="probableFeedback.length > 0 || probableLoading || probableError"
-              data-testid="probable-timeline-section"
-              class="rounded-lg border border-dashed border-amber-400/60 bg-amber-500/5 p-4"
+              v-for="link in linked"
+              :key="link.id"
+              class="flex items-center justify-between gap-3 px-4 py-2"
+              data-testid="linked-timeline-row"
             >
-              <div class="flex items-center gap-2 mb-1">
-                <Icon name="lucide:sparkles" class="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                <h2 class="font-semibold">Possible matches</h2>
+              <div class="flex min-w-0 items-center gap-2">
+                <span class="text-sm truncate">{{ link.entityType }}: {{ link.entityId }}</span>
+                <Badge v-if="link.source === 'auto'" variant="secondary" class="shrink-0">Automatically linked</Badge>
               </div>
-              <p class="text-xs text-muted-foreground mb-3">
-                Feedback submitted with a matching email or account — not confirmed. Link the ones that belong to this
-                contact.
-              </p>
-              <div v-if="probableLoading" class="space-y-2"><Skeleton class="h-12 w-full" /></div>
-              <div v-else-if="probableError" class="space-y-2">
-                <p class="text-sm text-destructive">{{ probableError }}</p>
-                <Button variant="outline" size="sm" @click="loadProbable(true)">Try again</Button>
-              </div>
-              <div v-else class="space-y-2">
-                <div
-                  v-for="feedback in probableFeedback"
-                  :key="feedback.id"
-                  class="flex items-center justify-between rounded-lg border bg-card p-3"
-                  data-testid="probable-timeline-row"
-                >
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                :aria-label="link.source === 'auto' ? 'Remove automatic link' : 'Unlink feedback'"
+                @click="unlink(link.id)"
+              >
+                <Icon name="lucide:x" class="w-4 h-4" />
+              </Button>
+            </div>
+          </template>
+          <div v-if="linkedHasMore" class="flex flex-wrap items-center gap-2 px-4 py-2.5">
+            <Button
+              data-testid="load-more-linked"
+              variant="outline"
+              size="sm"
+              :disabled="linkedMoreLoading"
+              @click="loadLinked(false)"
+            >
+              <Icon v-if="linkedMoreLoading" name="lucide:loader-2" class="w-4 h-4 mr-1.5 animate-spin" />
+              {{ linkedMoreLoading ? 'Loading linked feedback…' : 'Load more linked feedback' }}
+            </Button>
+            <p v-if="linkedMoreError" class="text-sm text-destructive">{{ linkedMoreError }}</p>
+            <Button v-if="linkedMoreError" variant="ghost" size="sm" @click="loadLinked(false)">Try again</Button>
+          </div>
+        </SettingsSection>
+
+        <!-- Deliberately distinct styling: possible matches are a heuristic
+             suggestion, never a confirmed identity. Mixing this with the
+             Linked section visually would misrepresent a guess as fact. -->
+        <SettingsSection
+          v-if="probableFeedback.length > 0 || probableLoading || probableError"
+          title="Possible matches"
+          description="Feedback submitted with a matching email or account — not confirmed. Link the ones that belong to this contact."
+          data-testid="probable-timeline-section"
+          bare
+        >
+          <div class="divide-y overflow-hidden rounded-lg border border-dashed border-warning/50 bg-warning/5">
+            <div v-if="probableLoading" class="px-4 py-3"><Skeleton class="h-5 w-full" /></div>
+            <div v-else-if="probableError" class="flex items-center justify-between gap-3 px-4 py-3">
+              <p class="text-sm text-destructive">{{ probableError }}</p>
+              <Button variant="outline" size="sm" @click="loadProbable(true)">Try again</Button>
+            </div>
+            <template v-else>
+              <div
+                v-for="feedback in probableFeedback"
+                :key="feedback.id"
+                class="flex items-center justify-between gap-3 border-dashed border-warning/30 px-4 py-2.5"
+                data-testid="probable-timeline-row"
+              >
+                <div class="flex min-w-0 items-center gap-2">
+                  <Icon name="lucide:sparkles" class="h-4 w-4 shrink-0 text-warning" />
                   <div class="min-w-0">
                     <p class="text-sm font-medium truncate">{{ feedback.title }}</p>
                     <p v-if="feedback.project" class="text-xs text-muted-foreground">{{ feedback.project.name }}</p>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    :disabled="linkingId === feedback.id"
-                    @click="linkFeedback(feedback.id)"
-                  >
-                    <Icon v-if="linkingId === feedback.id" name="lucide:loader-2" class="w-4 h-4 mr-1.5 animate-spin" />
-                    Link
-                  </Button>
                 </div>
-              </div>
-              <div v-if="probableHasMore" class="pt-2">
                 <Button
-                  data-testid="load-more-probable"
                   variant="outline"
                   size="sm"
-                  :disabled="probableMoreLoading"
-                  @click="loadProbable(false)"
+                  :disabled="linkingId === feedback.id"
+                  @click="linkFeedback(feedback.id)"
                 >
-                  <Icon v-if="probableMoreLoading" name="lucide:loader-2" class="w-4 h-4 mr-1.5 animate-spin" />
-                  {{ probableMoreLoading ? 'Loading possible matches…' : 'Load more possible matches' }}
+                  <Icon v-if="linkingId === feedback.id" name="lucide:loader-2" class="w-4 h-4 mr-1.5 animate-spin" />
+                  Link
                 </Button>
-                <p v-if="probableMoreError" class="mt-2 text-sm text-destructive">{{ probableMoreError }}</p>
-                <Button v-if="probableMoreError" variant="ghost" size="sm" @click="loadProbable(false)"
-                  >Try again</Button
-                >
               </div>
+            </template>
+            <div
+              v-if="probableHasMore"
+              class="flex flex-wrap items-center gap-2 border-dashed border-warning/30 px-4 py-2.5"
+            >
+              <Button
+                data-testid="load-more-probable"
+                variant="outline"
+                size="sm"
+                :disabled="probableMoreLoading"
+                @click="loadProbable(false)"
+              >
+                <Icon v-if="probableMoreLoading" name="lucide:loader-2" class="w-4 h-4 mr-1.5 animate-spin" />
+                {{ probableMoreLoading ? 'Loading possible matches…' : 'Load more possible matches' }}
+              </Button>
+              <p v-if="probableMoreError" class="text-sm text-destructive">{{ probableMoreError }}</p>
+              <Button v-if="probableMoreError" variant="ghost" size="sm" @click="loadProbable(false)">Try again</Button>
             </div>
-          </CardContent>
-        </Card>
-      </template>
+          </div>
+        </SettingsSection>
+      </div>
     </PageContainer>
 
     <!-- Merge dialog -->
@@ -221,19 +206,23 @@
 
         <Input v-model="mergeSearch" placeholder="Search by name or email" @input="onMergeSearchInput" />
 
-        <div v-if="mergeCandidates.length > 0" class="max-h-56 overflow-y-auto space-y-1 -mx-1 px-1">
+        <div v-if="mergeCandidates.length > 0" class="max-h-56 overflow-y-auto divide-y rounded-md border">
           <button
             v-for="candidate in mergeCandidates"
             :key="candidate.id"
             type="button"
-            class="w-full text-left rounded-md border p-2.5 text-sm hover:bg-accent transition-colors"
-            :class="{ 'border-primary bg-accent': mergeSourceId === candidate.id }"
+            class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50 transition-colors"
+            :class="{ 'bg-accent hover:bg-accent': mergeSourceId === candidate.id }"
+            :aria-pressed="mergeSourceId === candidate.id"
             @click="mergeSourceId = candidate.id"
           >
-            <p class="font-medium truncate">{{ candidate.name || candidate.email || 'Unnamed contact' }}</p>
-            <p v-if="candidate.name && candidate.email" class="text-xs text-muted-foreground truncate">
-              {{ candidate.email }}
-            </p>
+            <div class="min-w-0 flex-1">
+              <p class="font-medium truncate">{{ candidate.name || candidate.email || 'Unnamed contact' }}</p>
+              <p v-if="candidate.name && candidate.email" class="text-xs text-muted-foreground truncate">
+                {{ candidate.email }}
+              </p>
+            </div>
+            <Icon v-if="mergeSourceId === candidate.id" name="lucide:check" class="h-4 w-4 shrink-0 text-primary" />
           </button>
         </div>
         <p v-else-if="mergeSearch" class="text-sm text-muted-foreground">No contacts match.</p>

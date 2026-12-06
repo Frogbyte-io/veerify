@@ -57,29 +57,23 @@
       </MarketingNotice>
 
       <template v-else>
-        <p
-          v-if="targetMissing"
-          class="flex items-center gap-2 rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground"
-          role="status"
-          data-testid="announcements-entry-not-found"
-        >
-          <Icon name="lucide:info" class="h-4 w-4 shrink-0" />
-          Entry not found or not published yet
-        </p>
+        <Alert v-if="targetMissing" role="status" data-testid="announcements-entry-not-found">
+          <Icon name="lucide:info" class="h-4 w-4 text-muted-foreground" />
+          <AlertDescription>Entry not found or not published yet</AlertDescription>
+        </Alert>
 
-        <div
-          v-if="!hasUsableKey"
-          class="rounded-lg border border-border bg-card p-4 text-sm"
-          data-testid="announcements-no-key"
-        >
-          <p class="font-medium">Add an AI key to generate drafts</p>
-          <p class="mt-1 text-muted-foreground">
-            Drafts are written with your own Anthropic, OpenAI, Gemini or Perplexity key, so the cost stays on your
-            account. Add one in
-            <NuxtLink to="/marketing/settings" class="underline">Marketing settings</NuxtLink>
-            . You can still write and save drafts by hand.
-          </p>
-        </div>
+        <Alert v-if="!hasUsableKey" role="note" data-testid="announcements-no-key">
+          <Icon name="lucide:key-round" class="h-4 w-4 text-muted-foreground" />
+          <AlertTitle>Add an AI key to generate drafts</AlertTitle>
+          <AlertDescription>
+            <p>
+              Drafts are written with your own Anthropic, OpenAI, Gemini or Perplexity key, so the cost stays on your
+              account. Add one in
+              <NuxtLink to="/marketing/settings" class="underline">Marketing settings</NuxtLink>
+              . You can still write and save drafts by hand.
+            </p>
+          </AlertDescription>
+        </Alert>
 
         <MarketingAnnouncementCard
           v-for="entry in entries"

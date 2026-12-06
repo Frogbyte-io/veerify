@@ -1,26 +1,18 @@
 <template>
   <div class="space-y-6">
-    <Card class="border-destructive/50">
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2 text-destructive">
-          <Icon name="lucide:alert-triangle" class="h-5 w-5" />
-          Danger Zone
-        </CardTitle>
-        <CardDescription> Irreversible and destructive actions for this project. </CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <div class="flex items-center justify-between rounded-lg border border-destructive/30 p-4">
-          <div>
-            <p class="font-medium text-sm">Delete this project</p>
-            <p class="text-xs text-muted-foreground">
-              Permanently delete "{{ project.name }}" with all its products, feedback, categories, and roadmap items.
-              This cannot be undone.
-            </p>
-          </div>
-          <Button variant="destructive" @click="showDeleteDialog = true"> Delete Project </Button>
-        </div>
-      </CardContent>
-    </Card>
+    <SettingsSection
+      title="Danger Zone"
+      description="Irreversible and destructive actions for this project."
+      tone="danger"
+    >
+      <SettingsRow label="Delete this project" stack>
+        <template #description>
+          Permanently delete "{{ project.name }}" with all its products, feedback, categories, and roadmap items. This
+          cannot be undone.
+        </template>
+        <Button variant="destructive" @click="showDeleteDialog = true"> Delete Project </Button>
+      </SettingsRow>
+    </SettingsSection>
 
     <!-- Delete Confirmation Dialog -->
     <Dialog :open="showDeleteDialog" @update:open="showDeleteDialog = $event">
@@ -45,7 +37,7 @@
             :disabled="deleteConfirmation !== project.name || isDeleting"
             @click="deleteProject"
           >
-            <Icon v-if="isDeleting" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="isDeleting" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Delete Permanently
           </Button>
         </DialogFooter>

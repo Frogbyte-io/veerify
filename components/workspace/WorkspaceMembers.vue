@@ -1,168 +1,158 @@
 <template>
   <div class="space-y-6">
     <!-- Members -->
-    <Card data-testid="workspace-members">
-      <CardHeader>
-        <div class="flex items-center justify-between">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:users" class="h-5 w-5" />
-              Members
-            </CardTitle>
-            <CardDescription
-              >Manage workspace members and their roles. Project access is set per project.</CardDescription
-            >
-          </div>
-          <Button v-if="canManageMembers" size="sm" @click="showInviteDialog = true">
-            <Icon name="lucide:user-plus" class="h-4 w-4 mr-2" />
-            Invite Member
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <p v-if="!canManageMembers" class="mb-3 flex items-center gap-1.5 text-sm text-muted-foreground">
+    <SettingsSection
+      data-testid="workspace-members"
+      title="Members"
+      description="Manage workspace members and their roles. Project access is set per project."
+    >
+      <template v-if="canManageMembers" #actions>
+        <Button size="sm" @click="showInviteDialog = true">
+          <Icon name="lucide:user-plus" class="h-4 w-4" />
+          Invite Member
+        </Button>
+      </template>
+
+      <div
+        class="flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-4 py-2 text-[13px] text-muted-foreground"
+      >
+        <p data-testid="organization-members-count">{{ members.length }} member{{ members.length !== 1 ? 's' : '' }}</p>
+        <p v-if="!canManageMembers" class="flex items-center gap-1.5">
           <Icon name="lucide:lock" class="h-3.5 w-3.5" />
           Only workspace owners and admins can change this.
         </p>
-        <p data-testid="organization-members-count" class="text-sm text-muted-foreground mb-4">
-          {{ members.length }} member{{ members.length !== 1 ? 's' : '' }}
-        </p>
+      </div>
 
-        <div v-if="isLoadingMembers" class="space-y-2">
-          <Skeleton class="h-16 w-full" />
-          <Skeleton class="h-16 w-full" />
+      <div v-if="isLoadingMembers" class="divide-y">
+        <div v-for="i in 2" :key="i" class="flex items-center gap-3 px-4 py-3">
+          <Skeleton class="h-8 w-8 rounded-full" />
+          <div class="flex-1 space-y-1.5">
+            <Skeleton class="h-4 w-36" />
+            <Skeleton class="h-3 w-48" />
+          </div>
+          <Skeleton class="h-7 w-20" />
         </div>
+      </div>
 
-        <div v-else class="space-y-2">
-          <div v-for="m in members" :key="m.id" class="flex items-center justify-between rounded-lg border p-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <Avatar class="h-8 w-8 shrink-0">
-                <AvatarImage v-if="m.image" :src="m.image" :alt="m.name" />
-                <AvatarFallback>{{ getInitials(m.name) }}</AvatarFallback>
-              </Avatar>
-              <div class="min-w-0">
-                <p class="font-medium truncate">
-                  {{ m.name || m.email }}
-                  <span v-if="m.userId === currentUserId" class="text-xs text-muted-foreground">(you)</span>
-                </p>
-                <p class="text-xs text-muted-foreground truncate">{{ m.email }}</p>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2 shrink-0">
-              <!-- Role dropdown for users with permission -->
-              <template v-if="canChangeRole(m)">
-                <DropdownMenu>
-                  <DropdownMenuTrigger as-child>
-                    <Button variant="outline" size="sm" class="capitalize" :disabled="updatingRoleMemberId === m.id">
-                      <Icon
-                        v-if="updatingRoleMemberId === m.id"
-                        name="lucide:loader-2"
-                        class="h-3 w-3 mr-1 animate-spin"
-                      />
-                      {{ m.role }}
-                      <Icon name="lucide:chevron-down" class="h-3 w-3 ml-1" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuLabel>Change Role</DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      v-for="role in getAvailableRoles()"
-                      :key="role"
-                      class="capitalize"
-                      :class="{ 'bg-accent': m.role === role }"
-                      @click="role !== m.role && updateMemberRole(m.id, role)"
-                    >
-                      {{ role }}
-                      <Icon v-if="m.role === role" name="lucide:check" class="h-4 w-4 ml-auto" />
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </template>
-              <!-- Static badge for others -->
-              <template v-else>
-                <Badge data-testid="organization-member-role" variant="secondary" class="uppercase tracking-wide">
-                  {{ m.role }}
-                </Badge>
-              </template>
-
-              <!-- Remove button -->
-              <Button
-                v-if="canRemoveMember(m)"
-                variant="ghost"
-                size="icon"
-                class="h-8 w-8 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950"
-                @click="openRemoveMemberDialog(m)"
-              >
-                <Icon name="lucide:user-minus" class="h-4 w-4" />
-              </Button>
+      <div v-else class="divide-y">
+        <div v-for="m in members" :key="m.id" class="flex items-center justify-between gap-3 px-4 py-2.5">
+          <div class="flex min-w-0 items-center gap-3">
+            <Avatar class="h-8 w-8 shrink-0">
+              <AvatarImage v-if="m.image" :src="m.image" :alt="m.name" />
+              <AvatarFallback>{{ getInitials(m.name) }}</AvatarFallback>
+            </Avatar>
+            <div class="min-w-0">
+              <p class="truncate text-sm font-medium">
+                {{ m.name || m.email }}
+                <span v-if="m.userId === currentUserId" class="text-xs font-normal text-muted-foreground">(you)</span>
+              </p>
+              <p class="truncate text-[13px] text-muted-foreground">{{ m.email }}</p>
             </div>
           </div>
+
+          <div class="flex shrink-0 items-center gap-2">
+            <!-- Role dropdown for users with permission -->
+            <template v-if="canChangeRole(m)">
+              <DropdownMenu>
+                <DropdownMenuTrigger as-child>
+                  <Button variant="outline" size="sm" class="capitalize" :disabled="updatingRoleMemberId === m.id">
+                    <Icon v-if="updatingRoleMemberId === m.id" name="lucide:loader-2" class="h-3 w-3 animate-spin" />
+                    {{ m.role }}
+                    <Icon name="lucide:chevron-down" class="h-3 w-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel>Change Role</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    v-for="role in getAvailableRoles()"
+                    :key="role"
+                    class="capitalize"
+                    :class="{ 'bg-accent': m.role === role }"
+                    @click="role !== m.role && updateMemberRole(m.id, role)"
+                  >
+                    {{ role }}
+                    <Icon v-if="m.role === role" name="lucide:check" class="ml-auto h-4 w-4" />
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </template>
+            <!-- Static badge for others -->
+            <template v-else>
+              <Badge data-testid="organization-member-role" variant="muted" class="uppercase tracking-wide">
+                {{ m.role }}
+              </Badge>
+            </template>
+
+            <!-- Remove button -->
+            <Button
+              v-if="canRemoveMember(m)"
+              variant="ghost"
+              size="icon"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              @click="openRemoveMemberDialog(m)"
+            >
+              <Icon name="lucide:user-minus" class="h-4 w-4" />
+            </Button>
+          </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
 
     <!-- Pending Invitations -->
-    <Card v-if="canManageMembers && pendingInvitations.length > 0" data-testid="workspace-pending-invitations">
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:mail" class="h-5 w-5" />
-          Pending Invitations
-        </CardTitle>
-        <CardDescription>Invitations that have not been accepted yet. Expired ones can be sent again.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div class="space-y-2">
-          <div
-            v-for="inv in pendingInvitations"
-            :key="inv.id"
-            data-testid="workspace-pending-invitation-row"
-            class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border p-3"
-          >
-            <div class="min-w-0">
-              <div class="flex min-w-0 items-center gap-2 font-medium">
-                <span class="truncate">{{ inv.email }}</span>
-                <Badge
-                  v-if="inv.expired"
-                  data-testid="workspace-pending-invitation-expired"
-                  variant="outline"
-                  class="shrink-0 border-amber-500/40 text-amber-600 dark:text-amber-400"
-                >
-                  Expired
-                </Badge>
-              </div>
-              <p class="text-xs text-muted-foreground">
-                Invited as <span class="capitalize">{{ inv.role }}</span> &middot; Sent
-                {{ formatDate(inv.createdAt) }} &middot; {{ inv.expired ? 'Expired' : 'Expires' }}
-                {{ formatDate(inv.expiresAt) }}
-              </p>
-            </div>
-            <div class="ml-auto flex items-center gap-2 shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                :disabled="resendingInvitationId === inv.id || cancellingInvitationId === inv.id"
-                @click="resendInvitation(inv)"
-              >
-                <Icon v-if="resendingInvitationId === inv.id" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-                <span v-else>{{ inv.expired ? 'Resend invite' : 'Send reminder' }}</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                class="text-red-600 hover:text-red-700"
-                :disabled="cancellingInvitationId === inv.id || resendingInvitationId === inv.id"
-                @click="cancelInvitation(inv.id)"
-              >
-                <Icon v-if="cancellingInvitationId === inv.id" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-                <span v-else>Revoke</span>
-              </Button>
-            </div>
+    <SettingsSection
+      v-if="canManageMembers && pendingInvitations.length > 0"
+      data-testid="workspace-pending-invitations"
+      title="Pending Invitations"
+      description="Invitations that have not been accepted yet. Expired ones can be sent again."
+    >
+      <div
+        v-for="inv in pendingInvitations"
+        :key="inv.id"
+        data-testid="workspace-pending-invitation-row"
+        class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
+      >
+        <div class="min-w-0">
+          <div class="flex min-w-0 items-center gap-2 text-sm font-medium">
+            <span class="truncate">{{ inv.email }}</span>
+            <Badge
+              v-if="inv.expired"
+              data-testid="workspace-pending-invitation-expired"
+              variant="warning"
+              class="shrink-0"
+            >
+              Expired
+            </Badge>
           </div>
+          <p class="text-xs text-muted-foreground">
+            Invited as <span class="capitalize">{{ inv.role }}</span> &middot; Sent
+            {{ formatDate(inv.createdAt) }} &middot; {{ inv.expired ? 'Expired' : 'Expires' }}
+            {{ formatDate(inv.expiresAt) }}
+          </p>
         </div>
-      </CardContent>
-    </Card>
+        <div class="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="resendingInvitationId === inv.id || cancellingInvitationId === inv.id"
+            @click="resendInvitation(inv)"
+          >
+            <Icon v-if="resendingInvitationId === inv.id" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            <span v-else>{{ inv.expired ? 'Resend invite' : 'Send reminder' }}</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            class="text-destructive hover:text-destructive"
+            :disabled="cancellingInvitationId === inv.id || resendingInvitationId === inv.id"
+            @click="cancelInvitation(inv.id)"
+          >
+            <Icon v-if="cancellingInvitationId === inv.id" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            <span v-else>Revoke</span>
+          </Button>
+        </div>
+      </div>
+    </SettingsSection>
 
     <!-- Remove Member Dialog -->
     <Dialog :open="showRemoveMemberDialog" @update:open="showRemoveMemberDialog = $event">
@@ -178,7 +168,7 @@
         <DialogFooter>
           <Button variant="outline" @click="closeRemoveMemberDialog">Cancel</Button>
           <Button variant="destructive" :disabled="isRemovingMember" @click="confirmRemoveMember">
-            <Icon v-if="isRemovingMember" name="lucide:loader-2" class="h-4 w-4 mr-2 animate-spin" />
+            <Icon v-if="isRemovingMember" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Remove Member
           </Button>
         </DialogFooter>
@@ -216,7 +206,7 @@
         <DialogFooter>
           <Button variant="outline" @click="showInviteDialog = false">Cancel</Button>
           <Button :disabled="isInviting || !isValidInviteEmail" @click="inviteMember">
-            <Icon v-if="isInviting" name="lucide:loader-2" class="h-4 w-4 mr-2 animate-spin" />
+            <Icon v-if="isInviting" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Send Invitation
           </Button>
         </DialogFooter>

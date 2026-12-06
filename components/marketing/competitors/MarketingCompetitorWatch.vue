@@ -1,124 +1,118 @@
 <template>
-  <Card :data-testid="`competitor-card-${competitor.id}`">
-    <CardHeader class="pb-3">
-      <CardTitle role="heading" aria-level="2" class="flex flex-wrap items-center gap-2 text-lg">
-        {{ competitor.label }}
-        <span v-if="competitor.competitorDomain" class="text-sm font-normal text-muted-foreground">
-          {{ competitor.competitorDomain }}
-        </span>
-      </CardTitle>
-    </CardHeader>
-    <CardContent class="space-y-4">
-      <p v-if="!competitor.watches.length" class="text-sm text-muted-foreground">No pages watched yet.</p>
+  <SettingsSection
+    :data-testid="`competitor-card-${competitor.id}`"
+    :title="competitor.label"
+    :description="competitor.competitorDomain || ''"
+  >
+    <p v-if="!competitor.watches.length" class="p-4 text-sm text-muted-foreground">No pages watched yet.</p>
 
-      <ul v-else class="divide-y divide-border rounded-md border border-border">
-        <li
-          v-for="watch in competitor.watches"
-          :key="watch.id"
-          class="space-y-2 px-3 py-3"
-          :data-testid="`competitor-watch-${watch.id}`"
-        >
-          <div class="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" class="shadow-none">{{ kindLabel(watch.kind) }}</Badge>
-            <a
-              :href="watch.url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="min-w-0 flex-1 truncate text-sm underline-offset-2 hover:underline"
-              >{{ watch.url }}</a
-            >
-            <Badge :variant="statusVariant(watch.status)" class="shadow-none">{{ statusLabel(watch.status) }}</Badge>
-          </div>
-
-          <p
-            v-if="watch.status === 'blocked_by_robots'"
-            class="text-xs text-muted-foreground"
-            data-testid="competitor-blocked-note"
-          >
-            This site's robots.txt does not allow VeerifyBot to fetch this page, so Veerify never requests it. If the
-            site changes its robots.txt, use Check now to try again.
-          </p>
-          <p v-else-if="watch.status === 'error'" class="text-xs text-destructive">
-            Paused after repeated failures{{ watch.lastError ? `: ${watch.lastError}` : '' }}. Resume to try again.
-          </p>
-          <p v-else-if="watch.lastError" class="text-xs text-muted-foreground">
-            Last check failed: {{ watch.lastError }}
-          </p>
-
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-            <span>Checked: {{ formatDate(watch.lastCheckedAt, 'not yet') }}</span>
-            <span>Changed: {{ formatDate(watch.lastChangedAt, 'no change seen') }}</span>
-            <div v-if="canManage" class="ml-auto flex flex-wrap items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                :disabled="isBusy(watch.id)"
-                :data-testid="`competitor-check-${watch.id}`"
-                @click="checkNow(watch)"
-              >
-                <Icon name="lucide:refresh-cw" class="mr-1.5 h-3.5 w-3.5" />
-                {{ busy[watch.id] === 'check' ? 'Checking...' : 'Check now' }}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                :disabled="isBusy(watch.id)"
-                :data-testid="`competitor-toggle-${watch.id}`"
-                @click="toggle(watch)"
-              >
-                <Icon :name="isResume(watch) ? 'lucide:play' : 'lucide:pause'" class="mr-1.5 h-3.5 w-3.5" />
-                {{ isResume(watch) ? 'Resume' : 'Pause' }}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                :disabled="isBusy(watch.id)"
-                :data-testid="`competitor-delete-${watch.id}`"
-                @click="remove(watch)"
-              >
-                <Icon name="lucide:trash-2" class="mr-1.5 h-3.5 w-3.5" />
-                Delete
-              </Button>
-            </div>
-          </div>
-          <p v-if="rowErrors[watch.id]" class="text-xs text-destructive">{{ rowErrors[watch.id] }}</p>
-          <p v-else-if="rowNotes[watch.id]" class="text-xs text-muted-foreground">{{ rowNotes[watch.id] }}</p>
-        </li>
-      </ul>
-
-      <form
-        v-if="canManage"
-        class="space-y-2 border-t border-border pt-4"
-        :data-testid="`competitor-add-form-${competitor.id}`"
-        @submit.prevent="addPage"
+    <ul v-else class="divide-y">
+      <li
+        v-for="watch in competitor.watches"
+        :key="watch.id"
+        class="space-y-2 px-4 py-3"
+        :data-testid="`competitor-watch-${watch.id}`"
       >
-        <p class="text-sm font-medium">Add page</p>
-        <div v-if="atLimit" class="text-sm text-muted-foreground">
-          {{ limitMessage }}
-        </div>
-        <div v-else class="flex flex-wrap items-start gap-2">
-          <Input
-            v-model="url"
-            type="url"
-            class="min-w-64 flex-1"
-            :placeholder="`https://${competitor.competitorDomain || 'rival.com'}/pricing`"
-            aria-label="Page URL"
-          />
-          <select
-            v-model="kind"
-            class="h-9 rounded-md border border-input bg-background px-2 text-sm"
-            aria-label="Page type"
+        <div class="flex flex-wrap items-center gap-2">
+          <Badge variant="outline">{{ kindLabel(watch.kind) }}</Badge>
+          <a
+            :href="watch.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="min-w-0 flex-1 truncate text-sm underline-offset-2 hover:underline"
+            >{{ watch.url }}</a
           >
-            <option v-for="option in kinds" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-          <Button type="submit" :disabled="adding || !url.trim()">
-            {{ adding ? 'Adding...' : 'Add page' }}
-          </Button>
+          <Badge :variant="statusVariant(watch.status)">{{ statusLabel(watch.status) }}</Badge>
         </div>
-        <p v-if="addError" class="text-sm text-destructive" data-testid="competitor-add-error">{{ addError }}</p>
-      </form>
-    </CardContent>
-  </Card>
+
+        <p
+          v-if="watch.status === 'blocked_by_robots'"
+          class="text-xs text-muted-foreground"
+          data-testid="competitor-blocked-note"
+        >
+          This site's robots.txt does not allow VeerifyBot to fetch this page, so Veerify never requests it. If the site
+          changes its robots.txt, use Check now to try again.
+        </p>
+        <p v-else-if="watch.status === 'error'" class="text-xs text-destructive">
+          Paused after repeated failures{{ watch.lastError ? `: ${watch.lastError}` : '' }}. Resume to try again.
+        </p>
+        <p v-else-if="watch.lastError" class="text-xs text-muted-foreground">
+          Last check failed: {{ watch.lastError }}
+        </p>
+
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          <span>Checked: {{ formatDate(watch.lastCheckedAt, 'not yet') }}</span>
+          <span>Changed: {{ formatDate(watch.lastChangedAt, 'no change seen') }}</span>
+          <div v-if="canManage" class="ml-auto flex flex-wrap items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="isBusy(watch.id)"
+              :data-testid="`competitor-check-${watch.id}`"
+              @click="checkNow(watch)"
+            >
+              <Icon name="lucide:refresh-cw" class="mr-1.5 h-3.5 w-3.5" />
+              {{ busy[watch.id] === 'check' ? 'Checking...' : 'Check now' }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="isBusy(watch.id)"
+              :data-testid="`competitor-toggle-${watch.id}`"
+              @click="toggle(watch)"
+            >
+              <Icon :name="isResume(watch) ? 'lucide:play' : 'lucide:pause'" class="mr-1.5 h-3.5 w-3.5" />
+              {{ isResume(watch) ? 'Resume' : 'Pause' }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="isBusy(watch.id)"
+              :data-testid="`competitor-delete-${watch.id}`"
+              @click="remove(watch)"
+            >
+              <Icon name="lucide:trash-2" class="mr-1.5 h-3.5 w-3.5" />
+              Delete
+            </Button>
+          </div>
+        </div>
+        <p v-if="rowErrors[watch.id]" class="text-xs text-destructive">{{ rowErrors[watch.id] }}</p>
+        <p v-else-if="rowNotes[watch.id]" class="text-xs text-muted-foreground">{{ rowNotes[watch.id] }}</p>
+      </li>
+    </ul>
+
+    <form
+      v-if="canManage"
+      class="space-y-2 px-4 py-3"
+      :data-testid="`competitor-add-form-${competitor.id}`"
+      @submit.prevent="addPage"
+    >
+      <p class="text-sm font-medium">Add page</p>
+      <div v-if="atLimit" class="text-sm text-muted-foreground">
+        {{ limitMessage }}
+      </div>
+      <div v-else class="flex flex-wrap items-start gap-2">
+        <Input
+          v-model="url"
+          type="url"
+          class="min-w-64 flex-1"
+          :placeholder="`https://${competitor.competitorDomain || 'rival.com'}/pricing`"
+          aria-label="Page URL"
+        />
+        <select
+          v-model="kind"
+          class="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          aria-label="Page type"
+        >
+          <option v-for="option in kinds" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+        <Button type="submit" :disabled="adding || !url.trim()">
+          {{ adding ? 'Adding...' : 'Add page' }}
+        </Button>
+      </div>
+      <p v-if="addError" class="text-sm text-destructive" data-testid="competitor-add-error">{{ addError }}</p>
+    </form>
+  </SettingsSection>
 </template>
 
 <script>
@@ -195,9 +189,10 @@ export default {
       return STATUS_LABELS[value] || value
     },
     statusVariant(value) {
-      if (value === 'active') return 'default'
-      if (value === 'error') return 'destructive'
-      return 'secondary'
+      if (value === 'active') return 'success'
+      if (value === 'error') return 'danger'
+      if (value === 'blocked_by_robots') return 'warning'
+      return 'muted'
     },
     formatDate(value, empty) {
       return value ? new Date(value).toLocaleString() : empty

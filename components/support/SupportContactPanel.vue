@@ -1,7 +1,7 @@
 <template>
   <!-- Contact half of the conversation details panel -->
   <div>
-    <div class="space-y-6">
+    <div class="space-y-5">
       <!-- Loading -->
       <div v-if="isLoading" class="space-y-3">
         <Skeleton class="h-16 w-full" />
@@ -22,13 +22,13 @@
       <template v-else-if="contact">
         <!-- Identity -->
         <div class="flex items-center gap-3">
-          <Avatar class="h-12 w-12 shrink-0">
+          <Avatar class="h-10 w-10 shrink-0">
             <AvatarFallback>{{ initials(contact.name || contact.email) }}</AvatarFallback>
           </Avatar>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <p class="font-semibold truncate">{{ contact.name || contact.email || 'Unnamed contact' }}</p>
-              <Badge v-if="contact.blockedAt" variant="outline" class="text-[10px]">Blocked</Badge>
+              <Badge v-if="contact.blockedAt" variant="danger" class="text-[10px]">Blocked</Badge>
             </div>
             <p v-if="contact.name && contact.email" class="text-sm text-muted-foreground truncate">
               {{ contact.email }}
@@ -47,7 +47,7 @@
         <!-- Company -->
         <div v-if="company">
           <h3 class="mb-2 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">Company</h3>
-          <div class="rounded-lg border bg-card p-3 flex items-center gap-2">
+          <div class="flex items-center gap-2">
             <Icon name="lucide:building-2" class="w-4 h-4 text-muted-foreground shrink-0" />
             <div class="min-w-0">
               <p class="text-sm font-medium truncate">{{ company.name }}</p>
@@ -82,12 +82,12 @@
           <p v-else-if="previousConversations.length === 0" class="text-sm text-muted-foreground">
             No other conversations in this inbox.
           </p>
-          <div v-else class="space-y-1.5">
+          <div v-else class="-mx-2">
             <button
               v-for="conv in previousConversations"
               :key="conv.id"
               type="button"
-              class="w-full text-left rounded-md border bg-card px-2.5 py-2 text-sm hover:bg-accent transition-colors"
+              class="w-full text-left rounded-md px-2 py-1.5 text-sm hover:bg-accent transition-colors"
               @click="$emit('select-conversation', conv.id)"
             >
               <div class="flex items-center justify-between gap-2">
@@ -101,7 +101,7 @@
         <!-- Stage 01 timeline -->
         <div>
           <div class="flex items-center gap-2 mb-2">
-            <Icon name="lucide:link" class="w-3.5 h-3.5 text-foreground" />
+            <Icon name="lucide:link" class="w-3.5 h-3.5 text-muted-foreground" />
             <h3 class="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">Linked feedback</h3>
           </div>
           <div v-if="linkedLoading" class="space-y-2">
@@ -112,16 +112,16 @@
             <Button variant="outline" size="sm" @click="$emit('load-linked', true)">Try again</Button>
           </div>
           <p v-else-if="linked.length === 0" class="text-sm text-muted-foreground">No linked feedback yet.</p>
-          <div v-else class="space-y-1.5">
+          <div v-else class="divide-y">
             <div
               v-for="link in linked"
               :key="link.id"
               data-testid="panel-linked-timeline-row"
-              class="flex items-center justify-between gap-2 rounded-md border bg-card px-2.5 py-2 text-sm"
+              class="flex items-center justify-between gap-2 py-1 text-sm"
             >
               <div class="flex min-w-0 items-center gap-1.5">
                 <span class="truncate">{{ link.entityType }}: {{ link.entityId }}</span>
-                <Badge v-if="link.source === 'auto'" variant="secondary" class="shrink-0 text-[10px]">
+                <Badge v-if="link.source === 'auto'" variant="muted" class="shrink-0 text-[10px]">
                   Automatically linked
                 </Badge>
               </div>
@@ -159,10 +159,10 @@
           <div
             v-if="probableFeedback.length > 0 || probableLoading || probableError"
             data-testid="panel-probable-timeline-section"
-            class="mt-3 rounded-lg border border-dashed border-amber-400/60 bg-amber-500/5 p-3"
+            class="mt-3 rounded-md border border-dashed border-warning/50 bg-warning/5 p-3"
           >
             <div class="flex items-center gap-1.5 mb-1">
-              <Icon name="lucide:sparkles" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <Icon name="lucide:sparkles" class="w-3.5 h-3.5 text-warning" />
               <h4 class="text-xs font-semibold">Possible matches</h4>
             </div>
             <p class="text-[11px] text-muted-foreground mb-2">Matching email or account — not confirmed.</p>
@@ -171,12 +171,12 @@
               <p class="text-sm text-destructive">{{ probableError }}</p>
               <Button variant="outline" size="sm" @click="$emit('load-probable', true)">Try again</Button>
             </div>
-            <div v-else class="space-y-1.5">
+            <div v-else class="divide-y divide-warning/20">
               <div
                 v-for="fb in probableFeedback"
                 :key="fb.id"
                 data-testid="panel-probable-timeline-row"
-                class="flex items-center justify-between gap-2 rounded-md border bg-card px-2.5 py-2 text-sm"
+                class="flex items-center justify-between gap-2 py-1.5 text-sm"
               >
                 <span class="truncate">{{ fb.title }}</span>
                 <Button

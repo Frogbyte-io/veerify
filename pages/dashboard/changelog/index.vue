@@ -27,46 +27,43 @@
       page="changelog"
       module="changelogEnabled"
       :counts="chipCounts"
-      class="mb-4"
       @update:model-value="onSelectionChange"
     />
 
-    <Card v-if="disabledMessage !== null" data-testid="changelog-disabled">
-      <CardContent class="py-10 text-center space-y-4">
-        <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-          <Icon name="lucide:newspaper" class="w-6 h-6 text-muted-foreground" />
-        </div>
-        <div class="space-y-1">
-          <p class="font-medium">Changelog is switched off</p>
-          <p v-if="isAll" class="text-sm text-muted-foreground max-w-md mx-auto">
-            No project has the changelog on. Pick a project in the switcher and switch it on under Project settings,
-            Tools.
-          </p>
-          <p v-else class="text-sm text-muted-foreground max-w-md mx-auto">
-            {{
-              isAdmin ? 'Switch it on under Project settings, Tools.' : 'Project admins can switch the changelog on.'
-            }}
-          </p>
-        </div>
-        <div v-if="isAdmin && !isAll" class="flex flex-wrap items-center justify-center gap-2">
-          <Button as-child variant="outline">
-            <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-
-    <Card v-else-if="contextError">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">Failed to load the active project</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ contextError }}</p>
-        <Button variant="outline" @click="bootstrap">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try again
+    <div
+      v-if="disabledMessage !== null"
+      class="space-y-4 rounded-lg border bg-card px-4 py-10 text-center"
+      data-testid="changelog-disabled"
+    >
+      <div class="mx-auto flex size-10 items-center justify-center rounded-lg bg-muted">
+        <Icon name="lucide:newspaper" class="h-5 w-5 text-muted-foreground" />
+      </div>
+      <div class="space-y-1">
+        <p class="font-medium">Changelog is switched off</p>
+        <p v-if="isAll" class="text-sm text-muted-foreground max-w-md mx-auto">
+          No project has the changelog on. Pick a project in the switcher and switch it on under Project settings,
+          Tools.
+        </p>
+        <p v-else class="text-sm text-muted-foreground max-w-md mx-auto">
+          {{ isAdmin ? 'Switch it on under Project settings, Tools.' : 'Project admins can switch the changelog on.' }}
+        </p>
+      </div>
+      <div v-if="isAdmin && !isAll" class="flex flex-wrap items-center justify-center gap-2">
+        <Button as-child variant="outline">
+          <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
         </Button>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
+
+    <div v-else-if="contextError" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-6 w-6 text-destructive" />
+      <p class="font-medium mb-2">Failed to load the active project</p>
+      <p class="text-sm text-muted-foreground mb-4">{{ contextError }}</p>
+      <Button variant="outline" @click="bootstrap">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try again
+      </Button>
+    </div>
 
     <div v-else-if="!contextReady || isLoading" class="space-y-3" data-testid="changelog-loading">
       <template v-if="isAll">
@@ -79,30 +76,32 @@
           </div>
         </div>
       </template>
-      <template v-else>
-        <Skeleton v-for="n in 4" :key="n" class="h-[92px] w-full rounded-xl" />
-      </template>
+      <div v-else class="divide-y overflow-hidden rounded-lg border bg-card">
+        <div v-for="n in 4" :key="n" class="flex items-start justify-between gap-4 px-4 py-3">
+          <div class="flex-1 space-y-2">
+            <Skeleton class="h-4 w-1/2" />
+            <Skeleton class="h-3.5 w-3/4" />
+          </div>
+          <Skeleton class="h-5 w-16" />
+        </div>
+      </div>
     </div>
 
-    <Card v-else-if="error">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">Failed to load the changelog</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
-        <Button variant="outline" @click="reload">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try again
-        </Button>
-      </CardContent>
-    </Card>
+    <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-6 w-6 text-destructive" />
+      <p class="font-medium mb-2">Failed to load the changelog</p>
+      <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
+      <Button variant="outline" @click="reload">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try again
+      </Button>
+    </div>
 
-    <Card v-else-if="entries.length === 0">
-      <CardContent class="py-10 text-center">
-        <Icon name="lucide:newspaper" class="w-8 h-8 text-muted-foreground mx-auto mb-3" />
-        <p class="font-medium mb-1">No entries yet</p>
-        <p class="text-sm text-muted-foreground">Write your first release note with "New entry".</p>
-      </CardContent>
-    </Card>
+    <div v-else-if="entries.length === 0" class="rounded-lg border bg-card px-4 py-10 text-center">
+      <Icon name="lucide:newspaper" class="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
+      <p class="mb-1 text-sm font-medium">No entries yet</p>
+      <p class="text-[13px] text-muted-foreground">Write your first release note with "New entry".</p>
+    </div>
 
     <div v-else-if="isAll" class="space-y-1" data-testid="changelog-timeline">
       <NuxtLink
@@ -143,42 +142,38 @@
     </div>
 
     <div v-else class="space-y-3">
-      <NuxtLink
-        v-for="entry in entries"
-        :key="entry.id"
-        :to="entryLink(entry)"
-        class="block"
-        :data-testid="`changelog-entry-${entry.slug}`"
-      >
-        <Card class="hover:bg-accent/40 transition-colors">
-          <CardContent class="py-4 flex items-start justify-between gap-4">
-            <div class="min-w-0 space-y-1">
-              <p class="font-medium truncate">{{ entry.title }}</p>
-              <p v-if="entry.summary" class="text-sm text-muted-foreground line-clamp-2">{{ entry.summary }}</p>
-              <div class="flex flex-wrap items-center gap-1.5 pt-1">
-                <Badge v-if="showProductBadges" variant="outline" data-testid="changelog-entry-products">
-                  {{ entryProductLabel(entry) }}
-                </Badge>
-                <Badge v-for="label in entry.labels" :key="label" variant="secondary" class="capitalize">
-                  {{ label }}
-                </Badge>
-              </div>
-            </div>
-            <div class="shrink-0 text-right space-y-1">
-              <Badge :variant="entry.status === 'published' ? 'default' : 'outline'" class="capitalize">
-                {{ entry.status }}
+      <div class="divide-y overflow-hidden rounded-lg border bg-card">
+        <NuxtLink
+          v-for="entry in entries"
+          :key="entry.id"
+          :to="entryLink(entry)"
+          class="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/50"
+          :data-testid="`changelog-entry-${entry.slug}`"
+        >
+          <div class="min-w-0 space-y-1">
+            <p class="truncate text-sm font-medium">{{ entry.title }}</p>
+            <p v-if="entry.summary" class="text-sm text-muted-foreground line-clamp-2">{{ entry.summary }}</p>
+            <div class="flex flex-wrap items-center gap-1.5 pt-1">
+              <Badge v-if="showProductBadges" variant="outline" data-testid="changelog-entry-products">
+                {{ entryProductLabel(entry) }}
               </Badge>
-              <p class="text-xs text-muted-foreground">
-                {{
-                  entry.status === 'published'
-                    ? formatDate(entry.publishedAt)
-                    : 'Updated ' + formatDate(entry.updatedAt)
-                }}
-              </p>
+              <Badge v-for="label in entry.labels" :key="label" variant="secondary" class="capitalize">
+                {{ label }}
+              </Badge>
             </div>
-          </CardContent>
-        </Card>
-      </NuxtLink>
+          </div>
+          <div class="shrink-0 text-right space-y-1">
+            <Badge :variant="entry.status === 'published' ? 'success' : 'muted'" class="capitalize">
+              {{ entry.status }}
+            </Badge>
+            <p class="text-xs text-muted-foreground">
+              {{
+                entry.status === 'published' ? formatDate(entry.publishedAt) : 'Updated ' + formatDate(entry.updatedAt)
+              }}
+            </p>
+          </div>
+        </NuxtLink>
+      </div>
 
       <div v-if="nextCursor" class="text-center pt-2">
         <Button variant="outline" :disabled="isLoadingMore" @click="loadMore">

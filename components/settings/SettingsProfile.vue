@@ -1,90 +1,85 @@
 <template>
-  <div class="bg-card rounded-lg border">
-    <div class="p-6 border-b">
-      <h2 class="text-lg font-semibold">Profile Information</h2>
-      <p class="text-sm text-muted-foreground">Update your account profile information and email address.</p>
-    </div>
-    <div class="p-6">
-      <!-- Loading state -->
-      <div v-if="isLoading" class="space-y-6">
-        <Skeleton class="h-12 w-full" />
-        <Skeleton class="h-12 w-full" />
-        <Skeleton class="h-10 w-20" />
+  <SettingsSection
+    title="Profile Information"
+    description="Update your account profile information and email address."
+    padded
+  >
+    <!-- Loading state -->
+    <div v-if="isLoading" class="space-y-4">
+      <div class="space-y-2">
+        <Skeleton class="h-4 w-20" />
+        <Skeleton class="h-8 w-full" />
       </div>
-
-      <!-- Error state -->
-      <div v-else-if="!user" class="text-center py-8">
-        <p class="text-muted-foreground">Unable to load profile information</p>
-        <Button variant="outline" class="mt-4" @click="loadProfile"> Try Again </Button>
+      <div class="space-y-2">
+        <Skeleton class="h-4 w-24" />
+        <Skeleton class="h-8 w-full" />
       </div>
-
-      <!-- Profile form -->
-      <form v-else class="space-y-6" @submit.prevent="handleSubmit">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div class="md:col-span-2">
-            <Label for="name" :class="{ 'text-destructive': fieldErrors.name }"> Full Name </Label>
-            <Input
-              id="name"
-              v-model="formData.name"
-              type="text"
-              placeholder="Enter your full name"
-              required
-              :disabled="isSaving"
-              :class="{
-                'border-destructive focus:border-destructive focus:ring-destructive': fieldErrors.name,
-                'mt-2': true,
-              }"
-              @input="clearFieldError('name')"
-            />
-            <p v-if="fieldErrors.name" class="text-sm text-destructive mt-1">
-              {{ fieldErrors.name }}
-            </p>
-          </div>
-
-          <div class="md:col-span-2">
-            <Label for="email" :class="{ 'text-destructive': fieldErrors.email }"> Email Address </Label>
-            <Input
-              id="email"
-              v-model="formData.email"
-              type="email"
-              placeholder="Enter your email address"
-              required
-              :disabled="isSaving"
-              :class="{
-                'border-destructive focus:border-destructive focus:ring-destructive': fieldErrors.email,
-                'mt-2': true,
-              }"
-              @input="clearFieldError('email')"
-            />
-            <p v-if="fieldErrors.email" class="text-sm text-destructive mt-1">
-              {{ fieldErrors.email }}
-            </p>
-            <div
-              v-else-if="verificationNotice"
-              role="status"
-              class="mt-2 flex items-start gap-2 rounded-md border bg-muted/50 p-3 text-sm"
-            >
-              <Icon name="lucide:mail-check" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-              <span>{{ verificationNotice }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex justify-end space-x-3">
-          <Button type="button" variant="outline" :disabled="isSaving || !hasChanges" @click="resetForm">
-            Reset
-          </Button>
-          <Button type="submit" :disabled="isSaving || !hasChanges">
-            <template v-if="isSaving">
-              <Icon name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-              Saving...
-            </template>
-            <template v-else> Save Changes </template>
-          </Button>
-        </div>
-      </form>
     </div>
-  </div>
+
+    <!-- Error state -->
+    <div v-else-if="!user" class="py-6 text-center">
+      <p class="text-sm text-muted-foreground">Unable to load profile information</p>
+      <Button variant="outline" class="mt-3" @click="loadProfile"> Try Again </Button>
+    </div>
+
+    <!-- Profile form -->
+    <form v-else id="settings-profile-form" @submit.prevent="handleSubmit">
+      <FieldGroup>
+        <Field :data-invalid="fieldErrors.name ? 'true' : undefined">
+          <FieldLabel for="name"> Full Name </FieldLabel>
+          <Input
+            id="name"
+            v-model="formData.name"
+            type="text"
+            placeholder="Enter your full name"
+            required
+            :disabled="isSaving"
+            :aria-invalid="fieldErrors.name ? 'true' : undefined"
+            @input="clearFieldError('name')"
+          />
+          <FieldError v-if="fieldErrors.name">
+            {{ fieldErrors.name }}
+          </FieldError>
+        </Field>
+
+        <Field :data-invalid="fieldErrors.email ? 'true' : undefined">
+          <FieldLabel for="email"> Email Address </FieldLabel>
+          <Input
+            id="email"
+            v-model="formData.email"
+            type="email"
+            placeholder="Enter your email address"
+            required
+            :disabled="isSaving"
+            :aria-invalid="fieldErrors.email ? 'true' : undefined"
+            @input="clearFieldError('email')"
+          />
+          <FieldError v-if="fieldErrors.email">
+            {{ fieldErrors.email }}
+          </FieldError>
+          <div
+            v-else-if="verificationNotice"
+            role="status"
+            class="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-[13px]"
+          >
+            <Icon name="lucide:mail-check" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+            <span>{{ verificationNotice }}</span>
+          </div>
+        </Field>
+      </FieldGroup>
+    </form>
+
+    <template v-if="!isLoading && user" #footer>
+      <Button type="button" variant="outline" :disabled="isSaving || !hasChanges" @click="resetForm"> Reset </Button>
+      <Button type="submit" form="settings-profile-form" :disabled="isSaving || !hasChanges">
+        <template v-if="isSaving">
+          <Icon name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+          Saving...
+        </template>
+        <template v-else> Save Changes </template>
+      </Button>
+    </template>
+  </SettingsSection>
 </template>
 
 <script>

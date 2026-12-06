@@ -5,8 +5,8 @@
       description="Enter your email address and we'll send you a link to reset your password"
     >
       <form @submit.prevent="handleSubmit">
-        <div class="grid gap-6">
-          <div class="grid gap-3">
+        <div class="grid gap-4">
+          <div class="grid gap-2">
             <Label for="email">Email</Label>
             <Input
               id="email"
@@ -24,20 +24,17 @@
       </form>
 
       <!-- Success Message -->
-      <div v-if="success" class="mt-4 p-3 bg-primary/10 border border-primary/20 text-foreground rounded-md text-sm">
+      <div v-if="success" class="mt-4 rounded-md bg-primary/10 px-3 py-2 text-sm text-foreground">
         {{ success }}
       </div>
 
       <!-- Error Message -->
-      <div
-        v-if="error"
-        class="mt-4 p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-md text-sm"
-      >
+      <div v-if="error" class="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
         {{ error }}
       </div>
 
       <!-- Back to login link -->
-      <div class="mt-6 text-center text-sm">
+      <div class="mt-5 text-center text-sm">
         <NuxtLink to="/login" class="underline underline-offset-4"> Back to sign in </NuxtLink>
       </div>
     </AuthCard>

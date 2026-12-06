@@ -1,10 +1,10 @@
 <template>
   <section class="flex flex-col gap-2" data-testid="overview-projects">
     <div class="flex flex-wrap items-baseline gap-2">
-      <h2 class="text-sm font-semibold">Projects</h2>
+      <h2 class="text-[15px] font-semibold">Projects</h2>
       <p class="text-xs text-muted-foreground">Click a project to switch to it.</p>
     </div>
-    <div class="overflow-hidden rounded-xl border bg-card">
+    <div class="overflow-hidden rounded-lg border bg-card">
       <div :class="cn(rowClass, 'bg-background py-1.5 text-[11px] leading-tight text-muted-foreground')">
         <span>Project</span>
         <span>Waiting for reply</span>
@@ -92,7 +92,7 @@ export default {
       }))
     },
     rowClass() {
-      return 'grid items-center gap-2 px-3.5 py-2.5 tabular-nums grid-cols-[minmax(120px,1.4fr)_repeat(2,minmax(56px,1fr))_24px] lg:grid-cols-[minmax(150px,1.4fr)_repeat(4,minmax(70px,1fr))_minmax(110px,1.1fr)_24px]'
+      return 'grid items-center gap-2 px-4 py-2.5 tabular-nums grid-cols-[minmax(120px,1.4fr)_repeat(2,minmax(56px,1fr))_24px] lg:grid-cols-[minmax(150px,1.4fr)_repeat(4,minmax(70px,1fr))_minmax(110px,1.1fr)_24px]'
     },
   },
   methods: {

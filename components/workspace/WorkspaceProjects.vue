@@ -1,71 +1,68 @@
 <template>
-  <Card data-testid="workspace-projects">
-    <CardHeader>
-      <div class="flex items-center justify-between gap-3">
-        <div>
-          <CardTitle class="flex items-center gap-2">
-            <Icon name="lucide:folder-kanban" class="h-5 w-5" />
-            Projects
-          </CardTitle>
-          <CardDescription
-            >Projects you can open in this workspace. Tools and people are set per project.</CardDescription
-          >
+  <SettingsSection
+    data-testid="workspace-projects"
+    title="Projects"
+    description="Projects you can open in this workspace. Tools and people are set per project."
+  >
+    <template v-if="canCreate" #actions>
+      <Button size="sm" data-testid="workspace-project-create" @click="openCreate">
+        <Icon name="lucide:plus" class="h-4 w-4" />
+        New project
+      </Button>
+    </template>
+
+    <p v-if="!canCreate" class="flex items-center gap-1.5 bg-muted/40 px-4 py-2.5 text-[13px] text-muted-foreground">
+      <Icon name="lucide:lock" class="h-3.5 w-3.5" />
+      Only workspace owners and admins can change this.
+    </p>
+
+    <div v-if="isLoading" class="divide-y">
+      <div v-for="i in 3" :key="i" class="flex items-center justify-between gap-3 px-4 py-3">
+        <div class="space-y-1.5">
+          <Skeleton class="h-4 w-36" />
+          <Skeleton class="h-5 w-64" />
         </div>
-        <Button v-if="canCreate" size="sm" data-testid="workspace-project-create" @click="openCreate">
-          <Icon name="lucide:plus" class="h-4 w-4 mr-2" />
-          New project
+        <Skeleton class="h-7 w-28" />
+      </div>
+    </div>
+
+    <div v-else-if="error" class="px-4 py-6 text-center" data-testid="workspace-projects-error">
+      <p class="mb-2 text-sm text-destructive">{{ error }}</p>
+      <Button variant="outline" size="sm" @click="load">Retry</Button>
+    </div>
+
+    <p v-else-if="projects.length === 0" class="p-8 text-center text-sm text-muted-foreground">No projects yet.</p>
+
+    <div v-else class="divide-y">
+      <div
+        v-for="project in projects"
+        :key="project.id"
+        class="flex items-center justify-between gap-3 px-4 py-3"
+        :data-testid="`workspace-project-${project.slug}`"
+      >
+        <div class="min-w-0">
+          <p class="truncate text-sm font-medium">{{ project.name }}</p>
+          <p class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <Badge variant="muted" class="capitalize">{{ project.role }}</Badge>
+            <Badge variant="outline">{{
+              project.accessMode === 'restricted' ? 'Restricted' : 'Whole workspace'
+            }}</Badge>
+            <Badge variant="outline">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
+            <span>{{ project.productCount }} product{{ project.productCount === 1 ? '' : 's' }}</span>
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          class="shrink-0"
+          :disabled="openingId !== null"
+          @click="openSettings(project)"
+        >
+          <Icon v-if="openingId === project.id" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+          Open settings
         </Button>
       </div>
-    </CardHeader>
-
-    <CardContent class="space-y-3">
-      <p v-if="!canCreate" class="flex items-center gap-1.5 text-sm text-muted-foreground">
-        <Icon name="lucide:lock" class="h-3.5 w-3.5" />
-        Only workspace owners and admins can change this.
-      </p>
-
-      <div v-if="isLoading" class="space-y-2">
-        <Skeleton v-for="i in 3" :key="i" class="h-16 w-full" />
-      </div>
-
-      <div v-else-if="error" class="py-4 text-center" data-testid="workspace-projects-error">
-        <p class="mb-2 text-sm text-destructive">{{ error }}</p>
-        <Button variant="outline" size="sm" @click="load">Retry</Button>
-      </div>
-
-      <p v-else-if="projects.length === 0" class="py-4 text-center text-sm text-muted-foreground">No projects yet.</p>
-
-      <div v-else class="space-y-2">
-        <div
-          v-for="project in projects"
-          :key="project.id"
-          class="flex items-center justify-between gap-3 rounded-lg border p-3"
-          :data-testid="`workspace-project-${project.slug}`"
-        >
-          <div class="min-w-0">
-            <p class="truncate font-medium">{{ project.name }}</p>
-            <p class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <Badge variant="secondary" class="capitalize">{{ project.role }}</Badge>
-              <Badge variant="outline">{{
-                project.accessMode === 'restricted' ? 'Restricted' : 'Whole workspace'
-              }}</Badge>
-              <Badge variant="outline">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
-              <span>{{ project.productCount }} product{{ project.productCount === 1 ? '' : 's' }}</span>
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            class="shrink-0"
-            :disabled="openingId !== null"
-            @click="openSettings(project)"
-          >
-            <Icon v-if="openingId === project.id" name="lucide:loader-2" class="h-4 w-4 mr-2 animate-spin" />
-            Open settings
-          </Button>
-        </div>
-      </div>
-    </CardContent>
+    </div>
 
     <Dialog v-model:open="createOpen">
       <DialogContent class="sm:max-w-md">
@@ -88,14 +85,14 @@
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="isCreating" @click="createOpen = false">Cancel</Button>
             <Button type="submit" :disabled="isCreating || !newName.trim()">
-              <Icon v-if="isCreating" name="lucide:loader-2" class="h-4 w-4 mr-2 animate-spin" />
+              <Icon v-if="isCreating" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
               Create project
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
-  </Card>
+  </SettingsSection>
 </template>
 
 <script>

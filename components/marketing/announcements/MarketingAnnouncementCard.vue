@@ -4,13 +4,13 @@
     :class="highlighted ? 'ring-2 ring-primary' : ''"
     :data-testid="`announcement-card-${entry.id}`"
   >
-    <CardContent class="space-y-4 p-5">
+    <CardContent class="space-y-3">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">
-          <h2 class="truncate text-lg font-semibold">{{ entry.title }}</h2>
+          <h2 class="truncate text-[15px] font-semibold">{{ entry.title }}</h2>
           <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span v-if="entry.publishedAt">Published {{ publishedLabel }}</span>
-            <span v-for="label in entry.labels" :key="label" class="rounded bg-muted px-1.5 py-0.5">{{ label }}</span>
+            <Badge v-for="label in entry.labels" :key="label" variant="muted">{{ label }}</Badge>
           </div>
         </div>
         <Button
@@ -38,10 +38,10 @@
           role="tab"
           :aria-selected="active === channel.id"
           :class="[
-            'inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm transition-colors',
+            'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm transition-colors',
             active === channel.id
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-border bg-background text-muted-foreground hover:text-foreground',
+              ? 'bg-muted font-medium text-foreground'
+              : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground',
           ]"
           :data-testid="`announcement-tab-${entry.id}-${channel.id}`"
           @click="active = channel.id"

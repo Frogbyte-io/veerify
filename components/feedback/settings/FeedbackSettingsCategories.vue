@@ -1,111 +1,105 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <div class="flex items-center justify-between">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:tags" class="h-5 w-5" />
-              Feedback Categories
-            </CardTitle>
-            <CardDescription>Organize feedback into categories for your project.</CardDescription>
-          </div>
-          <Button size="sm" @click="openCreateDialog">
-            <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
-            Add Category
-          </Button>
+    <SettingsSection title="Feedback Categories" description="Organize feedback into categories for your project.">
+      <template #actions>
+        <Button size="sm" @click="openCreateDialog">
+          <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
+          Add Category
+        </Button>
+      </template>
+      <!-- Loading -->
+      <div v-if="isLoading" class="divide-y">
+        <div v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
+          <Skeleton class="h-3 w-3 rounded-full" />
+          <Skeleton class="h-4 w-40" />
         </div>
-      </CardHeader>
-      <CardContent>
-        <!-- Loading -->
-        <div v-if="isLoading" class="space-y-3">
-          <Skeleton v-for="n in 3" :key="n" class="h-14 w-full" />
-        </div>
+      </div>
 
-        <!-- Error -->
-        <div v-else-if="error" class="text-center py-6">
-          <p class="text-sm text-destructive mb-2">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="refreshResource">
-            <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-            Retry
-          </Button>
-        </div>
+      <!-- Error -->
+      <div v-else-if="error" class="px-4 py-6 text-center">
+        <p class="text-sm text-destructive mb-2">{{ error }}</p>
+        <Button variant="outline" size="sm" @click="refreshResource">
+          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+          Retry
+        </Button>
+      </div>
 
-        <!-- Empty -->
-        <div v-else-if="localCategories.length === 0" class="text-center py-8">
-          <Icon name="lucide:tags" class="w-10 h-10 mx-auto text-muted-foreground mb-3" />
-          <p class="text-sm text-muted-foreground mb-3">No categories yet</p>
-          <Button size="sm" @click="openCreateDialog">Add First Category</Button>
-        </div>
+      <!-- Empty -->
+      <div v-else-if="localCategories.length === 0" class="px-4 py-8 text-center">
+        <Icon name="lucide:tags" class="w-8 h-8 mx-auto text-muted-foreground mb-3" />
+        <p class="text-sm text-muted-foreground mb-3">No categories yet</p>
+        <Button size="sm" @click="openCreateDialog">Add First Category</Button>
+      </div>
 
-        <!-- Category List -->
-        <div v-else class="space-y-2">
-          <p class="text-xs text-muted-foreground">Drag categories to reorder how they appear on your public board.</p>
-          <VueDraggable
-            v-model="localCategories"
-            tag="div"
-            class="space-y-2"
-            :animation="180"
-            :disabled="isReordering || localCategories.length <= 1"
-            ghost-class="category-sort-ghost"
-            chosen-class="category-sort-chosen"
-            drag-class="category-sort-drag"
-            handle="[data-sort-handle='category']"
-            @start="onCategorySortStart"
-            @end="onCategorySortEnd"
+      <!-- Category List -->
+      <div v-else>
+        <p class="px-4 py-2 text-xs text-muted-foreground">
+          Drag categories to reorder how they appear on your public board.
+        </p>
+        <VueDraggable
+          v-model="localCategories"
+          tag="div"
+          class="divide-y border-t"
+          :animation="180"
+          :disabled="isReordering || localCategories.length <= 1"
+          ghost-class="category-sort-ghost"
+          chosen-class="category-sort-chosen"
+          drag-class="category-sort-drag"
+          handle="[data-sort-handle='category']"
+          @start="onCategorySortStart"
+          @end="onCategorySortEnd"
+        >
+          <div
+            v-for="category in localCategories"
+            :key="category.id"
+            :data-testid="`product-category-item-${category.id}`"
+            class="flex items-center justify-between gap-3 bg-card px-4 py-2 transition-colors duration-150"
           >
-            <div
-              v-for="category in localCategories"
-              :key="category.id"
-              :data-testid="`product-category-item-${category.id}`"
-              class="flex items-center justify-between rounded-lg border p-3 transition-colors duration-150"
-            >
-              <div class="flex items-center gap-3">
-                <button
-                  type="button"
-                  :data-testid="`product-category-drag-handle-${category.id}`"
-                  data-sort-handle="category"
-                  class="inline-flex h-8 w-8 cursor-grab items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 active:cursor-grabbing"
-                  :aria-label="`Drag to reorder ${category.name}`"
-                  :disabled="isReordering || localCategories.length <= 1"
-                >
-                  <Icon name="lucide:grip-vertical" class="w-4 h-4" />
-                </button>
-                <span
-                  class="w-3 h-3 rounded-full flex-shrink-0"
-                  :style="{ backgroundColor: category.color || '#6b7280' }"
-                />
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span v-if="category.icon" class="text-sm">{{ category.icon }}</span>
-                    <p class="font-medium text-sm">{{ category.name }}</p>
-                    <Badge v-if="category.isDefault" variant="secondary" class="text-xs">Default</Badge>
-                  </div>
-                  <p v-if="category.description" class="text-xs text-muted-foreground">
-                    {{ category.description }}
-                  </p>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                :data-testid="`product-category-drag-handle-${category.id}`"
+                data-sort-handle="category"
+                class="inline-flex h-8 w-8 cursor-grab items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 active:cursor-grabbing"
+                :aria-label="`Drag to reorder ${category.name}`"
+                :disabled="isReordering || localCategories.length <= 1"
+              >
+                <Icon name="lucide:grip-vertical" class="w-4 h-4" />
+              </button>
+              <span
+                class="w-3 h-3 rounded-full flex-shrink-0"
+                :style="{ backgroundColor: category.color || '#6b7280' }"
+              />
+              <div>
+                <div class="flex items-center gap-2">
+                  <span v-if="category.icon" class="text-sm">{{ category.icon }}</span>
+                  <p class="font-medium text-sm">{{ category.name }}</p>
+                  <Badge v-if="category.isDefault" variant="muted">Default</Badge>
                 </div>
-              </div>
-              <div class="flex items-center gap-1">
-                <Button variant="ghost" size="sm" :disabled="isReordering" @click="openEditDialog(category)">
-                  <Icon name="lucide:pencil" class="w-4 h-4" />
-                </Button>
-                <Button
-                  v-if="!category.isDefault"
-                  variant="ghost"
-                  size="sm"
-                  class="text-destructive hover:text-destructive"
-                  :disabled="isReordering"
-                  @click="openDeleteDialog(category)"
-                >
-                  <Icon name="lucide:trash-2" class="w-4 h-4" />
-                </Button>
+                <p v-if="category.description" class="text-xs text-muted-foreground">
+                  {{ category.description }}
+                </p>
               </div>
             </div>
-          </VueDraggable>
-        </div>
-      </CardContent>
-    </Card>
+            <div class="flex items-center gap-1">
+              <Button variant="ghost" size="sm" :disabled="isReordering" @click="openEditDialog(category)">
+                <Icon name="lucide:pencil" class="w-4 h-4" />
+              </Button>
+              <Button
+                v-if="!category.isDefault"
+                variant="ghost"
+                size="sm"
+                class="text-destructive hover:text-destructive"
+                :disabled="isReordering"
+                @click="openDeleteDialog(category)"
+              >
+                <Icon name="lucide:trash-2" class="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+        </VueDraggable>
+      </div>
+    </SettingsSection>
 
     <!-- Create/Edit Category Dialog -->
     <Dialog :open="showCategoryDialog" @update:open="showCategoryDialog = $event">
@@ -168,7 +162,7 @@
             <select
               id="replacement-cat"
               v-model="replacementCategoryId"
-              class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              class="flex h-8 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <option value="">None (remove category from feedback)</option>
               <option
@@ -429,8 +423,7 @@ export default {
 }
 
 .category-sort-chosen {
-  border-color: hsl(var(--primary));
-  background: color-mix(in oklab, hsl(var(--primary)) 10%, transparent);
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
 }
 
 .category-sort-drag {

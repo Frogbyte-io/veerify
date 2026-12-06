@@ -29,7 +29,10 @@
             @mouseenter="prefetch(tab.id)"
             @focus="prefetch(tab.id)"
           >
-            <Icon v-if="tab.icon" :name="tab.icon" class="mr-2 hidden h-4 w-4 shrink-0 lg:block" />
+            <!-- Nuxt Icon sets its own display, so the wrapper hides it on small screens -->
+            <span v-if="tab.icon" class="mr-2 hidden shrink-0 lg:inline-flex"
+              ><Icon :name="tab.icon" class="h-4 w-4"
+            /></span>
             {{ tab.label }}
           </button>
         </li>

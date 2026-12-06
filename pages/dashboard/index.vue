@@ -7,141 +7,104 @@
 
     <!-- Personal Dashboard (no workspace) -->
     <div v-else-if="!hasOrganization" key="personal" class="flex flex-col gap-6">
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <!-- Left column: submissions summary -->
-        <div class="lg:col-span-2 space-y-6">
+        <div class="flex flex-col gap-6 lg:col-span-2">
           <!-- Quick stats -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div class="bg-card p-5 rounded-lg border border-border">
-              <div class="flex items-center gap-3">
-                <div class="flex items-center justify-center w-10 h-10 rounded-lg bg-blue-500/10">
-                  <Icon name="lucide:message-square" class="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                </div>
-                <div>
-                  <p class="text-sm text-muted-foreground">My Submissions</p>
-                  <p class="text-2xl font-bold text-card-foreground">{{ submissionCount }}</p>
-                </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="rounded-lg border bg-card p-4">
+              <div class="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <Icon name="lucide:message-square" class="h-4 w-4" />
+                <p>My Submissions</p>
               </div>
+              <p class="mt-1 text-2xl font-semibold tabular-nums text-card-foreground">{{ submissionCount }}</p>
             </div>
-            <div class="bg-card p-5 rounded-lg border border-border">
-              <div class="flex items-center gap-3">
-                <div class="flex items-center justify-center w-10 h-10 rounded-lg bg-green-500/10">
-                  <Icon name="lucide:check-circle" class="w-5 h-5 text-green-600 dark:text-green-400" />
-                </div>
-                <div>
-                  <p class="text-sm text-muted-foreground">Completed</p>
-                  <p class="text-2xl font-bold text-card-foreground">{{ completedCount }}</p>
-                </div>
+            <div class="rounded-lg border bg-card p-4">
+              <div class="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <Icon name="lucide:check-circle" class="h-4 w-4" />
+                <p>Completed</p>
               </div>
+              <p class="mt-1 text-2xl font-semibold tabular-nums text-card-foreground">{{ completedCount }}</p>
             </div>
-            <div class="bg-card p-5 rounded-lg border border-border">
-              <div class="flex items-center gap-3">
-                <div class="flex items-center justify-center w-10 h-10 rounded-lg bg-purple-500/10">
-                  <Icon name="lucide:arrow-up" class="w-5 h-5 text-purple-600 dark:text-purple-400" />
-                </div>
-                <div>
-                  <p class="text-sm text-muted-foreground">Total Votes</p>
-                  <p class="text-2xl font-bold text-card-foreground">{{ totalVotes }}</p>
-                </div>
+            <div class="rounded-lg border bg-card p-4">
+              <div class="flex items-center gap-2 text-[13px] text-muted-foreground">
+                <Icon name="lucide:arrow-up" class="h-4 w-4" />
+                <p>Total Votes</p>
               </div>
+              <p class="mt-1 text-2xl font-semibold tabular-nums text-card-foreground">{{ totalVotes }}</p>
             </div>
           </div>
 
           <!-- Recent submissions -->
-          <Card>
-            <CardHeader>
-              <div class="flex items-center justify-between">
-                <div>
-                  <CardTitle>Recent Submissions</CardTitle>
-                  <CardDescription>Your latest feedback across all projects</CardDescription>
-                </div>
-                <Button
-                  v-if="recentSubmissions.length > 0"
-                  variant="outline"
-                  size="sm"
-                  @click="navigateTo('/submissions')"
-                >
-                  View all
-                </Button>
+          <SettingsSection title="Recent Submissions" description="Your latest feedback across all projects">
+            <template v-if="recentSubmissions.length > 0" #actions>
+              <Button variant="outline" size="sm" @click="navigateTo('/submissions')">View all</Button>
+            </template>
+            <div v-if="recentSubmissions.length === 0" class="px-4 py-8 text-center">
+              <Icon name="lucide:message-square" class="mx-auto mb-2 h-5 w-5 text-muted-foreground" />
+              <p class="mb-1 text-sm font-medium">No submissions yet</p>
+              <p class="text-[13px] text-muted-foreground">
+                Submit feedback on public boards to see your activity here.
+              </p>
+            </div>
+            <NuxtLink
+              v-for="item in recentSubmissions"
+              v-else
+              :key="item.id"
+              :to="`/feedback/${item.id}`"
+              prefetch-on="interaction"
+              class="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium">{{ item.title }}</p>
+                <p class="text-xs text-muted-foreground">
+                  {{ item.projectName || 'Unknown project' }} · {{ formatDate(item.createdAt) }}
+                </p>
               </div>
-            </CardHeader>
-            <CardContent>
-              <div v-if="recentSubmissions.length === 0" class="text-center py-8">
-                <div class="flex justify-center mb-4">
-                  <div class="flex items-center justify-center w-12 h-12 rounded-full bg-muted">
-                    <Icon name="lucide:message-square" class="w-6 h-6 text-muted-foreground" />
-                  </div>
-                </div>
-                <p class="font-medium mb-1">No submissions yet</p>
-                <p class="text-sm text-muted-foreground">Submit feedback on public boards to see your activity here.</p>
+              <div class="flex shrink-0 items-center gap-2">
+                <Badge :variant="getStatusVariant(item.status)" class="text-xs">
+                  {{ formatStatus(item.status) }}
+                </Badge>
+                <span class="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Icon name="lucide:arrow-up" class="h-3 w-3" />
+                  {{ item.voteCount }}
+                </span>
               </div>
-              <div v-else class="space-y-3">
-                <NuxtLink
-                  v-for="item in recentSubmissions"
-                  :key="item.id"
-                  :to="`/feedback/${item.id}`"
-                  prefetch-on="interaction"
-                  class="flex items-center justify-between rounded-lg border p-3 hover:bg-muted transition-colors"
-                >
-                  <div class="min-w-0 flex-1">
-                    <p class="font-medium truncate">{{ item.title }}</p>
-                    <p class="text-xs text-muted-foreground">
-                      {{ item.projectName || 'Unknown project' }} · {{ formatDate(item.createdAt) }}
-                    </p>
-                  </div>
-                  <div class="flex items-center gap-2 shrink-0 ml-3">
-                    <Badge :variant="getStatusVariant(item.status)" class="text-xs">
-                      {{ formatStatus(item.status) }}
-                    </Badge>
-                    <span class="text-xs text-muted-foreground flex items-center gap-1">
-                      <Icon name="lucide:arrow-up" class="w-3 h-3" />
-                      {{ item.voteCount }}
-                    </span>
-                  </div>
-                </NuxtLink>
-              </div>
-            </CardContent>
-          </Card>
+            </NuxtLink>
+          </SettingsSection>
         </div>
 
         <!-- Right column: CTA + quick actions -->
-        <div class="space-y-6">
+        <div class="flex flex-col gap-6">
           <!-- Create workspace CTA -->
-          <Card class="border-primary/20 bg-primary/5">
-            <CardHeader>
-              <div class="flex items-center justify-center w-10 h-10 rounded-lg bg-primary/10 mb-2">
-                <Icon name="lucide:building-2" class="w-5 h-5 text-primary" />
-              </div>
-              <CardTitle class="text-lg">Want to collect feedback?</CardTitle>
-              <CardDescription>
-                Create a workspace to set up your own feedback boards, manage projects, and collaborate with your
-                colleagues.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Button class="w-full" @click="navigateTo('/onboarding')">
-                <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
-                Create a workspace
-              </Button>
-            </CardContent>
-          </Card>
+          <div class="rounded-lg border border-primary/20 bg-primary/5 p-4">
+            <div class="flex items-center gap-2">
+              <Icon name="lucide:building-2" class="h-4 w-4 text-primary" />
+              <h2 class="text-[15px] font-semibold">Want to collect feedback?</h2>
+            </div>
+            <p class="mt-1 text-[13px] text-muted-foreground">
+              Create a workspace to set up your own feedback boards, manage projects, and collaborate with your
+              colleagues.
+            </p>
+            <Button class="mt-3 w-full" @click="navigateTo('/onboarding')">
+              <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+              Create a workspace
+            </Button>
+          </div>
 
           <!-- Quick links -->
-          <Card>
-            <CardHeader>
-              <CardTitle class="text-base">Quick Actions</CardTitle>
-            </CardHeader>
-            <CardContent class="space-y-2">
+          <SettingsSection title="Quick Actions" padded>
+            <div class="flex flex-col gap-2">
               <Button variant="outline" class="w-full justify-start" @click="navigateTo('/submissions')">
-                <Icon name="lucide:list" class="w-4 h-4 mr-2" />
+                <Icon name="lucide:list" class="mr-2 h-4 w-4" />
                 View all submissions
               </Button>
               <Button variant="outline" class="w-full justify-start" @click="navigateTo('/settings')">
-                <Icon name="lucide:settings" class="w-4 h-4 mr-2" />
+                <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
                 Account settings
               </Button>
-            </CardContent>
-          </Card>
+            </div>
+          </SettingsSection>
         </div>
       </div>
     </div>
@@ -159,7 +122,7 @@
       <div
         v-if="overviewError"
         key="error"
-        class="rounded-xl border bg-card p-6 text-center"
+        class="rounded-lg border bg-card p-6 text-center"
         data-testid="overview-error"
       >
         <Icon name="lucide:circle-alert" class="mx-auto mb-2 h-6 w-6 text-destructive" />
@@ -499,10 +462,9 @@ export default {
     },
 
     getStatusVariant(status) {
-      if (status === 'completed') return 'default'
-      if (status === 'in_progress' || status === 'planned') return 'secondary'
-      if (status === 'declined' || status === 'closed') return 'outline'
-      return 'secondary'
+      if (status === 'completed') return 'success'
+      if (status === 'in_progress' || status === 'planned') return 'info'
+      return 'muted'
     },
   },
 }

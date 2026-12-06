@@ -1,89 +1,80 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:boxes" class="h-5 w-5" />
-              Products
-            </CardTitle>
-            <CardDescription>
-              Each product has its own feedback board and its own public or private setting.
-            </CardDescription>
-          </div>
-          <Button size="sm" data-testid="project-products-add" @click="openAdd">
-            <Icon name="lucide:plus" class="h-4 w-4 mr-1.5" />
-            Add product
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent class="space-y-3">
-        <div
-          v-if="products.length === 1"
-          class="rounded-md bg-muted p-3 text-sm text-muted-foreground"
-          data-testid="project-products-single-note"
-        >
-          With one product, the product layer is hidden everywhere: "{{ project.name }}" simply is the product. Add a
-          second product and product pickers, tabs and filters appear automatically.
-        </div>
+    <SettingsSection
+      title="Products"
+      description="Each product has its own feedback board and its own public or private setting."
+    >
+      <template #actions>
+        <Button size="sm" data-testid="project-products-add" @click="openAdd">
+          <Icon name="lucide:plus" class="h-4 w-4" />
+          Add product
+        </Button>
+      </template>
 
-        <div
-          v-for="(product, index) in products"
-          :key="product.id"
-          class="flex flex-wrap items-center gap-3 rounded-lg border p-3"
-          :data-testid="`project-product-row-${product.slug}`"
-        >
-          <div class="flex flex-col">
-            <Button
-              variant="ghost"
-              size="icon"
-              class="h-5 w-6"
-              :disabled="index === 0 || busyId === product.id"
-              aria-label="Move up"
-              @click="move(index, -1)"
-            >
-              <Icon name="lucide:chevron-up" class="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              class="h-5 w-6"
-              :disabled="index === products.length - 1 || busyId === product.id"
-              aria-label="Move down"
-              @click="move(index, 1)"
-            >
-              <Icon name="lucide:chevron-down" class="h-4 w-4" />
-            </Button>
-          </div>
-          <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium truncate">{{ product.name }}</p>
-            <p class="text-xs text-muted-foreground truncate">/{{ product.slug }}</p>
-          </div>
-          <label class="flex items-center gap-2 text-sm">
-            <Switch
-              :model-value="product.isPublic"
-              :disabled="busyId === product.id"
-              :aria-label="`${product.name} is public`"
-              @update:model-value="setPublic(product, $event)"
-            />
-            <span class="w-14 text-muted-foreground">{{ product.isPublic ? 'Public' : 'Private' }}</span>
-          </label>
-          <Button variant="outline" size="sm" @click="openRename(product)">Rename</Button>
+      <div
+        v-if="products.length === 1"
+        class="bg-muted/40 px-4 py-3 text-[13px] text-muted-foreground"
+        data-testid="project-products-single-note"
+      >
+        With one product, the product layer is hidden everywhere: "{{ project.name }}" simply is the product. Add a
+        second product and product pickers, tabs and filters appear automatically.
+      </div>
+
+      <div
+        v-for="(product, index) in products"
+        :key="product.id"
+        class="flex flex-wrap items-center gap-3 px-4 py-2.5"
+        :data-testid="`project-product-row-${product.slug}`"
+      >
+        <div class="flex flex-col">
           <Button
-            variant="outline"
-            size="sm"
-            class="text-destructive"
-            :disabled="products.length <= 1"
-            :title="products.length <= 1 ? 'A project needs at least one product' : ''"
-            @click="openDelete(product)"
+            variant="ghost"
+            size="icon"
+            class="h-4 w-6"
+            :disabled="index === 0 || busyId === product.id"
+            aria-label="Move up"
+            @click="move(index, -1)"
           >
-            <Icon name="lucide:trash-2" class="h-4 w-4" />
-            <span class="sr-only">Delete {{ product.name }}</span>
+            <Icon name="lucide:chevron-up" class="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-4 w-6"
+            :disabled="index === products.length - 1 || busyId === product.id"
+            aria-label="Move down"
+            @click="move(index, 1)"
+          >
+            <Icon name="lucide:chevron-down" class="h-4 w-4" />
           </Button>
         </div>
-      </CardContent>
-    </Card>
+        <div class="min-w-0 flex-1">
+          <p class="truncate text-sm font-medium">{{ product.name }}</p>
+          <p class="truncate text-[13px] text-muted-foreground">/{{ product.slug }}</p>
+        </div>
+        <label class="flex items-center gap-2 text-sm">
+          <Switch
+            :model-value="product.isPublic"
+            :disabled="busyId === product.id"
+            :aria-label="`${product.name} is public`"
+            @update:model-value="setPublic(product, $event)"
+          />
+          <span class="w-14 text-muted-foreground">{{ product.isPublic ? 'Public' : 'Private' }}</span>
+        </label>
+        <Button variant="outline" size="sm" @click="openRename(product)">Rename</Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          class="text-destructive hover:text-destructive"
+          :disabled="products.length <= 1"
+          :title="products.length <= 1 ? 'A project needs at least one product' : ''"
+          @click="openDelete(product)"
+        >
+          <Icon name="lucide:trash-2" class="h-4 w-4" />
+          <span class="sr-only">Delete {{ product.name }}</span>
+        </Button>
+      </div>
+    </SettingsSection>
 
     <!-- Add / rename -->
     <Dialog :open="formDialog.open" @update:open="formDialog.open = $event">
@@ -116,7 +107,7 @@
         <DialogFooter>
           <Button variant="outline" @click="formDialog.open = false">Cancel</Button>
           <Button :disabled="!formDialog.name.trim() || formDialog.saving" @click="submitForm">
-            <Icon v-if="formDialog.saving" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="formDialog.saving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             {{ formDialog.product ? 'Save' : 'Add product' }}
           </Button>
         </DialogFooter>
@@ -137,7 +128,7 @@
           <select
             id="product-move-to"
             v-model="deleteDialog.moveTo"
-            class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+            class="h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm"
           >
             <option v-for="p in otherProducts" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
@@ -146,7 +137,7 @@
         <DialogFooter>
           <Button variant="outline" @click="deleteDialog.open = false">Cancel</Button>
           <Button variant="destructive" :disabled="!deleteDialog.moveTo || deleteDialog.saving" @click="confirmDelete">
-            <Icon v-if="deleteDialog.saving" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="deleteDialog.saving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Delete product
           </Button>
         </DialogFooter>

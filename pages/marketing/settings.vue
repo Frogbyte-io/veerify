@@ -38,8 +38,8 @@
           @changed="onSiteChanged"
         />
         <MarketingSettingsTerms :project="project" :site-added="site !== null" />
-        <Card data-testid="marketing-settings-workspace-note">
-          <CardContent class="flex flex-wrap items-center justify-between gap-3 py-4">
+        <SettingsSection data-testid="marketing-settings-workspace-note">
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <p class="text-sm text-muted-foreground">
               API keys, budgets, integrations and data consent are in Workspace settings.
             </p>
@@ -49,8 +49,8 @@
                 Workspace settings
               </NuxtLink>
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </SettingsSection>
       </template>
     </template>
   </PageContainer>

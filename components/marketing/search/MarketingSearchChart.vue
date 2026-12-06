@@ -1,76 +1,75 @@
 <template>
-  <Card data-testid="search-chart">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2" class="text-base">Clicks and impressions</CardTitle>
-      <CardDescription>Daily totals. Each line uses its own scale.</CardDescription>
-    </CardHeader>
-    <CardContent>
-      <p v-if="daily.length < 2" class="text-sm text-muted-foreground">
-        The chart appears once at least two days of data have synced.
-      </p>
-      <template v-else>
-        <div class="mb-2 flex gap-4 text-xs text-muted-foreground">
-          <span class="flex items-center gap-1.5">
-            <span class="inline-block h-0.5 w-4 bg-blue-500" />
-            Clicks (max {{ formatNumber(maxClicks) }})
-          </span>
-          <span class="flex items-center gap-1.5">
-            <span class="inline-block h-0.5 w-4 bg-amber-500" />
-            Impressions (max {{ formatNumber(maxImpressions) }})
-          </span>
-        </div>
-        <svg
-          :viewBox="`0 0 ${width} ${height}`"
-          class="h-48 w-full"
-          preserveAspectRatio="none"
-          role="img"
-          :aria-label="`Daily clicks and impressions from ${firstDate} to ${lastDate}`"
+  <SettingsSection
+    title="Clicks and impressions"
+    description="Daily totals. Each line uses its own scale."
+    padded
+    data-testid="search-chart"
+  >
+    <p v-if="daily.length < 2" class="text-sm text-muted-foreground">
+      The chart appears once at least two days of data have synced.
+    </p>
+    <template v-else>
+      <div class="mb-2 flex gap-4 text-xs text-muted-foreground">
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block h-0.5 w-4 bg-chart-1" />
+          Clicks (max {{ formatNumber(maxClicks) }})
+        </span>
+        <span class="flex items-center gap-1.5">
+          <span class="inline-block h-0.5 w-4 bg-chart-3" />
+          Impressions (max {{ formatNumber(maxImpressions) }})
+        </span>
+      </div>
+      <svg
+        :viewBox="`0 0 ${width} ${height}`"
+        class="h-48 w-full"
+        preserveAspectRatio="none"
+        role="img"
+        :aria-label="`Daily clicks and impressions from ${firstDate} to ${lastDate}`"
+      >
+        <line
+          v-for="y in gridLines"
+          :key="y"
+          :x1="0"
+          :x2="width"
+          :y1="y"
+          :y2="y"
+          class="stroke-border"
+          stroke-width="1"
+          vector-effect="non-scaling-stroke"
+        />
+        <polyline
+          :points="impressionsLine"
+          fill="none"
+          class="stroke-chart-3"
+          stroke-width="2"
+          vector-effect="non-scaling-stroke"
+        />
+        <polyline
+          :points="clicksLine"
+          fill="none"
+          class="stroke-chart-1"
+          stroke-width="2"
+          vector-effect="non-scaling-stroke"
+        />
+        <!-- Wide transparent bars give each day a hover tooltip -->
+        <rect
+          v-for="(point, index) in points"
+          :key="point.date"
+          :x="point.x - step / 2"
+          :y="0"
+          :width="step"
+          :height="height"
+          fill="transparent"
         >
-          <line
-            v-for="y in gridLines"
-            :key="y"
-            :x1="0"
-            :x2="width"
-            :y1="y"
-            :y2="y"
-            class="stroke-border"
-            stroke-width="1"
-            vector-effect="non-scaling-stroke"
-          />
-          <polyline
-            :points="impressionsLine"
-            fill="none"
-            class="stroke-amber-500"
-            stroke-width="2"
-            vector-effect="non-scaling-stroke"
-          />
-          <polyline
-            :points="clicksLine"
-            fill="none"
-            class="stroke-blue-500"
-            stroke-width="2"
-            vector-effect="non-scaling-stroke"
-          />
-          <!-- Wide transparent bars give each day a hover tooltip -->
-          <rect
-            v-for="(point, index) in points"
-            :key="point.date"
-            :x="point.x - step / 2"
-            :y="0"
-            :width="step"
-            :height="height"
-            fill="transparent"
-          >
-            <title>{{ tooltip(daily[index]) }}</title>
-          </rect>
-        </svg>
-        <div class="mt-1 flex justify-between text-xs text-muted-foreground">
-          <span>{{ firstDate }}</span>
-          <span>{{ lastDate }}</span>
-        </div>
-      </template>
-    </CardContent>
-  </Card>
+          <title>{{ tooltip(daily[index]) }}</title>
+        </rect>
+      </svg>
+      <div class="mt-1 flex justify-between text-xs text-muted-foreground">
+        <span>{{ firstDate }}</span>
+        <span>{{ lastDate }}</span>
+      </div>
+    </template>
+  </SettingsSection>
 </template>
 
 <script>

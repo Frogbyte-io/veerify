@@ -1,6 +1,6 @@
 <template>
   <li
-    class="flex gap-3 border-b border-border px-4 py-3 last:border-b-0"
+    class="flex gap-3 px-4 py-3"
     :class="mention.status === 'new' ? 'bg-card' : 'bg-muted/30'"
     :data-testid="`mention-item-${mention.id}`"
   >
@@ -18,7 +18,7 @@
           <Icon :name="sourceIcon" class="h-3.5 w-3.5" />
           {{ sourceLabel }}
         </span>
-        <Badge :variant="kindVariant" class="shadow-none">{{ kindLabel }}</Badge>
+        <Badge :variant="kindVariant">{{ kindLabel }}</Badge>
         <span v-if="mention.author" class="truncate">by {{ mention.author }}</span>
         <span :title="publishedTitle">{{ relativeTime }}</span>
         <span v-if="mention.score !== null" class="inline-flex items-center gap-1" title="Points, upvotes or likes">
@@ -110,9 +110,9 @@ const SOURCES = {
 }
 
 const KINDS = {
-  mention: { label: 'Brand mention', variant: 'default' },
-  competitor: { label: 'Competitor', variant: 'secondary' },
-  opportunity: { label: 'Opportunity', variant: 'outline' },
+  mention: { label: 'Brand mention', variant: 'info' },
+  competitor: { label: 'Competitor', variant: 'muted' },
+  opportunity: { label: 'Opportunity', variant: 'success' },
 }
 
 /**

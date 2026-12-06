@@ -49,12 +49,14 @@
 
       <template v-else-if="project && setup">
         <!-- Setup checklist -->
-        <Card v-if="setupIssues.length" data-testid="visibility-setup-needed">
-          <CardHeader>
-            <CardTitle role="heading" aria-level="2">Finish setup</CardTitle>
-            <CardDescription>A few things are needed before AI visibility can run.</CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-3">
+        <SettingsSection
+          v-if="setupIssues.length"
+          title="Finish setup"
+          description="A few things are needed before AI visibility can run."
+          padded
+          data-testid="visibility-setup-needed"
+        >
+          <div class="space-y-3">
             <ul class="space-y-2 text-sm">
               <li v-for="issue in setupIssues" :key="issue" class="flex items-center gap-2">
                 <Icon name="lucide:circle-alert" class="h-4 w-4 text-muted-foreground" />
@@ -64,21 +66,20 @@
             <Button as-child>
               <NuxtLink :to="settingsLink">Go to Marketing settings</NuxtLink>
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </SettingsSection>
 
         <VisibilityPrompts v-if="setup.hasSite" :project-id="project.id" @changed="loadSetup(true)" />
 
         <!-- Run -->
-        <Card v-if="setup.hasSite" data-testid="visibility-run">
-          <CardHeader>
-            <CardTitle role="heading" aria-level="2">Run</CardTitle>
-            <CardDescription>
-              Runs happen weekly. Each prompt is sent to every connected provider several times, using your own API
-              keys. Use Run now above to start one.
-            </CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-2">
+        <SettingsSection
+          v-if="setup.hasSite"
+          title="Run"
+          description="Runs happen weekly. Each prompt is sent to every connected provider several times, using your own API keys. Use Run now above to start one."
+          padded
+          data-testid="visibility-run"
+        >
+          <div class="space-y-2">
             <p v-if="runError" class="text-sm text-destructive">{{ runError }}</p>
             <div v-if="runsError" class="flex items-center gap-2 text-sm text-destructive">
               <span>{{ runsError }}</span>
@@ -111,12 +112,11 @@
               </p>
             </template>
             <p v-else class="text-sm text-muted-foreground">No runs yet.</p>
-          </CardContent>
-        </Card>
+          </div>
+        </SettingsSection>
 
         <!-- Results -->
-        <section v-if="setup.hasSite" class="space-y-3">
-          <h2 class="text-xl font-semibold">Results</h2>
+        <SettingsSection v-if="setup.hasSite" title="Results" bare>
           <div v-if="summaryLoading" class="space-y-3">
             <Skeleton class="h-24 w-full" />
             <Skeleton class="h-48 w-full" />
@@ -126,7 +126,7 @@
             <Button variant="outline" size="sm" @click="loadSummary">Retry</Button>
           </div>
           <VisibilityResults v-else-if="summary" :data="summary" @select-prompt="openPrompt" />
-        </section>
+        </SettingsSection>
 
         <VisibilityLlmsTxt v-if="setup.hasSite" :project-id="project.id" />
 
@@ -411,9 +411,9 @@ export default {
     },
 
     statusVariant(status) {
-      if (status === 'failed') return 'destructive'
-      if (status === 'done') return 'default'
-      return 'secondary'
+      if (status === 'failed') return 'danger'
+      if (status === 'done') return 'success'
+      return 'info'
     },
 
     formatAgo(value) {

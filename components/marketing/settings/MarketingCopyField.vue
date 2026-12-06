@@ -1,6 +1,6 @@
 <template>
   <div class="mt-1 flex items-center gap-2">
-    <code class="flex-1 min-w-0 break-all rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs">{{ value }}</code>
+    <code class="flex-1 min-w-0 break-all rounded-md bg-muted px-3 py-2 font-mono text-xs">{{ value }}</code>
     <Button type="button" variant="outline" size="icon" aria-label="Copy" @click="copy">
       <Icon name="lucide:copy" class="w-4 h-4" />
     </Button>

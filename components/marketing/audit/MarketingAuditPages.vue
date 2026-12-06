@@ -1,48 +1,46 @@
 <template>
-  <Card data-testid="audit-pages">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2" class="text-base">Pages</CardTitle>
-    </CardHeader>
-    <CardContent>
-      <div v-if="isLoading" class="space-y-2">
-        <Skeleton v-for="n in 4" :key="n" class="h-8 w-full" />
-      </div>
+  <SettingsSection title="Pages" data-testid="audit-pages">
+    <div v-if="isLoading" class="space-y-2 p-4">
+      <Skeleton v-for="n in 4" :key="n" class="h-8 w-full" />
+    </div>
 
-      <div v-else-if="error" class="flex items-center gap-2 text-sm text-destructive">
-        <span>{{ error }}</span>
-        <Button variant="outline" size="sm" @click="load(true)">Retry</Button>
-      </div>
+    <div v-else-if="error" class="flex items-center gap-2 px-4 py-3 text-sm text-destructive">
+      <span>{{ error }}</span>
+      <Button variant="outline" size="sm" @click="load(true)">Retry</Button>
+    </div>
 
-      <p v-else-if="!pages.length" class="text-sm text-muted-foreground">No pages were stored for this audit.</p>
+    <p v-else-if="!pages.length" class="px-4 py-3 text-sm text-muted-foreground">
+      No pages were stored for this audit.
+    </p>
 
-      <div v-else>
-        <ul class="divide-y divide-border">
-          <li v-for="page in pages" :key="page.id" class="flex items-center gap-3 py-2 text-sm">
-            <Badge :variant="page.statusCode >= 400 ? 'destructive' : 'secondary'">{{ page.statusCode }}</Badge>
-            <div class="min-w-0 flex-1">
-              <p class="truncate font-mono text-xs" :title="page.url">{{ page.url }}</p>
-              <p class="truncate text-muted-foreground">{{ page.title || page.error || 'No title' }}</p>
-            </div>
-            <span class="text-xs text-muted-foreground">
-              {{ page.issueCount }} issue{{ page.issueCount === 1 ? '' : 's' }}
-            </span>
-          </li>
-        </ul>
-        <div v-if="nextCursor" class="mt-3">
-          <Button
-            variant="outline"
-            size="sm"
-            :disabled="isLoadingMore"
-            data-testid="audit-pages-more"
-            @click="loadMore"
-          >
-            {{ isLoadingMore ? 'Loading...' : 'Load more' }}
-          </Button>
-        </div>
-        <p v-if="moreError" class="mt-2 text-sm text-destructive">{{ moreError }}</p>
+    <div v-else class="divide-y">
+      <ul class="divide-y">
+        <li v-for="page in pages" :key="page.id" class="flex items-center gap-3 px-4 py-2.5 text-sm">
+          <Badge :variant="page.statusCode >= 400 ? 'danger' : 'muted'">{{ page.statusCode }}</Badge>
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-mono text-xs" :title="page.url">{{ page.url }}</p>
+            <p class="truncate text-[13px] text-muted-foreground">{{ page.title || page.error || 'No title' }}</p>
+          </div>
+          <span class="text-xs text-muted-foreground">
+            {{ page.issueCount }} issue{{ page.issueCount === 1 ? '' : 's' }}
+          </span>
+        </li>
+      </ul>
+      <div v-if="nextCursor || moreError" class="space-y-2 px-4 py-3">
+        <Button
+          v-if="nextCursor"
+          variant="outline"
+          size="sm"
+          :disabled="isLoadingMore"
+          data-testid="audit-pages-more"
+          @click="loadMore"
+        >
+          {{ isLoadingMore ? 'Loading...' : 'Load more' }}
+        </Button>
+        <p v-if="moreError" class="text-sm text-destructive">{{ moreError }}</p>
       </div>
-    </CardContent>
-  </Card>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

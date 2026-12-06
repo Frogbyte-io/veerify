@@ -5,13 +5,13 @@
         <div class="space-y-4">
           <Skeleton class="h-8 w-2/3" />
           <Skeleton class="h-24 w-full" />
-          <Skeleton class="h-10 w-full" />
+          <Skeleton class="h-8 w-full" />
         </div>
       </AuthCard>
 
       <AuthCard v-else-if="invalid" wide title="This link is not valid" data-testid="testimonial-invalid">
         <div class="space-y-2 text-center">
-          <Icon name="lucide:link-2-off" class="mx-auto h-8 w-8 text-muted-foreground" />
+          <Icon name="lucide:link-2-off" class="mx-auto h-6 w-6 text-muted-foreground" />
           <p class="text-sm text-muted-foreground">
             It may have been mistyped or is no longer available. Use the link from your email.
           </p>
@@ -32,7 +32,7 @@
         data-testid="testimonial-thanks"
       >
         <div class="space-y-2 text-center">
-          <Icon name="lucide:eye-off" class="mx-auto h-8 w-8 text-muted-foreground" />
+          <Icon name="lucide:eye-off" class="mx-auto h-6 w-6 text-muted-foreground" />
           <p
             ref="status"
             tabindex="-1"
@@ -52,7 +52,7 @@
         data-testid="testimonial-thanks"
       >
         <div class="space-y-2 text-center">
-          <Icon name="lucide:heart" class="mx-auto h-8 w-8 text-primary" />
+          <Icon name="lucide:heart" class="mx-auto h-6 w-6 text-primary" />
           <p class="text-sm text-muted-foreground">
             {{ done ? 'Your testimonial was received.' : 'You already sent a testimonial with this link.' }}
             {{ info.productName }} will review it before anything is shown publicly.
@@ -103,7 +103,7 @@
         data-testid="testimonial-closed"
       >
         <div class="space-y-2 text-center">
-          <Icon name="lucide:clock" class="mx-auto h-8 w-8 text-muted-foreground" />
+          <Icon name="lucide:clock" class="mx-auto h-6 w-6 text-muted-foreground" />
           <p class="text-sm text-muted-foreground">
             It may have expired. You are welcome to contact {{ info.productName }} directly.
           </p>
@@ -115,104 +115,94 @@
           {{ info.firstName ? `Hi ${info.firstName}, a` : 'A' }} few honest words help other people decide. It takes
           about a minute.
         </p>
-        <form class="space-y-4" novalidate @submit.prevent="submit">
-          <div>
-            <Label for="testimonial-quote">Your testimonial</Label>
-            <Textarea
-              id="testimonial-quote"
-              v-model="form.quote"
-              rows="5"
-              maxlength="1000"
-              class="mt-1"
-              :disabled="submitting"
-              data-testid="testimonial-quote"
-            />
-            <p class="mt-1 text-xs text-muted-foreground">{{ form.quote.trim().length }} / 1000 (at least 20)</p>
-          </div>
-
-          <div>
-            <Label for="testimonial-name">Your name</Label>
-            <Input
-              id="testimonial-name"
-              v-model="form.authorName"
-              maxlength="80"
-              class="mt-1"
-              :disabled="submitting"
-              data-testid="testimonial-name"
-            />
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <Label for="testimonial-title">Job title (optional)</Label>
-              <Input
-                id="testimonial-title"
-                v-model="form.authorTitle"
-                maxlength="80"
-                class="mt-1"
+        <form novalidate @submit.prevent="submit">
+          <FieldGroup class="gap-4">
+            <Field class="gap-1.5">
+              <FieldLabel for="testimonial-quote">Your testimonial</FieldLabel>
+              <Textarea
+                id="testimonial-quote"
+                v-model="form.quote"
+                rows="5"
+                maxlength="1000"
                 :disabled="submitting"
+                data-testid="testimonial-quote"
               />
-            </div>
-            <div>
-              <Label for="testimonial-company">Company (optional)</Label>
+              <FieldDescription class="text-xs"> {{ form.quote.trim().length }} / 1000 (at least 20) </FieldDescription>
+            </Field>
+
+            <Field class="gap-1.5">
+              <FieldLabel for="testimonial-name">Your name</FieldLabel>
               <Input
-                id="testimonial-company"
-                v-model="form.authorCompany"
+                id="testimonial-name"
+                v-model="form.authorName"
                 maxlength="80"
-                class="mt-1"
                 :disabled="submitting"
+                data-testid="testimonial-name"
               />
-            </div>
-          </div>
+            </Field>
 
-          <div>
-            <p class="text-sm font-medium">Rating (optional)</p>
-            <div class="mt-1 flex gap-1" role="radiogroup" aria-label="Rating">
-              <button
-                v-for="n in 5"
-                :key="n"
-                type="button"
-                role="radio"
-                :aria-checked="form.rating === n"
-                :aria-label="`${n} out of 5`"
-                class="rounded p-1"
+            <div class="grid gap-4 sm:grid-cols-2">
+              <Field class="gap-1.5">
+                <FieldLabel for="testimonial-title">Job title (optional)</FieldLabel>
+                <Input id="testimonial-title" v-model="form.authorTitle" maxlength="80" :disabled="submitting" />
+              </Field>
+              <Field class="gap-1.5">
+                <FieldLabel for="testimonial-company">Company (optional)</FieldLabel>
+                <Input id="testimonial-company" v-model="form.authorCompany" maxlength="80" :disabled="submitting" />
+              </Field>
+            </div>
+
+            <div>
+              <p class="text-sm font-medium">Rating (optional)</p>
+              <div class="mt-1 flex gap-0.5" role="radiogroup" aria-label="Rating">
+                <button
+                  v-for="n in 5"
+                  :key="n"
+                  type="button"
+                  role="radio"
+                  :aria-checked="form.rating === n"
+                  :aria-label="`${n} out of 5`"
+                  class="rounded-md p-1 hover:bg-accent"
+                  :disabled="submitting"
+                  @click="form.rating = form.rating === n ? null : n"
+                >
+                  <Icon
+                    name="lucide:star"
+                    mode="svg"
+                    class="h-5 w-5"
+                    :class="n <= (form.rating || 0) ? 'text-warning [&_path]:fill-warning' : 'text-muted-foreground'"
+                  />
+                </button>
+              </div>
+            </div>
+
+            <label class="flex items-start gap-2 text-sm">
+              <input
+                v-model="form.consentPublic"
+                type="checkbox"
+                class="mt-0.5 h-4 w-4 rounded border-input accent-primary"
                 :disabled="submitting"
-                @click="form.rating = form.rating === n ? null : n"
-              >
-                <Icon
-                  name="lucide:star"
-                  mode="svg"
-                  class="h-6 w-6"
-                  :class="n <= (form.rating || 0) ? 'text-amber-500 [&_path]:fill-amber-400' : 'text-muted-foreground'"
-                />
-              </button>
-            </div>
-          </div>
-
-          <label class="flex items-start gap-2 text-sm">
-            <input
-              v-model="form.consentPublic"
-              type="checkbox"
-              class="mt-0.5 h-4 w-4 rounded border-input"
-              :disabled="submitting"
-              data-testid="testimonial-consent"
-            />
-            <span>
-              {{ info.productName }} may show this testimonial publicly, with my name, title and company.
-              <span class="block text-xs text-muted-foreground">
-                Leave unticked to keep it private. Your email address is never shown.
+                data-testid="testimonial-consent"
+              />
+              <span>
+                {{ info.productName }} may show this testimonial publicly, with my name, title and company.
+                <span class="block text-[13px] text-muted-foreground">
+                  Leave unticked to keep it private. Your email address is never shown.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
 
-          <p v-if="submitError" class="text-sm text-destructive" role="alert" data-testid="testimonial-submit-error">
-            {{ submitError }}
-          </p>
+            <p v-if="submitError" class="text-sm text-destructive" role="alert" data-testid="testimonial-submit-error">
+              {{ submitError }}
+            </p>
 
-          <Button type="submit" :disabled="submitting" data-testid="testimonial-submit">
-            <Icon v-if="submitting" name="lucide:loader-circle" class="mr-2 h-4 w-4 animate-spin" />
-            Send testimonial
-          </Button>
+            <div>
+              <Button type="submit" :disabled="submitting" data-testid="testimonial-submit">
+                <Icon v-if="submitting" name="lucide:loader-circle" class="mr-2 h-4 w-4 animate-spin" />
+                Send testimonial
+              </Button>
+            </div>
+          </FieldGroup>
         </form>
       </AuthCard>
     </main>

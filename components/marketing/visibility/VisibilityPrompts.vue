@@ -1,12 +1,9 @@
 <template>
-  <Card data-testid="visibility-prompts">
-    <CardHeader class="flex flex-row items-start justify-between gap-4 space-y-0">
-      <div>
-        <CardTitle role="heading" aria-level="2">Prompts</CardTitle>
-        <CardDescription>
-          Questions a potential customer might ask an AI assistant. {{ activeCount }} of {{ maxActive }} active.
-        </CardDescription>
-      </div>
+  <SettingsSection title="Prompts" data-testid="visibility-prompts">
+    <template #description>
+      Questions a potential customer might ask an AI assistant. {{ activeCount }} of {{ maxActive }} active.
+    </template>
+    <template #actions>
       <Button
         variant="outline"
         size="sm"
@@ -21,20 +18,21 @@
         />
         Suggest prompts
       </Button>
-    </CardHeader>
+    </template>
 
-    <CardContent class="space-y-4">
-      <div v-if="isLoading" class="space-y-2">
-        <Skeleton class="h-10 w-full" />
-        <Skeleton class="h-10 w-full" />
-      </div>
+    <div v-if="isLoading" class="space-y-2 p-4">
+      <Skeleton class="h-8 w-full" />
+      <Skeleton class="h-10 w-full" />
+      <Skeleton class="h-10 w-full" />
+    </div>
 
-      <div v-else-if="error" class="flex items-center gap-2 text-sm text-destructive">
-        <span>{{ error }}</span>
-        <Button variant="outline" size="sm" @click="load">Retry</Button>
-      </div>
+    <div v-else-if="error" class="flex items-center gap-2 px-4 py-3 text-sm text-destructive">
+      <span>{{ error }}</span>
+      <Button variant="outline" size="sm" @click="load">Retry</Button>
+    </div>
 
-      <template v-else>
+    <div v-else class="divide-y">
+      <div class="space-y-2 p-4">
         <form class="flex gap-2" @submit.prevent="add" @keydown.esc="newText = ''">
           <Input
             v-model="newText"
@@ -53,84 +51,80 @@
           <span>{{ suggestError }}</span>
           <Button variant="outline" size="sm" @click="suggest">Retry</Button>
         </div>
+      </div>
 
-        <div
-          v-if="suggestions.length"
-          class="space-y-2 rounded-md border border-dashed p-3"
-          data-testid="visibility-suggestions"
-        >
-          <p class="text-sm font-medium">Suggestions</p>
-          <div v-for="text in suggestions" :key="text" class="flex items-start justify-between gap-2 text-sm">
-            <span>{{ text }}</span>
-            <div class="flex shrink-0 gap-1">
-              <Button
-                size="sm"
-                variant="outline"
-                :disabled="saving"
-                :aria-label="`Add suggestion: ${text}`"
-                @click="accept(text)"
-              >
-                Add
-              </Button>
-              <Button size="sm" variant="ghost" aria-label="Dismiss suggestion" @click="dismiss(text)">
-                <Icon name="lucide:x" class="h-4 w-4" />
-              </Button>
-            </div>
+      <div v-if="suggestions.length" class="space-y-2 bg-muted/40 px-4 py-3" data-testid="visibility-suggestions">
+        <p class="text-sm font-medium">Suggestions</p>
+        <div v-for="text in suggestions" :key="text" class="flex items-start justify-between gap-2 text-sm">
+          <span>{{ text }}</span>
+          <div class="flex shrink-0 gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              :disabled="saving"
+              :aria-label="`Add suggestion: ${text}`"
+              @click="accept(text)"
+            >
+              Add
+            </Button>
+            <Button size="sm" variant="ghost" aria-label="Dismiss suggestion" @click="dismiss(text)">
+              <Icon name="lucide:x" class="h-4 w-4" />
+            </Button>
           </div>
         </div>
+      </div>
 
-        <p v-if="prompts.length === 0" class="text-sm text-muted-foreground">
-          No prompts yet. Add one above or use Suggest prompts.
-        </p>
+      <p v-if="prompts.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+        No prompts yet. Add one above or use Suggest prompts.
+      </p>
 
-        <ul v-else class="divide-y rounded-md border">
-          <li
-            v-for="prompt in prompts"
-            :key="prompt.id"
-            class="flex items-start gap-3 p-3"
-            data-testid="visibility-prompt-row"
-          >
-            <Switch
-              :model-value="prompt.active"
-              :aria-label="prompt.active ? 'Pause prompt' : 'Activate prompt'"
-              :disabled="saving"
-              @update:model-value="(value) => toggle(prompt, value)"
-            />
-            <div class="min-w-0 flex-1">
-              <div v-if="editingId === prompt.id" class="flex gap-2" :data-inline-form="`edit-${prompt.id}`">
-                <Input
-                  v-model="editText"
-                  maxlength="300"
-                  aria-label="Edit prompt text"
-                  @keydown.enter.prevent="saveEdit(prompt)"
-                  @keydown.esc="editingId = null"
-                />
-                <Button size="sm" :disabled="saving || editText.trim().length < 10" @click="saveEdit(prompt)"
-                  >Save</Button
-                >
-                <Button size="sm" variant="ghost" @click="editingId = null">Cancel</Button>
-              </div>
-              <p v-else :class="['text-sm', !prompt.active && 'text-muted-foreground']">{{ prompt.text }}</p>
-            </div>
-            <div v-if="editingId !== prompt.id" class="flex shrink-0 gap-1">
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label="Edit prompt"
-                :data-inline-opener="`edit-${prompt.id}`"
-                @click="startEdit(prompt)"
+      <ul v-else class="divide-y">
+        <li
+          v-for="prompt in prompts"
+          :key="prompt.id"
+          class="flex items-start gap-3 px-4 py-3"
+          data-testid="visibility-prompt-row"
+        >
+          <Switch
+            :model-value="prompt.active"
+            :aria-label="prompt.active ? 'Pause prompt' : 'Activate prompt'"
+            :disabled="saving"
+            @update:model-value="(value) => toggle(prompt, value)"
+          />
+          <div class="min-w-0 flex-1">
+            <div v-if="editingId === prompt.id" class="flex gap-2" :data-inline-form="`edit-${prompt.id}`">
+              <Input
+                v-model="editText"
+                maxlength="300"
+                aria-label="Edit prompt text"
+                @keydown.enter.prevent="saveEdit(prompt)"
+                @keydown.esc="editingId = null"
+              />
+              <Button size="sm" :disabled="saving || editText.trim().length < 10" @click="saveEdit(prompt)"
+                >Save</Button
               >
-                <Icon name="lucide:pencil" class="h-4 w-4" />
-              </Button>
-              <Button size="sm" variant="ghost" aria-label="Delete prompt" :disabled="saving" @click="remove(prompt)">
-                <Icon name="lucide:trash-2" class="h-4 w-4" />
-              </Button>
+              <Button size="sm" variant="ghost" @click="editingId = null">Cancel</Button>
             </div>
-          </li>
-        </ul>
-      </template>
-    </CardContent>
-  </Card>
+            <p v-else :class="['text-sm', !prompt.active && 'text-muted-foreground']">{{ prompt.text }}</p>
+          </div>
+          <div v-if="editingId !== prompt.id" class="flex shrink-0 gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Edit prompt"
+              :data-inline-opener="`edit-${prompt.id}`"
+              @click="startEdit(prompt)"
+            >
+              <Icon name="lucide:pencil" class="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="ghost" aria-label="Delete prompt" :disabled="saving" @click="remove(prompt)">
+              <Icon name="lucide:trash-2" class="h-4 w-4" />
+            </Button>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

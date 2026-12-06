@@ -2,7 +2,7 @@
   <div class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4" :data-testid="`launch-card-${item.id}`">
     <div class="flex items-start justify-between gap-2">
       <div class="min-w-0">
-        <h3 class="truncate font-semibold">{{ item.name }}</h3>
+        <h3 class="truncate text-sm font-semibold">{{ item.name }}</h3>
         <div class="mt-1 flex flex-wrap items-center gap-1.5">
           <Badge variant="secondary">{{ categoryText }}</Badge>
           <Badge v-if="!item.custom" variant="outline" class="capitalize">{{ item.pricing }}</Badge>

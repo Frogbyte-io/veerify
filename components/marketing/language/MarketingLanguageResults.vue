@@ -1,40 +1,39 @@
 <template>
-  <div class="space-y-6" data-testid="language-results">
+  <div class="space-y-5" data-testid="language-results">
     <p class="text-sm text-muted-foreground" data-testid="language-meta">
       Last analysis {{ new Date(insight.createdAt).toLocaleString() }} from {{ insight.itemCount }} items ({{
         sourceLabel
       }}).
     </p>
 
-    <Card>
-      <CardHeader>
-        <CardTitle role="heading" aria-level="2">How customers describe things</CardTitle>
-        <CardDescription>Recurring phrases in their own words, with approximate mention counts.</CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <p v-if="insight.phrases.length === 0" class="text-sm text-muted-foreground">No recurring phrases found.</p>
-        <section v-for="group in groups" :key="group.kind" :data-testid="`language-group-${group.kind}`">
-          <h3 class="mb-2 text-sm font-medium">{{ group.label }}</h3>
-          <ul class="divide-y rounded-md border">
-            <li
-              v-for="p in group.phrases"
-              :key="p.phrase"
-              class="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-            >
-              <span>{{ p.phrase }}</span>
-              <Badge variant="secondary">{{ p.mentions }} {{ p.mentions === 1 ? 'mention' : 'mentions' }}</Badge>
-            </li>
-          </ul>
-        </section>
-      </CardContent>
-    </Card>
+    <SettingsSection
+      title="How customers describe things"
+      description="Recurring phrases in their own words, with approximate mention counts."
+    >
+      <p v-if="insight.phrases.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+        No recurring phrases found.
+      </p>
+      <section v-for="group in groups" :key="group.kind" :data-testid="`language-group-${group.kind}`">
+        <h3 class="bg-muted/40 px-4 py-2 text-[13px] font-medium text-muted-foreground">{{ group.label }}</h3>
+        <ul class="divide-y border-t">
+          <li
+            v-for="p in group.phrases"
+            :key="p.phrase"
+            class="flex items-center justify-between gap-3 px-4 py-2 text-sm"
+          >
+            <span>{{ p.phrase }}</span>
+            <Badge variant="muted">{{ p.mentions }} {{ p.mentions === 1 ? 'mention' : 'mentions' }}</Badge>
+          </li>
+        </ul>
+      </section>
+    </SettingsSection>
 
-    <Card>
-      <CardHeader>
-        <CardTitle role="heading" aria-level="2">Suggestions</CardTitle>
-        <CardDescription>Tick what you want to track, then add it to your Marketing setup.</CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-5">
+    <SettingsSection
+      title="Suggestions"
+      description="Tick what you want to track, then add it to your Marketing setup."
+      padded
+    >
+      <div class="space-y-4">
         <p v-if="!hasSuggestions" class="text-sm text-muted-foreground">
           Nothing new to suggest. Everything found is already tracked.
         </p>
@@ -75,19 +74,19 @@
             </li>
           </ul>
         </section>
+      </div>
 
-        <div v-if="hasSuggestions" class="flex items-center gap-3">
-          <Button
-            :disabled="applying || selectedCount === 0"
-            data-testid="language-apply"
-            @click="$emit('apply', { terms: pickedTerms, prompts: selectedPrompts })"
-          >
-            {{ applying ? 'Adding...' : `Add selected (${selectedCount})` }}
-          </Button>
-          <p v-if="applyError" class="text-sm text-destructive">{{ applyError }}</p>
-        </div>
-      </CardContent>
-    </Card>
+      <template v-if="hasSuggestions" #footer>
+        <p v-if="applyError" class="mr-auto text-sm text-destructive">{{ applyError }}</p>
+        <Button
+          :disabled="applying || selectedCount === 0"
+          data-testid="language-apply"
+          @click="$emit('apply', { terms: pickedTerms, prompts: selectedPrompts })"
+        >
+          {{ applying ? 'Adding...' : `Add selected (${selectedCount})` }}
+        </Button>
+      </template>
+    </SettingsSection>
   </div>
 </template>
 

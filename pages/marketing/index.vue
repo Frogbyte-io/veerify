@@ -34,61 +34,60 @@
       />
 
       <template v-else-if="overview">
-        <Card v-if="!setupComplete" data-testid="marketing-setup">
-          <CardHeader>
-            <CardTitle role="heading" aria-level="2">Get set up</CardTitle>
-            <CardDescription>{{ completedSteps }} of {{ steps.length }} steps done</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul class="space-y-2">
-              <li
-                v-for="step in steps"
-                :key="step.key"
-                class="flex items-start gap-3"
-                :data-testid="`setup-${step.key}`"
-              >
-                <Icon
-                  :name="step.done ? 'lucide:circle-check' : 'lucide:circle'"
-                  class="w-5 h-5 mt-0.5 shrink-0"
-                  :class="step.done ? 'text-green-600 dark:text-green-500' : 'text-muted-foreground'"
-                />
-                <div class="min-w-0 flex-1">
-                  <p class="text-sm font-medium" :class="step.done ? 'text-muted-foreground' : ''">
-                    <span class="sr-only">{{ step.done ? 'Done: ' : 'To do: ' }}</span>
-                    {{ step.title }}
-                  </p>
-                  <p v-if="!step.done" class="text-xs text-muted-foreground">{{ step.hint }}</p>
-                </div>
-                <template v-if="!step.done">
-                  <span
-                    v-if="step.adminOnly && canManageSite === false"
-                    class="text-xs text-muted-foreground"
-                    :data-testid="`setup-${step.key}-admin-note`"
-                  >
-                    Ask a project admin
-                  </span>
-                  <Button v-else as-child size="sm" variant="outline">
-                    <NuxtLink :to="`${settingsLink}#${step.section}`">{{ step.action }}</NuxtLink>
-                  </Button>
-                </template>
-              </li>
-            </ul>
-          </CardContent>
-        </Card>
+        <SettingsSection
+          v-if="!setupComplete"
+          title="Get set up"
+          :description="`${completedSteps} of ${steps.length} steps done`"
+          data-testid="marketing-setup"
+        >
+          <ul class="divide-y">
+            <li
+              v-for="step in steps"
+              :key="step.key"
+              class="flex items-start gap-3 px-4 py-3"
+              :data-testid="`setup-${step.key}`"
+            >
+              <Icon
+                :name="step.done ? 'lucide:circle-check' : 'lucide:circle'"
+                class="mt-0.5 h-4 w-4 shrink-0"
+                :class="step.done ? 'text-success' : 'text-muted-foreground'"
+              />
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-medium" :class="step.done ? 'text-muted-foreground' : ''">
+                  <span class="sr-only">{{ step.done ? 'Done: ' : 'To do: ' }}</span>
+                  {{ step.title }}
+                </p>
+                <p v-if="!step.done" class="mt-0.5 text-[13px] text-muted-foreground">{{ step.hint }}</p>
+              </div>
+              <template v-if="!step.done">
+                <span
+                  v-if="step.adminOnly && canManageSite === false"
+                  class="text-xs text-muted-foreground"
+                  :data-testid="`setup-${step.key}-admin-note`"
+                >
+                  Ask a project admin
+                </span>
+                <Button v-else as-child size="sm" variant="outline">
+                  <NuxtLink :to="`${settingsLink}#${step.section}`">{{ step.action }}</NuxtLink>
+                </Button>
+              </template>
+            </li>
+          </ul>
+        </SettingsSection>
 
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Card data-testid="marketing-card-audit">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:search-check" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:search-check" class="h-4 w-4 text-muted-foreground" />
                 Site audit
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.latestAudit">
-                <p class="text-3xl font-bold">
+                <p class="text-2xl font-semibold tabular-nums">
                   {{ overview.latestAudit.score === null ? 'n/a' : overview.latestAudit.score }}
-                  <span v-if="overview.latestAudit.score !== null" class="text-base font-normal text-muted-foreground">
+                  <span v-if="overview.latestAudit.score !== null" class="text-sm font-normal text-muted-foreground">
                     / 100
                   </span>
                 </p>
@@ -105,14 +104,14 @@
 
           <Card data-testid="marketing-card-visibility">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:sparkles" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:sparkles" class="h-4 w-4 text-muted-foreground" />
                 AI visibility
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.latestVisibilityRun">
-                <p class="text-3xl font-bold">
+                <p class="text-2xl font-semibold tabular-nums">
                   {{ mentionRateLabel }}
                 </p>
                 <p class="text-xs text-muted-foreground">
@@ -132,13 +131,13 @@
 
           <Card data-testid="marketing-card-mentions">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:at-sign" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:at-sign" class="h-4 w-4 text-muted-foreground" />
                 Mentions
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
-              <p class="text-3xl font-bold">{{ overview.newMentions ?? 0 }}</p>
+            <CardContent class="space-y-2">
+              <p class="text-2xl font-semibold tabular-nums">{{ overview.newMentions ?? 0 }}</p>
               <p class="text-xs text-muted-foreground">
                 new {{ overview?.newMentions === 1 ? 'mention' : 'mentions' }}
               </p>
@@ -150,14 +149,16 @@
 
           <Card data-testid="marketing-card-search">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:trending-up" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:trending-up" class="h-4 w-4 text-muted-foreground" />
                 Search
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.search?.connected && overview.search.totals">
-                <p class="text-3xl font-bold">{{ formatNumber(overview.search.totals.current.clicks) }}</p>
+                <p class="text-2xl font-semibold tabular-nums">
+                  {{ formatNumber(overview.search.totals.current.clicks) }}
+                </p>
                 <p class="text-xs text-muted-foreground">
                   clicks and {{ formatNumber(overview.search.totals.current.impressions) }} impressions, last
                   {{ overview.search.totals.days }} days
@@ -180,14 +181,14 @@
 
           <Card data-testid="marketing-card-reviews">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:star" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:star" class="h-4 w-4 text-muted-foreground" />
                 Reviews
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.reviews?.enabled">
-                <p class="text-3xl font-bold">{{ formatNumber(overview.reviews.requestsSent) }}</p>
+                <p class="text-2xl font-semibold tabular-nums">{{ formatNumber(overview.reviews.requestsSent) }}</p>
                 <p class="text-xs text-muted-foreground">
                   {{ overview.reviews.requestsSent === 1 ? 'request' : 'requests' }} sent in the last
                   {{ overview.reviews.sinceDays }} days.
@@ -208,14 +209,16 @@
 
           <Card data-testid="marketing-card-announcements">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:megaphone" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:megaphone" class="h-4 w-4 text-muted-foreground" />
                 Announcements
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.announcements?.changelogEnabled">
-                <p class="text-3xl font-bold">{{ formatNumber(overview.announcements.withoutDrafts) }}</p>
+                <p class="text-2xl font-semibold tabular-nums">
+                  {{ formatNumber(overview.announcements.withoutDrafts) }}
+                </p>
                 <p class="text-xs text-muted-foreground">
                   published {{ overview.announcements.withoutDrafts === 1 ? 'entry' : 'entries' }} without drafts
                 </p>
@@ -231,14 +234,14 @@
 
           <Card data-testid="marketing-card-language">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:message-circle-heart" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:message-circle-heart" class="h-4 w-4 text-muted-foreground" />
                 Customer language
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.language?.lastRunAt">
-                <p class="text-3xl font-bold">{{ formatDate(overview.language.lastRunAt) }}</p>
+                <p class="text-2xl font-semibold tabular-nums">{{ formatDate(overview.language.lastRunAt) }}</p>
                 <p class="text-xs text-muted-foreground">last analysis</p>
               </template>
               <p v-else-if="overview.language?.consented" class="text-sm text-muted-foreground">
@@ -257,14 +260,14 @@
 
           <Card data-testid="marketing-card-changelog">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:newspaper" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:newspaper" class="h-4 w-4 text-muted-foreground" />
                 Changelog
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.changelog?.latest">
-                <p class="text-base font-semibold line-clamp-2">{{ overview.changelog.latest.title }}</p>
+                <p class="line-clamp-2 text-sm font-semibold">{{ overview.changelog.latest.title }}</p>
                 <p class="text-xs text-muted-foreground">
                   Published {{ formatDate(overview.changelog.latest.publishedAt) }}
                 </p>
@@ -281,14 +284,14 @@
 
           <Card data-testid="marketing-card-competitors">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:binoculars" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:binoculars" class="h-4 w-4 text-muted-foreground" />
                 Competitors
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
+            <CardContent class="space-y-2">
               <template v-if="overview.competitors?.watching || overview.competitors?.unseenChanges">
-                <p class="text-2xl font-semibold">{{ overview.competitors.unseenChanges ?? 0 }}</p>
+                <p class="text-2xl font-semibold tabular-nums">{{ overview.competitors.unseenChanges ?? 0 }}</p>
                 <p class="text-xs text-muted-foreground">
                   unseen {{ overview.competitors.unseenChanges === 1 ? 'change' : 'changes' }} across
                   {{ overview.competitors.watching ?? 0 }} watched
@@ -312,13 +315,13 @@
 
           <Card data-testid="marketing-card-launch-kit">
             <CardHeader>
-              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-base">
-                <Icon name="lucide:rocket" class="w-4 h-4" />
+              <CardTitle role="heading" aria-level="2" class="flex items-center gap-2 text-sm font-medium">
+                <Icon name="lucide:rocket" class="h-4 w-4 text-muted-foreground" />
                 Launch kit
               </CardTitle>
             </CardHeader>
-            <CardContent class="space-y-3">
-              <p class="text-2xl font-semibold">
+            <CardContent class="space-y-2">
+              <p class="text-2xl font-semibold tabular-nums">
                 {{ overview.launchKit?.live ?? 0 }}
                 <span class="text-sm font-normal text-muted-foreground">
                   / {{ overview.launchKit?.catalogSize ?? 0 }} live
@@ -335,30 +338,27 @@
           </Card>
         </div>
 
-        <Card data-testid="marketing-usage">
-          <CardHeader>
-            <CardTitle role="heading" aria-level="2" class="text-base">Usage this month</CardTitle>
-            <CardDescription
-              >Counted for your whole workspace. Provider invoices are the source of truth.</CardDescription
-            >
-          </CardHeader>
-          <CardContent>
-            <dl class="grid gap-4 sm:grid-cols-2">
-              <div>
-                <dt class="text-xs text-muted-foreground">AI tokens (input and output)</dt>
-                <dd class="text-xl font-semibold">{{ formatNumber(llmTokens) }}</dd>
-              </div>
-              <div>
-                <dt class="text-xs text-muted-foreground">Pages crawled</dt>
-                <dd class="text-xl font-semibold">{{ formatNumber(crawledPages) }}</dd>
-              </div>
-              <div v-for="item in llmCosts" :key="item.provider" :data-testid="`usage-cost-${item.provider}`">
-                <dt class="text-xs text-muted-foreground">Estimated cost, {{ item.provider }}</dt>
-                <dd class="text-xl font-semibold">{{ item.label }}</dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
+        <SettingsSection
+          title="Usage this month"
+          description="Counted for your whole workspace. Provider invoices are the source of truth."
+          padded
+          data-testid="marketing-usage"
+        >
+          <dl class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <dt class="text-[13px] text-muted-foreground">AI tokens (input and output)</dt>
+              <dd class="text-lg font-semibold tabular-nums">{{ formatNumber(llmTokens) }}</dd>
+            </div>
+            <div>
+              <dt class="text-[13px] text-muted-foreground">Pages crawled</dt>
+              <dd class="text-lg font-semibold tabular-nums">{{ formatNumber(crawledPages) }}</dd>
+            </div>
+            <div v-for="item in llmCosts" :key="item.provider" :data-testid="`usage-cost-${item.provider}`">
+              <dt class="text-[13px] text-muted-foreground">Estimated cost, {{ item.provider }}</dt>
+              <dd class="text-lg font-semibold tabular-nums">{{ item.label }}</dd>
+            </div>
+          </dl>
+        </SettingsSection>
       </template>
     </template>
   </PageContainer>
@@ -488,7 +488,7 @@ export default {
       const up = change > 0
       return {
         label: `Clicks ${up ? 'up' : 'down'} ${pct}% vs the previous period`,
-        className: up ? 'text-green-600 dark:text-green-500' : 'text-destructive',
+        className: up ? 'text-success' : 'text-destructive',
       }
     },
 

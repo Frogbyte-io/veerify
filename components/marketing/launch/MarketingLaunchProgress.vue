@@ -1,21 +1,20 @@
 <template>
-  <div class="rounded-lg border border-border bg-card p-4" data-testid="launch-progress">
-    <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h2 class="text-sm font-medium">Progress</h2>
+  <SettingsSection title="Progress" padded data-testid="launch-progress">
+    <template #actions>
       <p class="text-sm text-muted-foreground" data-testid="launch-progress-summary">
         {{ done }} of {{ progress.total }} done ({{ percent }}%)
       </p>
-    </div>
+    </template>
     <div
-      class="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-muted"
+      class="flex h-2 w-full overflow-hidden rounded-full bg-muted"
       role="progressbar"
       aria-label="Launch kit progress"
       aria-valuemin="0"
       aria-valuemax="100"
       :aria-valuenow="percent"
     >
-      <div class="bg-emerald-500 transition-all" :style="{ width: `${share('live')}%` }" />
-      <div class="bg-sky-500 transition-all" :style="{ width: `${share('submitted')}%` }" />
+      <div class="bg-success transition-all" :style="{ width: `${share('live')}%` }" />
+      <div class="bg-info transition-all" :style="{ width: `${share('submitted')}%` }" />
       <div class="bg-muted-foreground/40 transition-all" :style="{ width: `${share('skipped')}%` }" />
     </div>
     <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -24,7 +23,7 @@
         {{ status.label }}
       </li>
     </ul>
-  </div>
+  </SettingsSection>
 </template>
 
 <script>

@@ -1,33 +1,28 @@
 <template>
-  <Card data-testid="audit-history">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2" class="text-base">Audit history</CardTitle>
-    </CardHeader>
-    <CardContent>
-      <ul class="space-y-1">
-        <li v-for="item in audits" :key="item.id">
-          <button
-            type="button"
-            class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-muted/50"
-            :class="item.id === selectedId ? 'bg-muted' : ''"
-            :data-testid="`audit-history-${item.id}`"
-            @click="$emit('select', item.id)"
-          >
-            <span class="w-10 text-lg font-semibold tabular-nums">{{ item.score === null ? '-' : item.score }}</span>
-            <span class="flex-1">
-              <span class="block">{{ formatDate(item.finishedAt || item.startedAt) }}</span>
-              <span class="block text-xs text-muted-foreground">
-                {{ triggerLabel(item.trigger) }}, {{ item.mode === 'full' ? 'full crawl' : 'basic' }}
-              </span>
+  <SettingsSection title="Audit history" class="self-start" data-testid="audit-history">
+    <ul class="divide-y">
+      <li v-for="item in audits" :key="item.id">
+        <button
+          type="button"
+          class="flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-muted/50"
+          :class="item.id === selectedId ? 'bg-muted' : ''"
+          :data-testid="`audit-history-${item.id}`"
+          @click="$emit('select', item.id)"
+        >
+          <span class="w-8 text-base font-semibold tabular-nums">{{ item.score === null ? '-' : item.score }}</span>
+          <span class="min-w-0 flex-1">
+            <span class="block">{{ formatDate(item.finishedAt || item.startedAt) }}</span>
+            <span class="block text-xs text-muted-foreground">
+              {{ triggerLabel(item.trigger) }}, {{ item.mode === 'full' ? 'full crawl' : 'basic' }}
             </span>
-            <Badge v-if="item.status !== 'done'" :variant="item.status === 'failed' ? 'destructive' : 'outline'">
-              {{ item.status }}
-            </Badge>
-          </button>
-        </li>
-      </ul>
-    </CardContent>
-  </Card>
+          </span>
+          <Badge v-if="item.status !== 'done'" :variant="item.status === 'failed' ? 'danger' : 'muted'">
+            {{ item.status }}
+          </Badge>
+        </button>
+      </li>
+    </ul>
+  </SettingsSection>
 </template>
 
 <script>

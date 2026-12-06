@@ -1,23 +1,28 @@
 <template>
-  <div class="space-y-6" data-testid="feedback-settings">
-    <div v-if="isLoading" class="space-y-4" data-testid="feedback-settings-loading">
+  <div class="space-y-5" data-testid="feedback-settings">
+    <div v-if="isLoading" class="space-y-5" data-testid="feedback-settings-loading">
       <Skeleton class="h-9 w-80" />
-      <Skeleton class="h-64 w-full" />
+      <div class="space-y-3">
+        <Skeleton class="h-5 w-48" />
+        <Skeleton class="h-64 w-full rounded-lg" />
+      </div>
     </div>
 
-    <Card v-else-if="error" data-testid="feedback-settings-error">
-      <CardContent class="py-8 text-center">
-        <Icon name="lucide:alert-circle" class="mx-auto mb-3 h-8 w-8 text-destructive" />
-        <p class="mb-2 font-medium">Failed to load feedback settings</p>
-        <p class="mb-4 text-sm text-muted-foreground">{{ error }}</p>
-        <Button variant="outline" @click="loadProject">
-          <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
-          Try again
-        </Button>
-      </CardContent>
-    </Card>
+    <div
+      v-else-if="error"
+      class="rounded-lg border bg-card px-4 py-8 text-center"
+      data-testid="feedback-settings-error"
+    >
+      <Icon name="lucide:alert-circle" class="mx-auto mb-3 h-8 w-8 text-destructive" />
+      <p class="mb-2 font-medium">Failed to load feedback settings</p>
+      <p class="mb-4 text-sm text-muted-foreground">{{ error }}</p>
+      <Button variant="outline" @click="loadProject">
+        <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
+        Try again
+      </Button>
+    </div>
 
-    <template v-else-if="projectData">
+    <div v-else-if="projectData" class="space-y-5">
       <div class="flex flex-wrap gap-1 border-b" role="tablist" aria-label="Feedback settings">
         <button
           v-for="section in sections"
@@ -28,7 +33,7 @@
           :data-testid="`feedback-settings-tab-${section.id}`"
           :class="
             cn(
-              '-mb-px inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-sm font-medium transition-colors',
+              '-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors',
               activeSection === section.id
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -69,7 +74,7 @@
           />
         </KeepAlive>
       </fieldset>
-    </template>
+    </div>
   </div>
 </template>
 

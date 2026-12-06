@@ -19,7 +19,7 @@
       v-if="items.length < maxCount"
       type="button"
       :disabled="disabled"
-      class="flex w-full flex-col items-center gap-1 rounded-md border border-dashed border-input px-3 py-4 text-sm text-muted-foreground transition-colors hover:bg-muted/50 disabled:opacity-50"
+      class="flex w-full flex-col items-center gap-1 rounded-md border border-dashed border-input px-3 py-3 text-sm text-muted-foreground transition-colors hover:bg-muted/50 disabled:opacity-50"
       @click="$refs.fileInput.click()"
       @dragover.prevent
       @drop.prevent="onDrop"
@@ -29,22 +29,20 @@
       <span class="text-xs">Up to {{ maxCount }} files, 10 MB each (png, jpg, webp, gif, pdf, txt, log, json)</span>
     </button>
 
-    <ul v-if="items.length" class="space-y-2">
+    <ul v-if="items.length" class="divide-y rounded-md border">
       <li
         v-for="item in items"
         :key="item.key"
-        class="flex items-center gap-3 rounded-md border bg-card p-2"
-        :class="item.status === 'error' ? 'border-destructive/50' : 'border-border'"
+        class="flex items-center gap-3 px-3 py-2"
+        :class="item.status === 'error' ? 'bg-destructive/5' : ''"
       >
         <img
           v-if="item.previewUrl"
           :src="item.previewUrl"
           :alt="item.name"
-          class="h-10 w-10 shrink-0 rounded object-cover"
+          class="h-8 w-8 shrink-0 rounded object-cover"
         />
-        <div v-else class="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-          <Icon :name="iconFor(item.name)" class="h-4 w-4" />
-        </div>
+        <Icon v-else :name="iconFor(item.name)" class="h-4 w-4 shrink-0 text-muted-foreground" />
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm font-medium">{{ item.name }}</p>
           <p v-if="item.status === 'error'" class="text-xs text-destructive">{{ item.error }}</p>

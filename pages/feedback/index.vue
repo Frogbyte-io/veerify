@@ -97,110 +97,101 @@
     />
 
     <!-- Loading State -->
-    <div v-else-if="isLoading" data-testid="feedback-loading" class="space-y-6">
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card v-for="n in 4" :key="n">
-          <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
+    <div v-else-if="isLoading" data-testid="feedback-loading" class="space-y-5">
+      <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div v-for="n in 4" :key="n" class="rounded-lg border bg-card px-3 py-2.5 sm:p-4">
+          <div class="flex items-center justify-between">
             <Skeleton class="h-4 w-24" />
             <Skeleton class="h-4 w-4 rounded-full" />
-          </CardHeader>
-          <CardContent>
-            <Skeleton class="h-8 w-16" />
-          </CardContent>
-        </Card>
+          </div>
+          <Skeleton class="mt-2 h-7 w-12" />
+        </div>
       </div>
-      <Skeleton class="h-[58px] w-full rounded-lg" />
-      <div class="space-y-4">
-        <Card v-for="n in 3" :key="n">
-          <CardContent class="p-6">
-            <Skeleton class="h-5 w-1/3 mb-3" />
-            <Skeleton class="h-4 w-full mb-2" />
-            <Skeleton class="h-4 w-2/3" />
-          </CardContent>
-        </Card>
+      <Skeleton class="h-8 w-full rounded-md" />
+      <div class="divide-y rounded-lg border bg-card">
+        <div v-for="n in 3" :key="n" class="px-4 py-3">
+          <Skeleton class="mb-2 h-4 w-1/3" />
+          <Skeleton class="h-3 w-2/3" />
+        </div>
       </div>
     </div>
 
     <!-- Error State -->
-    <Card v-else-if="error" data-testid="feedback-error" class="border-destructive/50 bg-destructive/10">
-      <CardContent class="flex flex-col items-center justify-center py-12 text-center">
-        <div class="rounded-full bg-destructive/20 p-3 mb-4">
-          <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive" />
-        </div>
-        <h3 class="text-lg font-semibold mb-2">Failed to load feedback</h3>
-        <p class="text-muted-foreground mb-6 max-w-md">{{ error }}</p>
-        <Button variant="outline" @click="initProjectContext">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try Again
-        </Button>
-      </CardContent>
-    </Card>
+    <div
+      v-else-if="error"
+      data-testid="feedback-error"
+      class="flex flex-col items-center justify-center rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-10 text-center"
+    >
+      <Icon name="lucide:alert-circle" class="mb-3 h-8 w-8 text-destructive" />
+      <h3 class="text-[15px] font-semibold">Failed to load feedback</h3>
+      <p class="mt-1 mb-4 max-w-md text-[13px] text-muted-foreground">{{ error }}</p>
+      <Button variant="outline" @click="initProjectContext">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try Again
+      </Button>
+    </div>
 
     <!-- Main Content -->
-    <div v-else-if="project" class="space-y-6">
-      <!-- Stats Cards (single project only: they count the current page's built-in statuses) -->
-      <div v-if="!isAll" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle class="text-sm font-medium">Total Feedback</CardTitle>
+    <div v-else-if="project" class="space-y-5">
+      <!-- Stat tiles (single project only: they count the current page's built-in statuses) -->
+      <div v-if="!isAll" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-lg border bg-card px-3 py-2.5 sm:p-4">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[13px] text-muted-foreground">Total Feedback</span>
             <Icon name="lucide:message-square" class="w-4 h-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div data-testid="feedback-stat-total" class="text-2xl font-bold">{{ pagination.total }}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle class="text-sm font-medium">Open</CardTitle>
-            <Icon name="lucide:clock" class="w-4 h-4 text-orange-500" />
-          </CardHeader>
-          <CardContent>
-            <div class="text-2xl font-bold">{{ statusCounts.open }}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle class="text-sm font-medium">In Progress</CardTitle>
-            <Icon name="lucide:play-circle" class="w-4 h-4 text-blue-500" />
-          </CardHeader>
-          <CardContent>
-            <div class="text-2xl font-bold">{{ statusCounts.in_progress }}</div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle class="text-sm font-medium">Completed</CardTitle>
-            <Icon name="lucide:check-circle-2" class="w-4 h-4 text-green-500" />
-          </CardHeader>
-          <CardContent>
-            <div class="text-2xl font-bold">{{ statusCounts.completed }}</div>
-          </CardContent>
-        </Card>
+          </div>
+          <div data-testid="feedback-stat-total" class="mt-0.5 text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl">
+            {{ pagination.total }}
+          </div>
+        </div>
+        <div class="rounded-lg border bg-card px-3 py-2.5 sm:p-4">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[13px] text-muted-foreground">Open</span>
+            <Icon name="lucide:clock" class="w-4 h-4 text-warning" />
+          </div>
+          <div class="mt-0.5 text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl">{{ statusCounts.open }}</div>
+        </div>
+        <div class="rounded-lg border bg-card px-3 py-2.5 sm:p-4">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[13px] text-muted-foreground">In Progress</span>
+            <Icon name="lucide:play-circle" class="w-4 h-4 text-info" />
+          </div>
+          <div class="mt-0.5 text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl">
+            {{ statusCounts.in_progress }}
+          </div>
+        </div>
+        <div class="rounded-lg border bg-card px-3 py-2.5 sm:p-4">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[13px] text-muted-foreground">Completed</span>
+            <Icon name="lucide:check-circle-2" class="w-4 h-4 text-success" />
+          </div>
+          <div class="mt-0.5 text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl">{{ statusCounts.completed }}</div>
+        </div>
       </div>
 
-      <!-- Filters Toolbar -->
-      <div
-        class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-card p-2 rounded-lg border shadow-sm"
-      >
-        <div class="flex items-center p-1 bg-muted/50 rounded-md border shrink-0">
+      <!-- Filters Toolbar: sits on the page, no panel of its own -->
+      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+        <div class="flex shrink-0 items-center gap-0.5 rounded-md border bg-muted/50 p-0.5">
           <Button
             data-testid="feedback-view-kanban"
             size="sm"
             :variant="viewMode === 'kanban' ? 'secondary' : 'ghost'"
-            class="h-8 px-3"
+            class="px-2.5"
+            :class="viewMode === 'kanban' ? 'bg-background hover:bg-background' : ''"
             @click="onViewModeChange('kanban')"
           >
-            <Icon name="lucide:kanban" class="w-4 h-4 mr-2" />
+            <Icon name="lucide:kanban" class="w-4 h-4 mr-1.5" />
             Board
           </Button>
           <Button
             data-testid="feedback-view-table"
             size="sm"
             :variant="viewMode === 'table' ? 'secondary' : 'ghost'"
-            class="h-8 px-3"
+            class="px-2.5"
+            :class="viewMode === 'table' ? 'bg-background hover:bg-background' : ''"
             @click="onViewModeChange('table')"
           >
-            <Icon name="lucide:list" class="w-4 h-4 mr-2" />
+            <Icon name="lucide:list" class="w-4 h-4 mr-1.5" />
             List
           </Button>
         </div>
@@ -211,13 +202,13 @@
           <div class="relative min-w-0 flex-1 sm:max-w-[200px]">
             <Icon
               name="lucide:search"
-              class="absolute left-2.5 top-2.5 w-4 h-4 text-muted-foreground pointer-events-none"
+              class="absolute left-2.5 top-2 w-4 h-4 text-muted-foreground pointer-events-none"
             />
             <Input
               v-model="searchQuery"
               data-testid="feedback-search"
               placeholder="Search feedback…"
-              class="pl-8 h-9 text-sm"
+              class="pl-8 text-sm"
               @input="onSearchInput"
             />
           </div>
@@ -231,7 +222,7 @@
               id="feedback-status-filter"
               v-model="statusFilter"
               data-testid="feedback-status-filter"
-              class="w-full h-9 pl-3 pr-8 text-sm bg-background border rounded-md appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+              class="w-full h-8 pl-2.5 pr-8 text-sm bg-background border border-input rounded-md appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
               @change="onFilterChange()"
             >
               <option value="">All Statuses</option>
@@ -251,7 +242,7 @@
             </select>
             <Icon
               name="lucide:chevron-down"
-              class="absolute right-2.5 top-2.5 w-4 h-4 text-muted-foreground pointer-events-none"
+              class="absolute right-2.5 top-2 w-4 h-4 text-muted-foreground pointer-events-none"
             />
           </div>
           <div
@@ -263,7 +254,7 @@
               id="feedback-sort-filter"
               v-model="sortBy"
               data-testid="feedback-sort-filter"
-              class="w-full h-9 pl-3 pr-8 text-sm bg-background border rounded-md appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+              class="w-full h-8 pl-2.5 pr-8 text-sm bg-background border border-input rounded-md appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
               aria-label="Sort feedback"
               @change="onSortFilterChange"
             >
@@ -273,82 +264,82 @@
             </select>
             <Icon
               name="lucide:chevron-down"
-              class="absolute right-2.5 top-2.5 w-4 h-4 text-muted-foreground pointer-events-none"
+              class="absolute right-2.5 top-2 w-4 h-4 text-muted-foreground pointer-events-none"
             />
           </div>
         </div>
       </div>
 
       <!-- Feedback Loading -->
-      <div v-if="isFeedbackLoading" class="space-y-4">
-        <Card v-for="n in 3" :key="n">
-          <CardContent class="p-6">
-            <Skeleton class="h-5 w-1/3 mb-3" />
-            <Skeleton class="h-4 w-full mb-2" />
-            <Skeleton class="h-4 w-2/3" />
-          </CardContent>
-        </Card>
+      <div v-if="isFeedbackLoading" class="divide-y rounded-lg border bg-card">
+        <div v-for="n in 3" :key="n" class="px-4 py-3">
+          <Skeleton class="mb-2 h-4 w-1/3" />
+          <Skeleton class="h-3 w-2/3" />
+        </div>
       </div>
 
       <!-- Feedback Error -->
-      <Card v-else-if="feedbackError" class="border-destructive/50 bg-destructive/10">
-        <CardContent class="flex flex-col items-center justify-center py-8 text-center">
-          <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mb-3" />
-          <p class="text-muted-foreground mb-4">{{ feedbackError }}</p>
-          <Button variant="outline" size="sm" @click="loadFeedback">
-            <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-            Retry
-          </Button>
-        </CardContent>
-      </Card>
+      <div
+        v-else-if="feedbackError"
+        class="flex flex-col items-center justify-center rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-8 text-center"
+      >
+        <Icon name="lucide:alert-circle" class="w-6 h-6 text-destructive mb-2" />
+        <p class="text-[13px] text-muted-foreground mb-3">{{ feedbackError }}</p>
+        <Button variant="outline" size="sm" @click="loadFeedback">
+          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+          Retry
+        </Button>
+      </div>
 
       <!-- Empty Feedback State -->
-      <Card v-else-if="feedbackItems.length === 0" data-testid="feedback-empty" class="border-dashed">
-        <CardContent class="flex flex-col items-center justify-center py-16 text-center">
-          <div class="rounded-full bg-muted p-4 mb-4">
-            <Icon name="lucide:message-square-plus" class="w-8 h-8 text-muted-foreground" />
-          </div>
-          <h2 class="text-xl font-semibold mb-2">No feedback yet</h2>
-          <p class="text-muted-foreground mb-6 max-w-sm">
-            Get started by adding your first piece of feedback or feature request.
-          </p>
+      <Empty v-else-if="feedbackItems.length === 0" data-testid="feedback-empty" class="border border-dashed">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Icon name="lucide:message-square-plus" class="w-5 h-5" />
+          </EmptyMedia>
+          <EmptyTitle>
+            <h2>No feedback yet</h2>
+          </EmptyTitle>
+          <EmptyDescription>Get started by adding your first piece of feedback or feature request.</EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
           <Button @click="openCreateDialog()">
             <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
             Add Feedback
           </Button>
-        </CardContent>
-      </Card>
+        </EmptyContent>
+      </Empty>
 
       <!-- Feedback Content -->
-      <div v-else data-testid="feedback-list" class="space-y-4">
+      <div v-else data-testid="feedback-list" class="space-y-3">
         <template v-if="viewMode === 'kanban'">
           <p
             v-if="kanbanNotice"
             role="status"
-            class="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm"
+            class="rounded-md bg-warning/10 px-3 py-2 text-[13px] text-foreground"
             data-testid="feedback-kanban-notice"
           >
             {{ kanbanNotice }}
           </p>
-          <div data-testid="feedback-kanban" class="overflow-x-auto pb-4">
-            <div class="flex gap-4 min-w-max">
+          <div data-testid="feedback-kanban" class="overflow-x-auto pb-2">
+            <div class="flex gap-3 min-w-max">
               <div
                 v-for="column in kanbanColumns"
                 :key="column.value"
                 :data-testid="`feedback-kanban-column-${column.value}`"
-                class="w-[320px] shrink-0 flex flex-col bg-muted/30 rounded-xl border"
+                class="w-[300px] shrink-0 flex flex-col rounded-lg bg-muted/40"
               >
-                <div class="p-3 flex items-center justify-between border-b bg-card/50 rounded-t-xl">
+                <div class="flex items-center justify-between px-3 pt-2.5 pb-1">
                   <div class="flex min-w-0 items-center gap-2">
-                    <div :class="`p-1 rounded-md ${column.colorClass}`" :style="column.style">
-                      <Icon :name="column.icon" class="w-4 h-4" />
-                    </div>
+                    <Icon :name="column.icon" :class="['w-4 h-4 shrink-0', column.colorClass]" :style="column.style" />
                     <h3 class="truncate text-sm font-semibold">{{ column.label }}</h3>
                     <span v-if="column.only" class="truncate text-xs text-muted-foreground"
                       >· {{ column.only }} only</span
                     >
                   </div>
-                  <Badge variant="secondary" class="font-mono">{{ kanbanData[column.value]?.length ?? 0 }}</Badge>
+                  <Badge variant="muted" class="font-mono tabular-nums">{{
+                    kanbanData[column.value]?.length ?? 0
+                  }}</Badge>
                 </div>
                 <div class="relative flex-1 min-h-[500px]">
                   <VueDraggable
@@ -357,103 +348,101 @@
                     :animation="150"
                     ghost-class="opacity-40"
                     chosen-class="shadow-lg"
-                    class="p-3 space-y-3 min-h-[500px]"
+                    class="p-2 space-y-2 min-h-[500px]"
                     :data-status="column.value"
                     @end="onKanbanDragEnd"
                   >
-                    <Card
+                    <div
                       v-for="item in kanbanData[column.value]"
                       :key="item.id"
-                      class="group cursor-grab active:cursor-grabbing hover:border-primary/50 transition-all select-none"
+                      class="group cursor-grab rounded-md border bg-card p-3 text-card-foreground transition-colors select-none hover:border-primary/50 active:cursor-grabbing"
                       :style="projectEdgeStyle(item)"
                       @click="$router.push(`/feedback/${item.id}`)"
                       @pointerenter="prewarmFeedbackRoute(item.id)"
                     >
-                      <CardContent class="p-4">
-                        <div class="flex items-start justify-between gap-2 mb-2">
-                          <h4 class="text-sm font-medium leading-tight line-clamp-2">{{ item.title }}</h4>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger as-child @click.stop>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                class="h-6 w-6 -mr-2 -mt-2 opacity-0 group-hover:opacity-100 transition-opacity"
-                              >
-                                <Icon name="lucide:more-vertical" class="w-4 h-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <template v-if="productsOf(item).length > 1">
-                                <DropdownMenuLabel>Move to product</DropdownMenuLabel>
-                                <DropdownMenuItem
-                                  v-for="p in productsOf(item).filter((prod) => prod.id !== item.productId)"
-                                  :key="p.id"
-                                  :data-testid="`feedback-move-${item.id}-${p.slug}`"
-                                  @click.stop="moveToProduct(item, p.id)"
-                                >
-                                  <Icon name="lucide:arrow-right-left" class="w-4 h-4 mr-2" />
-                                  {{ p.name }}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                              </template>
-                              <DropdownMenuItem class="text-destructive" @click.stop="confirmDelete(item)">
-                                <Icon name="lucide:trash-2" class="w-4 h-4 mr-2" />
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                        <p v-if="item.body" class="text-xs text-muted-foreground mb-4 line-clamp-2">
-                          {{ item.body }}
-                        </p>
-                        <Badge
-                          v-if="item.sourceLabel"
-                          variant="secondary"
-                          class="mb-3 gap-1 text-[10px] px-1.5 py-0 font-normal"
-                        >
-                          <Icon name="lucide:app-window" class="w-3 h-3" />
-                          Added from {{ item.sourceLabel }}
-                        </Badge>
-                        <div class="flex items-center justify-between mt-auto">
-                          <div class="flex items-center gap-3 text-xs text-muted-foreground">
-                            <div class="flex items-center gap-1 bg-muted px-1.5 py-0.5 rounded-md">
-                              <Icon name="lucide:chevron-up" class="w-3 h-3" />
-                              <span class="font-medium">{{ item.voteCount }}</span>
-                            </div>
-                            <div class="flex items-center gap-1">
-                              <Icon name="lucide:message-circle" class="w-3 h-3" />
-                              <span>{{ item.commentCount }}</span>
-                            </div>
-                          </div>
-                          <div class="flex min-w-0 items-center gap-1">
-                            <ProjectTag
-                              v-if="isAll && itemProject(item)"
-                              :project="itemProject(item)"
-                              :suffix="productSuffix(item)"
-                              class="max-w-[190px]"
-                            />
-                            <Badge
-                              v-else-if="hasMultipleProducts"
-                              variant="secondary"
-                              class="text-[10px] px-1.5 py-0 font-normal"
-                              data-testid="feedback-item-product"
+                      <div class="flex items-start justify-between gap-2 mb-1.5">
+                        <h4 class="text-sm font-medium leading-tight line-clamp-2">{{ item.title }}</h4>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger as-child @click.stop>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              class="h-6 w-6 -mr-1.5 -mt-1 opacity-0 group-hover:opacity-100 transition-opacity"
                             >
-                              {{ productLabel(item) }}
-                            </Badge>
-                            <Badge v-if="item.category" variant="outline" class="text-[10px] px-1.5 py-0 font-normal">
-                              {{ item.category.name }}
-                            </Badge>
+                              <Icon name="lucide:more-vertical" class="w-4 h-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <template v-if="productsOf(item).length > 1">
+                              <DropdownMenuLabel>Move to product</DropdownMenuLabel>
+                              <DropdownMenuItem
+                                v-for="p in productsOf(item).filter((prod) => prod.id !== item.productId)"
+                                :key="p.id"
+                                :data-testid="`feedback-move-${item.id}-${p.slug}`"
+                                @click.stop="moveToProduct(item, p.id)"
+                              >
+                                <Icon name="lucide:arrow-right-left" class="w-4 h-4 mr-2" />
+                                {{ p.name }}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                            </template>
+                            <DropdownMenuItem class="text-destructive" @click.stop="confirmDelete(item)">
+                              <Icon name="lucide:trash-2" class="w-4 h-4 mr-2" />
+                              Delete
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                      <p v-if="item.body" class="text-xs text-muted-foreground mb-3 line-clamp-2">
+                        {{ item.body }}
+                      </p>
+                      <Badge
+                        v-if="item.sourceLabel"
+                        variant="muted"
+                        class="mb-2 gap-1 text-[10px] px-1.5 py-0 font-normal"
+                      >
+                        <Icon name="lucide:app-window" class="w-3 h-3" />
+                        Added from {{ item.sourceLabel }}
+                      </Badge>
+                      <div class="flex items-center justify-between mt-auto">
+                        <div class="flex items-center gap-3 text-xs text-muted-foreground">
+                          <div class="flex items-center gap-1 bg-muted px-1.5 py-0.5 rounded-md">
+                            <Icon name="lucide:chevron-up" class="w-3 h-3" />
+                            <span class="font-medium">{{ item.voteCount }}</span>
+                          </div>
+                          <div class="flex items-center gap-1">
+                            <Icon name="lucide:message-circle" class="w-3 h-3" />
+                            <span>{{ item.commentCount }}</span>
                           </div>
                         </div>
-                      </CardContent>
-                    </Card>
+                        <div class="flex min-w-0 items-center gap-1">
+                          <ProjectTag
+                            v-if="isAll && itemProject(item)"
+                            :project="itemProject(item)"
+                            :suffix="productSuffix(item)"
+                            class="max-w-[190px]"
+                          />
+                          <Badge
+                            v-else-if="hasMultipleProducts"
+                            variant="muted"
+                            class="text-[10px] px-1.5 py-0 font-normal"
+                            data-testid="feedback-item-product"
+                          >
+                            {{ productLabel(item) }}
+                          </Badge>
+                          <Badge v-if="item.category" variant="outline" class="text-[10px] px-1.5 py-0 font-normal">
+                            {{ item.category.name }}
+                          </Badge>
+                        </div>
+                      </div>
+                    </div>
                   </VueDraggable>
                   <div
                     v-if="!kanbanData[column.value]?.length"
-                    class="absolute inset-0 pointer-events-none flex items-start justify-center pt-3"
+                    class="absolute inset-0 pointer-events-none flex items-start justify-center p-2"
                   >
                     <div
-                      class="h-24 w-full border-2 border-dashed rounded-lg flex items-center justify-center text-muted-foreground text-sm"
+                      class="h-20 w-full border border-dashed rounded-md flex items-center justify-center text-muted-foreground text-[13px]"
                     >
                       Drop here
                     </div>
@@ -464,13 +453,13 @@
           </div>
         </template>
         <template v-else>
-          <Card data-testid="feedback-table-wrapper" class="overflow-hidden p-0">
+          <div data-testid="feedback-table-wrapper" class="overflow-hidden rounded-lg border bg-card">
             <div class="overflow-x-auto">
               <table data-testid="feedback-table" class="w-full text-sm text-left">
-                <thead class="bg-muted/50 text-muted-foreground border-b">
+                <thead class="bg-muted/40 text-muted-foreground border-b text-[13px]">
                   <tr>
                     <th
-                      class="font-medium px-4 py-3 w-[40%] cursor-pointer select-none hover:text-foreground"
+                      class="font-medium h-9 px-3 w-[40%] cursor-pointer select-none hover:text-foreground"
                       @click="onSortBy('title')"
                     >
                       <span class="flex items-center gap-1">
@@ -483,11 +472,11 @@
                         <Icon v-else name="lucide:chevrons-up-down" class="w-3 h-3 opacity-30" />
                       </span>
                     </th>
-                    <th v-if="hasMultipleProducts" class="font-medium px-4 py-3">Product</th>
-                    <th v-if="isAll" class="font-medium px-4 py-3">Project / product</th>
-                    <th class="font-medium px-4 py-3">Status</th>
+                    <th v-if="hasMultipleProducts" class="font-medium h-9 px-3">Product</th>
+                    <th v-if="isAll" class="font-medium h-9 px-3">Project / product</th>
+                    <th class="font-medium h-9 px-3">Status</th>
                     <th
-                      class="font-medium px-4 py-3 text-right cursor-pointer select-none hover:text-foreground"
+                      class="font-medium h-9 px-3 text-right cursor-pointer select-none hover:text-foreground"
                       @click="onSortBy('voteCount')"
                     >
                       <span class="flex items-center justify-end gap-1">
@@ -500,10 +489,10 @@
                         <Icon v-else name="lucide:chevrons-up-down" class="w-3 h-3 opacity-30" />
                       </span>
                     </th>
-                    <th class="font-medium px-4 py-3 text-right">Comments</th>
-                    <th v-if="showGithubIssueColumn" class="font-medium px-4 py-3">GitHub</th>
+                    <th class="font-medium h-9 px-3 text-right">Comments</th>
+                    <th v-if="showGithubIssueColumn" class="font-medium h-9 px-3">GitHub</th>
                     <th
-                      class="font-medium px-4 py-3 cursor-pointer select-none hover:text-foreground"
+                      class="font-medium h-9 px-3 cursor-pointer select-none hover:text-foreground"
                       @click="onSortBy('updatedAt')"
                     >
                       <span class="flex items-center gap-1">
@@ -516,7 +505,7 @@
                         <Icon v-else name="lucide:chevrons-up-down" class="w-3 h-3 opacity-30" />
                       </span>
                     </th>
-                    <th class="font-medium px-4 py-3 text-right" />
+                    <th class="font-medium h-9 px-3 text-right" />
                   </tr>
                 </thead>
                 <tbody class="divide-y">
@@ -524,10 +513,10 @@
                     v-for="item in feedbackItems"
                     :key="item.id"
                     :data-testid="`feedback-item-${item.id}`"
-                    class="hover:bg-muted/30 transition-colors group cursor-pointer"
+                    class="hover:bg-muted/50 transition-colors group cursor-pointer"
                     @click="$router.push(`/feedback/${item.id}`)"
                   >
-                    <td class="px-4 py-3 align-top">
+                    <td class="px-3 py-2.5 align-top">
                       <NuxtLink
                         :to="`/feedback/${item.id}`"
                         prefetch-on="interaction"
@@ -536,20 +525,20 @@
                         {{ item.title }}
                       </NuxtLink>
                       <p v-if="item.body" class="text-xs text-muted-foreground mt-1 line-clamp-1">{{ item.body }}</p>
-                      <Badge v-if="item.sourceLabel" variant="secondary" class="mt-1.5 gap-1 font-normal">
+                      <Badge v-if="item.sourceLabel" variant="muted" class="mt-1.5 gap-1 font-normal">
                         <Icon name="lucide:app-window" class="h-3 w-3" />
                         Added from {{ item.sourceLabel }}
                       </Badge>
                     </td>
-                    <td v-if="hasMultipleProducts" class="px-4 py-3 align-top">
+                    <td v-if="hasMultipleProducts" class="px-3 py-2.5 align-top">
                       <span class="text-muted-foreground" data-testid="feedback-item-product">{{
                         productLabel(item)
                       }}</span>
                     </td>
-                    <td v-if="isAll" class="px-4 py-3 align-top">
+                    <td v-if="isAll" class="px-3 py-2.5 align-top">
                       <ProjectTag v-if="itemProject(item)" :project="itemProject(item)" :suffix="productSuffix(item)" />
                     </td>
-                    <td class="px-4 py-3 align-top">
+                    <td class="px-3 py-2.5 align-top">
                       <span
                         v-if="isAll"
                         class="inline-flex items-center gap-1.5 text-sm"
@@ -562,7 +551,7 @@
                         formatStatus(item.status)
                       }}</Badge>
                     </td>
-                    <td class="px-4 py-3 align-top text-right">
+                    <td class="px-3 py-2.5 align-top text-right">
                       <div
                         class="inline-flex items-center justify-end gap-1 bg-muted/50 px-2 py-0.5 rounded-md text-xs font-medium"
                       >
@@ -570,10 +559,10 @@
                         {{ item.voteCount }}
                       </div>
                     </td>
-                    <td class="px-4 py-3 align-top text-right text-muted-foreground tabular-nums">
+                    <td class="px-3 py-2.5 align-top text-right text-muted-foreground tabular-nums">
                       {{ item.commentCount }}
                     </td>
-                    <td v-if="showGithubIssueColumn" class="px-4 py-3 align-top">
+                    <td v-if="showGithubIssueColumn" class="px-3 py-2.5 align-top">
                       <a
                         v-if="item.githubIssue?.issueUrl"
                         :href="item.githubIssue.issueUrl"
@@ -603,14 +592,14 @@
                       </Button>
                       <span v-else class="text-muted-foreground text-xs">-</span>
                     </td>
-                    <td class="px-4 py-3 align-top text-muted-foreground text-xs whitespace-nowrap">
+                    <td class="px-3 py-2.5 align-top text-muted-foreground text-xs whitespace-nowrap">
                       {{ formatDate(item.updatedAt) }}
                     </td>
-                    <td class="px-4 py-3 align-top text-right">
+                    <td class="px-3 py-2.5 align-top text-right">
                       <Button
                         variant="ghost"
                         size="icon"
-                        class="h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
+                        class="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-destructive"
                         :data-testid="`feedback-item-delete-${item.id}`"
                         title="Delete feedback"
                         @click.stop="confirmDelete(item)"
@@ -622,11 +611,11 @@
                 </tbody>
               </table>
             </div>
-          </Card>
+          </div>
         </template>
 
         <!-- Pagination -->
-        <div v-if="pagination.totalPages > 1" class="flex items-center justify-between pt-4">
+        <div v-if="pagination.totalPages > 1" class="flex items-center justify-between pt-1">
           <div class="text-sm text-muted-foreground">
             Showing page <span class="font-medium text-foreground">{{ pagination.page }}</span> of
             <span class="font-medium text-foreground">{{ pagination.totalPages }}</span>
@@ -715,19 +704,17 @@
               </div>
             </div>
           </div>
-          <div class="space-y-2">
+          <div class="divide-y overflow-hidden rounded-lg border">
             <button
               v-for="type in feedbackTypeOptions"
               :key="type.value"
               :data-testid="`feedback-create-type-${type.value}`"
               type="button"
-              class="w-full text-left rounded-lg border bg-card p-4 hover:border-primary hover:bg-primary/5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              class="w-full text-left px-3 py-2.5 hover:bg-muted/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               @click="selectFeedbackType(type.value)"
             >
               <div class="flex items-start gap-3">
-                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
-                  <Icon :name="type.icon" class="h-4 w-4 text-muted-foreground" />
-                </div>
+                <Icon :name="type.icon" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                 <div class="min-w-0">
                   <p class="text-sm font-medium leading-none">{{ type.label }}</p>
                   <p class="mt-1 text-xs text-muted-foreground">{{ type.description }}</p>
@@ -742,7 +729,7 @@
         <div v-else class="space-y-4 py-4">
           <div
             v-if="selectedFeedbackType"
-            class="flex items-center justify-between gap-2 rounded-md border border-dashed bg-muted/30 px-3 py-2"
+            class="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-1.5"
           >
             <div class="flex items-center gap-2 text-sm">
               <Icon :name="selectedFeedbackType.icon" class="w-4 h-4 text-muted-foreground" />
@@ -754,7 +741,7 @@
           </div>
           <div
             v-if="isAll && createTarget"
-            class="flex items-center justify-between gap-2 rounded-md border border-dashed bg-muted/30 px-3 py-2"
+            class="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-1.5"
             data-testid="feedback-create-destination-summary"
           >
             <ProjectTag :project="createTarget" :suffix="createProductSuffix" />
@@ -768,7 +755,7 @@
               id="feedback-product"
               v-model="createForm.productId"
               data-testid="feedback-create-product"
-              class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              class="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }}</option>
             </select>
@@ -795,7 +782,7 @@
           </div>
           <div v-if="isLoadingDialogCategories" class="space-y-2">
             <Skeleton class="h-4 w-20" />
-            <Skeleton class="h-10 w-full" />
+            <Skeleton class="h-8 w-full" />
           </div>
           <div v-else-if="dialogCategories.length > 0" class="space-y-2">
             <Label for="feedback-category">Category</Label>
@@ -803,7 +790,7 @@
               id="feedback-category"
               v-model="createForm.categoryId"
               data-testid="feedback-create-category"
-              class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              class="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <option :value="null">No category</option>
               <option v-for="cat in dialogCategories" :key="cat.id" :value="cat.id">{{ cat.name }}</option>
@@ -872,12 +859,12 @@ import { findScopeProject, isAllProjects, scopeProjects, scopeProjectsWithModule
 const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
 
 const COLUMN_STYLES = {
-  open: { label: 'Open', icon: 'lucide:clock-3', colorClass: 'bg-orange-500/10 text-orange-500' },
-  in_progress: { label: 'In Progress', icon: 'lucide:play-circle', colorClass: 'bg-blue-500/10 text-blue-500' },
-  planned: { label: 'Planned', icon: 'lucide:calendar-range', colorClass: 'bg-purple-500/10 text-purple-500' },
-  completed: { label: 'Completed', icon: 'lucide:check-circle-2', colorClass: 'bg-green-500/10 text-green-500' },
-  closed: { label: 'Closed', icon: 'lucide:archive', colorClass: 'bg-gray-500/10 text-gray-500' },
-  declined: { label: 'Declined', icon: 'lucide:x-circle', colorClass: 'bg-red-500/10 text-red-500' },
+  open: { label: 'Open', icon: 'lucide:clock-3', colorClass: 'text-warning' },
+  in_progress: { label: 'In Progress', icon: 'lucide:play-circle', colorClass: 'text-info' },
+  planned: { label: 'Planned', icon: 'lucide:calendar-range', colorClass: 'text-primary' },
+  completed: { label: 'Completed', icon: 'lucide:check-circle-2', colorClass: 'text-success' },
+  closed: { label: 'Closed', icon: 'lucide:archive', colorClass: 'text-muted-foreground' },
+  declined: { label: 'Declined', icon: 'lucide:x-circle', colorClass: 'text-destructive' },
 }
 const SINGLE_PROJECT_COLUMNS = ['open', 'in_progress', 'planned', 'completed', 'closed', 'declined']
 
@@ -1066,8 +1053,8 @@ export default {
           value: status.value,
           label: status.name,
           icon: known?.icon || 'lucide:circle-dot',
-          colorClass: known?.colorClass || 'bg-muted text-muted-foreground',
-          style: !known && status.color ? { backgroundColor: `${status.color}26`, color: status.color } : undefined,
+          colorClass: known?.colorClass || 'text-muted-foreground',
+          style: !known && status.color ? { color: status.color } : undefined,
           only,
         }
       })
@@ -1115,14 +1102,14 @@ export default {
   methods: {
     tabClass(active) {
       return cn(
-        'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
+        'px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
         active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
       )
     },
 
     chipClass(active, extra = '') {
       return cn(
-        'rounded-full border px-3 py-1 text-sm transition-colors',
+        'inline-flex h-7 items-center rounded-full border px-2.5 text-xs transition-colors',
         active ? 'bg-primary text-primary-foreground border-primary' : 'text-muted-foreground hover:bg-accent',
         extra
       )
@@ -1721,12 +1708,12 @@ export default {
 
     statusBadgeVariant(status) {
       const variants = {
-        open: 'outline',
-        in_progress: 'secondary',
-        planned: 'default',
-        completed: 'default',
-        closed: 'secondary',
-        declined: 'destructive',
+        open: 'warning',
+        in_progress: 'info',
+        planned: 'outline',
+        completed: 'success',
+        closed: 'muted',
+        declined: 'danger',
       }
       return variants[status] || 'outline'
     },

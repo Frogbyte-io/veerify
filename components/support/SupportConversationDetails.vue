@@ -22,7 +22,7 @@
 
       <template v-else>
         <!-- Properties -->
-        <section class="border-b px-4 py-4">
+        <section class="border-b px-4 py-3">
           <h3 :class="headingClass">Properties</h3>
           <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 text-sm">
             <dt :class="termClass">Type</dt>
@@ -132,7 +132,7 @@
         </section>
 
         <!-- SLA: only support cases have one -->
-        <section v-if="slaRows.length > 0" class="border-b px-4 py-4" data-testid="support-details-sla">
+        <section v-if="slaRows.length > 0" class="border-b px-4 py-3" data-testid="support-details-sla">
           <h3 :class="headingClass">SLA</h3>
           <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-1.5 text-sm">
             <template v-for="row in slaRows" :key="row.label">
@@ -143,13 +143,13 @@
         </section>
 
         <!-- Feedback bridge -->
-        <section class="border-b px-4 py-4">
+        <section class="border-b px-4 py-3">
           <h3 :class="headingClass">Feedback</h3>
           <a
             v-if="conversation.linkedFeedbackId"
             :href="`/feedback/${conversation.linkedFeedbackId}`"
             data-testid="support-thread-linked-feedback"
-            class="flex items-start gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-accent"
+            class="-mx-2 flex items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
           >
             <Icon name="lucide:external-link" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <span class="min-w-0">
@@ -165,7 +165,7 @@
             v-else
             type="button"
             data-testid="support-thread-convert-feedback"
-            class="flex w-full items-start gap-2 rounded-lg border border-dashed px-3 py-2 text-left text-sm text-muted-foreground hover:border-solid hover:text-foreground"
+            class="-mx-2 flex w-[calc(100%+1rem)] items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
             @click="$emit('convert-to-feedback')"
           >
             <Icon name="lucide:message-square-plus" class="mt-0.5 h-4 w-4 shrink-0" />
@@ -174,7 +174,7 @@
         </section>
 
         <!-- Contact, company, timeline -->
-        <section class="px-4 py-4">
+        <section class="px-4 py-3">
           <h3 :class="headingClass">Contact</h3>
           <slot />
         </section>
@@ -280,7 +280,7 @@ export default {
       return {
         label,
         value: `${left} · ${when}`,
-        className: diffMin <= 60 ? 'font-medium text-amber-700 dark:text-amber-300' : '',
+        className: diffMin <= 60 ? 'font-medium text-warning' : '',
       }
     },
   },

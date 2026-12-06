@@ -8,7 +8,7 @@
         </DialogDescription>
       </DialogHeader>
 
-      <div class="inline-flex rounded-md border bg-muted/30 p-1" role="tablist" aria-label="Feedback link action">
+      <div class="inline-flex w-fit rounded-md bg-muted p-0.5" role="tablist" aria-label="Feedback link action">
         <button
           type="button"
           role="tab"
@@ -33,7 +33,7 @@
         </button>
       </div>
 
-      <div v-if="mode === 'create'" class="space-y-4 py-3">
+      <div v-if="mode === 'create'" class="space-y-4">
         <div class="space-y-2">
           <Label for="support-feedback-title">Title</Label>
           <Input
@@ -46,13 +46,12 @@
 
         <div class="space-y-2">
           <Label for="support-feedback-body">Description</Label>
-          <textarea
+          <Textarea
             id="support-feedback-body"
             v-model="form.body"
             data-testid="support-feedback-body"
             placeholder="Describe the customer's feedback"
             rows="6"
-            class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           />
         </div>
 
@@ -62,7 +61,7 @@
             id="support-feedback-product"
             v-model="form.productId"
             data-testid="support-feedback-product"
-            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            class="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <option v-for="item in products" :key="item.id" :value="item.id">{{ item.name }}</option>
           </select>
@@ -70,7 +69,7 @@
 
         <div class="space-y-2">
           <Label for="support-feedback-category">Category</Label>
-          <div v-if="isLoadingCategories" class="flex h-10 items-center gap-2 text-sm text-muted-foreground">
+          <div v-if="isLoadingCategories" class="flex h-8 items-center gap-2 text-sm text-muted-foreground">
             <Icon name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Loading categories…
           </div>
@@ -79,7 +78,7 @@
             id="support-feedback-category"
             v-model="form.categoryId"
             data-testid="support-feedback-category"
-            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            class="flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 text-sm focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <option :value="null">No category</option>
             <option v-for="category in categories" :key="category.id" :value="category.id">
@@ -94,7 +93,7 @@
         </div>
       </div>
 
-      <div v-else class="space-y-3 py-3">
+      <div v-else class="space-y-3">
         <div class="flex gap-2">
           <Input
             v-model="searchQuery"
@@ -120,21 +119,22 @@
         >
           Search for an existing feedback item to link.
         </div>
-        <div v-else class="max-h-64 space-y-2 overflow-y-auto">
+        <div v-else class="max-h-64 divide-y overflow-y-auto rounded-md border">
           <button
             v-for="item in searchResults"
             :key="item.id"
             type="button"
             data-testid="support-feedback-result"
-            class="w-full rounded-md border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5"
-            :class="selectedFeedbackId === item.id ? 'border-primary bg-primary/5 ring-1 ring-primary' : ''"
+            class="w-full px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
+            :class="selectedFeedbackId === item.id ? 'bg-primary/5 hover:bg-primary/5' : ''"
+            :aria-pressed="selectedFeedbackId === item.id"
             @click="selectedFeedbackId = item.id"
           >
             <div class="flex items-start gap-3">
               <div class="min-w-0 flex-1">
                 <p class="truncate text-sm font-medium">{{ item.title }}</p>
-                <p class="mt-1 line-clamp-2 text-xs text-muted-foreground">{{ item.body || 'No description' }}</p>
-                <p class="mt-2 text-[11px] text-muted-foreground">
+                <p class="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{{ item.body || 'No description' }}</p>
+                <p class="mt-1 text-[11px] text-muted-foreground">
                   {{ item.project?.name || 'Product' }} · {{ item.status }} · {{ item.voteCount }} votes
                 </p>
               </div>

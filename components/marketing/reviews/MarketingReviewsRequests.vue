@@ -1,65 +1,59 @@
 <template>
-  <Card data-testid="reviews-requests">
-    <CardHeader class="flex flex-row items-start justify-between gap-3 space-y-0">
-      <div>
-        <CardTitle role="heading" aria-level="2">Requests</CardTitle>
-        <CardDescription>Every request that was queued, newest first.</CardDescription>
-      </div>
-      <Button
-        v-if="canManage"
-        size="sm"
-        variant="outline"
-        data-testid="reviews-send-manually"
-        @click="dialogOpen = true"
-      >
+  <SettingsSection
+    data-testid="reviews-requests"
+    title="Requests"
+    description="Every request that was queued, newest first."
+  >
+    <template v-if="canManage" #actions>
+      <Button size="sm" variant="outline" data-testid="reviews-send-manually" @click="dialogOpen = true">
         <Icon name="lucide:send" class="mr-2 h-4 w-4" />
         Send manually
       </Button>
-    </CardHeader>
+    </template>
 
-    <CardContent>
-      <div v-if="isLoading" class="space-y-2" data-testid="reviews-requests-loading">
-        <Skeleton v-for="n in 4" :key="n" class="h-10 w-full" />
-      </div>
+    <div v-if="isLoading" class="space-y-2 p-4" data-testid="reviews-requests-loading">
+      <Skeleton v-for="n in 4" :key="n" class="h-10 w-full" />
+    </div>
 
-      <div
-        v-else-if="error"
-        class="flex items-center gap-2 text-sm text-destructive"
-        data-testid="reviews-requests-error"
-      >
-        <span>{{ error }}</span>
-        <Button variant="outline" size="sm" @click="load">Retry</Button>
-      </div>
+    <div
+      v-else-if="error"
+      class="flex items-center gap-2 p-4 text-sm text-destructive"
+      data-testid="reviews-requests-error"
+    >
+      <span>{{ error }}</span>
+      <Button variant="outline" size="sm" @click="load">Retry</Button>
+    </div>
 
-      <p v-else-if="items.length === 0" class="text-sm text-muted-foreground" data-testid="reviews-requests-empty">
-        No requests yet. They appear here when a trigger fires or you send one manually.
-      </p>
+    <p v-else-if="items.length === 0" class="p-4 text-sm text-muted-foreground" data-testid="reviews-requests-empty">
+      No requests yet. They appear here when a trigger fires or you send one manually.
+    </p>
 
-      <div v-else class="space-y-3">
-        <ul class="divide-y rounded-md border">
-          <li
-            v-for="item in items"
-            :key="item.id"
-            class="flex flex-wrap items-center gap-x-3 gap-y-1 p-3 text-sm"
-            data-testid="reviews-request-row"
-          >
-            <span class="min-w-0 flex-1 truncate font-medium">{{ item.email || 'Anonymised' }}</span>
-            <Badge variant="secondary">{{ triggerLabel(item.trigger) }}</Badge>
-            <Badge :variant="statusVariant(item.status)">{{ statusLabel(item) }}</Badge>
-            <Badge v-if="item.clickedAt" variant="default">Clicked</Badge>
-            <span class="text-xs text-muted-foreground">{{ formatDate(item.sentAt || item.createdAt) }}</span>
-            <p v-if="item.status === 'failed' && item.error" class="w-full text-xs text-destructive">
-              {{ item.error }}
-            </p>
-          </li>
-        </ul>
+    <div v-else class="divide-y">
+      <ul class="divide-y">
+        <li
+          v-for="item in items"
+          :key="item.id"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm"
+          data-testid="reviews-request-row"
+        >
+          <span class="min-w-0 flex-1 truncate font-medium">{{ item.email || 'Anonymised' }}</span>
+          <Badge variant="muted">{{ triggerLabel(item.trigger) }}</Badge>
+          <Badge :variant="statusVariant(item.status)">{{ statusLabel(item) }}</Badge>
+          <Badge v-if="item.clickedAt" variant="info">Clicked</Badge>
+          <span class="text-xs text-muted-foreground">{{ formatDate(item.sentAt || item.createdAt) }}</span>
+          <p v-if="item.status === 'failed' && item.error" class="w-full text-xs text-destructive">
+            {{ item.error }}
+          </p>
+        </li>
+      </ul>
 
+      <div v-if="moreError || nextCursor" class="flex flex-wrap items-center gap-3 px-4 py-3">
         <p v-if="moreError" class="text-sm text-destructive">{{ moreError }}</p>
         <Button v-if="nextCursor" variant="outline" size="sm" :disabled="loadingMore" @click="loadMore">
           {{ loadingMore ? 'Loading...' : 'Load more' }}
         </Button>
       </div>
-    </CardContent>
+    </div>
 
     <MarketingReviewsSendDialog
       v-if="canManage"
@@ -68,7 +62,7 @@
       @forbidden="(message) => $emit('forbidden', message)"
       @sent="load"
     />
-  </Card>
+  </SettingsSection>
 </template>
 
 <script>
@@ -114,9 +108,9 @@ export default {
     },
 
     statusVariant(status) {
-      if (status === 'failed') return 'destructive'
-      if (status === 'sent') return 'default'
-      return 'outline'
+      if (status === 'failed') return 'danger'
+      if (status === 'sent') return 'success'
+      return 'muted'
     },
 
     formatDate(value) {

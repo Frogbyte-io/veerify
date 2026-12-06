@@ -2,7 +2,7 @@
   <div class="flex h-full flex-col">
     <!-- No conversation selected -->
     <div v-if="!conversationId" class="flex flex-1 flex-col items-center justify-center p-6 text-center">
-      <div class="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+      <div class="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
         <Icon name="lucide:mails" class="h-5 w-5" />
       </div>
       <p class="text-sm font-medium">No conversation selected</p>
@@ -300,7 +300,7 @@
         <p
           v-if="isInTrash"
           data-testid="support-thread-trash-note"
-          class="mt-2.5 rounded-md border bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground"
+          class="mt-2.5 rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground"
         >
           This conversation is in Trash and is deleted permanently 30 days after it was deleted.
         </p>

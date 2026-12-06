@@ -4,9 +4,9 @@
     <AuthCard v-if="isLoading" wide title="Edit Your Feedback">
       <div class="space-y-4">
         <Skeleton class="h-4 w-64" />
-        <Skeleton class="h-10 w-full" />
+        <Skeleton class="h-8 w-full" />
         <Skeleton class="h-36 w-full" />
-        <Skeleton class="h-10 w-28 ml-auto" />
+        <Skeleton class="h-8 w-28 ml-auto" />
       </div>
     </AuthCard>
 
@@ -17,7 +17,7 @@
 
     <!-- Success State -->
     <AuthCard v-else-if="saved" wide title="Feedback Updated" description="Your changes have been saved successfully.">
-      <Icon name="lucide:check-circle-2" class="mx-auto h-12 w-12 text-green-500" />
+      <Icon name="lucide:check-circle-2" class="mx-auto h-12 w-12 text-success" />
     </AuthCard>
 
     <!-- Edit Form -->

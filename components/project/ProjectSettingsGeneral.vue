@@ -1,83 +1,63 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:settings" class="h-5 w-5" />
-          General Settings
-        </CardTitle>
-        <CardDescription>Configure your project's basic information.</CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <div class="space-y-2">
-          <Label for="project-name">Project Name</Label>
+    <SettingsSection title="General Settings" description="Configure your project's basic information." padded>
+      <FieldGroup>
+        <Field>
+          <FieldLabel for="project-name">Project Name</FieldLabel>
           <Input id="project-name" v-model="form.name" placeholder="My Project" />
-        </div>
+        </Field>
 
-        <div class="space-y-2">
-          <Label for="project-slug">URL Slug</Label>
+        <Field>
+          <FieldLabel for="project-slug">URL Slug</FieldLabel>
           <Input id="project-slug" v-model="form.slug" placeholder="my-project" />
-          <p class="text-xs text-muted-foreground">Used in your public site URL.</p>
-        </div>
+          <FieldDescription>Used in your public site URL.</FieldDescription>
+        </Field>
 
-        <div class="space-y-2">
-          <Label for="project-description">Description</Label>
+        <Field>
+          <FieldLabel for="project-description">Description</FieldLabel>
           <Textarea
             id="project-description"
             v-model="form.description"
             placeholder="A brief description of your project"
             rows="3"
           />
-        </div>
-      </CardContent>
-    </Card>
+        </Field>
+      </FieldGroup>
+    </SettingsSection>
 
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:eye" class="h-5 w-5" />
-          Visibility
-        </CardTitle>
-        <CardDescription
-          >Control whether this project has a public site. Each product also has its own public or private
-          setting.</CardDescription
+    <SettingsSection
+      title="Visibility"
+      description="Control whether this project has a public site. Each product also has its own public or private setting."
+    >
+      <SettingsRow
+        icon="lucide:eye"
+        label="Public site"
+        description="When enabled, anyone can visit the project's public pages (public products only) without logging in."
+      >
+        <Switch v-model="form.isPublic" aria-label="Public site" />
+      </SettingsRow>
+
+      <div v-if="publicUrl" class="flex items-center justify-between gap-2 bg-muted/40 px-4 py-3">
+        <p class="min-w-0 text-sm">
+          <span class="font-medium">Public URL:</span>
+          <span class="ml-1 break-all text-muted-foreground">{{ publicUrl }}</span>
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="project-visibility-copy-url"
+          @click="copyPublicUrl"
         >
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <div class="flex items-center justify-between">
-          <div>
-            <p class="font-medium">Public site</p>
-            <p class="text-sm text-muted-foreground">
-              When enabled, anyone can visit the project's public pages (public products only) without logging in.
-            </p>
-          </div>
-          <Switch v-model="form.isPublic" aria-label="Public site" />
-        </div>
-
-        <div v-if="publicUrl" class="rounded-md bg-muted p-3 space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <p class="text-sm min-w-0">
-              <span class="font-medium">Public URL:</span>
-              <span class="ml-1 text-muted-foreground break-all">{{ publicUrl }}</span>
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="project-visibility-copy-url"
-              @click="copyPublicUrl"
-            >
-              <Icon name="lucide:copy" class="h-4 w-4 mr-2" />
-              Copy URL
-            </Button>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+          <Icon name="lucide:copy" class="h-4 w-4" />
+          Copy URL
+        </Button>
+      </div>
+    </SettingsSection>
 
     <div class="flex justify-end">
       <Button :disabled="isSaving || !hasChanges" @click="save">
-        <Icon v-if="isSaving" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+        <Icon v-if="isSaving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
         Save Changes
       </Button>
     </div>

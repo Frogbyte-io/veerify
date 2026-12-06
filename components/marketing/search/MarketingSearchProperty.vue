@@ -1,18 +1,15 @@
 <template>
-  <Card data-testid="search-property">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2" class="text-base">Choose a Search Console property</CardTitle>
-      <CardDescription>
-        We could not match {{ origin }} to a property on {{ email || 'the connected Google account' }}. Pick the one to
-        read.
-      </CardDescription>
-    </CardHeader>
-    <CardContent class="space-y-3">
+  <SettingsSection title="Choose a Search Console property" padded data-testid="search-property">
+    <template #description>
+      We could not match {{ origin }} to a property on {{ email || 'the connected Google account' }}. Pick the one to
+      read.
+    </template>
+    <div class="space-y-3">
       <p v-if="!canManage" class="text-sm text-muted-foreground">Only project admins can choose the property.</p>
 
       <div v-else-if="isLoading" class="space-y-2">
-        <Skeleton class="h-10 w-full" />
-        <Skeleton class="h-10 w-full" />
+        <Skeleton class="h-8 w-full" />
+        <Skeleton class="h-8 w-full" />
       </div>
 
       <div v-else-if="error" class="flex items-center gap-2 text-sm text-destructive">
@@ -41,8 +38,8 @@
       </ul>
 
       <p v-if="saveError" class="text-sm text-destructive" role="alert">{{ saveError }}</p>
-    </CardContent>
-  </Card>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

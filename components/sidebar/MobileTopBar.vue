@@ -33,7 +33,7 @@
       <NotificationBell class="shrink-0" />
     </template>
     <template v-else>
-      <Skeleton class="size-8 shrink-0 rounded-lg" />
+      <Skeleton class="size-8 shrink-0 rounded-md" />
       <Skeleton class="h-4 w-28" />
     </template>
   </header>

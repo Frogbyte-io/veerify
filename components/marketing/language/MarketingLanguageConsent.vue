@@ -1,69 +1,60 @@
 <template>
-  <Card data-testid="language-consent">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2" class="flex items-center gap-2">
-        <Icon name="lucide:shield-check" class="h-5 w-5" />
-        Data sent to your AI provider
-      </CardTitle>
-      <CardDescription>
-        Nothing is sent unless you switch a source on. Both sources are off by default and apply to your whole
-        workspace.
-      </CardDescription>
-    </CardHeader>
+  <SettingsSection
+    title="Data sent to your AI provider"
+    description="Nothing is sent unless you switch a source on. Both sources are off by default and apply to your whole workspace."
+    data-testid="language-consent"
+  >
+    <ul class="space-y-1 px-4 py-3 text-[13px] text-muted-foreground" data-testid="language-consent-details">
+      <li>
+        <span class="font-medium text-foreground">What:</span>
+        feedback titles, descriptions and public comments, and the text of incoming customer inbox messages for this
+        product. Hidden feedback, internal notes and agent replies are never used. Feedback created from an inbox
+        conversation counts as inbox text. Titles of feedback linked to changelog entries are also included in
+        announcement drafts when feedback text is on.
+      </li>
+      <li>
+        <span class="font-medium text-foreground">When:</span>
+        only items from the last 90 days, newest first, at most 300 items per analysis.
+      </li>
+      <li>
+        <span class="font-medium text-foreground">Privacy:</span>
+        email addresses, links and phone numbers are removed before anything leaves Veerify. Names are not sent.
+      </li>
+      <li>
+        <span class="font-medium text-foreground">Who receives it:</span>
+        your own Anthropic key (or another provider key you added, if there is no valid Anthropic key), so the text goes
+        to that provider under your account and terms. Veerify does not use any other AI service for this.
+      </li>
+    </ul>
 
-    <CardContent class="space-y-5">
-      <ul class="space-y-1 text-sm text-muted-foreground" data-testid="language-consent-details">
-        <li>
-          <span class="font-medium text-foreground">What:</span>
-          feedback titles, descriptions and public comments, and the text of incoming customer inbox messages for this
-          product. Hidden feedback, internal notes and agent replies are never used. Feedback created from an inbox
-          conversation counts as inbox text. Titles of feedback linked to changelog entries are also included in
-          announcement drafts when feedback text is on.
-        </li>
-        <li>
-          <span class="font-medium text-foreground">When:</span>
-          only items from the last 90 days, newest first, at most 300 items per analysis.
-        </li>
-        <li>
-          <span class="font-medium text-foreground">Privacy:</span>
-          email addresses, links and phone numbers are removed before anything leaves Veerify. Names are not sent.
-        </li>
-        <li>
-          <span class="font-medium text-foreground">Who receives it:</span>
-          your own Anthropic key (or another provider key you added, if there is no valid Anthropic key), so the text
-          goes to that provider under your account and terms. Veerify does not use any other AI service for this.
-        </li>
-      </ul>
+    <SettingsRow
+      label="Feedback text"
+      label-for="language-consent-feedback"
+      description="Visible feedback posts and public comments"
+    >
+      <Switch
+        id="language-consent-feedback"
+        :model-value="consent.allowFeedbackText"
+        :disabled="!canManage || saving"
+        data-testid="language-consent-feedback"
+        @update:model-value="toggle('allowFeedbackText', $event)"
+      />
+    </SettingsRow>
+    <SettingsRow
+      label="Inbox text"
+      label-for="language-consent-support"
+      description="Incoming customer messages in your inbox"
+    >
+      <Switch
+        id="language-consent-support"
+        :model-value="consent.allowSupportText"
+        :disabled="!canManage || saving"
+        data-testid="language-consent-support"
+        @update:model-value="toggle('allowSupportText', $event)"
+      />
+    </SettingsRow>
 
-      <div class="space-y-3">
-        <div class="flex items-center justify-between gap-4 rounded-md border p-3">
-          <div>
-            <Label for="language-consent-feedback" class="font-medium">Feedback text</Label>
-            <p class="text-xs text-muted-foreground">Visible feedback posts and public comments</p>
-          </div>
-          <Switch
-            id="language-consent-feedback"
-            :model-value="consent.allowFeedbackText"
-            :disabled="!canManage || saving"
-            data-testid="language-consent-feedback"
-            @update:model-value="toggle('allowFeedbackText', $event)"
-          />
-        </div>
-        <div class="flex items-center justify-between gap-4 rounded-md border p-3">
-          <div>
-            <Label for="language-consent-support" class="font-medium">Inbox text</Label>
-            <p class="text-xs text-muted-foreground">Incoming customer messages in your inbox</p>
-          </div>
-          <Switch
-            id="language-consent-support"
-            :model-value="consent.allowSupportText"
-            :disabled="!canManage || saving"
-            data-testid="language-consent-support"
-            @update:model-value="toggle('allowSupportText', $event)"
-          />
-        </div>
-      </div>
-
+    <div v-if="!canManage || consent.consentedAt || error" class="space-y-1 bg-muted/40 px-4 py-3">
       <p v-if="!canManage" class="text-sm text-muted-foreground" data-testid="language-consent-readonly">
         Only workspace owners and admins can change these settings.
       </p>
@@ -71,7 +62,7 @@
         Last changed by {{ consent.consentedBy || 'a former member' }} on {{ formatDate(consent.consentedAt) }}.
       </p>
       <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-    </CardContent>
+    </div>
 
     <Dialog :open="pending !== null" @update:open="onDialogOpen">
       <DialogContent class="sm:max-w-[520px]" data-testid="language-consent-dialog">
@@ -91,7 +82,7 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </Card>
+  </SettingsSection>
 </template>
 
 <script>

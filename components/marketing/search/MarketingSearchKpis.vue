@@ -1,13 +1,13 @@
 <template>
-  <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" data-testid="search-kpis">
+  <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="search-kpis">
     <Card v-for="kpi in kpis" :key="kpi.key" :data-testid="`search-kpi-${kpi.key}`">
-      <CardContent class="p-4">
-        <p class="text-sm text-muted-foreground">{{ kpi.label }}</p>
+      <CardContent>
+        <p class="text-[13px] text-muted-foreground">{{ kpi.label }}</p>
         <p class="mt-1 text-2xl font-semibold tabular-nums">{{ kpi.value }}</p>
         <p
           v-if="kpi.delta"
           class="mt-1 text-xs tabular-nums"
-          :class="kpi.delta.good ? 'text-emerald-600' : 'text-destructive'"
+          :class="kpi.delta.good ? 'text-success' : 'text-destructive'"
         >
           {{ kpi.delta.text }}
           <span class="text-muted-foreground">vs previous {{ days }} days</span>

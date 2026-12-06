@@ -1,30 +1,28 @@
 <template>
   <section class="flex flex-col gap-2" data-testid="overview-needs-you">
     <div class="flex flex-wrap items-baseline gap-2">
-      <h2 class="text-sm font-semibold">Needs you</h2>
+      <h2 class="text-[15px] font-semibold">Needs you</h2>
       <p v-if="subtitle" class="text-xs text-muted-foreground">{{ subtitle }}</p>
     </div>
-    <div class="overflow-hidden rounded-xl border bg-card">
+    <div class="overflow-hidden rounded-lg border bg-card">
       <div
         v-if="todos.length === 0"
         class="px-4 py-6 text-center text-muted-foreground"
         data-testid="overview-caught-up"
       >
-        <Icon name="lucide:circle-check" class="mx-auto mb-1.5 h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+        <Icon name="lucide:circle-check" class="mx-auto mb-1.5 h-5 w-5 text-success" />
         <p class="text-sm">You're all caught up.</p>
       </div>
       <ul v-else class="divide-y">
         <li
           v-for="todo in todos"
           :key="todo.key"
-          class="flex items-center gap-3 px-3.5 py-2.5"
+          class="flex items-center gap-3 px-4 py-3"
           :data-testid="`overview-todo-${todo.key}`"
         >
-          <span :class="cn('grid size-[30px] shrink-0 place-items-center rounded-lg', toneClass(todo.tone))">
-            <Icon :name="todo.icon" class="h-4 w-4" />
-          </span>
+          <Icon :name="todo.icon" :class="cn('h-4 w-4 shrink-0', toneClass(todo.tone))" />
           <div class="min-w-0 flex-1">
-            <p class="text-sm font-semibold">{{ todo.title }}</p>
+            <p class="text-sm font-medium">{{ todo.title }}</p>
             <div class="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
               <ProjectTag v-if="todo.project && allProjects" :project="withIdentity(todo.project)" />
               <span v-if="todo.lead">{{ todo.lead }}</span>
@@ -64,10 +62,10 @@ import { cn } from '~/lib/utils'
 import { findScopeProject } from '~/lib/project-scope'
 
 const TONES = {
-  urgent: 'bg-destructive/15 text-destructive',
-  inbox: 'bg-primary/15 text-primary',
-  feedback: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
-  changelog: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
+  urgent: 'text-destructive',
+  inbox: 'text-muted-foreground',
+  feedback: 'text-warning',
+  changelog: 'text-success',
 }
 
 /**

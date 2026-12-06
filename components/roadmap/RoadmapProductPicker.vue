@@ -1,6 +1,6 @@
 <template>
   <div data-testid="roadmap-product-picker">
-    <Skeleton v-if="isLoading" class="h-9 w-48" />
+    <Skeleton v-if="isLoading" class="h-7 w-48" />
 
     <div v-else-if="error" class="flex items-center gap-2 text-sm text-destructive">
       <span>{{ error }}</span>
@@ -81,7 +81,7 @@ export default {
   methods: {
     chipClass(active) {
       return cn(
-        'rounded-full border px-3 py-1 text-sm transition-colors',
+        'inline-flex h-7 items-center rounded-full border px-2.5 text-xs transition-colors',
         active ? 'bg-primary text-primary-foreground border-primary' : 'text-muted-foreground hover:bg-accent'
       )
     },

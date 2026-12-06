@@ -172,6 +172,6 @@ export function formatMinutes(total: number): string {
 /** Colour class for one day bar: grey no checks, green all passed, amber up to 10% failed, red more than 10%. */
 export function dayBarClass(day: { checks: number; failures: number }): string {
   if (!day.checks) return 'bg-muted'
-  if (day.failures === 0) return 'bg-emerald-500'
-  return day.failures / day.checks > 0.1 ? 'bg-red-500' : 'bg-amber-500'
+  if (day.failures === 0) return 'bg-success'
+  return day.failures / day.checks > 0.1 ? 'bg-destructive' : 'bg-warning'
 }

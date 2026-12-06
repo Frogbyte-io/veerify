@@ -39,7 +39,7 @@
             <Skeleton class="h-20 w-3/5" />
           </div>
           <div class="mx-auto w-full max-w-3xl p-4">
-            <Skeleton class="h-28 w-full rounded-xl" />
+            <Skeleton class="h-28 w-full rounded-lg" />
           </div>
         </div>
       </div>
@@ -54,73 +54,81 @@
           <PageHeader title="Inbox" description="Conversations with your customers" />
 
           <!-- Project error -->
-          <Card v-if="projectError">
-            <CardContent class="py-8 text-center">
-              <Icon name="lucide:alert-circle" class="mx-auto mb-3 h-8 w-8 text-destructive" />
-              <p class="mb-2 font-medium">Failed to load the project</p>
-              <p class="mb-4 text-sm text-muted-foreground">{{ projectError }}</p>
+          <Empty v-if="projectError" class="border">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><Icon name="lucide:alert-circle" class="text-destructive" /></EmptyMedia>
+              <EmptyTitle class="text-[15px] font-semibold">Failed to load the project</EmptyTitle>
+              <EmptyDescription>{{ projectError }}</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
               <Button variant="outline" @click="initProjectContext">
                 <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
                 Try again
               </Button>
-            </CardContent>
-          </Card>
+            </EmptyContent>
+          </Empty>
 
           <!-- Inbox switched off for this project -->
-          <Card v-else-if="supportDisabled" data-testid="support-disabled">
-            <CardContent class="space-y-3 py-10 text-center">
-              <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-                <Icon name="lucide:life-buoy" class="h-6 w-6 text-muted-foreground" />
-              </div>
-              <p v-if="combined" class="font-medium">Inbox is switched off in every project</p>
-              <p v-else class="font-medium">Inbox is switched off for this project</p>
-              <p v-if="combined" class="text-sm text-muted-foreground">
+          <Empty v-else-if="supportDisabled" class="border" data-testid="support-disabled">
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><Icon name="lucide:life-buoy" /></EmptyMedia>
+              <EmptyTitle v-if="combined" class="text-[15px] font-semibold">
+                Inbox is switched off in every project
+              </EmptyTitle>
+              <EmptyTitle v-else class="text-[15px] font-semibold">Inbox is switched off for this project</EmptyTitle>
+              <EmptyDescription v-if="combined">
                 Pick a project and switch Inbox on under Project settings, Tools.
-              </p>
-              <template v-else-if="activeProject?.role === 'admin'">
-                <p class="text-sm text-muted-foreground">Switch it on under Project settings, Tools.</p>
-                <Button as-child variant="outline">
-                  <NuxtLink to="/project/settings?tab=tools">
-                    <Icon name="lucide:layout-grid" class="mr-2 h-4 w-4" />
-                    Project settings: Tools
-                  </NuxtLink>
-                </Button>
-              </template>
-              <p v-else class="flex items-center justify-center gap-1.5 text-sm text-muted-foreground">
+              </EmptyDescription>
+              <EmptyDescription v-else-if="activeProject?.role === 'admin'">
+                Switch it on under Project settings, Tools.
+              </EmptyDescription>
+              <EmptyDescription v-else class="flex items-center justify-center gap-1.5">
                 <Icon name="lucide:lock" class="h-3.5 w-3.5" />
                 Project admins can switch Inbox on.
-              </p>
-            </CardContent>
-          </Card>
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent v-if="!combined && activeProject?.role === 'admin'">
+              <Button as-child variant="outline">
+                <NuxtLink to="/project/settings?tab=tools">
+                  <Icon name="lucide:layout-grid" class="mr-2 h-4 w-4" />
+                  Project settings: Tools
+                </NuxtLink>
+              </Button>
+            </EmptyContent>
+          </Empty>
 
           <!-- No inbox yet: point to settings, where managers create one -->
-          <Card v-else data-testid="support-inbox-empty">
-            <CardContent class="py-8 text-center">
-              <div
-                v-if="inboxAccessError"
-                data-testid="support-inbox-access-error"
-                class="mb-4 text-sm text-destructive"
-                role="alert"
-              >
-                {{ inboxAccessError }}
-              </div>
-              <Icon name="lucide:inbox" class="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-              <p class="mb-2 font-medium" data-testid="support-no-assignment">No inboxes are assigned to you.</p>
-              <p v-if="combined" class="mx-auto max-w-md text-sm text-muted-foreground">
+          <Empty v-else class="border" data-testid="support-inbox-empty">
+            <div
+              v-if="inboxAccessError"
+              data-testid="support-inbox-access-error"
+              class="text-sm text-destructive"
+              role="alert"
+            >
+              {{ inboxAccessError }}
+            </div>
+            <EmptyHeader>
+              <EmptyMedia variant="icon"><Icon name="lucide:inbox" /></EmptyMedia>
+              <EmptyTitle class="text-[15px] font-semibold" data-testid="support-no-assignment">
+                No inboxes are assigned to you.
+              </EmptyTitle>
+              <EmptyDescription v-if="combined" class="max-w-md">
                 Pick a project to create an inbox in its settings, or ask an inbox administrator to add you to one.
-              </p>
-              <p v-else class="mx-auto mb-4 max-w-md text-sm text-muted-foreground">
+              </EmptyDescription>
+              <EmptyDescription v-else class="max-w-md">
                 Admins can create an inbox and set up domains, addresses and agents in inbox settings. Otherwise, ask an
                 inbox administrator to add you to an inbox.
-              </p>
-              <Button v-if="!combined" as-child>
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent v-if="!combined">
+              <Button as-child>
                 <NuxtLink to="/inbox/settings" data-testid="support-inbox-empty-settings">
                   <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
                   Open inbox settings
                 </NuxtLink>
               </Button>
-            </CardContent>
-          </Card>
+            </EmptyContent>
+          </Empty>
         </PageContainer>
       </div>
 
@@ -253,7 +261,7 @@
                 class="border-t p-3"
                 data-testid="support-composer-skeleton"
               >
-                <Skeleton class="h-28 w-full rounded-xl" />
+                <Skeleton class="h-28 w-full rounded-lg" />
               </div>
               <SupportComposer
                 v-else-if="selectedConversationId"

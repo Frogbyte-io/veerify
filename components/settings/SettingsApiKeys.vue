@@ -1,66 +1,65 @@
 <template>
-  <div class="bg-card rounded-lg border" data-testid="user-api-keys">
-    <div class="p-6 border-b flex items-start justify-between gap-4">
-      <div>
-        <h2 class="text-lg font-semibold">API keys</h2>
-        <p class="text-sm text-muted-foreground">
-          A personal API key acts as you, with your permissions. Use it to let an agent such as Claude Code work in
-          Veerify on your behalf. Keep it secret and revoke it when it is no longer needed.
-        </p>
-      </div>
-      <Button data-testid="user-api-keys-create" class="shrink-0" @click="openCreateDialog">
-        <Icon name="lucide:plus" class="h-4 w-4 mr-2" />
+  <SettingsSection
+    data-testid="user-api-keys"
+    title="API keys"
+    description="A personal API key acts as you, with your permissions. Use it to let an agent such as Claude Code work in Veerify on your behalf. Keep it secret and revoke it when it is no longer needed."
+  >
+    <template #actions>
+      <Button data-testid="user-api-keys-create" size="sm" @click="openCreateDialog">
+        <Icon name="lucide:plus" class="h-4 w-4" />
         Create key
       </Button>
+    </template>
+
+    <div v-if="isLoading" class="divide-y" data-testid="user-api-keys-loading">
+      <div v-for="i in 3" :key="i" class="space-y-1.5 px-4 py-3">
+        <Skeleton class="h-4 w-40" />
+        <Skeleton class="h-3.5 w-24" />
+        <Skeleton class="h-3 w-72" />
+      </div>
     </div>
 
-    <div class="p-6">
-      <div v-if="isLoading" class="space-y-3" data-testid="user-api-keys-loading">
-        <Skeleton v-for="i in 3" :key="i" class="h-16 w-full" />
-      </div>
+    <div v-else-if="error" class="px-4 py-6 text-center" data-testid="user-api-keys-error">
+      <p class="mb-2 text-sm text-destructive">{{ error }}</p>
+      <Button variant="outline" size="sm" @click="loadKeys">Retry</Button>
+    </div>
 
-      <div v-else-if="error" class="text-center py-4" data-testid="user-api-keys-error">
-        <p class="text-sm text-destructive mb-2">{{ error }}</p>
-        <Button variant="outline" size="sm" @click="loadKeys">Retry</Button>
-      </div>
+    <div v-else-if="keys.length === 0" class="p-8 text-center text-sm text-muted-foreground">No API keys yet</div>
 
-      <div v-else-if="keys.length === 0" class="text-center py-8 text-sm text-muted-foreground">No API keys yet</div>
-
-      <div v-else class="space-y-3">
-        <div
-          v-for="apiKey in keys"
-          :key="apiKey.id"
-          data-testid="user-api-key-row"
-          class="flex items-center justify-between gap-4 rounded-lg border p-4"
-        >
-          <div class="min-w-0 space-y-1">
-            <div class="flex items-center gap-2">
-              <p class="font-medium truncate">{{ apiKey.name }}</p>
-              <Badge v-if="apiKey.createdVia === 'device'" variant="outline" data-testid="user-api-key-device-badge">
-                via device login
-              </Badge>
-              <Badge v-if="apiKey.revokedAt" variant="destructive">Revoked</Badge>
-              <Badge v-else-if="isExpired(apiKey)" variant="secondary">Expired</Badge>
-            </div>
-            <p class="text-sm font-mono text-muted-foreground">{{ apiKey.keyPrefix }}…</p>
-            <p class="text-xs text-muted-foreground">
-              Created {{ formatDate(apiKey.createdAt) }} · Last used
-              {{ apiKey.lastUsedAt ? formatDate(apiKey.lastUsedAt) : 'Never' }} ·
-              {{ apiKey.expiresAt ? `Expires ${formatDate(apiKey.expiresAt)}` : 'Never expires' }}
-            </p>
+    <div v-else class="divide-y">
+      <div
+        v-for="apiKey in keys"
+        :key="apiKey.id"
+        data-testid="user-api-key-row"
+        class="flex items-center justify-between gap-4 px-4 py-3"
+      >
+        <div class="min-w-0 space-y-0.5">
+          <div class="flex items-center gap-2">
+            <p class="truncate text-sm font-medium">{{ apiKey.name }}</p>
+            <Badge v-if="apiKey.createdVia === 'device'" variant="outline" data-testid="user-api-key-device-badge">
+              via device login
+            </Badge>
+            <Badge v-if="apiKey.revokedAt" variant="danger">Revoked</Badge>
+            <Badge v-else-if="isExpired(apiKey)" variant="muted">Expired</Badge>
           </div>
-          <Button
-            v-if="!apiKey.revokedAt"
-            data-testid="user-api-key-revoke"
-            variant="ghost"
-            size="sm"
-            class="text-destructive hover:text-destructive"
-            @click="openRevokeDialog(apiKey)"
-          >
-            <Icon name="lucide:trash-2" class="w-4 h-4 mr-2" />
-            Revoke
-          </Button>
+          <p class="font-mono text-[13px] text-muted-foreground">{{ apiKey.keyPrefix }}…</p>
+          <p class="text-xs text-muted-foreground">
+            Created {{ formatDate(apiKey.createdAt) }} · Last used
+            {{ apiKey.lastUsedAt ? formatDate(apiKey.lastUsedAt) : 'Never' }} ·
+            {{ apiKey.expiresAt ? `Expires ${formatDate(apiKey.expiresAt)}` : 'Never expires' }}
+          </p>
         </div>
+        <Button
+          v-if="!apiKey.revokedAt"
+          data-testid="user-api-key-revoke"
+          variant="ghost"
+          size="sm"
+          class="text-destructive hover:text-destructive"
+          @click="openRevokeDialog(apiKey)"
+        >
+          <Icon name="lucide:trash-2" class="h-4 w-4" />
+          Revoke
+        </Button>
       </div>
     </div>
 
@@ -89,7 +88,7 @@
               id="user-api-key-expiry"
               v-model="newKeyExpiry"
               data-testid="user-api-key-expiry"
-              class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs"
+              class="h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs"
             >
               <option v-for="option in expiryOptions" :key="option.label" :value="option.value">
                 {{ option.label }}
@@ -101,7 +100,7 @@
         <DialogFooter>
           <Button variant="outline" @click="showCreateDialog = false">Cancel</Button>
           <Button data-testid="user-api-key-submit" :disabled="isCreating || !newKeyName.trim()" @click="createKey">
-            <Icon v-if="isCreating" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="isCreating" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Create
           </Button>
         </DialogFooter>
@@ -177,13 +176,13 @@
             :disabled="isRevoking"
             @click="revokeKey"
           >
-            <Icon v-if="isRevoking" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="isRevoking" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Revoke
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </div>
+  </SettingsSection>
 </template>
 
 <script>
