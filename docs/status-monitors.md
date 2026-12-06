@@ -66,8 +66,8 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
 
 ## API and MCP
 
-All routes are under `/api/status/projects/[projectId]` and work with personal API keys, so agents can use them
-through MCP `search_api` / `call_api`. Members read; project admins change monitors.
+Per-project routes are under `/api/status/projects/[projectId]` (the All projects list is `GET /api/status/combined`,
+below). All work with personal API keys, so agents can use them through MCP `search_api` / `call_api`. Members read; project admins change monitors.
 
 | Method   | Path                                   | Purpose                                                                                     |
 | -------- | -------------------------------------- | ------------------------------------------------------------------------------------------- |

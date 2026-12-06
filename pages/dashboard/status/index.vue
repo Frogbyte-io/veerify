@@ -548,6 +548,7 @@ export default {
       if (!this.project) return
       if (!initial) this.isLoading = true
       this.error = null
+      this.refreshError = null
       const key = this.listKey()
       const request = ++this.listRequest
       try {
