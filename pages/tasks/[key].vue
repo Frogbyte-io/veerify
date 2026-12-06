@@ -58,15 +58,33 @@
         />
         <div class="space-y-1">
           <Label for="task-description">Description</Label>
-          <Textarea
+          <TaskMentionTextarea
             id="task-description"
             v-model="draft.description"
-            class="min-h-[240px]"
-            placeholder="Add details, steps or acceptance criteria (markdown)"
-            data-testid="task-description"
+            :members="members"
+            textarea-class="min-h-[240px]"
+            placeholder="Add details, steps or acceptance criteria (markdown). Type @ to mention someone."
+            testid="task-description"
             @blur="saveDescription"
           />
+          <TaskMentionText
+            v-if="descriptionHasMentions"
+            class="rounded-md bg-muted/40 p-2 text-muted-foreground"
+            :text="task.description"
+            :members="members"
+            data-testid="task-description-preview"
+          />
         </div>
+        <TaskFeedbackLinks
+          ref="feedback"
+          :api="taskApi"
+          :project-id="project.id"
+          :task-status="task.status"
+          @changed="refreshActivity"
+        />
+        <TaskLinks ref="links" :api="taskApi" />
+        <TaskComments ref="comments" :api="taskApi" :members="members" :can-manage="isAdmin" />
+        <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
 
       <aside class="space-y-4 text-sm">
@@ -103,6 +121,21 @@
             <option v-for="option in priorities" :key="option.value" :value="option.value">
               {{ option.label }}
             </option>
+          </select>
+        </label>
+        <label class="block space-y-1">
+          <span class="text-xs text-muted-foreground">Epic</span>
+          <select
+            :value="task.epicId || ''"
+            :class="selectClass"
+            data-testid="task-epic"
+            @change="save({ epicId: $event.target.value || null })"
+          >
+            <option value="">No epic</option>
+            <option v-if="task.epic && !epics.some((epic) => epic.id === task.epicId)" :value="task.epicId">
+              {{ task.epic.key }} {{ task.epic.title }}
+            </option>
+            <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
           </select>
         </label>
         <div class="space-y-1">
@@ -156,6 +189,7 @@
       v-model:open="showCreate"
       :project-id="project.id"
       :members="members"
+      :epics="epics"
       @created="onCreated"
     />
   </PageContainer>
@@ -180,6 +214,7 @@ import {
   planFieldSave,
   reconcileDraftField,
 } from '~/lib/tasks-view'
+import { parseMentions } from '~/lib/task-mentions'
 
 const TEXT_FIELDS = ['title', 'description']
 
@@ -221,6 +256,12 @@ export default {
   computed: {
     busy() {
       return this.deleting || this.savesInFlight > 0
+    },
+    taskApi() {
+      return this.task ? this.tasksApi(`/${this.task.id}`) : ''
+    },
+    descriptionHasMentions() {
+      return parseMentions(this.task?.description || '').length > 0
     },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
@@ -271,7 +312,7 @@ export default {
 
     async loadTasksData() {
       if (this.notFound) return
-      await Promise.all([this.fetchTask(), this.loadMembers()])
+      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics()])
     },
 
     async fetchTask() {
@@ -327,6 +368,9 @@ export default {
     /** Someone changed a task of the project: refetch now, or once typing and saving are over. */
     async onTasksRealtimeChange() {
       if (!this.ready || !this.task) return
+      // Sections keep their own drafts, so they refresh right away.
+      for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load()
+      this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
     },
@@ -355,6 +399,7 @@ export default {
         await previous
         const response = await $fetch(url, { method: 'PATCH', body })
         this.applyTask(response.data, sent)
+        this.refreshActivity()
         return true
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
@@ -367,6 +412,10 @@ export default {
         this.writeVersion++
         this.runPendingRefresh()
       }
+    },
+
+    refreshActivity() {
+      this.$refs.activity?.load()
     },
 
     save(patch) {
