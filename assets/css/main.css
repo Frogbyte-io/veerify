@@ -3,7 +3,7 @@
 
 @custom-variant dark (&:is(.dark *));
 /* Phones sideways, a foldable's cover screen in landscape; mirrors SHORT_LANDSCAPE_MEDIA_QUERY (lib/mobile-shell.ts). */
-@custom-variant short-landscape (@media (orientation: landscape) and (max-height: 500px));
+@custom-variant short-landscape (@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px));
 
 @theme inline {
   --color-background: var(--background);

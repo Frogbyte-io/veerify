@@ -29,7 +29,7 @@ export const COMPACT_MEDIA_QUERY = '(max-width: 1023px)'
  * bar above and below the content. The tab bar becomes a rail on the left and the inbox shows one pane at
  * a time. Only applies inside the compact shell.
  */
-export const SHORT_LANDSCAPE_MEDIA_QUERY = '(orientation: landscape) and (max-height: 500px)'
+export const SHORT_LANDSCAPE_MEDIA_QUERY = '(orientation: landscape) and (max-height: 500px) and (max-width: 1023px)'
 
 /** Screens with an on-screen keyboard, where the tab bar steps aside while typing. */
 export const TOUCH_MEDIA_QUERY = '(pointer: coarse)'
