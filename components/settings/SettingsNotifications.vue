@@ -131,6 +131,18 @@
             />
           </div>
 
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="font-medium">Task Mentions</h3>
+              <p class="text-sm text-muted-foreground">When someone mentions you in a task or its comments</p>
+            </div>
+            <Switch
+              :model-value="preferences.taskMentions"
+              data-testid="pref-task-mentions"
+              @update:model-value="updatePreference('taskMentions', $event)"
+            />
+          </div>
+
           <SidebarSeparator />
 
           <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Marketing</p>
@@ -170,6 +182,7 @@ export default {
         conversationAssigned: true,
         conversationMentions: true,
         taskAssigned: true,
+        taskMentions: true,
         marketingDigest: true,
       },
     }
