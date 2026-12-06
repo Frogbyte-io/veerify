@@ -154,9 +154,13 @@ export async function updateEpic(projectId: string, epicId: string, patch: Updat
 
 /** Deletes an epic; its tasks stay, with no epic (FK `set null`). */
 export async function deleteEpic(projectId: string, epicId: string): Promise<void> {
-  const deleted = await db
-    .delete(epic)
-    .where(and(eq(epic.id, epicId), eq(epic.projectId, projectId)))
-    .returning({ id: epic.id })
-  if (!deleted.length) epicNotFound()
+  await db.transaction(async (tx) => {
+    // Same lock as task writes, so clearing `task.epic_id` never interleaves with them.
+    await lockProjectTasks(tx, projectId)
+    const deleted = await tx
+      .delete(epic)
+      .where(and(eq(epic.id, epicId), eq(epic.projectId, projectId)))
+      .returning({ id: epic.id })
+    if (!deleted.length) epicNotFound()
+  })
 }

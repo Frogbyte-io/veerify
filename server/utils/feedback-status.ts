@@ -1,3 +1,4 @@
+import { createError } from 'h3'
 import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackStatus, feedbackSubscription } from '~/server/database/schema/feedback'
@@ -5,6 +6,7 @@ import { sendStatusChangeNotificationEmail } from '~/lib/email'
 import { onFeedbackStatusChanged } from '~/server/services/marketing/reviews/hooks'
 import { SYSTEM_STATUSES } from '~/server/utils/project-statuses'
 import { createLogger } from '~/server/utils/logger'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { notifyProjectMembers, notifyFeedbackSubscribers } from '~/server/utils/notifications'
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { notifyLinkedFeedbackContacts } from '~/server/utils/feedback-support-notifications'
@@ -37,7 +39,15 @@ export async function changeFeedbackStatus(
   const now = new Date()
   const match = options.onlyFromCurrent ? and(eq(feedback.id, id), eq(feedback.status, fb.status)) : eq(feedback.id, id)
   const [updated] = await db.update(feedback).set({ status, updatedAt: now }).where(match).returning()
-  if (!updated) return options.onlyFromCurrent ? null : fb
+  if (!updated) {
+    if (options.onlyFromCurrent) return null
+    // Deleted between the caller's lookup and this update: same answer as the lookup would give.
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Feedback not found'),
+    })
+  }
   if (updated.status === fb.status) return updated
 
   const subscribedEmails = new Set<string>()

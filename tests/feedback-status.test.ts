@@ -91,3 +91,11 @@ describe('changeFeedbackStatus onlyFromCurrent', () => {
     expect(mocks.notifyProjectMembers).not.toHaveBeenCalled()
   })
 })
+
+describe('changeFeedbackStatus on a deleted post', () => {
+  it('answers 404 like the route lookup and sends nothing', async () => {
+    mocks.updated = undefined as never
+    await expect(changeFeedbackStatus(fb, 'completed', actor)).rejects.toMatchObject({ statusCode: 404 })
+    expect(mocks.notifyProjectMembers).not.toHaveBeenCalled()
+  })
+})
