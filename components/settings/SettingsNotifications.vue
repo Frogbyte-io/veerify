@@ -117,6 +117,22 @@
 
           <SidebarSeparator />
 
+          <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Tasks</p>
+
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="font-medium">Task Assigned</h3>
+              <p class="text-sm text-muted-foreground">When someone assigns you a task</p>
+            </div>
+            <Switch
+              :model-value="preferences.taskAssigned"
+              data-testid="pref-task-assigned"
+              @update:model-value="updatePreference('taskAssigned', $event)"
+            />
+          </div>
+
+          <SidebarSeparator />
+
           <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Marketing</p>
 
           <div class="flex items-center justify-between">
@@ -153,6 +169,7 @@ export default {
         newComments: true,
         conversationAssigned: true,
         conversationMentions: true,
+        taskAssigned: true,
         marketingDigest: true,
       },
     }

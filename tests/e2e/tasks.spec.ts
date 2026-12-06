@@ -159,3 +159,29 @@ test('an unknown task key shows not found', async ({ page }) => {
   await page.goto('/tasks/NOPE-999', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
 })
+
+test('an admin changes the task key and the board uses it', async ({ page }) => {
+  await login(page)
+  const newKey = `T${String(RUN).slice(-6)}`
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('tasks-settings-link').click({ timeout: 30_000 })
+  await expect(page).toHaveURL(/\/tasks\/settings$/)
+
+  const keyInput = page.getByTestId('tasks-settings-key')
+  await expect(keyInput).toBeEditable({ timeout: 30_000 })
+  await keyInput.fill(newKey.toLowerCase())
+  await expect(keyInput).toHaveValue(newKey)
+  await page.getByTestId('tasks-settings-retention').fill('30')
+  await page.getByTestId('tasks-settings-save').click()
+  await expect(page.getByTestId('tasks-settings-save')).toBeDisabled({ timeout: 15_000 })
+  expect(await taskKey(page)).toBe(newKey)
+
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-card-${newKey}-1`)).toBeVisible({ timeout: 30_000 })
+})
+
+test('notification settings offer a task assigned toggle', async ({ page }) => {
+  await login(page)
+  await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('pref-task-assigned')).toBeVisible({ timeout: 30_000 })
+})
