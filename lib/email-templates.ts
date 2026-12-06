@@ -940,3 +940,78 @@ You get these because you turned on status alert emails for ${projectName}. Turn
 
   return { subject, html, text }
 }
+
+// ---------------------------------------------------------------------------
+// Newsletter (docs/plans/2026-12-05-newsletter/design.md)
+// ---------------------------------------------------------------------------
+
+interface NewsletterConfirmationTemplateOptions {
+  projectName: string
+  /** Lists this confirmation covers, each with the consent wording the person is agreeing to. */
+  lists: Array<{ name: string; consentText: string }>
+  confirmUrl: string
+  /** Preference page, so the person can withdraw later without a login. */
+  preferencesUrl: string
+  expiresInDays: number
+}
+
+/** Double opt-in: asks the address owner to confirm before anything else is sent. */
+export function newsletterConfirmationTemplate({
+  projectName,
+  lists,
+  confirmUrl,
+  preferencesUrl,
+  expiresInDays,
+}: NewsletterConfirmationTemplateOptions) {
+  const project = oneLine(projectName)
+  const subject = `Confirm your subscription to ${project}`
+  const many = lists.length > 1
+  const intro = many
+    ? `Someone, hopefully you, asked to receive these newsletters from ${project}:`
+    : `Someone, hopefully you, asked to receive the ${oneLine(lists[0]?.name ?? 'newsletter')} newsletter from ${project}.`
+
+  const listHtml = many
+    ? `<ul style="color:#444;padding-left:20px">${lists.map((list) => `<li><strong>${escapeHtml(oneLine(list.name))}</strong></li>`).join('')}</ul>`
+    : ''
+  const consentHtml = lists
+    .map(
+      (list) =>
+        `<p style="color:#666;font-size:13px;margin:4px 0">${many ? `<strong>${escapeHtml(oneLine(list.name))}:</strong> ` : ''}${escapeHtml(oneLine(list.consentText))}</p>`
+    )
+    .join('')
+
+  const html = `
+    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px">
+      <h2 style="color:#1a1a1a">Confirm your subscription</h2>
+      <p style="color:#444">${escapeHtml(intro)}</p>
+      ${listHtml}
+      <p style="margin:24px 0"><a href="${escapeHtml(confirmUrl)}" style="display:inline-block;padding:12px 20px;background:#6366f1;color:#ffffff;border-radius:6px;text-decoration:none;font-weight:600">Confirm subscription</a></p>
+      <div style="background:#f5f5f5;border-radius:8px;padding:12px 16px;margin:16px 0">
+        <p style="color:#444;font-size:13px;margin:0 0 4px">By confirming, you agree to the following:</p>
+        ${consentHtml}
+      </div>
+      <p style="color:#666;font-size:13px">The link works for ${expiresInDays} days. If you did not ask for this, ignore this email: you will not be subscribed and we will delete your address.</p>
+      <hr style="border:none;border-top:1px solid #eee;margin:24px 0"/>
+      <p style="color:#999;font-size:12px">Changed your mind later? <a href="${escapeHtml(preferencesUrl)}" style="color:#999">Manage your subscriptions</a>.</p>
+      <p style="color:#999;font-size:12px">Sent on behalf of ${escapeHtml(project)}. Powered by Veerify</p>
+    </div>
+  `
+
+  const text = `Confirm your subscription
+
+${intro}
+${many ? lists.map((list) => `- ${oneLine(list.name)}`).join('\n') + '\n' : ''}
+Confirm: ${confirmUrl}
+
+By confirming, you agree to the following:
+${lists.map((list) => `${many ? `${oneLine(list.name)}: ` : ''}${oneLine(list.consentText)}`).join('\n')}
+
+The link works for ${expiresInDays} days. If you did not ask for this, ignore this email: you will not be subscribed and we will delete your address.
+
+Changed your mind later? Manage your subscriptions: ${preferencesUrl}
+
+Sent on behalf of ${project}. Powered by Veerify
+`
+
+  return { subject, html, text }
+}

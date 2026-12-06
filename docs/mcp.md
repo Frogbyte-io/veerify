@@ -65,6 +65,7 @@ request, send these headers (on the MCP connection or on direct API calls):
 - `/api/public/auth/`: public-auth handoff;
 - `/api/user/api-keys`: an agent must not create or revoke keys;
 - `/api/device/`: device login approval is for a human in a browser;
+- `/api/newsletter/confirm/` and `/api/newsletter/u/`: links from newsletter emails act for the recipient;
 - anything outside `/api/` (URLs, other hosts), traversal such as `/api/../api/auth/x`, double encoding, and paths
   containing `;` or non-ASCII characters: these could be used to dodge the checks above.
 
@@ -75,7 +76,8 @@ request, send these headers (on the MCP connection or on direct API calls):
   need a browser session and do not work with keys yet.
 - Connecting GitHub is a browser OAuth flow.
 - `PUT /api/projects/{slug}` replaces the whole `settings` object, so send every key, including the module flags
-  (`feedbackEnabled`, `roadmapEnabled`, `changelogEnabled`, `supportEnabled`, `marketingEnabled`).
+  (`feedbackEnabled`, `roadmapEnabled`, `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `statusEnabled`,
+  `newsletterEnabled`).
 
 ## 5. Recipes
 
@@ -143,6 +145,39 @@ The `mail_*` tools wrap Project settings → Email. Domains and forwards need a 
    `lastReceivedAt` changes.
 
 `forwardTo` needs `forwarding: true` in `mail_list_addresses`; without it, addresses deliver to the Inbox only.
+
+### "Start a newsletter and add our beta testers"
+
+The newsletter has no dedicated tools: `search_api` with `tag: "Newsletter"` lists its operations, and `call_api` runs
+them. Members list and add subscribers; creating, editing and deleting lists, and deleting subscribers, needs a
+project admin. Design: `docs/plans/2026-12-05-newsletter/design.md`.
+
+1. `whoami`, then turn the tool on as in the first recipe: `GET /api/projects/{slug}`, then
+   `PUT /api/projects/{slug}` with the full `settings` plus `"newsletterEnabled": true`.
+2. `call_api` `POST /api/projects/{slug}/newsletter/lists` with `{ "name": "Beta testers", "consentText": "Send me
+beta invites and product news by email." }`. Each list holds its own settings: `consentText` (versioned; every
+   consent event keeps the wording shown), `allowedOrigins` and `browserSignupsEnabled` for a website form,
+   `showOnPublicSite` for the signup box on the public site, `apiConsentAllowed` for server signups that are already
+   confirmed, and `productIds`. Change them later with `PUT /api/projects/{slug}/newsletter/lists/{listId}`.
+3. `call_api` `POST /api/projects/{slug}/newsletter/subscribers` with `{ "email": "...", "name": "...", "listIds":
+["<list id>"] }` for each person. New subscriptions stay `pending` until the person confirms by email; an agent
+   cannot mark anyone confirmed. Read the response before reporting an invite as sent:
+   - `suppressed: true`: the address opted out of all email from the workspace; nothing was stored or sent.
+   - `lists`: `[{ listId, status }]`. Lists already `confirmed` stay confirmed and get no email.
+   - `confirmationRequired: true` means a confirmation email was due; `confirmationSent: true` means the mail server
+     accepted it. The same address is not mailed again for a list within 10 minutes of its last confirmation email; when no list was due, both are `false`.
+
+   Limits: 100 adds per hour per user and 300 per project. For large lists, use the server API from your own
+   backend instead: `POST /api/v1/newsletter/subscribers` with a project server key and `{ "email": "...",
+"lists": ["<list slug or id>"] }` (note `lists`, not `listIds`). It needs a server key, so `call_api` cannot use it.
+
+4. `call_api` `GET /api/projects/{slug}/newsletter/subscribers` with `query: { "listId": "...", "status":
+"confirmed" }` to see who has confirmed; `DELETE .../subscribers/{subscriberId}` removes a person and their
+   consent history.
+
+What stays closed to keys: `GET .../subscribers/{subscriberId}` (one person's full export with consent history)
+needs a browser session and returns 403, and `call_api` refuses the confirmation and unsubscribe links
+(`/api/newsletter/confirm/`, `/api/newsletter/u/`) because they act for the recipient.
 
 ## 6. Importing feedback from another tool
 

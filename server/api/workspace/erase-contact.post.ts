@@ -8,7 +8,7 @@
  *       Workspace owner or admin only. Deletes every review request and testimonial for the email address
  *       (case-insensitive) across the workspace's projects, and keeps or creates a suppression so the
  *       address is never contacted again. Imported people with the address (authors and voters from an import) are
- *       erased too: their name and email are erased, and cleared from their posts and comments. Works whether or not Marketing is switched on.
+ *       erased too: their name and email are erased, and cleared from their posts and comments. Newsletter subscribers with the address are deleted with their consent history. Works whether or not Marketing is switched on.
  *     operationId: eraseMarketingContact
  *     requestBody:
  *       required: true
@@ -20,7 +20,7 @@
  *             properties:
  *               email: { type: string, format: email }
  *     responses:
- *       200: { description: 'Counts of deleted review requests and testimonials, plus imported people removed' }
+ *       200: { description: 'Counts of deleted review requests, testimonials and newsletter subscribers, plus imported people removed' }
  *       400: { description: Validation failed }
  *       403: { description: Workspace owner or admin required }
  */

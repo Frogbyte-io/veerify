@@ -217,7 +217,7 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
 - Device login (RFC 8628, `server/services/device-login.ts`): `/api/device/code` and `/api/device/token` are public; the
   `/device` page and `/api/device/requests/*` need a browser session. An approved request mints a `createdVia: 'device'`
   key (90 days, full access, counts toward the 25-key cap). `/mcp` 401s carry `error.details.hint` pointing at it.
-  `call_api` refuses `/api/device/`.
+  `call_api` refuses `/api/device/`, `/api/newsletter/confirm/` and `/api/newsletter/u/`.
 
 ### Crawlers and AI agents
 
@@ -490,7 +490,7 @@ The hierarchy is **Organization (UI: "workspace") → Project → Product**. The
   public/private flag (`feedback.productId` is required); roadmap and changelog are project-wide and filter/tag by
   product. A project always has ≥ 1 product; with exactly one, the UI hides the product layer.
 - Tools are switched per project only, in `project.settings` (`feedbackEnabled`, `roadmapEnabled`,
-  `changelogEnabled`, `supportEnabled`, `marketingEnabled`; see `lib/modules.ts`).
+  `changelogEnabled`, `supportEnabled`, `marketingEnabled`, `newsletterEnabled`; see `lib/modules.ts`).
 - The Support tool is called **Inbox** in the UI (dashboard routes `/inbox`, `/inbox/contacts`, `/inbox/settings`). Internal
   names stay `support`: the `supportEnabled` key, `/api/support/*`, `support_*` tables, `server/utils/support-*`. Each
   address has a behaviour, Mail or Helpdesk (SLAs, CSAT, auto-replies). Use "Inbox"/"Helpdesk" in user-facing text.
@@ -540,7 +540,34 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/device/requests/[userCode]` (+ `/approve`, `/deny`)                                    | Required | Browser session only; approving mints a 90-day personal key                                                     |
 | `/api/projects/[slug]/imports` (+ `/[runId]`, `/records`, `/preview`, `/commit`, `/cancel`)  | Required | Project admins only (`requireProjectBySlug` with `admin: true`); work with keys. MCP tools `import_*` wrap them |
 | `GET /api/imports/schema`                                                                    | Required | The `veerify-import/1` JSON Schema and example                                                                  |
+| `POST /api/v1/newsletter/subscribers`                                                        | Srv key  | Subscribe to lists of the key's project; pending unless attested on a list that allows it                       |
+| `POST /api/public/newsletter/[publicId]/subscribe`                                           | Public   | Website signup: list's origin allowlist, honeypot, consent required, always double opt-in                       |
+| `/api/public/o/[orgSlug]/[projectSlug]/newsletter` (+ `/subscribe`)                          | Public   | Public site signup box; lists with `showOnPublicSite` only                                                      |
+| `/api/newsletter/confirm/[token]`, `/api/newsletter/u/[token]`                               | Token    | Confirm (POST) and unsubscribe (POST, RFC 8058 one-click) pages                                                 |
+| `/api/projects/[slug]/newsletter/lists` (+ `/[listId]`)                                      | Required | Members read; project admins create, edit and delete                                                            |
+| `/api/projects/[slug]/newsletter/subscribers` (+ `/[subscriberId]`)                          | Required | Members list and add (sends confirmation); export is browser session only; admins delete                        |
 | `POST /mcp`                                                                                  | User key | Personal key principals only (cookie-only gets 401); acts with the key owner's permissions                      |
+
+### Newsletter
+
+Design and milestones: `docs/plans/2026-12-05-newsletter/design.md`. Schema in `server/database/schema/newsletter.ts`,
+services in `server/services/newsletter/`. N1 (collect) is built: lists, subscribers, consent log, signup endpoints,
+confirmation and preference links, erasure and retention.
+
+- Every signup goes through `subscribe()` (`server/services/newsletter/subscribe.ts`). Never insert subscriptions
+  directly: it holds the suppression check, double opt-in, attestation and consent-event rules.
+- New subscriptions are `pending` until confirmed by email. Only the server API may start them `confirmed`, with
+  `consent.confirmed` on a list with `apiConsentAllowed`; never after an unsubscribe.
+- Suppression reuses the workspace `marketing_email_suppression`; `eraseContact` deletes newsletter subscribers too.
+- Consent events keep the wording shown; IPs are stored only as keyed hashes and never returned.
+- Token links (`/api/newsletter/confirm/*`, `/api/newsletter/u/*`) change nothing on GET, and `call_api` refuses them.
+- `subscribe()` and `eraseContact` both take `lockWorkspaceEmail` (advisory lock per workspace and address) before
+  touching the suppression; anything else that erases or suppresses an address and races with signups must too.
+- Anonymous sources (`form`, `public_site`) never change the profile of a subscriber who confirmed a list. Public
+  entry points send `consentVersions` (409 `CONSENT_TEXT_CHANGED` when stale) and mail in the background.
+- Each list is mailed at most once per 10 minutes. Each request gets its own confirmation token for the lists it
+  asked for, so earlier links keep working. Every confirmation email links the preference page. Retention
+  turns an abandoned re-signup after an unsubscribe back into `unsubscribed` instead of deleting the withdrawal.
 
 ### Imports
 
