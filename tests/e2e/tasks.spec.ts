@@ -119,13 +119,21 @@ test('a card dragged to another column stays there after reload', async ({ page 
   await expect(page.getByTestId('tasks-column-in_progress').getByTestId(`task-card-${task.key}`)).toBeVisible({
     timeout: 30_000,
   })
+
+  // The card's title is a link too, so the board works from the keyboard.
+  await page.getByTestId(`task-card-link-${task.key}`).focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}`))
+  await expect(page.getByTestId('task-title')).toBeVisible({ timeout: 30_000 })
 })
 
 test('a task opened from a filtered list is renamed and Back keeps the filters', async ({ page }) => {
   await login(page)
   const key = `${await taskKey(page)}-1`
   await page.goto('/tasks?view=list&priority=high', { waitUntil: 'domcontentloaded' })
-  await page.getByTestId(`tasks-list-row-${key}`).click({ timeout: 30_000 })
+  // Keyboard users open a task through its link.
+  await page.getByTestId(`tasks-list-link-${key}`).focus({ timeout: 30_000 })
+  await page.keyboard.press('Enter')
 
   await expect(page).toHaveURL(new RegExp(`/tasks/${key}`))
   await expect(page.getByTestId('task-page')).toBeVisible({ timeout: 30_000 })
