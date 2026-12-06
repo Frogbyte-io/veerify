@@ -41,8 +41,9 @@
     <p v-else class="text-sm text-muted-foreground">No linked feedback.</p>
 
     <!-- Results stay open while focus is anywhere in here, so they can be reached with Tab. -->
-    <div ref="picker" class="relative" @focusout="onFocusOut" @keydown.escape="closeResults">
+    <div ref="picker" class="relative" @focusout="onFocusOut" @keydown.escape="onEscape">
       <Input
+        ref="searchInput"
         v-model="search"
         placeholder="Link feedback: search by title"
         aria-label="Search feedback to link"
@@ -160,6 +161,13 @@ export default {
       this.searchRequest++
       this.results = []
     },
+    onEscape() {
+      this.closeResults()
+      this.focusSearch()
+    },
+    focusSearch() {
+      this.$refs.searchInput?.$el?.focus?.()
+    },
     onFocusOut(event) {
       if (!this.$refs.picker?.contains(event.relatedTarget)) this.closeResults()
     },
@@ -182,6 +190,8 @@ export default {
       }
     },
     async link(result) {
+      // Keyboard users picked from the list, which goes away: continue from the search box.
+      this.focusSearch()
       this.results = []
       this.search = ''
       this.searchRequest++
