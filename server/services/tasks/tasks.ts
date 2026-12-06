@@ -29,6 +29,7 @@ import type { CreateTaskInput, ListTasksQuery, MoveTaskInput, UpdateTaskInput } 
 import { recordTaskActivity } from './activity'
 import { allocateTaskNumber, type Tx } from './counter'
 import { isProjectEpic } from './epics'
+import { syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 
 export type TaskDto = {
@@ -186,11 +187,21 @@ export async function createTask(
   actorUserId: string,
   input: CreateTaskInput
 ): Promise<TaskDto> {
+  return (await createTaskDetailed(project, actorUserId, input)).task
+}
+
+/** Creates a task; `mentionedUserIds` are the people mentioned in its description, to notify. */
+export async function createTaskDetailed(
+  project: { id: string; organizationId: string; name: string },
+  actorUserId: string,
+  input: CreateTaskInput
+): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
   await assertProjectEpic(project.id, input.epicId)
   const settings = await ensureTaskSettings(project)
   const status = input.status ?? 'backlog'
 
+  let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
     const number = await allocateTaskNumber(tx, project.id)
@@ -216,11 +227,19 @@ export async function createTask(
       await tx.insert(taskAssignee).values(input.assigneeIds.map((userId) => ({ taskId: inserted!.id, userId })))
     }
     await recordTaskActivity(tx, inserted!.id, actorUserId, [{ kind: 'created', data: {} }])
+    if (inserted!.description) {
+      mentionedUserIds = await syncTaskMentions(tx, {
+        projectId: project.id,
+        taskId: inserted!.id,
+        commentId: null,
+        body: inserted!.description,
+      })
+    }
     return inserted!
   })
 
   const [dto] = await toDtos(settings.key, [row])
-  return dto!
+  return { task: dto!, mentionedUserIds }
 }
 
 export async function listTasks(projectId: string, actorUserId: string, query: ListTasksQuery): Promise<TaskDto[]> {
@@ -291,12 +310,13 @@ export async function updateTask(
   taskId: string,
   actorUserId: string,
   patch: UpdateTaskInput
-): Promise<{ task: TaskDto; addedAssigneeIds: string[] }> {
+): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
   await assertAssignable(projectId, patch.assigneeIds)
   await assertProjectEpic(projectId, patch.epicId)
 
   const { assigneeIds, ...fields } = patch
   let addedAssigneeIds: string[] = []
+  let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, projectId)
     const existing = await lockedTaskRow(tx, projectId, taskId)
@@ -333,10 +353,18 @@ export async function updateTask(
       actorUserId,
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
+    if (fields.description !== undefined) {
+      mentionedUserIds = await syncTaskMentions(tx, {
+        projectId,
+        taskId,
+        commentId: null,
+        body: fields.description,
+      })
+    }
     return updated!
   })
 
-  return { task: await toDto(projectId, row), addedAssigneeIds }
+  return { task: await toDto(projectId, row), addedAssigneeIds, mentionedUserIds }
 }
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */

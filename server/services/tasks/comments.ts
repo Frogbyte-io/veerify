@@ -1,0 +1,149 @@
+import { randomUUID } from 'node:crypto'
+import { createError } from 'h3'
+import { and, asc, eq, isNull } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
+import { taskComment, taskMention, type TaskCommentRow } from '~/server/database/schema/tasks'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
+import { recordTaskActivity } from './activity'
+import { syncTaskMentions } from './mentions'
+
+export type TaskCommentDto = {
+  id: string
+  taskId: string
+  author: { id: string; name: string; image: string | null } | null
+  githubAuthor: { login: string; avatarUrl?: string | null } | null
+  body: string
+  internal: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+function fail(statusCode: 403 | 404, message: string): never {
+  throw createError({
+    statusCode,
+    statusMessage: statusCode === 403 ? 'Forbidden' : 'Not Found',
+    data: createErrorResponse(statusCode === 403 ? ErrorCode.FORBIDDEN : ErrorCode.NOT_FOUND, message),
+  })
+}
+
+async function toDto(row: TaskCommentRow): Promise<TaskCommentDto> {
+  const [author] = row.authorUserId
+    ? await db
+        .select({ id: user.id, name: user.name, image: user.image })
+        .from(user)
+        .where(eq(user.id, row.authorUserId))
+    : []
+  return {
+    id: row.id,
+    taskId: row.taskId,
+    author: author ?? null,
+    githubAuthor: row.githubAuthor ?? null,
+    body: row.body,
+    internal: row.internal,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }
+}
+
+/** The live comment of the task, or 404. */
+async function liveComment(taskId: string, commentId: string): Promise<TaskCommentRow> {
+  const [row] = await db
+    .select()
+    .from(taskComment)
+    .where(and(eq(taskComment.id, commentId), eq(taskComment.taskId, taskId), isNull(taskComment.deletedAt)))
+  if (!row) fail(404, 'Comment not found')
+  return row
+}
+
+/** A task's comments (internal ones included), oldest first; deleted comments are left out. */
+export async function listTaskComments(taskId: string): Promise<TaskCommentDto[]> {
+  const rows = await db
+    .select({ comment: taskComment, authorId: user.id, authorName: user.name, authorImage: user.image })
+    .from(taskComment)
+    .leftJoin(user, eq(user.id, taskComment.authorUserId))
+    .where(and(eq(taskComment.taskId, taskId), isNull(taskComment.deletedAt)))
+    .orderBy(asc(taskComment.createdAt), asc(taskComment.id))
+  return rows.map(({ comment, authorId, authorName, authorImage }) => ({
+    id: comment.id,
+    taskId: comment.taskId,
+    author: authorId ? { id: authorId, name: authorName ?? '', image: authorImage ?? null } : null,
+    githubAuthor: comment.githubAuthor ?? null,
+    body: comment.body,
+    internal: comment.internal,
+    createdAt: comment.createdAt.toISOString(),
+    updatedAt: comment.updatedAt.toISOString(),
+  }))
+}
+
+/** Adds a comment; `mentionedUserIds` are the people to notify. */
+export async function createTaskComment(
+  projectId: string,
+  taskId: string,
+  actorUserId: string,
+  input: CreateTaskCommentInput
+): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
+  const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(taskComment)
+      .values({
+        id: randomUUID(),
+        taskId,
+        authorUserId: actorUserId,
+        body: input.body,
+        internal: input.internal ?? false,
+      })
+      .returning()
+    const mentioned = await syncTaskMentions(tx, { projectId, taskId, commentId: inserted!.id, body: input.body })
+    return { row: inserted!, mentionedUserIds: mentioned }
+  })
+  return { comment: await toDto(row), mentionedUserIds }
+}
+
+/** Edits the caller's own comment (body and/or internal); only mentions new to it are returned. */
+export async function updateTaskComment(
+  projectId: string,
+  taskId: string,
+  commentId: string,
+  actorUserId: string,
+  patch: UpdateTaskCommentInput
+): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
+  const existing = await liveComment(taskId, commentId)
+  if (existing.authorUserId !== actorUserId) fail(403, 'You can only edit your own comments')
+
+  const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(taskComment)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(taskComment.id, commentId), isNull(taskComment.deletedAt)))
+      .returning()
+    if (!updated) fail(404, 'Comment not found')
+    const mentioned =
+      patch.body === undefined ? [] : await syncTaskMentions(tx, { projectId, taskId, commentId, body: patch.body })
+    return { row: updated, mentionedUserIds: mentioned }
+  })
+  return { comment: await toDto(row), mentionedUserIds }
+}
+
+/** Soft-deletes a comment: the author's own, or any comment for a project admin (`canManage`). */
+export async function deleteTaskComment(
+  _projectId: string,
+  taskId: string,
+  commentId: string,
+  actor: { id: string; canManage: boolean }
+): Promise<void> {
+  const existing = await liveComment(taskId, commentId)
+  if (existing.authorUserId !== actor.id && !actor.canManage) fail(403, 'You can only delete your own comments')
+
+  await db.transaction(async (tx) => {
+    const deleted = await tx
+      .update(taskComment)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(taskComment.id, commentId), isNull(taskComment.deletedAt)))
+      .returning({ id: taskComment.id })
+    if (!deleted.length) fail(404, 'Comment not found')
+    await tx.delete(taskMention).where(eq(taskMention.commentId, commentId))
+    await recordTaskActivity(tx, taskId, actor.id, [{ kind: 'comment_deleted', data: { commentId } }])
+  })
+}

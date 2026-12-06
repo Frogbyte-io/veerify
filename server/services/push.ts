@@ -24,7 +24,13 @@ const MAX_TITLE_LENGTH = 120
 const MAX_BODY_LENGTH = 400
 
 /** Notification types someone is expected to act on soon get delivered with high urgency. */
-const HIGH_URGENCY_TYPES = new Set(['sla_breach', 'conversation_assigned', 'conversation_mention', 'reply_failed'])
+const HIGH_URGENCY_TYPES = new Set([
+  'sla_breach',
+  'conversation_assigned',
+  'conversation_mention',
+  'reply_failed',
+  'task_mention',
+])
 
 export interface PushConfig {
   publicKey: string

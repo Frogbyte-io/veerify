@@ -1,3 +1,4 @@
+import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
 import { projectChannel, publishRealtime } from '~/server/services/realtime'
@@ -27,6 +28,40 @@ export async function notifyTaskAssigned(params: {
       })
     } catch (error) {
       logger.error('Failed to notify task assignee', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+}
+
+const EXCERPT_LENGTH = 200
+
+/** Tells people newly mentioned in a description or comment (except whoever wrote it). Never throws. */
+export async function notifyTaskMentioned(params: {
+  task: Pick<TaskDto, 'key' | 'title'>
+  projectId: string
+  userIds: string[]
+  actor: { id: string; name: string }
+  excerpt: string
+}): Promise<void> {
+  const { task, projectId, actor } = params
+  const text = mentionsToPlainText(params.excerpt).trim()
+  const body = text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH - 1)}…` : text
+  for (const userId of params.userIds) {
+    if (userId === actor.id) continue
+    try {
+      await notifyUser(userId, {
+        type: 'task_mention',
+        title: `${actor.name} mentioned you in ${task.key}`,
+        body: body || task.title,
+        link: `/tasks/${task.key}`,
+        projectId,
+        actorUserId: actor.id,
+        actorName: actor.name,
+      })
+    } catch (error) {
+      logger.error('Failed to notify mentioned user', {
         userId,
         error: error instanceof Error ? error.message : String(error),
       })
