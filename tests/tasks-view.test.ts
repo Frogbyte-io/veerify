@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   groupBoardColumns,
   isQuickCreateKey,
+  finishFieldSave,
   mergeTaskDrafts,
+  planFieldSave,
+  reconcileDraftField,
   moveAnchors,
   parseTaskFilters,
   sortTasks,
@@ -132,5 +135,38 @@ describe('mergeTaskDrafts', () => {
       title: 'Saved title',
       description: 'Typed meanwhile',
     })
+  })
+})
+
+describe('field saves', () => {
+  const idle = { sending: null, queued: null }
+
+  it('sends a changed draft and skips an unchanged one', () => {
+    expect(planFieldSave(idle, 'B', 'A')).toEqual({ state: { sending: 'B', queued: null }, send: 'B' })
+    expect(planFieldSave(idle, 'A', 'A')).toEqual({ state: idle, send: null })
+  })
+
+  it('queues a change back to the stored value while another value is in flight (A to B to A)', () => {
+    const inFlight = { sending: 'B', queued: null }
+    const planned = planFieldSave(inFlight, 'A', 'A')
+    expect(planned).toEqual({ state: { sending: 'B', queued: 'A' }, send: null })
+    expect(finishFieldSave(planned.state)).toEqual({ state: { sending: 'A', queued: null }, send: 'A' })
+  })
+
+  it('compares with the newest intended value, not the stored one', () => {
+    expect(planFieldSave({ sending: 'B', queued: null }, 'B', 'A')).toEqual({
+      state: { sending: 'B', queued: null },
+      send: null,
+    })
+    expect(planFieldSave({ sending: 'B', queued: 'C' }, 'C', 'A').send).toBeNull()
+  })
+
+  it('goes idle when nothing is queued', () => {
+    expect(finishFieldSave({ sending: 'B', queued: null })).toEqual({ state: idle, send: null })
+  })
+
+  it('only overwrites a draft that still holds the value the request sent', () => {
+    expect(reconcileDraftField('B', 'B', 'B saved')).toBe('B saved')
+    expect(reconcileDraftField('typed after', 'B', 'B saved')).toBe('typed after')
   })
 })

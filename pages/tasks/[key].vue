@@ -173,7 +173,15 @@ import {
   TASK_TYPES,
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
-import { isQuickCreateKey, mergeTaskDrafts } from '~/lib/tasks-view'
+import {
+  finishFieldSave,
+  isQuickCreateKey,
+  mergeTaskDrafts,
+  planFieldSave,
+  reconcileDraftField,
+} from '~/lib/tasks-view'
+
+const TEXT_FIELDS = ['title', 'description']
 
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -187,7 +195,12 @@ export default {
       task: null,
       taskId: null,
       notFound: false,
-      busy: false,
+      deleting: false,
+      // Text field saves (lib/tasks-view.ts planFieldSave) and the read/write ordering for refetches.
+      fieldSaves: { title: { sending: null, queued: null }, description: { sending: null, queued: null } },
+      savesInFlight: 0,
+      writeVersion: 0,
+      refreshPending: false,
       showDelete: false,
       showCreate: false,
       draft: { title: '', description: '' },
@@ -199,6 +212,9 @@ export default {
   },
 
   computed: {
+    busy() {
+      return this.deleting || this.savesInFlight > 0
+    },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
     },
@@ -252,8 +268,14 @@ export default {
     },
 
     async fetchTask() {
+      // A read that overlaps a save may carry older values: drop it and read again once saves settle.
+      const version = this.writeVersion
       try {
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
+        if (version !== this.writeVersion || this.savesInFlight > 0) {
+          this.refreshPending = true
+          return
+        }
         this.applyTask(response.data)
       } catch (err) {
         if (apiErrorStatus(err) === 404) this.notFound = true
@@ -261,19 +283,43 @@ export default {
       }
     },
 
-    /** Shows a stored task; text the user typed since the last stored version is kept. */
-    applyTask(task) {
-      this.draft = this.task
-        ? mergeTaskDrafts(this.draft, this.task, task)
-        : { title: task.title, description: task.description }
+    /**
+     * Shows a stored task. `sent` holds the text fields this response saved and the values sent: such a
+     * draft takes the saved value only if it still holds what was sent. Other drafts change only when
+     * untouched and not being saved.
+     */
+    applyTask(task, sent = {}) {
+      if (!this.task) {
+        this.draft = { title: task.title, description: task.description }
+        this.task = task
+        return
+      }
+      const draft = { ...this.draft }
+      for (const field of TEXT_FIELDS) {
+        if (field in sent) draft[field] = reconcileDraftField(draft[field], sent[field], task[field])
+        else if (this.fieldSaves[field].sending === null) {
+          draft[field] = mergeTaskDrafts(this.draft, this.task, task)[field]
+        }
+      }
+      this.draft = draft
       this.task = task
     },
 
-    /** Someone else changed a task of the project: refetch unless the user is typing in it. */
-    async onTasksRealtimeChange() {
-      if (!this.ready || !this.task || this.busy) return
+    isEditingText() {
       const active = document.activeElement
-      if (active && active.closest?.('[data-testid="task-title"], [data-testid="task-description"]')) return
+      return Boolean(active?.closest?.('[data-testid="task-title"], [data-testid="task-description"]'))
+    },
+
+    /** Someone changed a task of the project: refetch now, or once typing and saving are over. */
+    async onTasksRealtimeChange() {
+      if (!this.ready || !this.task) return
+      this.refreshPending = true
+      this.runPendingRefresh()
+    },
+
+    async runPendingRefresh() {
+      if (!this.refreshPending || this.savesInFlight > 0 || this.isEditingText()) return
+      this.refreshPending = false
       try {
         await this.fetchTask()
       } catch {
@@ -281,36 +327,59 @@ export default {
       }
     },
 
-    async save(patch) {
-      if (!this.task) return
-      this.busy = true
+    /** PATCHes the task. `sent` names the text fields in `body` (see applyTask). */
+    async patch(body, sent = {}) {
+      if (!this.task) return false
+      this.savesInFlight++
+      this.writeVersion++
       try {
-        const response = await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'PATCH', body: patch })
-        this.applyTask(response.data)
+        const response = await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'PATCH', body })
+        this.applyTask(response.data, sent)
+        return true
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
-        // Selects show the stored value again; only the fields of this save go back to it.
+        // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
-        if ('title' in patch) this.draft.title = this.task.title
-        if ('description' in patch) this.draft.description = this.task.description
+        return false
       } finally {
-        this.busy = false
+        this.savesInFlight--
+        this.writeVersion++
+        this.runPendingRefresh()
       }
+    },
+
+    save(patch) {
+      return this.patch(patch)
+    },
+
+    /** Commits a text field: one request per field at a time, the newest value last. */
+    commitField(field, value) {
+      const planned = planFieldSave(this.fieldSaves[field], value, this.task[field])
+      this.fieldSaves[field] = planned.state
+      if (planned.send !== null) this.sendField(field, planned.send)
+      else this.runPendingRefresh()
+    },
+
+    async sendField(field, value) {
+      await this.patch({ [field]: value }, { [field]: value })
+      const next = finishFieldSave(this.fieldSaves[field])
+      this.fieldSaves[field] = next.state
+      if (next.send !== null) this.sendField(field, next.send)
     },
 
     saveTitle() {
       const title = this.draft.title.trim()
       if (!title) {
-        this.draft.title = this.task.title
+        this.draft.title = this.fieldSaves.title.queued ?? this.fieldSaves.title.sending ?? this.task.title
         toast.error('Title is required')
         return
       }
       this.draft.title = title
-      if (title !== this.task.title) this.save({ title })
+      this.commitField('title', title)
     },
 
     saveDescription() {
-      if (this.draft.description !== this.task.description) this.save({ description: this.draft.description })
+      this.commitField('description', this.draft.description)
     },
 
     isAssigned(userId) {
@@ -328,7 +397,7 @@ export default {
     },
 
     async remove() {
-      this.busy = true
+      this.deleting = true
       try {
         await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'DELETE' })
         toast.success(`${this.task.key} deleted`)
@@ -337,7 +406,7 @@ export default {
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not delete the task'))
       } finally {
-        this.busy = false
+        this.deleting = false
       }
     },
 
