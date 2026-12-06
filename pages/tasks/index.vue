@@ -123,10 +123,16 @@
                 chosen-class="shadow-lg"
                 class="min-h-[420px] space-y-3 p-3"
                 :data-status="column.value"
-                @start="dragging = true"
+                @start="onDragStart"
                 @end="onDragEnd"
               >
-                <TaskCard v-for="task in columns[column.value]" :key="task.id" :task="task" @open="openTask" />
+                <TaskCard
+                  v-for="task in columns[column.value]"
+                  :key="task.id"
+                  :task="task"
+                  :to="taskLink(task)"
+                  @open="openTask"
+                />
               </VueDraggable>
               <div
                 v-if="!columns[column.value]?.length"
@@ -181,7 +187,15 @@
                 @click="openTask(task)"
               >
                 <td class="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">{{ task.key }}</td>
-                <td class="px-4 py-2 font-medium">{{ task.title }}</td>
+                <td class="px-4 py-2 font-medium">
+                  <NuxtLink
+                    :to="taskLink(task)"
+                    class="hover:underline focus-visible:underline"
+                    :data-testid="`tasks-list-link-${task.key}`"
+                    @click.stop
+                    >{{ task.title }}</NuxtLink
+                  >
+                </td>
                 <td class="px-4 py-2"><TaskMeta :type="task.type" only="type" labels /></td>
                 <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
                 <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
@@ -246,7 +260,9 @@ export default {
       showCreate: false,
       // While a card is dragged, refetches wait (they would swap the arrays Sortable is moving).
       dragging: false,
-      refetchAfterDrag: false,
+      // A move request is in flight; list responses wait for it too.
+      moving: false,
+      refreshPending: false,
       createStatus: 'backlog',
       refreshError: null,
       selectClass: SELECT_CLASS,
@@ -304,17 +320,36 @@ export default {
       if (!this.project) return
       const projectId = this.project.id
       const request = ++this.listRequest
+      const params = taskListParams(this.filters)
       try {
-        const response = await $fetch(this.tasksApi(), { query: taskListParams(this.filters) })
+        const response = await $fetch(this.tasksApi(), { query: params })
         if (this.project?.id !== projectId || request !== this.listRequest) return
-        this.tasks = response.data || []
-        this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+        this.applyTasks(response.data || [])
         this.refreshError = null
       } catch (err) {
         if (this.project?.id !== projectId || request !== this.listRequest) return
         if (initial) throw err
         this.handleTasksError(err, 'Could not load tasks')
+        return
       }
+      // Filters changed while this request ran (e.g. a view switch during the first load): load them now.
+      if (JSON.stringify(taskListParams(this.filters)) !== JSON.stringify(params)) await this.fetchTasks()
+    },
+
+    /** Shows a list response, unless a card is being dragged or moved: then one refresh runs afterwards. */
+    applyTasks(list) {
+      if (this.dragging || this.moving) {
+        this.refreshPending = true
+        return
+      }
+      this.tasks = list
+      this.columns = groupBoardColumns(list.map((task) => ({ ...task })))
+    },
+
+    runPendingRefresh() {
+      if (!this.refreshPending || this.dragging || this.moving) return
+      this.refreshPending = false
+      this.onTasksRealtimeChange()
     },
 
     async reload() {
@@ -332,8 +367,8 @@ export default {
     /** Realtime: another person (or tab) changed a task. Quiet refetch that keeps the board on errors. */
     async onTasksRealtimeChange() {
       if (!this.ready) return
-      if (this.dragging) {
-        this.refetchAfterDrag = true
+      if (this.dragging || this.moving) {
+        this.refreshPending = true
         return
       }
       const projectId = this.project.id
@@ -341,8 +376,7 @@ export default {
       try {
         const response = await $fetch(this.tasksApi(), { query: taskListParams(this.filters) })
         if (this.project?.id !== projectId || request !== this.listRequest) return
-        this.tasks = response.data || []
-        this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+        this.applyTasks(response.data || [])
         this.refreshError = null
       } catch (err) {
         if (this.project?.id === projectId && request === this.listRequest) {
@@ -373,7 +407,7 @@ export default {
     },
 
     openTask(task) {
-      navigateTo({ path: `/tasks/${task.key}`, query: { from: this.$route.fullPath } })
+      navigateTo(this.taskLink(task))
     },
 
     openCreate(status) {
@@ -394,37 +428,52 @@ export default {
       await this.fetchTasks()
     },
 
+    onDragStart() {
+      // Responses arriving from now on are held back (applyTasks) until the move settles.
+      this.dragging = true
+    },
+
     async onDragEnd(evt) {
       this.dragging = false
-      if (this.refetchAfterDrag) {
-        this.refetchAfterDrag = false
-        // After this move is sent, so the refetch includes it.
-        setTimeout(() => this.onTasksRealtimeChange(), 0)
-      }
       const toStatus = evt.to?.dataset?.status
       const fromStatus = evt.from?.dataset?.status
-      if (!toStatus || !fromStatus) return
-      if (toStatus === fromStatus && evt.oldIndex === evt.newIndex) return
-      const column = this.columns[toStatus] || []
-      const moved = column[evt.newIndex]
-      if (!moved) return
-      const anchors = moveAnchors(column, evt.newIndex)
-      // Invalidate in-flight refreshes, which would put the card back.
-      const request = ++this.listRequest
+      const movedId = evt.item?.dataset?.taskId
+      const column = (toStatus && this.columns[toStatus]) || []
+      const index = column.findIndex((task) => task.id === movedId)
+      const unchanged = toStatus === fromStatus && evt.oldIndex === evt.newIndex
+      if (!toStatus || !fromStatus || index === -1 || unchanged) {
+        this.runPendingRefresh()
+        return
+      }
+      const moved = column[index]
+      const anchors = moveAnchors(column, index)
       moved.status = toStatus
+      this.moving = true
+      let failed = false
       try {
         const response = await $fetch(this.tasksApi(`/${moved.id}/move`), {
           method: 'POST',
           body: { status: toStatus, ...anchors },
         })
-        if (request !== this.listRequest) return
         const updated = response.data
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
         Object.assign(moved, updated)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not move the task'))
-        await this.fetchTasks()
+        failed = true
+      } finally {
+        this.moving = false
       }
+      if (failed) {
+        this.refreshPending = false
+        await this.fetchTasks()
+      } else {
+        this.runPendingRefresh()
+      }
+    },
+
+    taskLink(task) {
+      return { path: `/tasks/${task.key}`, query: { from: this.$route.fullPath } }
     },
   },
 }
