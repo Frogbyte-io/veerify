@@ -1,0 +1,216 @@
+import { expect, test, type Page } from '@playwright/test'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import { deleteProjectViaApi } from './helpers/projects'
+
+/**
+ * Tasks collaboration (Stage 02B): epics, comments with Internal, mentions, feedback links with
+ * "Create task" and "Mark linked feedback completed", links and the task mentions toggle.
+ * The tests share one project and run serially.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+const RUN = Date.now()
+const PROJECT_SLUG = `e2e-tasks-collab-${RUN}`
+
+let projectId = ''
+
+test.describe.configure({ mode: 'serial' })
+
+async function login(page: Page) {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  if (projectId) {
+    const response = await page.request.post('/api/projects/active', { data: { projectId } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+}
+
+async function createTask(page: Page, data: Record<string, unknown>) {
+  const response = await page.request.post(`/api/tasks/projects/${projectId}`, { data })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()).data as { id: string; key: string }
+}
+
+async function openTask(page: Page, key: string) {
+  await page.goto(`/tasks/${key}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-comments')).toBeVisible({ timeout: 60_000 })
+}
+
+test.beforeAll(async ({ browser }) => {
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    const created = await page.request.post('/api/projects', {
+      data: { name: `E2E Tasks Collab ${RUN}`, slug: PROJECT_SLUG },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    projectId = (await created.json()).data.project.id as string
+    const on = await page.request.put(`/api/projects/${PROJECT_SLUG}`, { data: { settings: { tasksEnabled: true } } })
+    expect(on.ok(), await on.text()).toBeTruthy()
+  } finally {
+    await page.close()
+  }
+})
+
+test.afterAll(async ({ browser }) => {
+  if (!projectId) return
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await deleteProjectViaApi(page.request, PROJECT_SLUG)
+  } finally {
+    await page.close()
+  }
+})
+
+test('create an epic, assign a task to it and filter the board by it', async ({ page }) => {
+  await login(page)
+  const inside = await createTask(page, { title: 'Belongs to the epic' })
+  const outside = await createTask(page, { title: 'No epic here' })
+
+  await page.goto('/tasks/epics', { waitUntil: 'domcontentloaded' })
+  // The first page of a fresh dev server can wait for Vite's dependency optimisation.
+  await expect(page.getByTestId('epic-create-title')).toBeVisible({ timeout: 90_000 })
+  await page.getByTestId('epic-create-title').fill('Launch')
+  await page.getByTestId('epic-create').click()
+  const row = page.locator('[data-testid^="epic-row-"]').filter({ hasText: 'Launch' })
+  await expect(row).toBeVisible()
+  await expect(row.getByTestId('epic-progress-text')).toHaveText('No tasks yet')
+  const epicKey = ((await row.getAttribute('data-testid')) || '').replace('epic-row-', '')
+
+  await openTask(page, inside.key)
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(inside.id))
+  await page.getByTestId('task-epic').selectOption({ label: `${epicKey} Launch` })
+  expect((await saved).ok()).toBeTruthy()
+  await expect(page.getByTestId('task-activity-epic_changed')).toBeVisible()
+
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-card-${inside.key}`).getByTestId('task-card-epic')).toHaveText('Launch', {
+    timeout: 30_000,
+  })
+  await page.getByTestId('tasks-filter-epic').selectOption({ label: `${epicKey} Launch` })
+  await expect(page).toHaveURL(/epic=/)
+  await expect(page.getByTestId(`task-card-${inside.key}`)).toBeVisible()
+  await expect(page.getByTestId(`task-card-${outside.key}`)).toHaveCount(0)
+
+  await page.goto(`/tasks/epics/${epicKey}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`epic-task-${inside.key}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('epic-progress-text')).toHaveText('0 of 1 done')
+})
+
+test('comments can be internal or not', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Discuss me' })
+  await openTask(page, task.key)
+
+  await page.getByTestId('task-comment-input').fill('Visible to the team and later GitHub')
+  await page.getByTestId('task-comment-submit').click()
+  const shared = page.locator('[data-testid^="task-comment-"]').filter({ hasText: 'later GitHub' })
+  await expect(shared).toBeVisible()
+  await expect(shared.getByTestId('task-comment-internal-badge')).toHaveCount(0)
+  // The author can edit and delete their own comment.
+  await expect(shared.getByRole('button', { name: 'Edit' })).toBeVisible()
+
+  await page.getByTestId('task-comment-internal').click()
+  await page.getByTestId('task-comment-input').fill('Only for us')
+  await page.getByTestId('task-comment-submit').click()
+  const internal = page.locator('[data-testid^="task-comment-"]').filter({ hasText: 'Only for us' })
+  await expect(internal.getByTestId('task-comment-internal-badge')).toBeVisible()
+
+  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/comments`)
+  const comments = (await stored.json()).data as { body: string; internal: boolean }[]
+  expect(comments.map((c) => [c.body, c.internal])).toEqual([
+    ['Visible to the team and later GitHub', false],
+    ['Only for us', true],
+  ])
+})
+
+test('typing @ opens the picker and the mention renders as a chip after saving', async ({ page }) => {
+  await login(page)
+  const session = await (await page.request.get('/api/auth/session')).json()
+  const me = session.data.user as { id: string; name: string }
+  const task = await createTask(page, { title: 'Mention someone' })
+  await openTask(page, task.key)
+
+  const input = page.getByTestId('task-comment-input')
+  await input.click()
+  await input.pressSequentially(`Please look @${me.name.slice(0, 2)}`)
+  await expect(page.getByTestId('mention-picker')).toBeVisible()
+  await page.getByTestId(`mention-option-${me.id}`).click()
+  await expect(input).toHaveValue(`Please look @[${me.name}](user:${me.id}) `)
+  await page.getByTestId('task-comment-submit').click()
+
+  const comment = page.locator('[data-testid^="task-comment-"]').filter({ hasText: 'Please look' })
+  await expect(comment.getByTestId('mention-chip')).toHaveText(`@${me.name}`)
+
+  // The description has the same picker, and saved mentions show as chips under it.
+  const description = page.getByTestId('task-description')
+  await description.click()
+  await description.pressSequentially(`For @${me.name.slice(0, 2)}`)
+  await page.keyboard.press('Enter')
+  await expect(description).toHaveValue(`For @[${me.name}](user:${me.id}) `)
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(task.id))
+  await page.getByTestId('task-title').click()
+  expect((await saved).ok()).toBeTruthy()
+  await expect(page.getByTestId('task-description-preview').getByTestId('mention-chip')).toHaveText(`@${me.name}`)
+})
+
+test('Create task on a feedback post links it, and Done offers to complete the post', async ({ page }) => {
+  await login(page)
+  const created = await page.request.post('/api/feedback', {
+    data: { projectId, title: `Dark mode please ${RUN}`, body: 'From e2e', feedbackType: 'feature_request' },
+  })
+  expect(created.status(), await created.text()).toBe(201)
+  const feedbackId = (await created.json()).data.id as string
+
+  await page.goto(`/feedback/${feedbackId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('feedback-create-task')).toBeVisible({ timeout: 60_000 })
+  await page.getByTestId('feedback-create-task').click()
+  const linked = page.getByTestId('feedback-linked-tasks').locator('[data-testid^="feedback-linked-task-"]')
+  await expect(linked).toHaveCount(1)
+  await expect(linked).toContainText(`Dark mode please ${RUN}`)
+  await linked.click()
+
+  await expect(page.getByTestId(`task-feedback-${feedbackId}`)).toContainText(`Dark mode please ${RUN}`, {
+    timeout: 30_000,
+  })
+  await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
+  await page.getByTestId('task-status').selectOption('done')
+  await page.getByTestId('task-complete-feedback').click()
+  await expect(page.getByTestId(`task-feedback-status-${feedbackId}`)).toHaveText('completed')
+  await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
+
+  const post = await page.request.get(`/api/feedback/${feedbackId}`)
+  expect((await post.json()).data.status).toBe('completed')
+})
+
+test('links can be added and removed', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Has links' })
+  await openTask(page, task.key)
+
+  await page.getByTestId('task-link-url').fill('https://github.com/acme/web/pull/7')
+  await page.getByTestId('task-link-add').click()
+  const link = page.getByTestId('task-links').getByRole('link', { name: 'https://github.com/acme/web/pull/7' })
+  await expect(link).toBeVisible()
+  await page.getByTestId('task-links').locator('[data-testid^="task-link-remove-"]').click()
+  await expect(link).toHaveCount(0)
+  await expect(page.getByTestId('task-links')).toContainText('No links.')
+})
+
+test('notification settings offer a task mentions toggle', async ({ page }) => {
+  await login(page)
+  await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
+  const toggle = page.getByTestId('pref-task-mentions')
+  await expect(toggle).toBeVisible({ timeout: 30_000 })
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  const saved = page.waitForResponse(
+    (r) => r.url().includes('/api/notifications/preferences') && r.request().method() === 'PUT'
+  )
+  await toggle.click()
+  expect((await saved).ok()).toBeTruthy()
+  const prefs = await (await page.request.get('/api/notifications/preferences')).json()
+  expect(prefs.data.taskMentions).toBe(false)
+  // Leave the shared test user as it was.
+  await page.request.put('/api/notifications/preferences', { data: { taskMentions: true } })
+})

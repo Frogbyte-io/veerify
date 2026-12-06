@@ -83,6 +83,13 @@
             @update:model-value="updatePreference('taskAssigned', $event)"
           />
         </SettingsRow>
+        <SettingsRow label="Task Mentions" description="When someone mentions you in a task or its comments">
+          <Switch
+            :model-value="preferences.taskMentions"
+            data-testid="pref-task-mentions"
+            @update:model-value="updatePreference('taskMentions', $event)"
+          />
+        </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Marketing</p>
         <SettingsRow label="Marketing digest" description="Daily email with new mentions of your products">
           <Switch
@@ -114,6 +121,7 @@ export default {
         conversationAssigned: true,
         conversationMentions: true,
         taskAssigned: true,
+        taskMentions: true,
         marketingDigest: true,
       },
     }
