@@ -268,10 +268,11 @@ test.describe.serial('support inbox responsive layout', () => {
     await shot(page, 'desktop-thread')
   })
 
-  test('settings page fits a phone and offers section links', async ({ browser }) => {
+  test('settings page fits a phone and offers section tabs', async ({ browser }) => {
     const page = await openInbox(browser, { width: 390, height: 844 })
     await page.goto(`/inbox/settings?inboxId=${fixture.primaryInboxId}`, { waitUntil: 'domcontentloaded' })
-    await expect(page.getByTestId('support-settings-section-nav')).toBeVisible()
+    await expect(page.getByTestId('support-settings-tab-general')).toBeVisible()
+    await expect(page.getByTestId('support-settings-tab-agents')).toBeAttached()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await shot(page, 'phone-settings')

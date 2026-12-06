@@ -21,8 +21,8 @@ const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 test.setTimeout(90_000)
 
 /**
- * Website forms end to end: an admin builds a form and a server key in Inbox
- * settings, a site submits through the server API, the submission shows up in
+ * Website forms end to end: an admin builds a form in Inbox settings and a
+ * server key in Project settings → API keys, a site submits through the server API, the submission shows up in
  * the inbox laid out as fields, and an agent reply is queued to the
  * submitter's email.
  */
@@ -96,15 +96,33 @@ test('a form built in settings files submissions into the inbox and replies reac
     await row.getByTestId(`support-form-usage-${formSlug}`).click()
     await expect(row.getByTestId('support-form-usage-server')).toContainText(`/api/v1/forms/${formSlug}/submissions`)
 
-    // --- Create a server key -------------------------------------------------
-    await forms.getByTestId('support-form-key-create').click()
-    await page.locator('#support-form-key-name').fill(`E2E shop ${suffix}`)
-    await page.getByTestId('support-form-key-create-confirm').click()
-    const serverKey = (await page.getByTestId('support-form-key-value').innerText()).trim()
+    // The forms section points at the project's server keys instead of managing them itself.
+    await expect(forms.getByTestId('project-server-key-notice')).toBeVisible()
+
+    // --- Create a server key (Project settings → API keys) -------------------
+    await expect(forms.getByTestId('project-server-key-notice').getByRole('link')).toHaveAttribute(
+      'href',
+      '/project/settings?tab=api-keys'
+    )
+    // Wait for the key list's first load, so it cannot overwrite the key created below.
+    const serverKeysLoaded = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().includes(`/api/projects/${active.slug}/api-keys`) &&
+        new URL(response.url()).searchParams.get('kind') === 'server'
+    )
+    await page.goto('/project/settings?tab=api-keys', { waitUntil: 'domcontentloaded' })
+    await serverKeysLoaded
+    const keys = page.getByTestId('project-api-keys')
+    await expect(keys.getByTestId('project-api-keys-secret-note')).toBeVisible()
+    await keys.getByTestId('project-server-key-create').click()
+    await page.locator('#project-server-key-name').fill(`E2E shop ${suffix}`)
+    await page.getByTestId('project-server-key-create-confirm').click()
+    const serverKey = (await page.getByTestId('project-server-key-value').innerText()).trim()
     expect(serverKey.startsWith('vfy_srv_')).toBe(true)
     createdKeyPrefix = serverKey.slice(0, 12)
-    await page.getByTestId('support-form-key-done').click()
-    await expect(forms.getByTestId('support-form-key-row').filter({ hasText: `E2E shop ${suffix}` })).toBeVisible()
+    await page.getByTestId('project-server-key-done').click()
+    await expect(keys.getByTestId('project-server-key-row').filter({ hasText: `E2E shop ${suffix}` })).toBeVisible()
 
     // --- The site submits ----------------------------------------------------
     const submission = await request.post(`/api/v1/forms/${formSlug}/submissions`, {

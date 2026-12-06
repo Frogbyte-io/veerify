@@ -92,8 +92,7 @@ export const selectors = {
   feedbackDetailLock: '[data-testid="feedback-detail-lock"]',
   feedbackProductChips: '[data-testid="feedback-product-chips"]',
   feedbackProductChipAll: '[data-testid="feedback-product-chip-all"]',
-  feedbackTabFeedback: '[data-testid="feedback-tab-feedback"]',
-  feedbackTabSettings: '[data-testid="feedback-tab-settings"]',
+  feedbackSettingsLink: '[data-testid="feedback-settings-link"]',
   feedbackCreateProduct: '[data-testid="feedback-create-product"]',
 }
 

@@ -89,6 +89,7 @@ import ProjectSettingsDomain from '~/components/project/ProjectSettingsDomain.vu
 import ProjectSettingsEmail from '~/components/project/ProjectSettingsEmail.vue'
 import ProjectSettingsEmbed from '~/components/project/ProjectSettingsEmbed.vue'
 import ProjectSettingsIntegrations from '~/components/project/ProjectSettingsIntegrations.vue'
+import ProjectSettingsApiKeys from '~/components/project/ProjectSettingsApiKeys.vue'
 import ProjectSettingsDanger from '~/components/project/ProjectSettingsDanger.vue'
 
 const TAB_COMPONENTS = {
@@ -101,6 +102,7 @@ const TAB_COMPONENTS = {
   email: 'ProjectSettingsEmail',
   embed: 'ProjectSettingsEmbed',
   integrations: 'ProjectSettingsIntegrations',
+  'api-keys': 'ProjectSettingsApiKeys',
   danger: 'ProjectSettingsDanger',
 }
 
@@ -117,6 +119,7 @@ export default {
     ProjectSettingsEmail,
     ProjectSettingsEmbed,
     ProjectSettingsIntegrations,
+    ProjectSettingsApiKeys,
     ProjectSettingsDanger,
   },
   data() {
@@ -162,9 +165,11 @@ export default {
         { id: 'email', label: 'Email', icon: 'lucide:mail' },
         { id: 'embed', label: 'Embed', icon: 'lucide:code-2' },
         { id: 'integrations', label: 'Integrations', icon: 'lucide:plug' },
+        // Server keys are secrets and their endpoints are project-admin only, so members don't see the tab.
+        { id: 'api-keys', label: 'API keys', icon: 'lucide:key-round', requiresAdmin: true },
         { id: 'danger', label: 'Danger zone', icon: 'lucide:alert-triangle', requiresDelete: true },
       ]
-      return all.filter((tab) => !tab.requiresDelete || this.canDelete)
+      return all.filter((tab) => (!tab.requiresDelete || this.canDelete) && (!tab.requiresAdmin || this.canAdmin))
     },
     publicBoardUrl() {
       if (!import.meta.client || !this.projectData || !this.organization || !this.projectData.isPublic) return ''

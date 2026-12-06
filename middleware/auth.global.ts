@@ -8,6 +8,7 @@ import { resolvePostAuthRedirectTarget } from '~/lib/auth-redirect'
 import {
   isProtectedRoute as isProtectedPath,
   legacyChangelogRedirect,
+  legacyFeedbackSettingsRedirect,
   legacySupportRedirect,
   legacyRoadmapRedirect,
   resolvePublicHostRedirect,
@@ -42,6 +43,15 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const legacySupport = legacySupportRedirect(to.path, to.fullPath.slice(to.path.length))
   if (legacySupport) {
     return navigateTo(legacySupport, { replace: true })
+  }
+
+  // Feedback settings used to be a view of the board
+  const legacyFeedbackSettings = legacyFeedbackSettingsRedirect(
+    to.path,
+    to.fullPath.slice(to.path.length).split('#')[0]
+  )
+  if (legacyFeedbackSettings) {
+    return navigateTo(`${legacyFeedbackSettings}${to.hash}`, { replace: true })
   }
 
   // Bare /roadmap is only public on workspace/custom domains (handled above)

@@ -826,7 +826,7 @@ test.describe('Anonymous feedback sessions', () => {
   test('feedback settings GitHub settings shows connect flow controls', async ({ page }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
-    await page.goto('/feedback?view=settings&section=github')
+    await page.goto('/feedback/settings?tab=github')
     await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
 
     await expect(page.locator('[data-testid="github-connect"]')).toBeVisible()
@@ -836,7 +836,7 @@ test.describe('Anonymous feedback sessions', () => {
   test('feedback settings GitHub connect flow uses callback under Better Auth GitHub path', async ({ page }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
-    await page.goto('/feedback?view=settings&section=github')
+    await page.goto('/feedback/settings?tab=github')
     await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
 
     const response = await page.request.get('/api/projects/demo/github/connect')

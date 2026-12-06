@@ -75,7 +75,7 @@ test.describe.serial('support canned responses', () => {
       })
 
       await loginAndActivateProject(page, projectId)
-      await page.goto(`/inbox/settings?inboxId=${inboxId}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(`/inbox/settings?inboxId=${inboxId}&tab=canned-responses`, { waitUntil: 'domcontentloaded' })
 
       const section = page.getByTestId('support-canned-responses')
       await expect(section).toBeVisible()

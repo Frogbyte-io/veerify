@@ -8,7 +8,7 @@ const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 
 test.setTimeout(60_000)
 
-// The Feedback tool's Settings tab (`/feedback?view=settings&section=...`) loads shared data once and reuses it
+// The Feedback tool's settings page (`/feedback/settings?tab=...`) loads shared data once and reuses it
 // when switching between its sections. Project-wide settings live on `/project/settings`.
 test('feedback settings sections warm shared data and avoid repeated fetches on revisit', async ({ page }) => {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
@@ -93,14 +93,15 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
     })
 
     await page.goto('/feedback', { waitUntil: 'domcontentloaded', timeout: 180_000 })
-    await page.locator(selectors.feedbackTabSettings).click()
-    await expect(page).toHaveURL(/view=settings/)
+    await page.locator(selectors.feedbackSettingsLink).click()
+    await expect(page).toHaveURL(/\/feedback\/settings/)
     await expect(page.locator('[data-testid="feedback-settings"]')).toBeVisible()
 
-    // The default ("Manage") section warms categories, statuses and the feedback list exactly once.
+    // The default ("Manage") section warms statuses and the feedback list exactly once. Categories come with the
+    // project detail, so the settings page itself never fetches them (the board may have, before the link click).
     await expect(page.getByText('Warm cache feedback item')).toBeVisible({ timeout: 20_000 })
     await expect.poll(() => requestCounts.statuses, { timeout: 10_000 }).toBe(1)
-    await expect.poll(() => requestCounts.categories, { timeout: 10_000 }).toBe(1)
+    expect(requestCounts.categories).toBeLessThanOrEqual(1)
     await expect.poll(() => requestCounts.feedback, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
     expect(requestCounts.githubRepos).toBe(0)
 
@@ -110,7 +111,7 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
     const githubTab = page.locator('[data-testid="feedback-settings-tab-github"]')
 
     await categoriesTab.click()
-    await expect(page).toHaveURL(/section=categories/)
+    await expect(page).toHaveURL(/tab=categories/)
     await expect(page.getByRole('heading', { name: 'Feedback Categories' })).toBeVisible()
     await expect(page.locator('[data-testid^="product-category-item-"]').first()).toBeVisible()
 
@@ -124,7 +125,10 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
     await page.getByRole('button', { name: 'Add Category' }).click()
     await page.locator('#cat-name').fill('Shared Cache Category')
     await page.getByRole('button', { name: 'Create' }).click()
-    await expect(page.getByText('Shared Cache Category')).toBeVisible()
+    // Scoped to the category list: the (hidden, still mounted) Manage section's filter lists it too.
+    await expect(
+      page.locator('[data-testid^="product-category-item-"]').filter({ hasText: 'Shared Cache Category' })
+    ).toBeVisible()
 
     await statusesTab.click()
     await expect(page.getByRole('heading', { name: 'Feedback Statuses' })).toBeVisible()
@@ -157,9 +161,23 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
 
     // The section lives in the URL and survives a reload.
     await categoriesTab.click()
-    await expect(page).toHaveURL(/section=categories/)
+    await expect(page).toHaveURL(/tab=categories/)
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 180_000 })
     await expect(page.getByRole('heading', { name: 'Feedback Categories' })).toBeVisible()
+
+    // `?project=` (the GitHub OAuth return) opens that project even when another one became active meanwhile.
+    const otherSlug = `${projectSlug}-other`
+    const other = await createProjectViaApi(page.request, { name: 'Feedback Settings Other', slug: otherSlug })
+    try {
+      await setActiveProject(page.request, other.project.id)
+      await page.goto(`/feedback/settings?tab=categories&project=${projectId}`, { waitUntil: 'domcontentloaded' })
+      await expect(page).not.toHaveURL(/project=/, { timeout: 20_000 })
+      await expect(page.getByTestId('feedback-settings-page')).toContainText('Feedback Settings Warm Cache')
+      const active = (await (await page.request.get('/api/projects/active')).json()).data.project
+      expect(active.id).toBe(projectId)
+    } finally {
+      await deleteProjectViaApi(page.request, otherSlug).catch(() => {})
+    }
   } finally {
     await page.unroute(`**/api/projects/${projectSlug}/github`).catch(() => {})
     await deleteProjectViaApi(page.request, projectSlug).catch(() => {})

@@ -85,6 +85,9 @@ test('marketing settings persist the site, brand term and competitor', async ({ 
   await verification.getByRole('button', { name: 'File' }).click()
   await expect(verification).toContainText('File content')
 
+  // Search terms have their own tab.
+  await page.getByTestId('marketing-settings-tab-terms').click()
+  await expect(page).toHaveURL(/tab=terms/)
   await page.getByTestId('marketing-terms-add-brand').click()
   await page.locator('#new-label-brand').fill(brand)
   await page.getByTestId('marketing-terms-brand').getByRole('button', { name: 'Add', exact: true }).click()

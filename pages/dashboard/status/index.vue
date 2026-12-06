@@ -16,6 +16,13 @@
           />
           Email me alerts
         </label>
+        <!-- Settings belong to one project, so All projects has no Settings link -->
+        <Button v-if="!isAll" variant="outline" size="icon" as-child>
+          <NuxtLink to="/dashboard/status/settings" data-testid="status-settings-link" title="Status settings">
+            <Icon name="lucide:settings" class="h-4 w-4" />
+            <span class="sr-only">Status settings</span>
+          </NuxtLink>
+        </Button>
         <DropdownMenu v-if="isAll && manageableProjects.length > 1">
           <DropdownMenuTrigger as-child>
             <Button :disabled="!ready" data-testid="status-add-monitor">

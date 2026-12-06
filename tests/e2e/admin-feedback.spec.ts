@@ -167,8 +167,8 @@ test.describe('Admin feedback workflow', () => {
     // Single-product projects hide the product layer: no product chips.
     await expect(page.locator(selectors.feedbackProductChips)).toHaveCount(0)
 
-    // The Settings tab is available inside the tool.
-    await expect(page.locator(selectors.feedbackTabSettings)).toBeVisible()
+    // The tool's settings page is linked from the board header.
+    await expect(page.locator(selectors.feedbackSettingsLink)).toHaveAttribute('href', '/feedback/settings')
 
     // Kanban is the default: search is always visible, table-only controls are hidden.
     await expect(page.locator(selectors.feedbackViewKanban)).toBeVisible()

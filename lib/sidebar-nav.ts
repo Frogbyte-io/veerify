@@ -154,7 +154,7 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
       { title: 'Competitors', url: '/marketing/competitors', icon: 'lucide:binoculars' },
       { title: 'Launch kit', url: '/marketing/launch', icon: 'lucide:rocket' },
       { title: 'Customer language', url: '/marketing/language', icon: 'lucide:message-square-quote' },
-      { title: 'Settings', url: '/marketing/settings', icon: 'lucide:sliders-horizontal' },
+      { title: 'Settings', url: '/marketing/settings', icon: 'lucide:settings' },
     ],
   },
   {
@@ -177,6 +177,7 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     items: [
       { title: 'Subscribers', url: '/newsletter', icon: 'lucide:mail' },
       { title: 'Lists', url: '/newsletter/lists', icon: 'lucide:list-checks' },
+      { title: 'Settings', url: '/newsletter/settings', icon: 'lucide:settings' },
     ],
   },
   {

@@ -1,5 +1,5 @@
 import { withThreadDetails } from './helpers/support-details'
-import { expect, test, type Browser, type BrowserContext } from '@playwright/test'
+import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import {
   cleanupSupportPermissionFixture,
   createSupportPermissionFixture,
@@ -70,6 +70,12 @@ test.describe.serial('support permission-aware navigation', () => {
     return page
   }
 
+  // Inbox settings show one section at a time (SettingsTabs, `?tab=`).
+  async function showTab(page: Page, id: string) {
+    await page.getByTestId(`support-settings-tab-${id}`).click()
+    await expect(page).toHaveURL(new RegExp(`tab=${id}`))
+  }
+
   test('project admin sees project policy and inbox administration', async ({ browser }) => {
     const page = await openAs(browser, 'projectAdmin')
 
@@ -79,16 +85,21 @@ test.describe.serial('support permission-aware navigation', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     expect(new URL((await channelRequest).url()).searchParams.get('inboxId')).toBe(fixture.primaryInboxId)
 
+    await expect(page.getByTestId('support-inbox-settings-save')).toBeVisible()
+    await showTab(page, 'project-policy')
     await expect(page.getByTestId('support-project-policy')).toBeVisible()
+    await expect(page.getByText('Automatically link signed-in customer feedback')).toBeVisible()
+    await showTab(page, 'sla')
     await expect(page.getByTestId('support-sla-settings')).toBeVisible()
+    await expect(page.getByTestId('support-sla-save')).toBeVisible()
+    await showTab(page, 'csat')
     await expect(page.getByTestId('support-csat-settings')).toBeVisible()
     await expect(page.getByTestId('support-csat-save')).toBeVisible()
+    await showTab(page, 'automation')
     await expect(page.getByTestId('support-automation-settings')).toBeVisible()
     await expect(page.getByTestId('support-automation-save')).toBeVisible()
-    await expect(page.getByTestId('support-sla-save')).toBeVisible()
-    await expect(page.getByText('Automatically link signed-in customer feedback')).toBeVisible()
+    await showTab(page, 'agents')
     await expect(page.getByTestId('support-add-inbox-member')).toBeVisible()
-    await expect(page.getByTestId('support-inbox-settings-save')).toBeVisible()
     await expect(page.getByText('Works conversations and applies existing tags.')).toBeVisible()
     await page.locator('#new-member-role').selectOption('supervisor')
     await expect(page.getByText('Also manages the shared tag list.')).toBeVisible()
@@ -98,6 +109,7 @@ test.describe.serial('support permission-aware navigation', () => {
 
   test('inbox admin gets explicit confirmation before removing their own inbox access', async ({ browser }) => {
     const page = await openAs(browser, 'inboxAdmin')
+    await showTab(page, 'agents')
     const memberRow = page.locator('[data-testid="support-inbox-member-row"]').filter({
       hasText: fixture.users.inboxAdmin.email,
     })
@@ -113,7 +125,11 @@ test.describe.serial('support permission-aware navigation', () => {
   test('inbox admin can manage inbox members but not project policy', async ({ browser }) => {
     const page = await openAs(browser, 'inboxAdmin')
 
+    await showTab(page, 'agents')
     await expect(page.getByTestId('support-add-inbox-member')).toBeVisible()
+    // Project-wide sections are not even offered as tabs.
+    await expect(page.getByTestId('support-settings-tab-project-policy')).toHaveCount(0)
+    await expect(page.getByTestId('support-settings-tab-forms')).toHaveCount(0)
     await expect(page.getByTestId('support-project-policy')).toHaveCount(0)
     await expect(page.getByTestId('support-sla-settings')).toHaveCount(0)
     await expect(page.getByTestId('support-csat-settings')).toHaveCount(0)
@@ -124,7 +140,8 @@ test.describe.serial('support permission-aware navigation', () => {
     const page = await openAs(browser, 'supervisor', '/inbox')
 
     await expect(page.getByRole('button', { name: 'Create tag' })).toBeVisible()
-    await page.goto('/inbox/settings', { waitUntil: 'domcontentloaded' })
+    await page.goto('/inbox/settings?tab=agents', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('support-settings-tab-agents')).toBeVisible()
     await expect(page.getByTestId('support-add-inbox-member')).toHaveCount(0)
   })
 
@@ -621,7 +638,11 @@ test.describe.serial('support permission-aware navigation', () => {
   })
 
   test('project policy 403 uses safe recovery instead of leaving stale controls', async ({ browser }) => {
-    const page = await openAs(browser, 'projectAdmin')
+    const page = await openAs(
+      browser,
+      'projectAdmin',
+      `/inbox/settings?inboxId=${fixture.primaryInboxId}&tab=project-policy`
+    )
     await expect(page.getByTestId('support-project-policy')).toBeVisible()
     await page.route('**/api/support/projects/*/settings', async (route) => {
       if (route.request().method() === 'GET') {
@@ -703,7 +724,11 @@ test.describe.serial('support permission-aware navigation', () => {
   })
 
   test('settings recovery ownership resets when the active project changes mid-recovery', async ({ browser }) => {
-    const page = await openAs(browser, 'projectAdmin')
+    const page = await openAs(
+      browser,
+      'projectAdmin',
+      `/inbox/settings?inboxId=${fixture.primaryInboxId}&tab=project-policy`
+    )
     await expect(page.getByTestId('support-project-policy-toggle')).toBeVisible()
     const switchedProjectId = 'permissions-recovery-switched-project'
     const switchedInboxId = 'permissions-recovery-switched-inbox'
@@ -819,6 +844,7 @@ test.describe.serial('support permission-aware navigation', () => {
     releaseRecoveryList()
     await expect(page.getByTestId('support-project-policy')).toBeVisible()
 
+    await showTab(page, 'general')
     await page.locator('#general-name').fill('Switched project inbox updated')
     await page.getByTestId('support-inbox-settings-save').click()
     await expect.poll(() => switchedInboxListCalls).toBeGreaterThan(1)

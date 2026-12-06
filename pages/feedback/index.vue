@@ -2,8 +2,14 @@
   <PageContainer>
     <PageHeader title="Feedback" :description="headerDescription" data-testid="feedback-page-title">
       <template #actions>
+        <!-- Feedback settings are per project, so All projects has no Settings link -->
+        <Button v-if="!isAll" variant="outline" size="icon" as-child>
+          <NuxtLink to="/feedback/settings" data-testid="feedback-settings-link" title="Feedback settings">
+            <Icon name="lucide:settings" class="h-4 w-4" />
+            <span class="sr-only">Feedback settings</span>
+          </NuxtLink>
+        </Button>
         <Button
-          v-if="isFeedbackView"
           variant="outline"
           data-testid="feedback-export-button"
           :disabled="!project || isExporting"
@@ -13,48 +19,16 @@
           <Icon v-else name="lucide:download" class="w-4 h-4 mr-2" />
           Export
         </Button>
-        <Button
-          v-if="isFeedbackView"
-          data-testid="feedback-add-button"
-          :disabled="!canCreateFeedback"
-          @click="openCreateDialog()"
-        >
+        <Button data-testid="feedback-add-button" :disabled="!canCreateFeedback" @click="openCreateDialog()">
           <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
           Add Feedback
         </Button>
       </template>
     </PageHeader>
 
-    <!-- Feedback / Settings tabs. The product chips share this row (rendered from the active-project cache)
-         so they never push the board down. -->
-    <div v-if="!isAll" class="flex flex-wrap items-center justify-between gap-x-4 border-b">
-      <div class="flex items-center gap-1" role="tablist" data-testid="feedback-tabs">
-        <NuxtLink
-          :to="{ path: '/feedback', query: feedbackTabQuery }"
-          role="tab"
-          :aria-selected="isFeedbackView"
-          data-testid="feedback-tab-feedback"
-          :class="tabClass(isFeedbackView)"
-        >
-          <Icon name="lucide:message-square" class="w-4 h-4 inline mr-1.5" />
-          Feedback
-        </NuxtLink>
-        <NuxtLink
-          :to="{ path: '/feedback', query: { view: 'settings' } }"
-          role="tab"
-          :aria-selected="!isFeedbackView"
-          data-testid="feedback-tab-settings"
-          :class="tabClass(!isFeedbackView)"
-        >
-          <Icon name="lucide:settings" class="w-4 h-4 inline mr-1.5" />
-          Settings
-        </NuxtLink>
-      </div>
-      <div
-        v-if="isFeedbackView && hasMultipleProducts"
-        class="flex flex-wrap items-center gap-2 pb-1.5"
-        data-testid="feedback-product-chips"
-      >
+    <!-- Product chips, rendered from the active-project cache so they never push the board down -->
+    <div v-if="!isAll && hasMultipleProducts" class="flex flex-wrap items-center gap-x-4">
+      <div class="flex flex-wrap items-center gap-2" data-testid="feedback-product-chips">
         <button
           type="button"
           :class="chipClass(!productFilterSlug)"
@@ -79,7 +53,7 @@
     <!-- All projects: narrow to some projects. Mounted as soon as the context is known so the
          restored selection is in place before the first load. -->
     <ProjectScopeChips
-      v-if="isAll && isFeedbackView && scopeProjectList.length > 0"
+      v-if="isAll && scopeProjectList.length > 0"
       :model-value="selectedProjectIds"
       :projects="chipProjects"
       page="feedback"
@@ -89,15 +63,8 @@
       @update:model-value="onProjectsChange"
     />
 
-    <!-- Settings view -->
-    <FeedbackSettingsPanel
-      v-if="!isFeedbackView && project"
-      :project-slug="project.slug"
-      :is-admin="project.role === 'admin'"
-    />
-
     <!-- Loading State -->
-    <div v-else-if="isLoading" data-testid="feedback-loading" class="space-y-5">
+    <div v-if="isLoading" data-testid="feedback-loading" class="space-y-5">
       <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div v-for="n in 4" :key="n" class="rounded-lg border bg-card px-3 py-2.5 sm:p-4">
           <div class="flex items-center justify-between">
@@ -900,7 +867,6 @@ export default {
 
       isLoading: !(import.meta.client && cachedActiveProject()?.project),
       isFeedbackLoading: false,
-      feedbackLoadedOnce: false,
       error: null,
       feedbackError: null,
 
@@ -969,10 +935,6 @@ export default {
   },
 
   computed: {
-    // Feedback settings are per project, so All projects has no Settings tab
-    isFeedbackView() {
-      return this.isAll || this.$route.query.view !== 'settings'
-    },
     isAll() {
       return isAllProjects(this.context)
     },
@@ -1027,10 +989,6 @@ export default {
     productFilterId() {
       return this.products.find((p) => p.slug === this.productFilterSlug)?.id || ''
     },
-    // Keeps the product filter when switching back from Settings
-    feedbackTabQuery() {
-      return this.productFilterSlug ? { product: this.productFilterSlug } : {}
-    },
     canCreateFeedback() {
       if (this.isAll) return this.scopeProjectList.length > 0 && this.scopeData.length > 0
       return Boolean(this.project) && this.products.length > 0
@@ -1064,18 +1022,7 @@ export default {
   watch: {
     // The sidebar links to /feedback?product=<slug>: react to query changes while mounted
     productFilterId() {
-      if (this.project && this.isFeedbackView) this.onFilterScopeChange()
-    },
-    // Returning from Settings keeps the loaded board instead of refetching it; categories and the
-    // GitHub integration may have changed in Settings, so those refresh quietly in the background.
-    '$route.query.view'() {
-      if (!this.project || !this.isFeedbackView) return
-      if (this.feedbackLoadedOnce) {
-        this.loadCategories()
-        this.loadGithubIntegration()
-      } else {
-        this.onFilterScopeChange()
-      }
+      if (this.project) this.onFilterScopeChange()
     },
   },
 
@@ -1100,13 +1047,6 @@ export default {
   },
 
   methods: {
-    tabClass(active) {
-      return cn(
-        'px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
-        active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
-      )
-    },
-
     chipClass(active, extra = '') {
       return cn(
         'inline-flex h-7 items-center rounded-full border px-2.5 text-xs transition-colors',
@@ -1264,7 +1204,6 @@ export default {
         this.pagination = response?.data?.pagination || this.pagination
         this.buildKanbanData()
         this.updateStatusCounts()
-        this.feedbackLoadedOnce = true
       } catch (err) {
         if (requestId !== this.feedbackRequestId) return
         console.error('Error loading feedback:', err)

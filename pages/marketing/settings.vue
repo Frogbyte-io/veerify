@@ -29,29 +29,34 @@
         @retry="loadSite()"
       />
 
-      <template v-else>
-        <MarketingSettingsSite
-          :project="project"
-          :site="site"
-          :verification="verification"
-          :can-manage="canManage"
-          @changed="onSiteChanged"
-        />
-        <MarketingSettingsTerms :project="project" :site-added="site !== null" />
-        <SettingsSection data-testid="marketing-settings-workspace-note">
-          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p class="text-sm text-muted-foreground">
-              API keys, budgets, integrations and data consent are in Workspace settings.
-            </p>
-            <Button as-child variant="outline" size="sm">
-              <NuxtLink to="/workspace">
-                <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
-                Workspace settings
-              </NuxtLink>
-            </Button>
+      <SettingsTabs v-else :tabs="tabs" default-tab="site" test-id-prefix="marketing-settings">
+        <template #default="{ active }">
+          <div class="grid gap-6">
+            <MarketingSettingsSite
+              v-show="active === 'site'"
+              :project="project"
+              :site="site"
+              :verification="verification"
+              :can-manage="canManage"
+              @changed="onSiteChanged"
+            />
+            <MarketingSettingsTerms v-show="active === 'terms'" :project="project" :site-added="site !== null" />
+            <SettingsSection data-testid="marketing-settings-workspace-note">
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <p class="text-sm text-muted-foreground">
+                  API keys, budgets, integrations and data consent are in Workspace settings.
+                </p>
+                <Button as-child variant="outline" size="sm">
+                  <NuxtLink to="/workspace">
+                    <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
+                    Workspace settings
+                  </NuxtLink>
+                </Button>
+              </div>
+            </SettingsSection>
           </div>
-        </SettingsSection>
-      </template>
+        </template>
+      </SettingsTabs>
     </template>
   </PageContainer>
 </template>
@@ -78,14 +83,26 @@ export default {
       error: null,
       disabledMessage: null,
       hashToken: 0,
+      tabs: [
+        { id: 'site', label: 'Site', icon: 'lucide:globe' },
+        { id: 'terms', label: 'Search terms', icon: 'lucide:tags' },
+      ],
+      // A `#site` / `#terms` deep link: SettingsTabs turns it into `?tab=`, then the section's first field is focused.
+      focusTarget: '',
     }
   },
 
   watch: {
     // Same-page hash changes (setup checklist links) re-focus the target section
-    '$route.hash'() {
-      this.focusHashSection()
+    '$route.hash'(hash) {
+      // SettingsTabs clears the hash when it turns it into `?tab=`; keep the pending target then.
+      if (hash) this.focusTarget = this.hashSection(hash)
+      if (this.focusTarget && !this.isLoading) this.focusHashSection()
     },
+  },
+
+  mounted() {
+    this.focusTarget = this.hashSection(this.$route.hash)
   },
 
   beforeUnmount() {
@@ -133,23 +150,27 @@ export default {
         }
       } finally {
         if (this.project?.id === projectId) this.isLoading = false
-        if (!silent && this.$route.hash) this.$nextTick(() => this.focusHashSection())
+        if (!silent && this.focusTarget) this.$nextTick(() => this.focusHashSection())
       }
     },
 
     // Deep links from the setup checklist: /marketing/settings#terms
     // Sections render after their data loads, so poll animation frames (up to ~2s) until the
     // section's first enabled control exists. A newer call or a route change cancels the poll.
+    hashSection(hash) {
+      try {
+        const id = decodeURIComponent(String(hash || '').slice(1))
+        return ['site', 'terms'].includes(id) ? id : ''
+      } catch {
+        return ''
+      }
+    },
+
     focusHashSection() {
       if (!import.meta.client) return
       const token = ++this.hashToken
-      let id = ''
-      try {
-        id = decodeURIComponent((this.$route.hash || '').slice(1))
-      } catch {
-        return
-      }
-      if (!id || !['site', 'terms'].includes(id)) return
+      const id = this.focusTarget
+      if (!id) return
       const deadline = performance.now() + 2000
       const attempt = () => {
         if (token !== this.hashToken) return
@@ -158,6 +179,8 @@ export default {
           'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href]'
         )
         if (section && field) {
+          // Consumed only once it worked, so a Retry after a failed load still focuses the section.
+          if (this.focusTarget === id) this.focusTarget = ''
           section.scrollIntoView({ behavior: 'smooth', block: 'start' })
           field.focus({ preventScroll: true })
           return
