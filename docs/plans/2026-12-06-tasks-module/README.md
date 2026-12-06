@@ -25,8 +25,8 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 
 | Stage | Title                                                                       | Depends on | Plan                                           | Status  |
 | ----- | --------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
-| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | Active  |
-| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | outline below                                  | Next    |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | PR #129 |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | Active  |
 | 02    | Epics, comments, `@` mentions, feedback links, activity log                 | 01B        | outline                                        | Blocked |
 | 03    | Personal space, My tasks, All projects, moving tasks                        | 01B        | outline                                        | Blocked |
 | 04    | Saved views and Timeline                                                    | 03         | outline                                        | Blocked |
