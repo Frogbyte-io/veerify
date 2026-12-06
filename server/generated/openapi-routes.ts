@@ -18124,7 +18124,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Move a task on the board",
-      "description": "Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be tasks already in that column, and either may be omitted at the top or bottom. Moving into Done sets `completedAt`, moving out clears it. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be tasks already in that column. A missing side is the card next to the given one; with neither, the task goes to the end of the column. Moving into Done sets `completedAt`, moving out clears it. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "moveTask",
       "security": [
         {

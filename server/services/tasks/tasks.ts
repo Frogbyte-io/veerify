@@ -234,6 +234,10 @@ export async function updateTask(
       .set({
         ...fields,
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
+        // A card patched into another column goes to its end; reordering is the move endpoint's job.
+        ...(fields.status && fields.status !== existing.status
+          ? { position: positionBetween(await lastPosition(tx, projectId, fields.status), null) }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(task.id, taskId))
@@ -266,43 +270,38 @@ export async function moveTask(projectId: string, taskId: string, input: MoveTas
   if (!existing) notFound()
 
   const row = await db.transaction(async (tx) => {
-    const neighbour = async (id: string | null | undefined) => {
-      if (!id) return null
-      const [found] = await tx
-        .select()
-        .from(task)
-        .where(and(eq(task.id, id), eq(task.projectId, projectId), isNull(task.deletedAt)))
-      if (!found || found.id === taskId || found.status !== input.status) {
-        badRequest('Neighbouring task must be in the target column')
-      }
-      return found
+    const column = await tx
+      .select({ id: task.id, position: task.position })
+      .from(task)
+      .where(
+        and(eq(task.projectId, projectId), eq(task.status, input.status), isNull(task.deletedAt), ne(task.id, taskId))
+      )
+      .orderBy(asc(task.position), asc(task.number))
+    const indexOf = (id: string) => {
+      const index = column.findIndex((card) => card.id === id)
+      if (index === -1) badRequest('Neighbouring task must be in the target column')
+      return index
     }
-    let before = await neighbour(input.beforeId)
-    let after = await neighbour(input.afterId)
+    // A missing side is the card next to the given one; with neither, the card goes to the end of the column.
+    let beforeIndex: number | null = input.beforeId ? indexOf(input.beforeId) : null
+    let afterIndex: number | null = input.afterId ? indexOf(input.afterId) : null
+    if (beforeIndex === null && afterIndex === null) beforeIndex = column.length ? column.length - 1 : null
+    else if (afterIndex === null) afterIndex = beforeIndex! + 1 < column.length ? beforeIndex! + 1 : null
+    else if (beforeIndex === null) beforeIndex = afterIndex > 0 ? afterIndex - 1 : null
 
-    if (needsRebalance(before?.position ?? null, after?.position ?? null)) {
-      const column = await tx
-        .select({ id: task.id })
-        .from(task)
-        .where(
-          and(eq(task.projectId, projectId), eq(task.status, input.status), isNull(task.deletedAt), ne(task.id, taskId))
-        )
-        .orderBy(asc(task.position), asc(task.number))
+    const positionAt = (index: number | null) => (index === null ? null : column[index]!.position)
+    if (needsRebalance(positionAt(beforeIndex), positionAt(afterIndex))) {
       for (const [index, card] of column.entries()) {
-        await tx
-          .update(task)
-          .set({ position: (index + 1) * POSITION_STEP })
-          .where(eq(task.id, card.id))
+        card.position = (index + 1) * POSITION_STEP
+        await tx.update(task).set({ position: card.position }).where(eq(task.id, card.id))
       }
-      before = await neighbour(input.beforeId)
-      after = await neighbour(input.afterId)
     }
 
     const [updated] = await tx
       .update(task)
       .set({
         status: input.status,
-        position: positionBetween(before?.position ?? null, after?.position ?? null),
+        position: positionBetween(positionAt(beforeIndex), positionAt(afterIndex)),
         completedAt: completedAtFor(input.status, existing),
         updatedAt: new Date(),
       })

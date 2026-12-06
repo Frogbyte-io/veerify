@@ -170,4 +170,41 @@ describe('task service (real Postgres)', () => {
     expect(await findTaskByKey(orgId, 'VEER-99999')).toBeNull()
     expect(await findTaskByKey(orgId, 'not a key')).toBeNull()
   })
+
+  it('moveTask with only beforeId lands between it and the next card', async () => {
+    const status = 'review' as const
+    const top = await createTask(proj, ownerId, { title: 'Top', status })
+    const next = await createTask(proj, ownerId, { title: 'Next', status })
+    const card = await createTask(proj, ownerId, { title: 'Only before' })
+    const moved = await moveTask(proj.id, card.id, { status, beforeId: top.id })
+    expect(moved.position).toBeGreaterThan(top.position)
+    expect(moved.position).toBeLessThan(next.position)
+  })
+
+  it('moveTask with only afterId lands between the previous card and it', async () => {
+    const status = 'review' as const
+    const column = await listTasks(proj.id, ownerId, { status: [status] })
+    const [first, second] = column
+    const card = await createTask(proj, ownerId, { title: 'Only after' })
+    const moved = await moveTask(proj.id, card.id, { status, afterId: second!.id })
+    expect(moved.position).toBeGreaterThan(first!.position)
+    expect(moved.position).toBeLessThan(second!.position)
+  })
+
+  it('moveTask with no neighbours appends to the end of the column', async () => {
+    const status = 'review' as const
+    const card = await createTask(proj, ownerId, { title: 'No neighbours' })
+    const moved = await moveTask(proj.id, card.id, { status })
+    const column = await listTasks(proj.id, ownerId, { status: [status] })
+    expect(column.at(-1)!.id).toBe(moved.id)
+    expect(new Set(column.map((t) => t.position)).size).toBe(column.length)
+  })
+
+  it('updateTask status change puts the card at the end of the new column', async () => {
+    const card = await createTask(proj, ownerId, { title: 'Patched across' })
+    await updateTask(proj.id, card.id, ownerId, { status: 'review' })
+    const column = await listTasks(proj.id, ownerId, { status: ['review'] })
+    expect(column.at(-1)!.id).toBe(card.id)
+    expect(new Set(column.map((t) => t.position)).size).toBe(column.length)
+  })
 })
