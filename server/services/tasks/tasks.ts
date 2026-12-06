@@ -325,3 +325,25 @@ export async function softDeleteTask(projectId: string, taskId: string): Promise
     .returning({ id: task.id })
   if (!deleted.length) notFound()
 }
+
+/** The live task named by `KEY-N` among the organization's projects, or null. Callers still check project access. */
+export async function findTaskByKey(
+  organizationId: string,
+  ref: string
+): Promise<{ projectId: string; taskId: string; key: string } | null> {
+  const parsed = parseTaskRef(ref)
+  if (!parsed) return null
+  const [row] = await db
+    .select({ projectId: task.projectId, taskId: task.id })
+    .from(task)
+    .innerJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(
+      and(
+        eq(taskProjectSettings.organizationId, organizationId),
+        eq(taskProjectSettings.key, parsed.key),
+        eq(task.number, parsed.number),
+        isNull(task.deletedAt)
+      )
+    )
+  return row ? { ...row, key: formatTaskKey(parsed.key, parsed.number) } : null
+}

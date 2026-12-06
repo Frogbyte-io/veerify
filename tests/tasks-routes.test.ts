@@ -1,0 +1,218 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const state = vi.hoisted(() => ({
+  params: {} as Record<string, string>,
+  body: {} as Record<string, unknown>,
+  query: {} as Record<string, unknown>,
+  status: 200,
+  access: null as unknown,
+}))
+
+const mocks = vi.hoisted(() => ({
+  requireTasksAccess: vi.fn(),
+  createTask: vi.fn(),
+  listTasks: vi.fn(),
+  getTask: vi.fn(),
+  updateTask: vi.fn(),
+  moveTask: vi.fn(),
+  softDeleteTask: vi.fn(),
+  findTaskByKey: vi.fn(),
+  ensureTaskSettings: vi.fn(),
+  updateTaskSettings: vi.fn(),
+  notifyTaskAssigned: vi.fn(),
+  publishTasksChanged: vi.fn(),
+  requireAuthWithResolvedProject: vi.fn(),
+  getProjectById: vi.fn(),
+  resolveProjectRole: vi.fn(),
+}))
+
+vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
+vi.stubGlobal('getRouterParam', (_event: unknown, name: string) => state.params[name])
+vi.stubGlobal('setResponseStatus', (_event: unknown, status: number) => {
+  state.status = status
+})
+vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
+  Object.assign(new Error(input.statusMessage), input)
+)
+
+vi.mock('~/server/utils/task-access', () => ({ requireTasksAccess: mocks.requireTasksAccess }))
+vi.mock('~/server/services/tasks/tasks', () => ({
+  createTask: mocks.createTask,
+  listTasks: mocks.listTasks,
+  getTask: mocks.getTask,
+  updateTask: mocks.updateTask,
+  moveTask: mocks.moveTask,
+  softDeleteTask: mocks.softDeleteTask,
+  findTaskByKey: mocks.findTaskByKey,
+}))
+vi.mock('~/server/services/tasks/settings', () => ({
+  ensureTaskSettings: mocks.ensureTaskSettings,
+  updateTaskSettings: mocks.updateTaskSettings,
+}))
+vi.mock('~/server/utils/task-realtime', () => ({
+  notifyTaskAssigned: mocks.notifyTaskAssigned,
+  publishTasksChanged: mocks.publishTasksChanged,
+}))
+vi.mock('~/server/utils/project-context', () => ({
+  requireAuthWithResolvedProject: mocks.requireAuthWithResolvedProject,
+}))
+vi.mock('~/server/utils/project-access', () => ({
+  getProjectById: mocks.getProjectById,
+  resolveProjectRole: mocks.resolveProjectRole,
+}))
+vi.mock('~/server/utils/validation', () => ({
+  validateBody: vi.fn(async () => state.body),
+  validateQuery: vi.fn(() => state.query),
+}))
+
+const route = async (path: string) => (await import(`~/server/api/tasks/${path}`)).default as (e: never) => unknown
+const event = {} as never
+
+const project = { id: 'p1', organizationId: 'o1', name: 'Veerify', settings: { tasksEnabled: true } }
+const session = { user: { id: 'u1', name: 'Mara' } }
+const dto = { id: 't1', projectId: 'p1', key: 'VEER-1', title: 'Fix' }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  state.params = { projectId: 'p1', taskRef: 'VEER-1', ref: 'VEER-1' }
+  state.body = {}
+  state.query = {}
+  state.status = 200
+  mocks.requireTasksAccess.mockResolvedValue({ session, project, role: 'member', canManage: false })
+})
+
+describe('task routes', () => {
+  it('create returns 201 and publishes', async () => {
+    state.body = { title: 'Fix' }
+    mocks.createTask.mockResolvedValue(dto)
+    const handler = await route('projects/[projectId]/index.post')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: dto })
+    expect(state.status).toBe(201)
+    expect(mocks.createTask).toHaveBeenCalledWith(project, 'u1', { title: 'Fix' })
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+  })
+
+  it('create notifies the assignees', async () => {
+    state.body = { title: 'Fix', assigneeIds: ['u2'] }
+    mocks.createTask.mockResolvedValue(dto)
+    const handler = await route('projects/[projectId]/index.post')
+    await handler(event)
+    expect(mocks.notifyTaskAssigned).toHaveBeenCalledWith({
+      task: dto,
+      projectId: 'p1',
+      assigneeIds: ['u2'],
+      actor: { id: 'u1', name: 'Mara' },
+    })
+  })
+
+  it('list passes the query and the caller', async () => {
+    state.query = { board: '1' }
+    mocks.listTasks.mockResolvedValue([dto])
+    const handler = await route('projects/[projectId]/index.get')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: [dto] })
+    expect(mocks.listTasks).toHaveBeenCalledWith('p1', 'u1', { board: '1' })
+  })
+
+  it('patch with new assignees notifies only the added ids', async () => {
+    state.body = { assigneeIds: ['u2', 'u3'] }
+    mocks.getTask.mockResolvedValue(dto)
+    mocks.updateTask.mockResolvedValue({ task: dto, addedAssigneeIds: ['u3'] })
+    const handler = await route('projects/[projectId]/[taskRef]/index.patch')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: dto })
+    expect(mocks.updateTask).toHaveBeenCalledWith('p1', 't1', 'u1', state.body)
+    expect(mocks.notifyTaskAssigned).toHaveBeenCalledWith({
+      task: dto,
+      projectId: 'p1',
+      assigneeIds: ['u3'],
+      actor: { id: 'u1', name: 'Mara' },
+    })
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+  })
+
+  it('get of a missing ref is 404', async () => {
+    mocks.getTask.mockResolvedValue(null)
+    const handler = await route('projects/[projectId]/[taskRef]/index.get')
+    await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('patch, move and delete of a missing ref are 404 and publish nothing', async () => {
+    mocks.getTask.mockResolvedValue(null)
+    state.body = { status: 'todo' }
+    for (const path of [
+      'projects/[projectId]/[taskRef]/index.patch',
+      'projects/[projectId]/[taskRef]/move.post',
+      'projects/[projectId]/[taskRef]/index.delete',
+    ]) {
+      const handler = await route(path)
+      await expect(handler(event), path).rejects.toMatchObject({ statusCode: 404 })
+    }
+    expect(mocks.publishTasksChanged).not.toHaveBeenCalled()
+  })
+
+  it('move and delete publish', async () => {
+    mocks.getTask.mockResolvedValue(dto)
+    mocks.moveTask.mockResolvedValue(dto)
+    state.body = { status: 'todo', beforeId: 't0' }
+    await (await route('projects/[projectId]/[taskRef]/move.post'))(event)
+    expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body)
+    await (await route('projects/[projectId]/[taskRef]/index.delete'))(event)
+    expect(mocks.softDeleteTask).toHaveBeenCalledWith('p1', 't1')
+    expect(mocks.publishTasksChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('settings.get ensures the settings row', async () => {
+    mocks.ensureTaskSettings.mockResolvedValue({ projectId: 'p1', key: 'VEER' })
+    const handler = await route('projects/[projectId]/settings.get')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: { projectId: 'p1', key: 'VEER' } })
+    expect(mocks.ensureTaskSettings).toHaveBeenCalledWith(project)
+  })
+
+  it('settings.put requires a project admin', async () => {
+    state.body = { key: 'APP' }
+    mocks.updateTaskSettings.mockResolvedValue({ projectId: 'p1', key: 'APP' })
+    const handler = await route('projects/[projectId]/settings.put')
+    await handler(event)
+    expect(mocks.requireTasksAccess).toHaveBeenCalledWith(event, { admin: true })
+    expect(mocks.ensureTaskSettings).toHaveBeenCalledWith(project)
+    expect(mocks.updateTaskSettings).toHaveBeenCalledWith('p1', 'o1', { key: 'APP' })
+  })
+
+  describe('resolve', () => {
+    beforeEach(() => {
+      mocks.requireAuthWithResolvedProject.mockResolvedValue({ session, activeProject: { ...project, role: 'member' } })
+      mocks.findTaskByKey.mockResolvedValue({ projectId: 'p2', taskId: 't9', key: 'APP-3' })
+      mocks.getProjectById.mockResolvedValue({ id: 'p2', organizationId: 'o1', settings: { tasksEnabled: true } })
+      mocks.resolveProjectRole.mockResolvedValue('member')
+    })
+
+    it('returns the task within the active organization', async () => {
+      const handler = await route('resolve/[ref].get')
+      await expect(handler(event)).resolves.toEqual({
+        success: true,
+        data: { projectId: 'p2', taskId: 't9', key: 'APP-3' },
+      })
+      expect(mocks.findTaskByKey).toHaveBeenCalledWith('o1', 'VEER-1')
+    })
+
+    it('returns 404 when the user has no access to the project that owns the key', async () => {
+      mocks.resolveProjectRole.mockResolvedValue(null)
+      const handler = await route('resolve/[ref].get')
+      await expect(handler(event)).rejects.toMatchObject({
+        statusCode: 404,
+        data: { error: { message: 'Task not found' } },
+      })
+    })
+
+    it('returns 404 when the tool is off', async () => {
+      mocks.getProjectById.mockResolvedValue({ id: 'p2', organizationId: 'o1', settings: {} })
+      const handler = await route('resolve/[ref].get')
+      await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
+    })
+
+    it('returns 404 for an unknown key', async () => {
+      mocks.findTaskByKey.mockResolvedValue(null)
+      const handler = await route('resolve/[ref].get')
+      await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
+    })
+  })
+})
