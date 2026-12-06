@@ -242,6 +242,8 @@ export default {
       showCreate: false,
       // The epic select waits for its save, so the last pick is the one stored.
       epicSaving: false,
+      // Bumped when the page switches to another task in place: answers for the old one are dropped.
+      taskEpoch: 0,
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -278,6 +280,26 @@ export default {
     },
   },
 
+  watch: {
+    /**
+     * Same path, other `?project=`: the page is not remounted (pages are keyed by path), so drop the old
+     * task and load the one the URL now names.
+     */
+    '$route.query.project'(next, previous) {
+      if (next === previous || !this.$route.path.startsWith('/tasks/')) return
+      this.taskEpoch++
+      this.task = null
+      this.taskId = null
+      this.notFound = false
+      this.draft = { title: '', description: '' }
+      this.fieldSaves = { title: { sending: null, queued: null }, description: { sending: null, queued: null } }
+      this.savesInFlight = 0
+      this.refreshPending = false
+      this.epicSaving = false
+      this.bootstrap()
+    },
+  },
+
   created() {
     useHead({ title: this.routeKey || 'Task' })
   },
@@ -299,7 +321,8 @@ export default {
       const project = this.$route.query.project
       try {
         if (typeof project === 'string' && project) {
-          const ref = encodeURIComponent(this.routeKey)
+          // As typed: the server matches keys in any case, and ids are case-sensitive.
+          const ref = encodeURIComponent(String(this.$route.params.key || ''))
           const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
           this.taskId = response.data.id
           return response.data.projectId
@@ -324,8 +347,10 @@ export default {
     async fetchTask() {
       // A read that overlaps a save may carry older values: drop it and read again once saves settle.
       const version = this.writeVersion
+      const epoch = this.taskEpoch
       try {
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
+        if (epoch !== this.taskEpoch) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
           // Read again: now if nothing is being typed or saved, else when that ends.
           this.refreshPending = true
@@ -334,6 +359,7 @@ export default {
         }
         this.applyTask(response.data)
       } catch (err) {
+        if (epoch !== this.taskEpoch) return
         if (apiErrorStatus(err) === 404) this.notFound = true
         else throw err
       }
@@ -389,22 +415,28 @@ export default {
     /** PATCHes the task. `sent` names the text fields in `body` (see applyTask). */
     async patch(body, sent = {}) {
       if (!this.task) return false
+      const epoch = this.taskEpoch
       this.savesInFlight++
       this.writeVersion++
       try {
         const response = await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'PATCH', body })
+        // The page has moved on to another task: this save still happened, on the task it was for.
+        if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
         this.refreshActivity()
         return true
       } catch (err) {
+        if (epoch !== this.taskEpoch) return false
         toast.error(apiErrorMessage(err, 'Could not save the task'))
         // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
         return false
       } finally {
-        this.savesInFlight--
-        this.writeVersion++
-        this.runPendingRefresh()
+        if (epoch === this.taskEpoch) {
+          this.savesInFlight--
+          this.writeVersion++
+          this.runPendingRefresh()
+        }
       }
     },
 
@@ -434,7 +466,9 @@ export default {
     },
 
     async sendField(field, value) {
+      const epoch = this.taskEpoch
       await this.patch({ [field]: value }, { [field]: value })
+      if (epoch !== this.taskEpoch) return
       const next = finishFieldSave(this.fieldSaves[field])
       this.fieldSaves[field] = next.state
       if (next.send !== null) this.sendField(field, next.send)
