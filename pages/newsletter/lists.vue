@@ -91,34 +91,50 @@
           </div>
 
           <div v-if="connectId === list.id" class="space-y-3" data-testid="newsletter-list-connect">
-            <div>
-              <p class="mb-1 text-xs font-medium">From your server (a project server key, never in a browser)</p>
-              <pre
-                class="overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2 font-mono text-xs"
-                >{{ serverExample(list) }}</pre
-              >
-            </div>
-            <div v-if="list.browserSignupsEnabled">
-              <p class="mb-1 text-xs font-medium">From a form on your website</p>
+            <!-- The browser snippet first: it needs no secret, only the list's public ID and allowed websites -->
+            <div v-if="list.browserSignupsEnabled" data-testid="newsletter-list-connect-browser">
+              <p class="mb-1 text-xs font-medium">A form on your website</p>
               <pre
                 class="overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2 font-mono text-xs"
                 >{{ browserExample(list) }}</pre
               >
+              <p class="mt-1 text-xs text-muted-foreground">
+                Works from
+                {{
+                  list.allowedOrigins.length ? list.allowedOrigins.join(', ') : 'no websites yet: add yours in Edit'
+                }}.
+              </p>
             </div>
+            <p v-else class="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+              Website signups are off for this list.
+              {{
+                isAdmin ? 'Edit the list to turn them on and add your website.' : 'A project admin can turn them on.'
+              }}
+            </p>
+
+            <details class="group border-t pt-3" data-testid="newsletter-list-connect-server">
+              <summary class="cursor-pointer select-none text-xs font-medium">Advanced: from your server (API)</summary>
+              <div class="mt-2 space-y-2">
+                <p class="text-xs text-muted-foreground">
+                  For sites that collect signups in their own backend. Send a project server key; never put it in a
+                  browser.
+                </p>
+                <pre
+                  class="overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-muted px-3 py-2 font-mono text-xs"
+                  >{{ serverExample(list) }}</pre
+                >
+                <ProjectServerKeyNotice />
+              </div>
+            </details>
             <p class="text-xs text-muted-foreground">
-              Create a server key below. Full reference:
-              <NuxtLink to="/api-docs" class="underline hover:no-underline">API docs</NuxtLink> (Newsletter).
+              Full reference: <NuxtLink to="/api-docs" class="underline hover:no-underline">API docs</NuxtLink>
+              (Newsletter). All signup options:
+              <NuxtLink to="/newsletter/settings" class="underline hover:no-underline">Newsletter settings</NuxtLink>.
             </p>
           </div>
         </CardContent>
       </Card>
     </div>
-
-    <Card v-if="!isLoading && !newsletterOff && !error && isAdmin && projectSlug">
-      <CardContent class="p-4">
-        <SupportFormServerKeys :project-slug="projectSlug" />
-      </CardContent>
-    </Card>
 
     <NewsletterListDialog
       v-if="projectSlug"

@@ -357,7 +357,8 @@ Answered December 5, 2026.
 - Confirmation tokens are random and stored hashed; preference links are stateless HMACs over subscriber and list.
 - Confirmation emails go out on the platform system sender with the project name as display name. Sending from the
   project's own domain (Q6) arrives with broadcast sending in N3, which brings the per-project sending subdomain.
-- Server keys can now be created from Newsletter, Lists as well as Inbox settings.
+- Server keys are managed in one place, Project settings → API keys; Inbox website forms and the Lists page link
+  there. Newsletter settings (`/newsletter/settings`, tabs Signups and Privacy) shows every signup option per list.
 - Deleting a subscriber in the dashboard removes them from the project only; workspace erasure (with suppression)
   stays in Workspace settings, Data and privacy.
 - Not yet: the subscribe notifications (D6) and the audit log are N2.

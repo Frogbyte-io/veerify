@@ -270,7 +270,8 @@
           </Button>
         </div>
         <p v-else-if="forms.length === 0" class="px-4 py-6 text-center text-sm text-muted-foreground">
-          No forms yet. Create one, then give your site a server key and the form's endpoint.
+          No forms yet. Create one, then connect your site with a server key or, for sites without a backend, from the
+          browser.
         </p>
         <template v-else>
           <div
@@ -342,10 +343,11 @@
             </div>
           </div>
         </template>
+        <div v-if="!isLoading && !error" class="border-t px-4 py-3">
+          <ProjectServerKeyNotice />
+        </div>
       </template>
     </SettingsSection>
-
-    <SupportFormServerKeys v-if="projectSlug && !draft" :project-slug="projectSlug" />
 
     <Dialog :open="Boolean(deletingForm)" @update:open="(open) => !open && (deletingForm = null)">
       <DialogContent class="sm:max-w-[450px]">

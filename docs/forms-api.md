@@ -27,7 +27,9 @@ There are two ways to submit:
 2. Map the fields: **Contact email from** (a required email field, mandatory), **Contact name from** (a text field,
    optional), **Subject from** (a text or dropdown field, optional; otherwise the form name is the subject).
 3. Choose the auto-reply: the inbox's, one for this form, or none.
-4. Under the form list, **Create server key**. Copy the `vfy_srv_…` key (shown once) into your server's secrets.
+4. In **Project settings → API keys**, **Create server key** (project admins). Copy the `vfy_srv_…` key (shown once)
+   into your server's secrets. Server keys belong to the project: the same key also adds newsletter subscribers. The
+   forms section links there.
 5. **Connect** on the form row shows a ready-made `curl` for the form.
 
 Field types: `text` (≤ 500 characters), `email` (≤ 254), `textarea` (≤ 10 000), `select` (the site sends the option
@@ -35,7 +37,7 @@ value; agents see its label), `checkbox` (boolean). Field keys are 1–40 charac
 starting with a letter or digit. `_hp` is reserved. A dropdown's options are entered one per line as `value | Label`.
 
 Admin API (project admins, session or personal API key): `GET`/`POST /api/support/projects/{projectId}/forms`,
-`PUT`/`DELETE /api/support/projects/{projectId}/forms/{formId}`. Server keys: `GET /api/projects/{slug}/api-keys?kind=server`,
+`PUT`/`DELETE /api/support/projects/{projectId}/forms/{formId}`. Server keys (Project settings → API keys): `GET /api/projects/{slug}/api-keys?kind=server`,
 `POST /api/projects/{slug}/api-keys` with `{ "name": "…", "kind": "server" }`, `DELETE /api/projects/{slug}/api-keys/{keyId}`.
 
 ## Server API
