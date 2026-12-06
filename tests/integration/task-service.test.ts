@@ -207,4 +207,47 @@ describe('task service (real Postgres)', () => {
     expect(column.at(-1)!.id).toBe(card.id)
     expect(new Set(column.map((t) => t.position)).size).toBe(column.length)
   })
+
+  it('two moves with unchanged anchors get distinct positions, both between the anchors', async () => {
+    const status = 'todo' as const
+    const a = await createTask(proj, ownerId, { title: 'Anchor A', status })
+    const b = await createTask(proj, ownerId, { title: 'Anchor B', status })
+    const x = await createTask(proj, ownerId, { title: 'X' })
+    const y = await createTask(proj, ownerId, { title: 'Y' })
+    const movedX = await moveTask(proj.id, x.id, { status, beforeId: a.id, afterId: b.id })
+    const movedY = await moveTask(proj.id, y.id, { status, beforeId: a.id, afterId: b.id })
+    expect(movedY.position).not.toBe(movedX.position)
+    for (const moved of [movedX, movedY]) {
+      expect(moved.position).toBeGreaterThan(a.position)
+      expect(moved.position).toBeLessThan(b.position)
+    }
+  })
+
+  it('anchors that straddle a hidden card still produce a unique position', async () => {
+    const status = 'todo' as const
+    const a = await createTask(proj, ownerId, { title: 'Straddle A', status })
+    const hidden = await createTask(proj, ownerId, { title: 'Hidden', status })
+    const b = await createTask(proj, ownerId, { title: 'Straddle B', status })
+    const card = await createTask(proj, ownerId, { title: 'Straddler' })
+    const moved = await moveTask(proj.id, card.id, { status, beforeId: a.id, afterId: b.id })
+    expect(moved.position).not.toBe(hidden.position)
+    expect(moved.position).toBeGreaterThan(a.position)
+    expect(moved.position).toBeLessThan(b.position)
+    const column = await listTasks(proj.id, ownerId, { status: [status] })
+    expect(new Set(column.map((t) => t.position)).size).toBe(column.length)
+  })
+
+  it('concurrent moves into the same gap end with all positions distinct', async () => {
+    const status = 'backlog' as const
+    const a = await createTask(proj, ownerId, { title: 'Gap A', status: 'review' })
+    const b = await createTask(proj, ownerId, { title: 'Gap B', status: 'review' })
+    const cards = await Promise.all(
+      Array.from({ length: 10 }, (_, i) => createTask(proj, ownerId, { title: `Racer ${i}`, status }))
+    )
+    await Promise.all(
+      cards.map((card) => moveTask(proj.id, card.id, { status: 'review', beforeId: a.id, afterId: b.id }))
+    )
+    const column = await listTasks(proj.id, ownerId, { status: ['review'] })
+    expect(new Set(column.map((t) => t.position)).size).toBe(column.length)
+  })
 })
