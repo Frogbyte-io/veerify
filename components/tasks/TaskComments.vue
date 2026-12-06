@@ -141,13 +141,14 @@ export default {
     async submit() {
       if (this.posting || !this.draft.trim()) return
       this.posting = true
+      const sent = { body: this.draft, internal: this.internal }
       try {
-        await $fetch(`${this.api}/comments`, {
-          method: 'POST',
-          body: { body: this.draft, internal: this.internal },
-        })
-        this.draft = ''
-        this.internal = false
+        await $fetch(`${this.api}/comments`, { method: 'POST', body: sent })
+        // Keep anything typed or toggled while the comment was being sent.
+        if (this.draft === sent.body && this.internal === sent.internal) {
+          this.draft = ''
+          this.internal = false
+        }
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the comment'))
@@ -163,7 +164,8 @@ export default {
       this.saving = true
       try {
         await $fetch(`${this.api}/comments/${id}`, { method: 'PATCH', body: { body, internal } })
-        if (this.editing?.id === id) this.editing = null
+        const current = this.editing
+        if (current?.id === id && current.body === body && current.internal === internal) this.editing = null
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save the comment'))

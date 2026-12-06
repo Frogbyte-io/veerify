@@ -31,6 +31,7 @@
         @mousedown.prevent="choose(person)"
       >
         {{ person.name }}
+        <span v-if="person.email" class="ml-1 text-xs text-muted-foreground">{{ person.email }}</span>
       </button>
     </div>
   </div>
@@ -62,7 +63,9 @@ export default {
     matches() {
       if (!this.picker) return []
       const query = this.picker.query.toLowerCase()
-      return this.members.filter((person) => person.name.toLowerCase().includes(query)).slice(0, 8)
+      return this.members
+        .filter((person) => `${person.name} ${person.email || ''}`.toLowerCase().includes(query))
+        .slice(0, 8)
     },
   },
   methods: {
@@ -125,9 +128,6 @@ export default {
     onBlur(event) {
       this.picker = null
       this.$emit('blur', event)
-    },
-    focus() {
-      this.element()?.focus()
     },
   },
 }

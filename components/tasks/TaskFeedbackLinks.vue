@@ -40,15 +40,14 @@
     <Skeleton v-else-if="loading" class="h-8 w-full" />
     <p v-else class="text-sm text-muted-foreground">No linked feedback.</p>
 
-    <div class="relative">
+    <!-- Results stay open while focus is anywhere in here, so they can be reached with Tab. -->
+    <div ref="picker" class="relative" @focusout="onFocusOut" @keydown.escape="closeResults">
       <Input
         v-model="search"
         placeholder="Link feedback: search by title"
         aria-label="Search feedback to link"
         data-testid="task-feedback-search"
         @update:model-value="queueSearch"
-        @keydown.escape="results = []"
-        @blur="results = []"
       />
       <div
         v-if="results.length"
@@ -60,7 +59,7 @@
           type="button"
           class="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-muted/60"
           :data-testid="`task-feedback-result-${result.id}`"
-          @mousedown.prevent="link(result)"
+          @click="link(result)"
         >
           {{ result.title }}
         </button>
@@ -83,6 +82,7 @@ export default {
     api: { type: String, required: true },
     projectId: { type: String, required: true },
     taskStatus: { type: String, required: true },
+    projectSlug: { type: String, required: true },
   },
   emits: ['changed'],
   data() {
@@ -95,8 +95,8 @@ export default {
       searchTimer: null,
       searchRequest: 0,
       busy: false,
-      // The project's feedback statuses have no `completed`: the prompt cannot help.
-      noCompletedStatus: false,
+      // Whether the project's feedback statuses include `completed`; the prompt is only offered then.
+      hasCompletedStatus: false,
     }
   },
   computed: {
@@ -104,15 +104,20 @@ export default {
       return this.posts.filter((post) => post.status !== 'completed')
     },
     showCompletePrompt() {
-      return this.taskStatus === 'done' && this.openPosts.length > 0 && !this.noCompletedStatus
+      return this.taskStatus === 'done' && this.openPosts.length > 0 && this.hasCompletedStatus
     },
   },
   watch: {
     api() {
       this.posts = []
       this.loading = true
-      this.noCompletedStatus = false
       this.load()
+    },
+    projectSlug: {
+      immediate: true,
+      handler() {
+        this.loadStatuses()
+      },
     },
   },
   mounted() {
@@ -133,9 +138,30 @@ export default {
         if (request === this.request) this.loading = false
       }
     },
+    async loadStatuses() {
+      const slug = this.projectSlug
+      this.hasCompletedStatus = false
+      try {
+        const response = await $fetch(`/api/projects/${encodeURIComponent(slug)}/statuses`)
+        if (slug === this.projectSlug) {
+          this.hasCompletedStatus = (response.data || []).some((status) => status.value === 'completed')
+        }
+      } catch {
+        // Unknown statuses: keep the prompt hidden.
+      }
+    },
+    /** Any change of the query drops shown results and answers to older queries. */
     queueSearch() {
-      clearTimeout(this.searchTimer)
+      this.closeResults()
       this.searchTimer = setTimeout(this.runSearch, 250)
+    },
+    closeResults() {
+      clearTimeout(this.searchTimer)
+      this.searchRequest++
+      this.results = []
+    },
+    onFocusOut(event) {
+      if (!this.$refs.picker?.contains(event.relatedTarget)) this.closeResults()
     },
     async runSearch() {
       const term = this.search.trim()
@@ -148,7 +174,7 @@ export default {
         const response = await $fetch('/api/feedback', {
           query: { projectId: this.projectId, search: term, limit: 8 },
         })
-        if (request !== this.searchRequest) return
+        if (request !== this.searchRequest || term !== this.search.trim()) return
         const linked = new Set(this.posts.map((post) => post.id))
         this.results = (response.data?.items || []).filter((item) => !linked.has(item.id))
       } catch {
@@ -184,7 +210,7 @@ export default {
         toast.success(count === 1 ? 'Marked 1 post completed' : `Marked ${count} posts completed`)
         await this.load()
       } catch (err) {
-        if (apiErrorStatus(err) === 400) this.noCompletedStatus = true
+        if (apiErrorStatus(err) === 400) this.hasCompletedStatus = false
         toast.error(apiErrorMessage(err, 'Could not update the linked feedback'))
       } finally {
         this.busy = false
