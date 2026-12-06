@@ -67,3 +67,16 @@ describe('describeTaskActivity', () => {
     expect(describeTaskActivity({ kind: 'comment_deleted', data: {} }, names)).toBe('deleted a comment')
   })
 })
+
+describe('describeTaskActivity moves', () => {
+  it('describes moves between personal tasks and projects', async () => {
+    const { describeTaskActivity } = await import('~/lib/task-activity')
+    const names = (id: string) => id
+    expect(describeTaskActivity({ kind: 'moved_to_project', data: { from: 'ME-1', to: 'VEER-40' } }, names)).toBe(
+      'moved it to VEER-40'
+    )
+    expect(describeTaskActivity({ kind: 'moved_to_personal', data: { from: 'VEER-40', to: 'ME-3' } }, names)).toBe(
+      'moved it to personal tasks as ME-3'
+    )
+  })
+})

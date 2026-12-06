@@ -90,3 +90,17 @@ describe('epic keys', () => {
     expect(parseTaskRef('VEER-E3')).toBeNull()
   })
 })
+
+describe('personal keys', () => {
+  it('reserves ME for personal tasks', async () => {
+    const { deriveTaskKey, isReservedTaskKey, parseTaskRef, PERSONAL_TASK_KEY, PERSONAL_SPACE } =
+      await import('~/lib/tasks')
+    expect(PERSONAL_TASK_KEY).toBe('ME')
+    expect(PERSONAL_SPACE).toBe('personal')
+    expect(deriveTaskKey('Me')).toBe('MEX')
+    expect(deriveTaskKey('Meet')).toBe('MEET')
+    expect(isReservedTaskKey('ME')).toBe(true)
+    expect(isReservedTaskKey('MEX')).toBe(false)
+    expect(parseTaskRef('me-12')).toEqual({ key: 'ME', number: 12 })
+  })
+})
