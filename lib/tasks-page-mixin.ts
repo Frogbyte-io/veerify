@@ -117,12 +117,14 @@ const tasksPageMixin = {
 
     async loadMembers(this: Host) {
       if (!this.project?.slug) return
+      // A slower response for a project the page has since left must not replace the current list.
+      const run = this.bootstrapRun
       try {
         const response: any = await $fetch(`/api/projects/${encodeURIComponent(this.project.slug)}/members`)
-        this.members = response?.data?.members || []
+        if (run === this.bootstrapRun) this.members = response?.data?.members || []
       } catch {
         // Assignee choices stay empty; the board itself still works.
-        this.members = []
+        if (run === this.bootstrapRun) this.members = []
       }
     },
 
