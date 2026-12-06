@@ -79,16 +79,39 @@ test('tasks is gated by the project tool switch', async ({ page }) => {
   await expect(page.getByTestId('app-sidebar').getByRole('link', { name: 'Tasks', exact: true })).toBeVisible()
 })
 
+test('pressing N opens quick-create and the new task lands on the board', async ({ page }) => {
+  await login(page)
+  const key = await taskKey(page)
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: 30_000 })
+
+  await page.locator('body').press('n')
+  const dialog = page.getByTestId('task-create-dialog')
+  await expect(dialog).toBeVisible()
+  // Typing N in the title types the letter; it never opens a second dialog.
+  await page.getByTestId('task-create-title').fill('')
+  await page.getByTestId('task-create-title').pressSequentially('New onboarding')
+  await expect(page.getByTestId('task-create-title')).toHaveValue('New onboarding')
+  await page.getByTestId('task-create-type').selectOption('bug')
+  await page.getByTestId('task-create-priority').selectOption('high')
+  await page.getByTestId('task-create-submit').click()
+  await expect(dialog).toBeHidden()
+
+  const card = page.getByTestId('tasks-column-backlog').getByTestId(`task-card-${key}-1`)
+  await expect(card).toBeVisible({ timeout: 30_000 })
+  await expect(card).toContainText('New onboarding')
+})
+
 test('a card dragged to another column stays there after reload', async ({ page }) => {
   await login(page)
-  const task = await createTask(page, { title: 'Drag me' })
+  const task = { key: `${await taskKey(page)}-1` }
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId(`task-card-${task.key}`)
   await expect(page.getByTestId('tasks-column-backlog').getByTestId(`task-card-${task.key}`)).toBeVisible({
     timeout: 30_000,
   })
 
-  const moved = page.waitForResponse((r) => r.url().includes(`/${task.id}/move`) && r.request().method() === 'POST')
+  const moved = page.waitForResponse((r) => /\/move$/.test(r.url()) && r.request().method() === 'POST')
   await dragCard(page, card, page.getByTestId('tasks-column-in_progress'))
   expect((await moved).ok()).toBeTruthy()
 
