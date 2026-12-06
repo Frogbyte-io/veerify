@@ -165,7 +165,7 @@ beta invites and product news by email." }`. Each list holds its own settings: `
    - `suppressed: true`: the address opted out of all email from the workspace; nothing was stored or sent.
    - `lists`: `[{ listId, status }]`. Lists already `confirmed` stay confirmed and get no email.
    - `confirmationRequired: true` means a confirmation email was due; `confirmationSent: true` means the mail server
-     accepted it. A list already mailed in the last 10 minutes is not mailed again; when no list was due, both are `false`.
+     accepted it. The same address is not mailed again for a list within 10 minutes of its last confirmation email; when no list was due, both are `false`.
 
    Limits: 100 adds per hour per user and 300 per project. For large lists, use the server API from your own
    backend instead: `POST /api/v1/newsletter/subscribers` with a project server key and `{ "email": "...",
