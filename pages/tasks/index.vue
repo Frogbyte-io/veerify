@@ -24,6 +24,11 @@
             List
           </Button>
         </div>
+        <Button as-child variant="outline" :class="{ 'pointer-events-none opacity-50': !ready }">
+          <NuxtLink to="/tasks/epics" data-testid="tasks-epics-link"
+            ><Icon name="lucide:layers" class="mr-2 h-4 w-4" />Epics</NuxtLink
+          >
+        </Button>
         <Button as-child variant="outline" size="icon" :class="{ 'pointer-events-none opacity-50': !ready }">
           <NuxtLink to="/tasks/settings" aria-label="Tasks settings" data-testid="tasks-settings-link"
             ><Icon name="lucide:settings" class="h-4 w-4"
@@ -83,6 +88,18 @@
           <option v-for="priority in priorities" :key="priority.value" :value="priority.value">
             {{ priority.label }}
           </option>
+        </select>
+        <select
+          :value="filters.epic"
+          :class="selectClass"
+          aria-label="Epic"
+          data-testid="tasks-filter-epic"
+          @change="setFilter('epic', $event.target.value)"
+        >
+          <option value="">Any epic</option>
+          <option value="none">No epic</option>
+          <option v-if="filters.epic && !epicChoice" :value="filters.epic">Unknown epic</option>
+          <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
         </select>
         <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
           Clear filters
@@ -170,12 +187,13 @@
                     />
                   </button>
                 </th>
+                <th class="px-4 py-2 font-medium">Epic</th>
                 <th class="px-4 py-2 font-medium">Assignees</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!sortedTasks.length">
-                <td colspan="7" class="px-4 py-10 text-center text-muted-foreground">
+                <td colspan="8" class="px-4 py-10 text-center text-muted-foreground">
                   {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                 </td>
               </tr>
@@ -200,6 +218,7 @@
                 <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
                 <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
                 <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
+                <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
                 <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
               </tr>
             </tbody>
@@ -213,6 +232,8 @@
       v-model:open="showCreate"
       :project-id="project.id"
       :members="members"
+      :epics="epics"
+      :default-epic-id="filters.epic && filters.epic !== 'none' ? filters.epic : ''"
       :default-status="createStatus"
       @created="onCreated"
     />
@@ -286,7 +307,10 @@ export default {
 
   computed: {
     hasFilters() {
-      return Boolean(this.filters.assignee || this.filters.type || this.filters.priority)
+      return Boolean(this.filters.assignee || this.filters.type || this.filters.priority || this.filters.epic)
+    },
+    epicChoice() {
+      return this.epics.find((epic) => epic.id === this.filters.epic) || null
     },
     sortedTasks() {
       return sortTasks(this.tasks, this.sort.key, this.sort.direction)
@@ -324,7 +348,7 @@ export default {
 
   methods: {
     async loadTasksData() {
-      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers()])
+      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics()])
       // Filters changed while members were still loading (controls work before the page is ready).
       if (this.loadedParams !== JSON.stringify(taskListParams(this.filters))) await this.fetchTasks()
     },
@@ -382,6 +406,8 @@ export default {
     /** Realtime: another person (or tab) changed a task. Quiet refetch that keeps the board on errors. */
     async onTasksRealtimeChange() {
       if (!this.ready) return
+      // Epics may have been added or renamed too; their list never moves cards.
+      this.loadEpics()
       if (this.dragging || this.movesInFlight > 0) {
         this.refreshPending = true
         return

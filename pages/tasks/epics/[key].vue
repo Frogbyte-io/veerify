@@ -1,0 +1,217 @@
+<template>
+  <PageContainer width="narrow" data-testid="epic-page">
+    <PageHeader :title="epic ? epic.key : routeKey" back-to="/tasks/epics" back-label="Back to epics">
+      <template #actions>
+        <Button
+          variant="outline"
+          class="text-destructive"
+          :disabled="!epic || busy"
+          data-testid="epic-delete"
+          @click="showDelete = true"
+        >
+          <Icon name="lucide:trash-2" class="mr-2 h-4 w-4" />
+          Delete
+        </Button>
+      </template>
+    </PageHeader>
+
+    <div v-if="isLoading" class="space-y-4">
+      <Skeleton class="h-10 w-full" />
+      <Skeleton class="h-32 w-full" />
+    </div>
+
+    <Card v-else-if="notFound" data-testid="epic-not-found">
+      <CardContent class="space-y-3 py-10 text-center">
+        <p class="font-medium">Epic not found</p>
+        <Button as-child variant="outline"><NuxtLink to="/tasks/epics">Go to epics</NuxtLink></Button>
+      </CardContent>
+    </Card>
+
+    <TaskProjectGate
+      v-else-if="gate || error || !epic"
+      :state="gate"
+      :error="error"
+      :is-admin="isAdmin"
+      @retry="bootstrap()"
+    />
+
+    <div v-else class="space-y-6">
+      <form class="space-y-3" @submit.prevent="save">
+        <Input
+          v-model="form.title"
+          class="h-11 text-lg font-semibold"
+          maxlength="200"
+          aria-label="Title"
+          data-testid="epic-title"
+        />
+        <Textarea
+          v-model="form.description"
+          placeholder="What this epic is about (markdown)"
+          aria-label="Description"
+        />
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="space-y-1 text-xs text-muted-foreground">
+            Status
+            <select v-model="form.status" :class="selectClass" data-testid="epic-status">
+              <option value="open">Open</option>
+              <option value="closed">Closed</option>
+            </select>
+          </label>
+          <label class="space-y-1 text-xs text-muted-foreground">
+            Target date
+            <Input v-model="form.targetDate" type="date" />
+          </label>
+          <Button type="submit" :disabled="busy || !dirty || !form.title.trim()" data-testid="epic-save">Save</Button>
+        </div>
+      </form>
+
+      <TaskEpicProgress :counts="epic.counts" :total="epic.total" />
+
+      <section class="space-y-2" data-testid="epic-tasks">
+        <h2 class="text-sm font-semibold">Tasks</h2>
+        <p v-if="!tasks.length" class="text-sm text-muted-foreground">No tasks in this epic yet.</p>
+        <NuxtLink
+          v-for="task in tasks"
+          :key="task.id"
+          :to="{ path: `/tasks/${task.key}`, query: { from: `/tasks?epic=${epic.id}` } }"
+          class="flex items-center gap-3 rounded-lg border p-3 text-sm hover:border-primary/50"
+          :data-testid="`epic-task-${task.key}`"
+        >
+          <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
+          <span class="truncate">{{ task.title }}</span>
+          <Badge variant="secondary" class="ml-auto shrink-0">{{ statusLabel(task.status) }}</Badge>
+        </NuxtLink>
+      </section>
+    </div>
+
+    <Dialog :open="showDelete" @update:open="showDelete = $event">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle class="text-destructive">Delete epic</DialogTitle>
+          <DialogDescription
+            >Delete {{ epic?.key }} "{{ epic?.title }}"? Its tasks stay, without an epic.</DialogDescription
+          >
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="showDelete = false">Cancel</Button>
+          <Button variant="destructive" :disabled="busy" data-testid="epic-delete-confirm" @click="remove"
+            >Delete</Button
+          >
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </PageContainer>
+</template>
+
+<script>
+import { toast } from 'vue-sonner'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import tasksPageMixin from '~/lib/tasks-page-mixin'
+import { TASK_STATUS_LABELS } from '~/lib/tasks'
+
+const SELECT_CLASS =
+  'mt-1 flex h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+const formOf = (epic) => ({
+  title: epic.title,
+  description: epic.description,
+  status: epic.status,
+  targetDate: epic.targetDate || '',
+})
+
+/** One epic of the active project: edit it and see its tasks. */
+export default {
+  name: 'TaskEpicPage',
+  mixins: [tasksPageMixin],
+  data() {
+    return {
+      epic: null,
+      form: { title: '', description: '', status: 'open', targetDate: '' },
+      tasks: [],
+      notFound: false,
+      busy: false,
+      showDelete: false,
+      request: 0,
+      selectClass: SELECT_CLASS,
+    }
+  },
+  computed: {
+    routeKey() {
+      return String(this.$route.params.key || '').toUpperCase()
+    },
+    dirty() {
+      return Boolean(this.epic) && JSON.stringify(this.form) !== JSON.stringify(formOf(this.epic))
+    },
+  },
+  created() {
+    useHead({ title: this.routeKey || 'Epic' })
+  },
+  methods: {
+    async loadTasksData() {
+      await this.fetchEpic()
+    },
+    /** Reads the epic and its tasks. A form with unsaved edits keeps them. */
+    async fetchEpic() {
+      const request = ++this.request
+      try {
+        const epicResponse = await $fetch(this.tasksApi(`/epics/${encodeURIComponent(this.routeKey)}`))
+        const epic = epicResponse.data
+        const taskResponse = await $fetch(this.tasksApi(), { query: { epic: epic.id } })
+        if (request !== this.request) return
+        if (!this.dirty) this.form = formOf(epic)
+        this.epic = epic
+        this.tasks = taskResponse.data || []
+      } catch (err) {
+        if (request !== this.request) return
+        if (apiErrorStatus(err) === 404) this.notFound = true
+        else throw err
+      }
+    },
+    async onTasksRealtimeChange() {
+      if (!this.ready || this.busy) return
+      try {
+        await this.fetchEpic()
+      } catch {
+        // Keep what is shown; the next change tries again.
+      }
+    },
+    statusLabel(status) {
+      return TASK_STATUS_LABELS[status] || status
+    },
+    async save() {
+      this.busy = true
+      try {
+        const response = await $fetch(this.tasksApi(`/epics/${this.epic.id}`), {
+          method: 'PATCH',
+          body: { ...this.form, title: this.form.title.trim(), targetDate: this.form.targetDate || null },
+        })
+        this.request++
+        this.epic = response.data
+        this.form = formOf(response.data)
+        toast.success('Epic saved')
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not save the epic'))
+      } finally {
+        this.busy = false
+      }
+    },
+    async remove() {
+      this.busy = true
+      try {
+        await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'DELETE' })
+        this.showDelete = false
+        await navigateTo('/tasks/epics')
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not delete the epic'))
+      } finally {
+        this.busy = false
+      }
+    },
+    /** Another project was picked: this epic belongs to the old one. */
+    async onTasksProjectChanged() {
+      if (this.ignoreProjectEvent) return
+      await navigateTo('/tasks/epics')
+    },
+  },
+}
+</script>
