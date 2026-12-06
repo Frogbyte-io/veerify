@@ -1,0 +1,384 @@
+<template>
+  <PageContainer width="full" data-testid="tasks-page">
+    <PageHeader title="Tasks" :description="project && !gate ? `Plan and track ${project.name}'s work` : ''">
+      <template #actions>
+        <div class="flex items-center rounded-md border p-0.5">
+          <Button
+            data-testid="tasks-view-board"
+            size="sm"
+            :variant="filters.view === 'board' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.view === 'board'"
+            @click="setFilter('view', 'board')"
+          >
+            <Icon name="lucide:kanban" class="mr-2 h-4 w-4" />
+            Board
+          </Button>
+          <Button
+            data-testid="tasks-view-list"
+            size="sm"
+            :variant="filters.view === 'list' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.view === 'list'"
+            @click="setFilter('view', 'list')"
+          >
+            <Icon name="lucide:list" class="mr-2 h-4 w-4" />
+            List
+          </Button>
+        </div>
+        <Button as-child variant="outline" size="icon" :class="{ 'pointer-events-none opacity-50': !ready }">
+          <NuxtLink to="/tasks/settings" aria-label="Tasks settings" data-testid="tasks-settings-link"
+            ><Icon name="lucide:settings" class="h-4 w-4"
+          /></NuxtLink>
+        </Button>
+        <Button :disabled="!ready" data-testid="tasks-new" @click="openCreate('backlog')">
+          <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+          New task
+        </Button>
+      </template>
+    </PageHeader>
+
+    <div v-if="isLoading" class="flex gap-4 overflow-hidden">
+      <Skeleton v-for="n in 5" :key="n" class="h-[420px] w-[300px] shrink-0 rounded-xl" />
+    </div>
+
+    <TaskProjectGate
+      v-else-if="gate || error"
+      :state="gate"
+      :error="error"
+      :is-admin="isAdmin"
+      @retry="project ? reload() : bootstrap()"
+    />
+
+    <div v-else class="flex min-w-0 flex-col gap-4">
+      <div class="flex flex-wrap items-center gap-2" data-testid="tasks-filters">
+        <select
+          :value="filters.assignee"
+          :class="selectClass"
+          aria-label="Assignee"
+          data-testid="tasks-filter-assignee"
+          @change="setFilter('assignee', $event.target.value)"
+        >
+          <option value="">Anyone</option>
+          <option value="me">Assigned to me</option>
+          <option value="none">Unassigned</option>
+          <option v-for="person in members" :key="person.userId" :value="person.userId">{{ person.name }}</option>
+        </select>
+        <select
+          :value="filters.type"
+          :class="selectClass"
+          aria-label="Type"
+          data-testid="tasks-filter-type"
+          @change="setFilter('type', $event.target.value)"
+        >
+          <option value="">All types</option>
+          <option v-for="type in types" :key="type.value" :value="type.value">{{ type.label }}</option>
+        </select>
+        <select
+          :value="filters.priority"
+          :class="selectClass"
+          aria-label="Priority"
+          data-testid="tasks-filter-priority"
+          @change="setFilter('priority', $event.target.value)"
+        >
+          <option value="">Any priority</option>
+          <option v-for="priority in priorities" :key="priority.value" :value="priority.value">
+            {{ priority.label }}
+          </option>
+        </select>
+        <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
+          Clear filters
+        </Button>
+        <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
+      </div>
+
+      <!-- Board -->
+      <div v-if="filters.view === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
+        <div class="flex min-w-max gap-4">
+          <div
+            v-for="column in statuses"
+            :key="column.value"
+            :data-testid="`tasks-column-${column.value}`"
+            class="flex w-[300px] shrink-0 flex-col rounded-xl border bg-muted/30"
+          >
+            <div class="flex items-center justify-between rounded-t-xl border-b bg-card/50 p-3">
+              <h3 class="text-sm font-semibold">{{ column.label }}</h3>
+              <div class="flex items-center gap-1">
+                <Badge variant="secondary" class="font-mono">{{ columns[column.value]?.length ?? 0 }}</Badge>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-6 w-6"
+                  :aria-label="`New task in ${column.label}`"
+                  @click="openCreate(column.value)"
+                >
+                  <Icon name="lucide:plus" class="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+            <div class="relative flex-1">
+              <VueDraggable
+                v-model="columns[column.value]"
+                :group="{ name: 'tasks', pull: true, put: true }"
+                :animation="150"
+                ghost-class="opacity-40"
+                chosen-class="shadow-lg"
+                class="min-h-[420px] space-y-3 p-3"
+                :data-status="column.value"
+                @end="onDragEnd"
+              >
+                <TaskCard v-for="task in columns[column.value]" :key="task.id" :task="task" @open="openTask" />
+              </VueDraggable>
+              <div
+                v-if="!columns[column.value]?.length"
+                class="pointer-events-none absolute inset-0 flex items-start justify-center p-3"
+              >
+                <div
+                  class="flex h-24 w-full items-center justify-center rounded-lg border-2 border-dashed text-sm text-muted-foreground"
+                >
+                  {{ hasFilters ? 'No matching tasks' : 'Drop here' }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- List -->
+      <Card v-else data-testid="tasks-list">
+        <CardContent class="overflow-x-auto p-0">
+          <table class="w-full text-sm">
+            <thead class="border-b text-left text-xs text-muted-foreground">
+              <tr>
+                <th v-for="column in listColumns" :key="column.key" class="px-4 py-2 font-medium">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 hover:text-foreground"
+                    :data-testid="`tasks-sort-${column.key}`"
+                    @click="toggleSort(column.key)"
+                  >
+                    {{ column.label }}
+                    <Icon
+                      v-if="sort.key === column.key"
+                      :name="sort.direction === 'asc' ? 'lucide:arrow-up' : 'lucide:arrow-down'"
+                      class="h-3 w-3"
+                    />
+                  </button>
+                </th>
+                <th class="px-4 py-2 font-medium">Assignees</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="!sortedTasks.length">
+                <td colspan="7" class="px-4 py-10 text-center text-muted-foreground">
+                  {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
+                </td>
+              </tr>
+              <tr
+                v-for="task in sortedTasks"
+                :key="task.id"
+                class="cursor-pointer border-b last:border-0 hover:bg-muted/50"
+                :data-testid="`tasks-list-row-${task.key}`"
+                @click="openTask(task)"
+              >
+                <td class="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">{{ task.key }}</td>
+                <td class="px-4 py-2 font-medium">{{ task.title }}</td>
+                <td class="px-4 py-2"><TaskMeta :type="task.type" only="type" labels /></td>
+                <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
+                <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
+                <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
+                <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+    </div>
+  </PageContainer>
+</template>
+
+<script>
+import { VueDraggable } from 'vue-draggable-plus'
+import { toast } from 'vue-sonner'
+import { apiErrorMessage } from '~/lib/api-error'
+import tasksPageMixin from '~/lib/tasks-page-mixin'
+import {
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUSES,
+  TASK_STATUS_LABELS,
+  TASK_TYPES,
+  TASK_TYPE_LABELS,
+} from '~/lib/tasks'
+import {
+  groupBoardColumns,
+  moveAnchors,
+  parseTaskFilters,
+  sortTasks,
+  taskFiltersToQuery,
+  taskListParams,
+} from '~/lib/tasks-view'
+
+const SELECT_CLASS =
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+export default {
+  name: 'TasksPage',
+  components: { VueDraggable },
+  mixins: [tasksPageMixin],
+
+  data() {
+    return {
+      tasks: [],
+      columns: groupBoardColumns([]),
+      filters: parseTaskFilters(this.$route.query),
+      sort: { key: 'key', direction: 'desc' },
+      listRequest: 0,
+      refreshError: null,
+      selectClass: SELECT_CLASS,
+      statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+      types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
+      priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
+      listColumns: [
+        { key: 'key', label: 'Key' },
+        { key: 'title', label: 'Title' },
+        { key: 'type', label: 'Type' },
+        { key: 'status', label: 'Status' },
+        { key: 'priority', label: 'Priority' },
+        { key: 'updatedAt', label: 'Updated' },
+      ],
+    }
+  },
+
+  computed: {
+    hasFilters() {
+      return Boolean(this.filters.assignee || this.filters.type || this.filters.priority)
+    },
+    sortedTasks() {
+      return sortTasks(this.tasks, this.sort.key, this.sort.direction)
+    },
+  },
+
+  watch: {
+    '$route.query'(query) {
+      if (this.$route.path !== '/tasks') return
+      const next = parseTaskFilters(query)
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      this.filters = next
+      if (this.ready) this.fetchTasks()
+    },
+  },
+
+  created() {
+    useHead({ title: 'Tasks' })
+  },
+
+  methods: {
+    async loadTasksData() {
+      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers()])
+    },
+
+    async fetchTasks({ initial = false } = {}) {
+      if (!this.project) return
+      const projectId = this.project.id
+      const request = ++this.listRequest
+      try {
+        const response = await $fetch(this.tasksApi(), { query: taskListParams(this.filters) })
+        if (this.project?.id !== projectId || request !== this.listRequest) return
+        this.tasks = response.data || []
+        this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+        this.refreshError = null
+      } catch (err) {
+        if (this.project?.id !== projectId || request !== this.listRequest) return
+        if (initial) throw err
+        this.handleTasksError(err, 'Could not load tasks')
+      }
+    },
+
+    async reload() {
+      this.isLoading = true
+      this.error = null
+      try {
+        await this.fetchTasks({ initial: true })
+      } catch (err) {
+        this.handleTasksError(err, 'Could not load tasks')
+      } finally {
+        this.isLoading = false
+      }
+    },
+
+    /** Realtime: another person (or tab) changed a task. Quiet refetch that keeps the board on errors. */
+    async onTasksRealtimeChange() {
+      if (!this.ready) return
+      const projectId = this.project.id
+      const request = ++this.listRequest
+      try {
+        const response = await $fetch(this.tasksApi(), { query: taskListParams(this.filters) })
+        if (this.project?.id !== projectId || request !== this.listRequest) return
+        this.tasks = response.data || []
+        this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+        this.refreshError = null
+      } catch (err) {
+        if (this.project?.id === projectId && request === this.listRequest) {
+          this.refreshError = apiErrorMessage(err, 'Could not refresh the board')
+        }
+      }
+    },
+
+    setFilter(name, value) {
+      this.$router.replace({ query: taskFiltersToQuery({ ...this.filters, [name]: value }) })
+    },
+
+    clearFilters() {
+      this.$router.replace({ query: taskFiltersToQuery({ ...parseTaskFilters({}), view: this.filters.view }) })
+    },
+
+    toggleSort(key) {
+      if (this.sort.key === key) this.sort.direction = this.sort.direction === 'asc' ? 'desc' : 'asc'
+      else this.sort = { key, direction: key === 'updatedAt' || key === 'key' ? 'desc' : 'asc' }
+    },
+
+    statusLabel(status) {
+      return TASK_STATUS_LABELS[status] || status
+    },
+
+    formatDate(value) {
+      return value ? new Date(value).toLocaleDateString() : ''
+    },
+
+    openTask(task) {
+      navigateTo({ path: `/tasks/${task.key}`, query: { from: this.$route.fullPath } })
+    },
+
+    openCreate(status) {
+      // Filled in by the quick-create dialog (next task); kept as a hook so the header renders now.
+      this.createStatus = status
+    },
+
+    async onDragEnd(evt) {
+      const toStatus = evt.to?.dataset?.status
+      const fromStatus = evt.from?.dataset?.status
+      if (!toStatus || !fromStatus) return
+      if (toStatus === fromStatus && evt.oldIndex === evt.newIndex) return
+      const column = this.columns[toStatus] || []
+      const moved = column[evt.newIndex]
+      if (!moved) return
+      const anchors = moveAnchors(column, evt.newIndex)
+      // Invalidate in-flight refreshes, which would put the card back.
+      const request = ++this.listRequest
+      moved.status = toStatus
+      try {
+        const response = await $fetch(this.tasksApi(`/${moved.id}/move`), {
+          method: 'POST',
+          body: { status: toStatus, ...anchors },
+        })
+        if (request !== this.listRequest) return
+        const updated = response.data
+        this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
+        Object.assign(moved, updated)
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not move the task'))
+        await this.fetchTasks()
+      }
+    },
+  },
+}
+</script>
