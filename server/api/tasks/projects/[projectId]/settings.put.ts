@@ -38,11 +38,14 @@ import { ensureTaskSettings, updateTaskSettings } from '~/server/services/tasks/
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 import { updateTaskSettingsSchema } from '~/server/utils/task-input'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
   const { project } = await requireTasksAccess(event, { admin: true })
   const body = await validateBody(event, updateTaskSettingsSchema)
   await ensureTaskSettings(project)
-  return createSuccessResponse(await updateTaskSettings(project.id, project.organizationId, body))
+  const settings = await updateTaskSettings(project.id, project.organizationId, body)
+  await publishTasksChanged(project.id)
+  return createSuccessResponse(settings)
 })

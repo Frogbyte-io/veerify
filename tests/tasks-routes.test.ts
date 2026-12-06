@@ -179,6 +179,7 @@ describe('task routes', () => {
     expect(mocks.requireTasksAccess).toHaveBeenCalledWith(event, { admin: true })
     expect(mocks.ensureTaskSettings).toHaveBeenCalledWith(project)
     expect(mocks.updateTaskSettings).toHaveBeenCalledWith('p1', 'o1', { key: 'APP' })
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
   })
 
   describe('resolve', () => {
