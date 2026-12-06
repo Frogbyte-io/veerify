@@ -120,3 +120,42 @@ test('a card dragged to another column stays there after reload', async ({ page 
     timeout: 30_000,
   })
 })
+
+test('a task opened from a filtered list is renamed and Back keeps the filters', async ({ page }) => {
+  await login(page)
+  const key = `${await taskKey(page)}-1`
+  await page.goto('/tasks?view=list&priority=high', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId(`tasks-list-row-${key}`).click({ timeout: 30_000 })
+
+  await expect(page).toHaveURL(new RegExp(`/tasks/${key}`))
+  await expect(page.getByTestId('task-page')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: key })).toBeVisible()
+  const saved = page.waitForResponse(
+    (r) => r.url().includes('/api/tasks/projects/') && r.request().method() === 'PATCH'
+  )
+  await page.getByTestId('task-title').fill('Onboarding checklist')
+  await page.getByTestId('task-title').press('Enter')
+  expect((await saved).ok()).toBeTruthy()
+
+  await page.getByRole('link', { name: 'Back to tasks' }).click()
+  await expect(page).toHaveURL(/\/tasks\?(?=.*view=list)(?=.*priority=high)/)
+  await expect(page.getByTestId(`tasks-list-row-${key}`)).toContainText('Onboarding checklist', { timeout: 30_000 })
+})
+
+test('a task is deleted from its page after confirming', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Throwaway' })
+  await page.goto(`/tasks/${task.key.toLowerCase()}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-title')).toHaveValue('Throwaway', { timeout: 30_000 })
+  await page.getByTestId('task-delete').click()
+  await page.getByTestId('task-delete-confirm').click()
+  await expect(page).toHaveURL(/\/tasks$/)
+  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`task-card-${task.key}`)).toHaveCount(0)
+})
+
+test('an unknown task key shows not found', async ({ page }) => {
+  await login(page)
+  await page.goto('/tasks/NOPE-999', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+})
