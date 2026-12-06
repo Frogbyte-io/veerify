@@ -1,0 +1,95 @@
+import { createError } from 'h3'
+import { and, eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { taskProjectSettings, type TaskProjectSettingsRow } from '~/server/database/schema/tasks'
+import { deriveTaskKey, TASK_KEY_PATTERN } from '~/lib/tasks'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+
+const MAX_KEY_ATTEMPTS = 100
+
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } } | null
+  return e?.code === '23505' || e?.cause?.code === '23505'
+}
+
+async function findSettings(projectId: string): Promise<TaskProjectSettingsRow | undefined> {
+  const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
+  return row
+}
+
+function candidateKey(base: string, attempt: number): string {
+  if (attempt === 1) return base
+  const suffix = String(attempt)
+  return `${base.slice(0, 10 - suffix.length)}${suffix}`
+}
+
+/** The project's task settings, created on first use with a key derived from its name (VEER, VEER2, …). */
+export async function ensureTaskSettings(project: {
+  id: string
+  organizationId: string
+  name: string
+}): Promise<TaskProjectSettingsRow> {
+  const existing = await findSettings(project.id)
+  if (existing) return existing
+
+  const base = deriveTaskKey(project.name)
+  for (let attempt = 1; attempt <= MAX_KEY_ATTEMPTS; attempt++) {
+    const [inserted] = await db
+      .insert(taskProjectSettings)
+      .values({ projectId: project.id, organizationId: project.organizationId, key: candidateKey(base, attempt) })
+      .onConflictDoNothing()
+      .returning()
+    if (inserted) return inserted
+    // Either a concurrent call created this project's row, or the key is taken in the organization.
+    const created = await findSettings(project.id)
+    if (created) return created
+  }
+  throw createError({
+    statusCode: 500,
+    statusMessage: 'Internal Server Error',
+    data: createErrorResponse(ErrorCode.INTERNAL_ERROR, 'Could not pick a task key for this project'),
+  })
+}
+
+export async function updateTaskSettings(
+  projectId: string,
+  organizationId: string,
+  patch: { key?: string; doneRetentionDays?: number }
+): Promise<TaskProjectSettingsRow> {
+  if (patch.key !== undefined && !TASK_KEY_PATTERN.test(patch.key)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(
+        ErrorCode.VALIDATION_ERROR,
+        'Key must be 2-10 uppercase letters or digits, starting with a letter'
+      ),
+    })
+  }
+  try {
+    const [row] = await db
+      .update(taskProjectSettings)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(
+        and(eq(taskProjectSettings.projectId, projectId), eq(taskProjectSettings.organizationId, organizationId))
+      )
+      .returning()
+    if (!row) {
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Not Found',
+        data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task settings not found'),
+      })
+    }
+    return row
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(ErrorCode.CONFLICT, 'Key already used by another project'),
+      })
+    }
+    throw error
+  }
+}
