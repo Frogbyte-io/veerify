@@ -41,24 +41,29 @@
  *       403: { description: No access to this project, or Tasks is off }
  *       404: { description: Project or feedback post not found }
  */
-import { createTask } from '~/server/services/tasks/tasks'
+import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 import { createTaskSchema } from '~/server/utils/task-input'
-import { notifyTaskAssigned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireTasksAccess(event)
   const body = await validateBody(event, createTaskSchema)
-  const task = await createTask(project, session.user.id, body)
+  const { task, mentionedUserIds } = await createTaskDetailed(project, session.user.id, body)
   await publishTasksChanged(project.id)
+  const actor = { id: session.user.id, name: session.user.name }
   if (body.assigneeIds?.length) {
-    await notifyTaskAssigned({
+    await notifyTaskAssigned({ task, projectId: project.id, assigneeIds: body.assigneeIds, actor })
+  }
+  if (mentionedUserIds.length) {
+    await notifyTaskMentioned({
       task,
       projectId: project.id,
-      assigneeIds: body.assigneeIds,
-      actor: { id: session.user.id, name: session.user.name },
+      userIds: mentionedUserIds,
+      actor,
+      excerpt: task.description,
     })
   }
   setResponseStatus(event, 201)

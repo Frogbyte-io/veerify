@@ -151,3 +151,125 @@ describe('epic routes', () => {
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
   })
 })
+
+describe('routes under a task', () => {
+  it('an unknown taskRef is 404 before any service call', async () => {
+    mocks.getTask.mockResolvedValue(null)
+    state.body = { body: 'hi' }
+    const handler = await route('projects/[projectId]/[taskRef]/comments/index.post')
+    await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
+    expect(mocks.getTask).toHaveBeenCalledWith('p1', 'VEER-1')
+    expect(mocks.createTaskComment).not.toHaveBeenCalled()
+  })
+
+  it('comment post returns 201, publishes and notifies only the mentioned ids', async () => {
+    state.body = { body: '@[Ann](user:u2) look', internal: true }
+    const comment = { id: 'c1', body: '@[Ann](user:u2) look', internal: true }
+    mocks.createTaskComment.mockResolvedValue({ comment, mentionedUserIds: ['u2'] })
+    const handler = await route('projects/[projectId]/[taskRef]/comments/index.post')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: comment })
+    expect(state.status).toBe(201)
+    expect(mocks.createTaskComment).toHaveBeenCalledWith('p1', 't1', 'u1', state.body)
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+    expect(mocks.notifyTaskMentioned).toHaveBeenCalledWith({
+      task,
+      projectId: 'p1',
+      userIds: ['u2'],
+      actor,
+      excerpt: comment.body,
+    })
+  })
+
+  it('a comment edit without new mentions notifies nobody', async () => {
+    state.body = { body: 'edited' }
+    mocks.updateTaskComment.mockResolvedValue({ comment: { id: 'c1', body: 'edited' }, mentionedUserIds: [] })
+    const handler = await route('projects/[projectId]/[taskRef]/comments/[commentId].patch')
+    await handler(event)
+    expect(mocks.updateTaskComment).toHaveBeenCalledWith('p1', 't1', 'c1', 'u1', { body: 'edited' })
+    expect(mocks.notifyTaskMentioned).not.toHaveBeenCalled()
+  })
+
+  it('comment delete passes canManage from the access check', async () => {
+    mocks.requireTasksAccess.mockResolvedValue({ session, project, role: 'admin', canManage: true })
+    const handler = await route('projects/[projectId]/[taskRef]/comments/[commentId].delete')
+    await handler(event)
+    expect(mocks.deleteTaskComment).toHaveBeenCalledWith('p1', 't1', 'c1', { id: 'u1', canManage: true })
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+  })
+
+  it('feedback link returns 201 with the linked posts', async () => {
+    state.body = { feedbackId: 'f1' }
+    mocks.listTaskFeedback.mockResolvedValue([{ id: 'f1' }])
+    const handler = await route('projects/[projectId]/[taskRef]/feedback/index.post')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: [{ id: 'f1' }] })
+    expect(state.status).toBe(201)
+    expect(mocks.linkTaskFeedback).toHaveBeenCalledWith('p1', 't1', 'f1', 'u1')
+  })
+
+  it('feedback unlink passes the task and the post', async () => {
+    const handler = await route('projects/[projectId]/[taskRef]/feedback/[feedbackId].delete')
+    await handler(event)
+    expect(mocks.unlinkTaskFeedback).toHaveBeenCalledWith('t1', 'f1', 'u1')
+  })
+
+  it('feedback/complete returns the changed posts and publishes', async () => {
+    const changed = [{ id: 'f1', status: 'completed' }]
+    mocks.completeLinkedFeedback.mockResolvedValue(changed)
+    const handler = await route('projects/[projectId]/[taskRef]/feedback/complete.post')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: changed })
+    expect(mocks.completeLinkedFeedback).toHaveBeenCalledWith('p1', 't1', actor)
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+  })
+
+  it('activity and links list for the resolved task', async () => {
+    mocks.listTaskActivity.mockResolvedValue([])
+    mocks.listTaskLinks.mockResolvedValue([])
+    await (
+      await route('projects/[projectId]/[taskRef]/activity.get')
+    )(event)
+    await (
+      await route('projects/[projectId]/[taskRef]/links/index.get')
+    )(event)
+    expect(mocks.listTaskActivity).toHaveBeenCalledWith('t1')
+    expect(mocks.listTaskLinks).toHaveBeenCalledWith('t1')
+  })
+
+  it('link add returns 201 and remove targets the task', async () => {
+    state.body = { url: 'https://example.com' }
+    mocks.addTaskLink.mockResolvedValue({ id: 'l1' })
+    await (
+      await route('projects/[projectId]/[taskRef]/links/index.post')
+    )(event)
+    expect(state.status).toBe(201)
+    expect(mocks.addTaskLink).toHaveBeenCalledWith('t1', 'u1', { url: 'https://example.com' })
+    state.params.linkId = 'l1'
+    await (
+      await route('projects/[projectId]/[taskRef]/links/[linkId].delete')
+    )(event)
+    expect(mocks.removeTaskLink).toHaveBeenCalledWith('t1', 'l1')
+  })
+
+  it('task patch with a description notifies the newly mentioned ids', async () => {
+    state.body = { description: '@[Ann](user:u2)' }
+    const updated = { ...task, description: '@[Ann](user:u2)' }
+    mocks.updateTask.mockResolvedValue({ task: updated, addedAssigneeIds: [], mentionedUserIds: ['u2'] })
+    await (
+      await route('projects/[projectId]/[taskRef]/index.patch')
+    )(event)
+    expect(mocks.notifyTaskAssigned).not.toHaveBeenCalled()
+    expect(mocks.notifyTaskMentioned).toHaveBeenCalledWith(
+      expect.objectContaining({ userIds: ['u2'], excerpt: '@[Ann](user:u2)' })
+    )
+  })
+
+  it('task create notifies people mentioned in the description', async () => {
+    state.body = { title: 'Fix', description: '@[Ann](user:u2)' }
+    const created = { ...task, description: '@[Ann](user:u2)' }
+    mocks.createTaskDetailed.mockResolvedValue({ task: created, mentionedUserIds: ['u2'] })
+    await (
+      await route('projects/[projectId]/index.post')
+    )(event)
+    expect(state.status).toBe(201)
+    expect(mocks.notifyTaskMentioned).toHaveBeenCalledWith(expect.objectContaining({ userIds: ['u2'] }))
+  })
+})

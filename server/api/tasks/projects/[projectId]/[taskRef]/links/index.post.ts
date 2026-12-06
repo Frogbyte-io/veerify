@@ -1,0 +1,55 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}/{taskRef}/links:
+ *   post:
+ *     tags: [Tasks]
+ *     summary: Add a link to a task
+ *     description: >
+ *       Adds an external link (an http or https URL) to the task. Any project member; the Tasks tool must be on.
+ *       Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: addTaskLink
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: taskRef
+ *         required: true
+ *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [url]
+ *             properties:
+ *               kind: { type: string, enum: [url], default: url }
+ *               url: { type: string, maxLength: 2000, description: "http or https" }
+ *               title: { type: string, maxLength: 200 }
+ *     responses:
+ *       201: { description: "Link added: id, kind, url, title, createdByUserId, createdAt" }
+ *       400: { description: "Validation failed" }
+ *       401: { description: "Not authenticated" }
+ *       403: { description: "No access to this project, or Tasks is off" }
+ *       404: { description: "Project or task not found" }
+ */
+import { addTaskLink } from '~/server/services/tasks/links'
+import { createSuccessResponse } from '~/server/utils/response'
+import { addTaskLinkSchema } from '~/server/utils/task-input'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { loadRouteTask } from '~/server/utils/task-route'
+import { validateBody } from '~/server/utils/validation'
+
+export default defineEventHandler(async (event) => {
+  const { session, project, task } = await loadRouteTask(event)
+  const body = await validateBody(event, addTaskLinkSchema)
+  const link = await addTaskLink(task.id, session.user.id, body)
+  await publishTasksChanged(project.id)
+  setResponseStatus(event, 201)
+  return createSuccessResponse(link)
+})
