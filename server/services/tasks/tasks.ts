@@ -323,12 +323,16 @@ export async function moveTask(projectId: string, taskId: string, input: MoveTas
 }
 
 export async function softDeleteTask(projectId: string, taskId: string): Promise<void> {
-  const deleted = await db
-    .update(task)
-    .set({ deletedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(task.id, taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
-    .returning({ id: task.id })
-  if (!deleted.length) notFound()
+  await db.transaction(async (tx) => {
+    // Same lock as create/update/move, so a delete never lands between their read and write.
+    await lockProjectTasks(tx, projectId)
+    const deleted = await tx
+      .update(task)
+      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(task.id, taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
+      .returning({ id: task.id })
+    if (!deleted.length) notFound()
+  })
 }
 
 /** The live task named by `KEY-N` among the organization's projects, or null. Callers still check project access. */

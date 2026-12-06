@@ -237,6 +237,18 @@ describe('task service (real Postgres)', () => {
     expect(new Set(column.map((t) => t.position)).size).toBe(column.length)
   })
 
+  it('reversed anchors place the card right below beforeId', async () => {
+    const status = 'review' as const
+    const a = await createTask(proj, ownerId, { title: 'Rev A', status })
+    const b = await createTask(proj, ownerId, { title: 'Rev B', status })
+    const card = await createTask(proj, ownerId, { title: 'Rev card' })
+    const moved = await moveTask(proj.id, card.id, { status, beforeId: b.id, afterId: a.id })
+    expect(moved.position).toBeGreaterThan(b.position)
+    const column = await listTasks(proj.id, ownerId, { status: [status] })
+    const ours = new Set([a.id, b.id, card.id])
+    expect(column.filter((t) => ours.has(t.id)).map((t) => t.id)).toEqual([a.id, b.id, card.id])
+  })
+
   it('concurrent moves into the same gap end with all positions distinct', async () => {
     const status = 'backlog' as const
     const a = await createTask(proj, ownerId, { title: 'Gap A', status: 'review' })
