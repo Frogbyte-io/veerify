@@ -40,7 +40,8 @@ describe('withTimeout', () => {
 
 describe('network canaries', () => {
   it('defaults to two public resolvers, can be replaced or switched off', () => {
-    expect(canaryTargets(undefined)).toEqual([
+    // An empty value means the defaults (passing it avoids reading the environment).
+    expect(canaryTargets('')).toEqual([
       { host: '1.1.1.1', port: 443 },
       { host: '8.8.8.8', port: 443 },
     ])

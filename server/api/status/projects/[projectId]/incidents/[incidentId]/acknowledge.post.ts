@@ -77,7 +77,14 @@ export default defineEventHandler(async (event) => {
     .returning()
   if (!updated) {
     const [current] = await db.select().from(statusIncident).where(eq(statusIncident.id, incident.id)).limit(1)
-    if (current && !current.resolvedAt && current.acknowledgedAt) return acknowledgedBy(current)
+    if (!current) {
+      throw createError({
+        statusCode: 404,
+        statusMessage: 'Not Found',
+        data: createErrorResponse(ErrorCode.NOT_FOUND, 'Incident not found'),
+      })
+    }
+    if (!current.resolvedAt && current.acknowledgedAt) return acknowledgedBy(current)
     // The monitor recovered (or was paused) between the read and the update.
     throw createError({
       statusCode: 409,

@@ -348,18 +348,20 @@ export default {
     // Save stays disabled while it is empty or out of range.
     timeoutSeconds: {
       get() {
-        return this.config.timeoutMs == null ? '' : Math.round(this.config.timeoutMs / 1000)
+        return this.config.timeoutMs == null ? '' : this.config.timeoutMs / 1000
       },
       set(value) {
-        this.config.timeoutMs = value === '' || !Number.isFinite(Number(value)) ? null : Number(value) * 1000
+        this.config.timeoutMs =
+          value === '' || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 1000)
       },
     },
     graceMinutes: {
       get() {
-        return this.config.graceSeconds == null ? '' : Math.round(this.config.graceSeconds / 60)
+        return this.config.graceSeconds == null ? '' : this.config.graceSeconds / 60
       },
       set(value) {
-        this.config.graceSeconds = value === '' || !Number.isFinite(Number(value)) ? null : Number(value) * 60
+        this.config.graceSeconds =
+          value === '' || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 60)
       },
     },
     canSave() {

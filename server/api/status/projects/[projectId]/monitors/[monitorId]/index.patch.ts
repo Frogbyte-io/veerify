@@ -128,7 +128,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const [row] = await tx.update(statusMonitor).set(changes).where(eq(statusMonitor.id, current.id)).returning()
-    // After the monitor update, so the incident update sees any incident a just-recorded check opened.
+    // The row lock above already waited for any check being recorded, so its incident is visible here.
     if (pausing || resuming) {
       await tx
         .update(statusIncident)
