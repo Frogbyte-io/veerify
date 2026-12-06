@@ -151,3 +151,16 @@ export function isQuickCreateKey(event: {
   if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return false
   return !isTypingTarget(event.target)
 }
+
+type TaskDraft = { title: string; description: string }
+
+/**
+ * Drafts after a save or refetch returns `next`: a field the user has not touched since `previous`
+ * (the task as last stored) takes the new value; a field they changed meanwhile keeps their text.
+ */
+export function mergeTaskDrafts(draft: TaskDraft, previous: TaskDraft, next: TaskDraft): TaskDraft {
+  return {
+    title: draft.title === previous.title ? next.title : draft.title,
+    description: draft.description === previous.description ? next.description : draft.description,
+  }
+}

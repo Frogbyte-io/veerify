@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   groupBoardColumns,
   isQuickCreateKey,
+  mergeTaskDrafts,
   moveAnchors,
   parseTaskFilters,
   sortTasks,
@@ -114,5 +115,22 @@ describe('isQuickCreateKey', () => {
     }
     const editable = { tagName: 'DIV', isContentEditable: true } as unknown as EventTarget
     expect(isQuickCreateKey({ key: 'n', target: editable })).toBe(false)
+  })
+})
+
+describe('mergeTaskDrafts', () => {
+  const previous = { title: 'Old title', description: 'Old body' }
+
+  it('takes the saved values for fields the user has not changed', () => {
+    const next = { title: 'New title', description: 'New body' }
+    expect(mergeTaskDrafts({ ...previous }, previous, next)).toEqual(next)
+  })
+
+  it('keeps what the user typed while a save or refetch was in flight', () => {
+    const draft = { title: 'Old title', description: 'Typed meanwhile' }
+    expect(mergeTaskDrafts(draft, previous, { title: 'Saved title', description: 'Old body' })).toEqual({
+      title: 'Saved title',
+      description: 'Typed meanwhile',
+    })
   })
 })

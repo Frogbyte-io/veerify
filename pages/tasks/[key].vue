@@ -173,7 +173,7 @@ import {
   TASK_TYPES,
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
-import { isQuickCreateKey } from '~/lib/tasks-view'
+import { isQuickCreateKey, mergeTaskDrafts } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -261,16 +261,19 @@ export default {
       }
     },
 
+    /** Shows a stored task; text the user typed since the last stored version is kept. */
     applyTask(task) {
+      this.draft = this.task
+        ? mergeTaskDrafts(this.draft, this.task, task)
+        : { title: task.title, description: task.description }
       this.task = task
-      this.draft = { title: task.title, description: task.description }
     },
 
-    /** Someone else changed a task of the project: refetch unless the user is mid-edit. */
+    /** Someone else changed a task of the project: refetch unless the user is typing in it. */
     async onTasksRealtimeChange() {
       if (!this.ready || !this.task || this.busy) return
-      const editing = this.draft.title !== this.task.title || this.draft.description !== this.task.description
-      if (editing) return
+      const active = document.activeElement
+      if (active && active.closest?.('[data-testid="task-title"], [data-testid="task-description"]')) return
       try {
         await this.fetchTask()
       } catch {
@@ -286,8 +289,10 @@ export default {
         this.applyTask(response.data)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
-        // Selects show the stored value again; drafts go back to it.
-        this.applyTask({ ...this.task })
+        // Selects show the stored value again; only the fields of this save go back to it.
+        this.task = { ...this.task }
+        if ('title' in patch) this.draft.title = this.task.title
+        if ('description' in patch) this.draft.description = this.task.description
       } finally {
         this.busy = false
       }
@@ -300,6 +305,7 @@ export default {
         toast.error('Title is required')
         return
       }
+      this.draft.title = title
       if (title !== this.task.title) this.save({ title })
     },
 
@@ -340,6 +346,12 @@ export default {
       if (document.querySelector('[role="dialog"], [role="menu"]')) return
       event.preventDefault()
       this.showCreate = true
+    },
+
+    /** Another project was picked in the switcher: this task belongs to the old one, so go to the board. */
+    async onTasksProjectChanged() {
+      if (this.ignoreProjectEvent) return
+      await navigateTo('/tasks')
     },
 
     onCreated(task) {
