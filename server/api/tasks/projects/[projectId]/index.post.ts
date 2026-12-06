@@ -6,7 +6,8 @@
  *     summary: Create a task
  *     description: >
  *       Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must
- *       be able to open the project and are notified. Any project member; the Tasks tool must be on. Requires
+ *       be able to open the project and are notified, as are people mentioned in the description as
+ *       `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: createTask
  *     security:
@@ -31,12 +32,14 @@
  *               status: { type: string, enum: [backlog, todo, in_progress, review, done], default: backlog }
  *               priority: { type: string, enum: [none, low, medium, high, urgent], default: none }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *               epicId: { type: string, nullable: true, description: "An epic of this project" }
+ *               feedbackId: { type: string, description: "Links the new task to this feedback post of the project" }
  *     responses:
  *       201: { description: Task created }
- *       400: { description: Validation failed, or an assignee cannot open the project }
+ *       400: { description: "Validation failed, an assignee or mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Tasks is off }
- *       404: { description: Project not found }
+ *       404: { description: Project or feedback post not found }
  */
 import { createTask } from '~/server/services/tasks/tasks'
 import { createSuccessResponse } from '~/server/utils/response'

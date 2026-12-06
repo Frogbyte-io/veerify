@@ -6,7 +6,8 @@
  *     summary: Update a task
  *     description: >
  *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
- *       added assignees are notified). Moving into Done sets `completedAt`, moving out clears it. To reorder on the
+ *       added assignees are notified), and the epic (`epicId`). People newly mentioned in the description as
+ *       `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder on the
  *       board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a
  *       session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTask
@@ -36,9 +37,10 @@
  *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *               epicId: { type: string, nullable: true, description: "An epic of this project, or null" }
  *     responses:
  *       200: { description: The updated task }
- *       400: { description: Validation failed, or an assignee cannot open the project }
+ *       400: { description: "Validation failed, an assignee or newly mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Tasks is off }
  *       404: { description: Project or task not found }
