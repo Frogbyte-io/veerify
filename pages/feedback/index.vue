@@ -205,9 +205,10 @@
           </Button>
         </div>
 
-        <div class="flex items-center gap-2 w-full sm:w-auto">
+        <!-- Fields shrink rather than push the page sideways (tablets, unfolded foldables) -->
+        <div class="flex min-w-0 items-center gap-2 w-full sm:w-auto sm:flex-1 sm:justify-end">
           <!-- Search is always visible in both views -->
-          <div class="relative flex-1 sm:w-[200px]">
+          <div class="relative min-w-0 flex-1 sm:max-w-[200px]">
             <Icon
               name="lucide:search"
               class="absolute left-2.5 top-2.5 w-4 h-4 text-muted-foreground pointer-events-none"
@@ -221,7 +222,10 @@
             />
           </div>
           <!-- Status + Sort — always rendered to preserve toolbar height; hidden in kanban view -->
-          <div class="relative flex-1 sm:w-[180px]" :class="{ 'invisible pointer-events-none': viewMode === 'kanban' }">
+          <div
+            class="relative min-w-0 flex-1 sm:max-w-[180px]"
+            :class="{ 'invisible pointer-events-none': viewMode === 'kanban' }"
+          >
             <label for="feedback-status-filter" class="sr-only">Filter feedback by status</label>
             <select
               id="feedback-status-filter"
@@ -250,7 +254,10 @@
               class="absolute right-2.5 top-2.5 w-4 h-4 text-muted-foreground pointer-events-none"
             />
           </div>
-          <div class="relative flex-1 sm:w-[180px]" :class="{ 'invisible pointer-events-none': viewMode === 'kanban' }">
+          <div
+            class="relative min-w-0 flex-1 sm:max-w-[180px]"
+            :class="{ 'invisible pointer-events-none': viewMode === 'kanban' }"
+          >
             <label for="feedback-sort-filter" class="sr-only">Sort feedback</label>
             <select
               id="feedback-sort-filter"

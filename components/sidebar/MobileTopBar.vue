@@ -2,7 +2,7 @@
   <!-- The one bar on phones: project, page title (when a page sets one), notifications. -->
   <header
     data-testid="mobile-top-bar"
-    class="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+    class="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 border-b short-landscape:h-12 bg-background/95 px-2 backdrop-blur supports-[backdrop-filter]:bg-background/80"
   >
     <template v-if="ready">
       <div :class="hasTitle ? 'shrink-0' : 'min-w-0 flex-1'">
