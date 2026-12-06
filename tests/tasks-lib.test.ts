@@ -79,3 +79,14 @@ describe('positions', () => {
     expect(needsRebalance(null, 2)).toBe(false)
   })
 })
+
+describe('epic keys', () => {
+  it('formats and parses KEY-E<n>', async () => {
+    const { formatEpicKey, parseEpicRef, parseTaskRef } = await import('~/lib/tasks')
+    expect(formatEpicKey('VEER', 3)).toBe('VEER-E3')
+    expect(parseEpicRef('veer-e3')).toEqual({ key: 'VEER', number: 3 })
+    expect(parseEpicRef('VEER-3')).toBeNull()
+    expect(parseEpicRef('VEER-E0')).toBeNull()
+    expect(parseTaskRef('VEER-E3')).toBeNull()
+  })
+})
