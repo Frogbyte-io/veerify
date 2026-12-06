@@ -106,6 +106,7 @@
 <script>
 import { mobileShell } from '~/lib/mobile-shell'
 import { authClient } from '~/lib/auth-client'
+import { forgetPushDevice } from '~/lib/push-client'
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,
@@ -283,6 +284,8 @@ export default {
       if (this.switchingAccount) return
       this.switchingAccount = true
       try {
+        // This device's pushes belong to the account being left; the next one opts in itself.
+        await forgetPushDevice()
         await authClient.multiSession.setActive({ sessionToken })
         clearNavUserSessionCache()
         window.location.reload()
@@ -303,6 +306,7 @@ export default {
 
     async handleLogout() {
       try {
+        await forgetPushDevice()
         await authClient.signOut()
         clearNavUserSessionCache()
         clearDashboardBootstrapCache()

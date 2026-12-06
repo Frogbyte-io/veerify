@@ -71,6 +71,8 @@
 
 <script>
 import { fetchDashboardBootstrap, getCachedDashboardBootstrap } from '~/lib/dashboard-bootstrap-client'
+import { PUSH_RECEIVED_EVENT } from '~/lib/pwa-events'
+import { updateAppBadge } from '~/lib/push-client'
 
 export default {
   name: 'NotificationBell',
@@ -91,8 +93,21 @@ export default {
       notificationFetchVersion: 0,
     }
   },
+  watch: {
+    unreadCount: {
+      handler(count) {
+        updateAppBadge(count)
+      },
+      // Also clears a badge left over from before this page load.
+      immediate: true,
+    },
+  },
   mounted() {
     this.initializeFromBootstrap()
+    // A push arrived (service worker) or the app came back to the foreground: an installed app's
+    // socket is often dropped in the background, so catch up instead of waiting for a reconnect.
+    window.addEventListener(PUSH_RECEIVED_EVENT, this.fetchNotifications)
+    document.addEventListener('visibilitychange', this.handleVisibilityChange)
   },
   beforeUnmount() {
     this.cleanup()
@@ -265,11 +280,13 @@ export default {
     async loadMore() {
       if (!this.nextCursor || this.isLoadingMore) return
       this.isLoadingMore = true
+      // A refresh that lands meanwhile replaces the list and cursor; this older page would then be stale.
+      const requestVersion = this.notificationFetchVersion
       try {
         const res = await $fetch('/api/notifications', {
           params: { limit: 10, cursor: this.nextCursor },
         })
-        if (res.success) {
+        if (res.success && requestVersion === this.notificationFetchVersion) {
           this.notifications.push(...res.data.notifications)
           this.hasMore = res.data.hasMore
           this.nextCursor = res.data.nextCursor
@@ -345,7 +362,14 @@ export default {
       if (diffDays < 7) return `${diffDays}d ago`
       return date.toLocaleDateString()
     },
+    handleVisibilityChange() {
+      if (!document.hidden) this.fetchNotifications()
+    },
     cleanup() {
+      if (import.meta.client) {
+        window.removeEventListener(PUSH_RECEIVED_EVENT, this.fetchNotifications)
+        document.removeEventListener('visibilitychange', this.handleVisibilityChange)
+      }
       this.stopPolling()
       this.stopPing()
       if (this.wsReconnectTimer) {

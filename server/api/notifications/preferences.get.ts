@@ -11,7 +11,7 @@
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "Preference flags: emailNotifications, inAppNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, marketingDigest" }
+ *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, marketingDigest" }
  *       401: { description: "Not authenticated" }
  */
 import { eq } from 'drizzle-orm'
@@ -23,6 +23,8 @@ import { user } from '~/server/database/schema/auth'
 const DEFAULT_PREFERENCES = {
   emailNotifications: true,
   inAppNotifications: true,
+  // Mirror in-app notifications to devices subscribed to Web Push (server/services/push.ts)
+  pushNotifications: true,
   newFeedback: true,
   statusChanges: true,
   newComments: true,

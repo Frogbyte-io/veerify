@@ -6,6 +6,7 @@ import { user } from '~/server/database/schema/auth'
 import { listProjectMembers } from '~/server/utils/project-summary'
 import { createLogger } from '~/server/utils/logger'
 import { publishRealtime, userChannel } from '~/server/services/realtime'
+import { sendPushToUser } from '~/server/services/push'
 
 const logger = createLogger('notifications')
 
@@ -103,6 +104,16 @@ export async function createNotification(params: CreateNotificationParams) {
         type: 'notification.created',
         userId: params.userId,
       })
+
+      // Mirror to the user's subscribed devices (installed PWA / browser push). Fire and forget:
+      // a slow push service must never hold up the request that caused the notification.
+      void sendPushToUser(params.userId, {
+        title: params.title,
+        body: params.body,
+        link: params.link,
+        tag: created.id,
+        type: params.type,
+      })
     }
 
     return created
@@ -120,23 +131,26 @@ export async function createNotification(params: CreateNotificationParams) {
  * Creates in-app notifications for everyone who can open a project (workspace owners/admins,
  * project members, and every workspace member of a workspace-wide project), optionally
  * excluding a specific user (e.g. the actor who triggered the event).
+ *
+ * Returns the ids of every member it considered, opted out or not, so `notifyFeedbackSubscribers`
+ * can skip them instead of sending a second copy (and a second push).
  */
 export async function notifyProjectMembers(
   projectId: string,
   excludeUserId: string | null,
   params: Omit<CreateNotificationParams, 'userId' | 'projectId'>
-) {
+): Promise<string[]> {
   try {
     const [proj] = await db.select().from(project).where(eq(project.id, projectId)).limit(1)
 
-    if (!proj) return
+    if (!proj) return []
 
     const members = await listProjectMembers(proj)
 
     // Create notifications for each member (excluding the actor)
     const recipientIds = members.filter((m) => m.userId !== excludeUserId).map((m) => m.userId)
 
-    if (recipientIds.length === 0) return
+    if (recipientIds.length === 0) return []
 
     // Check notification preferences for recipients
     const users = await db
@@ -155,12 +169,14 @@ export async function notifyProjectMembers(
         })
       )
     )
+    return recipientIds
   } catch (err) {
     logger.error('Failed to notify project members', {
       projectId,
       type: params.type,
       error: err instanceof Error ? err.message : err,
     })
+    return []
   }
 }
 

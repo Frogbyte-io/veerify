@@ -156,6 +156,11 @@ services:
       SUPPORT_DELIVERY_WEBHOOK_URL: ${SUPPORT_DELIVERY_WEBHOOK_URL:-}
       SUPPORT_SENDING_DOMAIN_PROVIDER: ${SUPPORT_SENDING_DOMAIN_PROVIDER:-}
 
+      # --- Web Push for the installable dashboard (docs/pwa-push.md); off until both keys are set ---
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+
       # --- Mail (point at a real relay; Mailpit is dev-only) ---
       SMTP_HOST: ${SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT}

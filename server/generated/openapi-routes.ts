@@ -6734,7 +6734,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, marketingDigest"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, marketingDigest"
         },
         "401": {
           "description": "Not authenticated"
@@ -6768,6 +6768,10 @@ export const openapiPaths = {
                 },
                 "inAppNotifications": {
                   "type": "boolean"
+                },
+                "pushNotifications": {
+                  "type": "boolean",
+                  "description": "Send in-app notifications to subscribed devices as push notifications"
                 },
                 "newFeedback": {
                   "type": "boolean"
@@ -11262,6 +11266,192 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Workspace or project not found"
+        }
+      }
+    }
+  },
+  "/api/push/config": {
+    "get": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Get Web Push configuration",
+      "description": "Whether this instance can send push notifications, and the VAPID public key browsers subscribe with. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getPushConfig",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ enabled: boolean, publicKey: string | null }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/push/subscriptions": {
+    "delete": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Unsubscribe a device from push notifications",
+      "description": "Removes the caller's subscription with this endpoint. Succeeds when nothing matched. Browser session only; personal API keys get 403.\n",
+      "operationId": "deletePushSubscription",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "endpoint"
+              ],
+              "properties": {
+                "endpoint": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ removed: number }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot manage devices"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Subscribe this device to push notifications",
+      "description": "Stores a browser PushSubscription for the caller. Re-subscribing the same endpoint updates it (and moves it to the caller if another account used the device). Browser session only; personal API keys get 403.\n",
+      "operationId": "createPushSubscription",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "endpoint",
+                "keys"
+              ],
+              "properties": {
+                "endpoint": {
+                  "type": "string",
+                  "description": "Push service URL from PushSubscription.endpoint"
+                },
+                "keys": {
+                  "type": "object",
+                  "required": [
+                    "p256dh",
+                    "auth"
+                  ],
+                  "properties": {
+                    "p256dh": {
+                      "type": "string"
+                    },
+                    "auth": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ id }"
+        },
+        "400": {
+          "description": "Validation failed, or the endpoint is not a known push service"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot register devices"
+        },
+        "409": {
+          "description": "Push notifications are not configured on this instance"
+        }
+      }
+    }
+  },
+  "/api/push/test": {
+    "post": {
+      "tags": [
+        "Notifications"
+      ],
+      "summary": "Send a test push notification",
+      "description": "Sends a test notification to the caller's device with this endpoint (every device when omitted), even when the push preference is off. Browser session only; personal API keys get 403.\n",
+      "operationId": "sendTestPush",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "endpoint": {
+                  "type": "string",
+                  "description": "PushSubscription.endpoint of the device to test"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ sent: number, total: number }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot send test pushes"
+        },
+        "409": {
+          "description": "Push notifications are not configured on this instance"
         }
       }
     }

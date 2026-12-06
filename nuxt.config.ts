@@ -195,6 +195,11 @@ export default defineNuxtConfig({
     },
   ],
   routeRules: {
+    // The browser must always pick up a new service worker after a deploy.
+    '/sw.js': { headers: { 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' } },
+    '/manifest.webmanifest': {
+      headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'public, max-age=3600' },
+    },
     '/api-docs/**': { ssr: false },
     '/api-docs': { ssr: false },
     // The approval page must never be framed (clickjacking the Allow button).

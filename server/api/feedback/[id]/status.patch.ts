@@ -118,20 +118,20 @@ export default defineEventHandler(async (event) => {
       actorName: session.user.name,
     }
 
-    // In-app notifications for team members
-    notifyProjectMembers(fb.projectId, session.user.id, notifParams)
+    // In-app notifications for team members, then for non-team-member subscribers (app/both
+    // channel) so a subscribed team member is not notified (and pushed) twice. Not awaited.
+    void notifyProjectMembers(fb.projectId, session.user.id, notifParams).then((memberIds) =>
+      notifyFeedbackSubscribers(id, session.user.id, memberIds, {
+        ...notifParams,
+        projectId: fb.projectId,
+      })
+    )
     queueDiscordEvent(fb.projectId, {
       type: 'status_change',
       feedback: { id, title: updated.title },
       from: fb.status,
       to: updated.status,
       actorName: session.user.name,
-    })
-
-    // In-app notifications for non-team-member subscribers (app/both channel)
-    notifyFeedbackSubscribers(id, session.user.id, [], {
-      ...notifParams,
-      projectId: fb.projectId,
     })
 
     // Email notifications for subscribers (email/both channel)
