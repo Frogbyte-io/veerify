@@ -199,6 +199,56 @@ test.describe.serial('support inbox responsive layout', () => {
     await shot(page, 'foldable-thread')
   })
 
+  test('foldable cover screen in landscape gets a nav rail and one pane at a time', async ({ browser }) => {
+    // Galaxy Z Fold cover screen (or any phone) held sideways: too short for a bar above and below.
+    const page = await openInbox(browser, { width: 915, height: 360 })
+    const rail = page.getByTestId('mobile-tab-bar')
+    await expect(rail).toHaveAttribute('data-variant', 'rail')
+    const railBox = (await rail.boundingBox())!
+    expect(railBox.x).toBe(0)
+    expect(Math.round(railBox.height)).toBe(360)
+    const topBar = (await page.getByTestId('mobile-top-bar').boundingBox())!
+    expect(topBar.x).toBeGreaterThanOrEqual(railBox.width - 1)
+    await expect(page.getByTestId('dashboard-header')).toHaveCount(0)
+    await shot(page, 'fold-cover-landscape-list')
+
+    // One pane, like a phone: no view rail; the views open from the title, in a drawer from the left.
+    await expect(page.getByTestId('support-view-rail')).toHaveCount(0)
+    const title = page.getByTestId('mobile-top-bar').getByTestId('support-list-title-views')
+    await title.click()
+    const sheet = page.getByTestId('support-inbox-sheet')
+    await expect(sheet.getByTestId('support-view-unassigned')).toBeVisible()
+    await sheet.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)))
+    expect(Math.round((await sheet.boundingBox())!.x)).toBe(0)
+    await page.keyboard.press('Escape')
+    await expect(sheet).toBeHidden()
+
+    // The open conversation gets the whole height, and the composer stays on screen.
+    await page.getByTestId(`support-conversation-${conversationId}`).click()
+    await expect(page.getByTestId('support-thread-back')).toBeVisible()
+    await expect(page.getByTestId('mobile-tab-bar')).toHaveCount(0)
+    await expect(page.getByTestId('mobile-top-bar')).toHaveCount(0)
+    const composer = (await page.getByTestId('support-composer-input').boundingBox())!
+    expect(composer.y + composer.height).toBeLessThanOrEqual(360)
+    await shot(page, 'fold-cover-landscape-thread')
+    await page.getByTestId('support-thread-back').click()
+    await expect(rail).toHaveAttribute('data-variant', 'rail')
+
+    // Turned upright, the tab bar is back at the bottom.
+    await page.setViewportSize({ width: 412, height: 915 })
+    await expect(page.getByTestId('mobile-tab-bar')).toHaveAttribute('data-variant', 'bar')
+    const bar = (await page.getByTestId('mobile-tab-bar').boundingBox())!
+    expect(Math.round(bar.y + bar.height)).toBe(915)
+  })
+
+  test('feedback page fits an unfolded foldable without sideways scroll', async ({ browser }) => {
+    const page = await openInbox(browser, { width: 768, height: 860 })
+    await page.goto('/feedback', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('feedback-search')).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  })
+
   test('desktop keeps the inbox sidebar with a settings link', async ({ browser }) => {
     const page = await openInbox(browser, { width: 1280, height: 800 })
     await expect(page.getByTestId('support-view-unassigned')).toBeVisible()

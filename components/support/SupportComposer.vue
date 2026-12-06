@@ -122,7 +122,7 @@
         rows="3"
         :placeholder="placeholder"
         :disabled="submitting"
-        class="block max-h-[40dvh] min-h-16 w-full resize-y bg-transparent px-3.5 py-2.5 text-base outline-none disabled:opacity-60 sm:text-sm"
+        class="block max-h-[40dvh] min-h-16 w-full resize-y short-landscape:h-16 bg-transparent px-3.5 py-2.5 text-base outline-none disabled:opacity-60 sm:text-sm"
         @click="rememberCursor"
         @keyup="rememberCursor"
         @select="rememberCursor"

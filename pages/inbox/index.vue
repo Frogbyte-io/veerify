@@ -2,7 +2,8 @@
   <div class="contents">
     <div
       ref="pageRoot"
-      class="h-full min-h-[420px]"
+      class="flex-1 basis-0"
+      :class="forceSinglePane ? 'min-h-0' : 'min-h-[420px]'"
       data-testid="support-inbox-page"
       :data-active-project-listener-ready="activeProjectListenerReady ? 'true' : 'false'"
     >
@@ -125,8 +126,14 @@
 
       <!-- Panes, sized by the container (not the viewport) so they adapt when the
            app sidebar opens or collapses: narrow = one pane (list or thread),
-           @2xl = list + thread, 898px = inbox column too, 1340px = details inline. -->
-      <div v-else class="@container/panes relative flex h-full overflow-hidden">
+           @2xl = list + thread, 898px = inbox column too, 1340px = details inline.
+           Short landscape drops the container, so no @…/panes variant matches: one pane, like a phone. -->
+      <div
+        v-else
+        class="relative flex h-full overflow-hidden"
+        :class="forceSinglePane ? '' : '@container/panes'"
+        data-testid="support-inbox-panes"
+      >
         <div
           v-if="inboxAccessError"
           data-testid="support-inbox-access-error"
@@ -281,11 +288,11 @@
 
     <!-- Inbox column as a drawer when the panes are too narrow -->
     <Sheet v-if="isCompactPanes" :open="showInboxSheet" @update:open="showInboxSheet = $event">
-      <!-- Phones: a bottom sheet opened from the title in the top bar -->
+      <!-- Phones: a bottom sheet opened from the title in the top bar (sideways: from the left, it is taller) -->
       <SheetContent
-        :side="usesPhoneHeader ? 'bottom' : 'left'"
+        :side="usesBottomSheet ? 'bottom' : 'left'"
         :class="
-          usesPhoneHeader ? 'max-h-[80svh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]' : 'w-[86vw] max-w-[300px]'
+          usesBottomSheet ? 'max-h-[80svh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]' : 'w-[86vw] max-w-[300px]'
         "
         class="gap-0 p-0"
         data-testid="support-inbox-sheet"
@@ -610,12 +617,20 @@ export default {
     // with v-if so the desktop DOM carries no hidden duplicates. The extra
     // 2px is the pane card's border, which the container query excludes.
     isCompactPanes() {
-      return this.pageWidth !== null && this.pageWidth < 898
+      return this.forceSinglePane || (this.pageWidth !== null && this.pageWidth < 898)
+    },
+    // Phones sideways and a foldable's cover screen in landscape are wide but only ~400px tall: list and
+    // thread side by side would leave the thread a sliver, so show one pane at a time with the full height.
+    forceSinglePane() {
+      return mobileShell.isShortLandscape
+    },
+    usesBottomSheet() {
+      return this.usesPhoneHeader && !this.forceSinglePane
     },
     // Tablets and unfolded foldables (list + thread fit, the full sidebar does not):
     // an icon rail keeps the views visible. Mirrors @2xl/panes (42rem).
     showViewRail() {
-      return this.isCompactPanes && this.pageWidth >= 672
+      return this.isCompactPanes && !this.forceSinglePane && this.pageWidth >= 672
     },
     // Phones: the list title (view switcher) and count move into the one top bar of the layout.
     usesPhoneHeader() {
@@ -1954,7 +1969,7 @@ export default {
 
     /** Below @2xl the list and thread share one pane: after an action, go back to the list. */
     isSinglePane() {
-      return this.pageWidth !== null && this.pageWidth < 672
+      return this.forceSinglePane || (this.pageWidth !== null && this.pageWidth < 672)
     },
 
     async advanceFrom(conversationId, nextId, { generation, projectId, inboxId }) {

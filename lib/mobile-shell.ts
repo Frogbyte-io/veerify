@@ -24,6 +24,13 @@ import {
  */
 export const COMPACT_MEDIA_QUERY = '(max-width: 1023px)'
 
+/**
+ * Phones held sideways and the cover screen of a foldable in landscape (about 900 x 400): too short for a
+ * bar above and below the content. The tab bar becomes a rail on the left and the inbox shows one pane at
+ * a time. Only applies inside the compact shell.
+ */
+export const SHORT_LANDSCAPE_MEDIA_QUERY = '(orientation: landscape) and (max-height: 500px)'
+
 /** Screens with an on-screen keyboard, where the tab bar steps aside while typing. */
 export const TOUCH_MEDIA_QUERY = '(pointer: coarse)'
 
@@ -59,6 +66,8 @@ export interface MobileHeaderState {
 interface MobileShellStore {
   /** `null` until the layout has measured the viewport on the client. */
   isCompact: boolean | null
+  /** Compact and short landscape (`SHORT_LANDSCAPE_MEDIA_QUERY`): navigation rail instead of the tab bar. */
+  isShortLandscape: boolean
   header: MobileHeaderState
   moreOpen: boolean
 }
@@ -69,6 +78,7 @@ function emptyHeader(): MobileHeaderState {
 
 export const mobileShell = reactive<MobileShellStore>({
   isCompact: null,
+  isShortLandscape: false,
   header: emptyHeader(),
   moreOpen: false,
 })

@@ -110,7 +110,7 @@
             </div>
           </div>
 
-          <div class="flex w-full items-center gap-1 @2xl/panes:w-auto">
+          <div class="flex w-full items-center gap-1 @2xl/panes:w-auto short-landscape:w-auto">
             <Button
               v-if="!conversation.assigneeUserId && currentUserId && isWorkable"
               variant="outline"
