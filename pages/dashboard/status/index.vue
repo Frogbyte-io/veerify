@@ -101,7 +101,7 @@
       </CardContent>
     </Card>
 
-    <Card v-else-if="monitors.length === 0" data-testid="status-empty">
+    <Card v-else-if="!isAll && monitors.length === 0" data-testid="status-empty">
       <CardContent class="space-y-4 py-12 text-center">
         <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
           <Icon name="lucide:activity" class="h-6 w-6 text-muted-foreground" />
@@ -113,19 +113,15 @@
             members who turn on emails and to the project's Discord webhooks.
           </p>
         </div>
-        <template v-if="isAll">
-          <p v-if="manageableProjects.length === 0" class="text-sm text-muted-foreground">
-            Project admins can add monitors.
-          </p>
-        </template>
-        <Button v-else-if="canManage" @click="openCreate()">Add your first monitor</Button>
+        <Button v-if="canManage" @click="openCreate()">Add your first monitor</Button>
         <p v-else class="text-sm text-muted-foreground">Project admins can add monitors.</p>
       </CardContent>
     </Card>
 
     <div v-else class="space-y-6">
-      <!-- Summary + open incidents -->
+      <!-- Summary + open incidents (All projects with no monitor yet shows only the project cards) -->
       <div
+        v-if="monitors.length"
         :class="[
           'flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border p-4',
           downMonitors.length ? 'border-red-500/40 bg-red-500/5' : 'bg-card',
@@ -678,10 +674,10 @@ export default {
       try {
         await $fetch(`${this.base(this.projectIdOf(this.deleting))}/monitors/${this.deleting.id}`, { method: 'DELETE' })
         this.monitors = this.monitors.filter((m) => m.id !== this.deleting.id)
-        // A refresh that started before the delete would bring the monitor back.
-        this.listRequest++
         this.showDelete = false
         toast.success('Monitor deleted')
+        // Supersedes a refresh that started before the delete (it would bring the monitor back) and updates counts.
+        await this.refresh()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not delete the monitor'))
       } finally {

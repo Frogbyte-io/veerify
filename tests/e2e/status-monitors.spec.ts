@@ -127,6 +127,7 @@ test('All projects lists the monitors of every project with Status on', async ({
       data: { name: 'Nightly backup', type: 'heartbeat', intervalSeconds: 3600 },
     })
     expect(monitor.status()).toBe(201)
+    const extraMonitorId = (await monitor.json()).data.id as string
 
     const switched = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
     expect(switched.ok(), await switched.text()).toBeTruthy()
@@ -149,6 +150,15 @@ test('All projects lists the monitors of every project with Status on', async ({
     )
     await expect(page.getByTestId('status-open-incidents')).toContainText(`E2E Status ${RUN}`)
     await shot(page, 'status-all-projects')
+
+    // Row actions act on the monitor's own project, not the last active one.
+    await extraGroup.getByRole('button', { name: 'Actions for Nightly backup' }).click()
+    await page.getByRole('menuitem', { name: 'Pause' }).click()
+    await expect(page.getByTestId(`status-monitor-${extraMonitorId}`)).toContainText('Paused', { timeout: 30_000 })
+    await expect(page.getByTestId('project-scope-chips')).toBeVisible()
+    await extraGroup.getByRole('button', { name: 'Actions for Nightly backup' }).click()
+    await page.getByRole('menuitem', { name: 'Resume' }).click()
+    await expect(page.getByTestId(`status-monitor-${extraMonitorId}`)).not.toContainText('Paused', { timeout: 30_000 })
 
     // Narrowing to one project keeps only its group.
     await page.getByTestId(`project-scope-chip-${extraId}`).click()
