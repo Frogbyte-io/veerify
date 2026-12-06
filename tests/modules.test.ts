@@ -31,6 +31,7 @@ describe('module registry', () => {
       supportEnabled: false,
       marketingEnabled: false,
       statusEnabled: false,
+      tasksEnabled: false,
     })
   })
 
@@ -44,6 +45,7 @@ describe('module registry', () => {
       supportEnabled: true,
       marketingEnabled: false,
       statusEnabled: false,
+      tasksEnabled: false,
     })
   })
 

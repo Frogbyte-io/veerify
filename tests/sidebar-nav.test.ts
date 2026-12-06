@@ -67,6 +67,7 @@ describe('sidebar nav visibility', () => {
       supportEnabled: true,
       marketingEnabled: true,
       statusEnabled: true,
+      tasksEnabled: true,
     }
     expect(visible(true, allOn, { isProjectAdmin: true }).manage).toEqual(['Project settings'])
   })

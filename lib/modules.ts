@@ -16,6 +16,7 @@ export interface VeerifyModule {
     | 'supportEnabled'
     | 'marketingEnabled'
     | 'statusEnabled'
+    | 'tasksEnabled'
   label: string
   icon: string
   /** One-line description in the project Tools tab and the "Add tool" flow */
@@ -76,6 +77,14 @@ export const MODULES: readonly VeerifyModule[] = [
     icon: 'lucide:activity',
     description: 'Check sites, mail servers and providers, and get alerts by email and Discord when one goes down',
     dataLabel: 'monitors and incidents',
+    default: false,
+  },
+  {
+    key: 'tasksEnabled',
+    label: 'Tasks',
+    icon: 'lucide:square-check-big',
+    description: "Plan and track your team's work on a board, linked to feedback and GitHub",
+    dataLabel: 'tasks',
     default: false,
   },
 ]
