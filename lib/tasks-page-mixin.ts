@@ -10,9 +10,11 @@ import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
  */
 export type TasksGate = 'none' | 'all' | 'disabled' | null
 
-// Typed loosely: Options API mixins have no useful `this` type outside a component.
+// Options API mixins have no useful `this` type outside a component.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const tasksPageMixin: any = {
+type Host = any
+
+const tasksPageMixin = {
   data() {
     return {
       isLoading: true,
@@ -28,21 +30,21 @@ const tasksPageMixin: any = {
   },
 
   computed: {
-    isAdmin(): boolean {
+    isAdmin(this: Host): boolean {
       return this.project?.role === 'admin' || this.organizationRole === 'owner' || this.organizationRole === 'admin'
     },
-    ready(): boolean {
+    ready(this: Host): boolean {
       return !this.isLoading && !!this.project && this.gate === null && !this.error
     },
   },
 
-  async mounted() {
+  async mounted(this: Host) {
     window.addEventListener('veerify:active-project-changed', this.onTasksProjectChanged)
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(this.onTasksRealtimeChange)
     await this.bootstrap()
   },
 
-  beforeUnmount() {
+  beforeUnmount(this: Host) {
     window.removeEventListener('veerify:active-project-changed', this.onTasksProjectChanged)
     this.stopTasksRealtime()
     if (this.unregisterReconnect) this.unregisterReconnect()
@@ -50,7 +52,7 @@ const tasksPageMixin: any = {
   },
 
   methods: {
-    async bootstrap() {
+    async bootstrap(this: Host) {
       this.isLoading = true
       this.error = null
       this.gate = null
@@ -93,7 +95,7 @@ const tasksPageMixin: any = {
     },
 
     /** A 403 "not enabled" turns into the switched-off state; anything else is an error with Retry. */
-    handleTasksError(err: unknown, fallback: string) {
+    handleTasksError(this: Host, err: unknown, fallback: string) {
       if (apiErrorStatus(err) === 403 && /not enabled/i.test(apiErrorMessage(err, ''))) {
         this.gate = 'disabled'
         this.stopTasksRealtime()
@@ -102,11 +104,11 @@ const tasksPageMixin: any = {
       }
     },
 
-    tasksApi(path = ''): string {
+    tasksApi(this: Host, path = ''): string {
       return `/api/tasks/projects/${this.project.id}${path}`
     },
 
-    async loadMembers() {
+    async loadMembers(this: Host) {
       if (!this.project?.slug) return
       try {
         const response: any = await $fetch(`/api/projects/${encodeURIComponent(this.project.slug)}/members`)
@@ -117,11 +119,11 @@ const tasksPageMixin: any = {
       }
     },
 
-    memberName(userId: string | null): string {
+    memberName(this: Host, userId: string | null): string {
       return this.members.find((m: { userId: string }) => m.userId === userId)?.name || ''
     },
 
-    startTasksRealtime() {
+    startTasksRealtime(this: Host) {
       this.stopTasksRealtime()
       if (!import.meta.client || !this.project?.id || !this.$realtime) return
       const projectId = this.project.id
@@ -136,7 +138,7 @@ const tasksPageMixin: any = {
       })
     },
 
-    stopTasksRealtime() {
+    stopTasksRealtime(this: Host) {
       if (this.unsubscribeTasks) this.unsubscribeTasks()
       this.unsubscribeTasks = null
     },
@@ -144,7 +146,7 @@ const tasksPageMixin: any = {
     /** Pages override this to refetch quietly. */
     onTasksRealtimeChange() {},
 
-    async onTasksProjectChanged() {
+    async onTasksProjectChanged(this: Host) {
       if (this.ignoreProjectEvent) return
       await this.bootstrap()
     },
