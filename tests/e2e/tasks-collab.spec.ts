@@ -14,6 +14,8 @@ const RUN = Date.now()
 const PROJECT_SLUG = `e2e-tasks-collab-${RUN}`
 
 let projectId = ''
+let otherProjectId = ''
+const OTHER_SLUG = `e2e-tasks-collab-b-${RUN}`
 
 test.describe.configure({ mode: 'serial' })
 
@@ -58,6 +60,7 @@ test.afterAll(async ({ browser }) => {
   try {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await deleteProjectViaApi(page.request, PROJECT_SLUG)
+    if (otherProjectId) await deleteProjectViaApi(page.request, OTHER_SLUG)
   } finally {
     await page.close()
   }
@@ -210,6 +213,7 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   await expect(page.getByTestId(`task-feedback-result-${secondId}`)).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId(`task-feedback-${secondId}`)).toBeVisible()
+  await expect(page.getByTestId('task-feedback-search')).toBeFocused()
 })
 
 test('links can be added and removed', async ({ page }) => {
@@ -241,4 +245,46 @@ test('notification settings offer a task mentions toggle', async ({ page }) => {
   expect(prefs.data.taskMentions).toBe(false)
   // Leave the shared test user as it was.
   await page.request.put('/api/notifications/preferences', { data: { taskMentions: true } })
+})
+
+/** Client-side navigation, so the task page instance is kept when only the query changes. */
+async function routerPush(page: Page, url: string) {
+  await page.evaluate((to) => {
+    const app = (document.querySelector('#__nuxt') as unknown as { __vue_app__: any }).__vue_app__
+    return app.config.globalProperties.$router.push(to)
+  }, url)
+}
+
+test('changing only ?project= on a task page loads that project task and saves there', async ({ page }) => {
+  await login(page)
+  const created = await page.request.post('/api/projects', {
+    data: { name: `E2E Tasks Collab B ${RUN}`, slug: OTHER_SLUG },
+  })
+  expect(created.status(), await created.text()).toBe(201)
+  otherProjectId = (await created.json()).data.project.id as string
+  const on = await page.request.put(`/api/projects/${OTHER_SLUG}`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  const inA = await createTask(page, { title: 'Task in A' })
+  const madeInB = await page.request.post(`/api/tasks/projects/${otherProjectId}`, { data: { title: 'Task in B' } })
+  const inB = (await madeInB.json()).data as { id: string }
+
+  // A task id is a valid ref too, so these URLs share one path and differ only in the project.
+  await page.goto(`/tasks/${inA.id}?project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-title')).toHaveValue('Task in A', { timeout: 60_000 })
+  await routerPush(page, `/tasks/${inA.id}?project=${otherProjectId}`)
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-title')).toHaveCount(0)
+
+  await page.goto(`/tasks/${inB.id}?project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+  await routerPush(page, `/tasks/${inB.id}?project=${otherProjectId}`)
+  await expect(page.getByTestId('task-title')).toHaveValue('Task in B', { timeout: 30_000 })
+
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH')
+  await page.getByTestId('task-title').fill('Task in B, renamed')
+  await page.getByTestId('task-title').press('Enter')
+  const response = await saved
+  expect(response.url()).toContain(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
+  const stored = await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
+  expect((await stored.json()).data.title).toBe('Task in B, renamed')
 })
