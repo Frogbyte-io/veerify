@@ -7001,7 +7001,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, marketingDigest"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, marketingDigest"
         },
         "401": {
           "description": "Not authenticated"
@@ -7053,6 +7053,9 @@ export const openapiPaths = {
                   "type": "boolean"
                 },
                 "conversationMentions": {
+                  "type": "boolean"
+                },
+                "taskAssigned": {
                   "type": "boolean"
                 },
                 "marketingDigest": {
