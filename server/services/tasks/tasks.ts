@@ -29,6 +29,7 @@ import type { CreateTaskInput, ListTasksQuery, MoveTaskInput, UpdateTaskInput } 
 import { recordTaskActivity } from './activity'
 import { allocateTaskNumber, type Tx } from './counter'
 import { isProjectEpic } from './epics'
+import { linkTaskFeedback } from './feedback-links'
 import { syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 
@@ -227,6 +228,7 @@ export async function createTaskDetailed(
       await tx.insert(taskAssignee).values(input.assigneeIds.map((userId) => ({ taskId: inserted!.id, userId })))
     }
     await recordTaskActivity(tx, inserted!.id, actorUserId, [{ kind: 'created', data: {} }])
+    if (input.feedbackId) await linkTaskFeedback(project.id, inserted!.id, input.feedbackId, actorUserId, tx)
     if (inserted!.description) {
       mentionedUserIds = await syncTaskMentions(tx, {
         projectId: project.id,
