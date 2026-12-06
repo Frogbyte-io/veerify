@@ -170,6 +170,17 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     ],
   },
   {
+    id: 'newsletter',
+    label: 'Newsletter',
+    requiresOrg: true,
+    hideInAllProjects: true,
+    module: 'newsletterEnabled',
+    items: [
+      { title: 'Subscribers', url: '/newsletter', icon: 'lucide:mail' },
+      { title: 'Lists', url: '/newsletter/lists', icon: 'lucide:list-checks' },
+    ],
+  },
+  {
     id: 'manage',
     label: 'Manage',
     requiresOrg: true,

@@ -47,11 +47,7 @@
         </div>
         <p v-if="eraseError" class="text-sm text-destructive" role="alert">{{ eraseError }}</p>
         <p v-if="eraseResult" class="text-sm text-muted-foreground" role="status" data-testid="privacy-erase-result">
-          Deleted {{ eraseResult.reviewRequestsDeleted }} review request{{
-            eraseResult.reviewRequestsDeleted === 1 ? '' : 's'
-          }}
-          and {{ eraseResult.testimonialsDeleted }} testimonial{{ eraseResult.testimonialsDeleted === 1 ? '' : 's' }}.
-          This address will not be contacted again.
+          {{ eraseSummary }}
         </p>
       </section>
 
@@ -202,6 +198,14 @@ export default {
   },
 
   computed: {
+    eraseSummary() {
+      if (!this.eraseResult) return ''
+      const count = (value, word) => `${value || 0} ${word}${value === 1 ? '' : 's'}`
+      return `Deleted ${count(this.eraseResult.reviewRequestsDeleted, 'review request')}, ${count(
+        this.eraseResult.testimonialsDeleted,
+        'testimonial'
+      )} and ${count(this.eraseResult.newsletterSubscribersDeleted, 'newsletter subscriber')}. This address will not be contacted again.`
+    },
     selectedProject() {
       return this.projects.find((p) => p.id === this.selectedProjectId) || null
     },

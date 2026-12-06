@@ -20,6 +20,7 @@ export const PUBLIC_HOST_APP_ROUTES = [
   '/get-started',
   '/inbox',
   '/marketing',
+  '/newsletter',
   '/device',
 ]
 
@@ -36,6 +37,7 @@ export const PROTECTED_ROUTES = [
   '/submissions',
   '/inbox',
   '/marketing',
+  '/newsletter',
 ]
 
 export function matchesRoute(path: string, route: string) {

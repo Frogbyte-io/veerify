@@ -17,6 +17,7 @@ import {
   getMailDomainMxNeededTemplate,
   getMailForwardingPausedTemplate,
   getMailForwardingResumedTemplate,
+  newsletterConfirmationTemplate,
 } from './email-templates'
 import type { Readable } from 'node:stream'
 import { createConsola } from 'consola'
@@ -516,4 +517,43 @@ interface StatusMonitorAlertEmailOptions {
 export async function sendStatusMonitorAlertEmail(options: StatusMonitorAlertEmailOptions) {
   const template = statusMonitorAlertTemplate(options)
   return sendEmail({ to: options.to, subject: template.subject, html: template.html, text: template.text })
+}
+
+interface NewsletterConfirmationEmailOptions {
+  to: string
+  /** Display name for the platform sender; the address stays the system one. */
+  fromName: string
+  projectName: string
+  lists: Array<{ name: string; consentText: string }>
+  confirmUrl: string
+  preferencesUrl: string
+  expiresInDays: number
+}
+
+/**
+ * The bare address of the platform sender (`SYSTEM_MAIL_FROM`, else the primary `MAIL_FROM`), so a message can
+ * keep that address under a different display name. Null when none is configured.
+ */
+export function parseSystemFromAddress(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = [env.SYSTEM_MAIL_FROM, env.NUXT_NODEMAILER_FROM, env.MAIL_FROM]
+    .map((value) => value?.trim())
+    .find(Boolean)
+  if (!raw) return null
+  const angle = /<([^<>\s]+@[^<>\s]+)>/.exec(raw)
+  const address = angle ? angle[1]! : raw
+  return /^[^\s@<>]+@[^\s@<>]+$/.test(address) ? address : null
+}
+
+/** Newsletter double opt-in email. Sent on the system channel until project broadcast sending ships (design §9.1). */
+export async function sendNewsletterConfirmationEmail(options: NewsletterConfirmationEmailOptions) {
+  const { to, fromName, ...templateOptions } = options
+  const template = newsletterConfirmationTemplate(templateOptions)
+  const systemFrom = parseSystemFromAddress()
+  return sendEmail({
+    to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+    ...(systemFrom ? { from: { address: systemFrom, name: fromName } } : {}),
+  })
 }

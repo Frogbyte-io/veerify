@@ -83,12 +83,12 @@ export function rememberProjectFilter(page: string, organizationId: string | und
 }
 
 /**
- * Pages that only make sense for one project: Marketing, project settings, inbox settings and
+ * Pages that only make sense for one project: Marketing, Newsletter, project settings, inbox settings and
  * contacts. The sidebar hides them in All projects; switching to All projects leaves them.
  */
 export function isProjectOnlyRoute(path: string): boolean {
   const clean = path.split('?')[0]!.split('#')[0]!
-  return ['/marketing', '/project/settings', '/inbox/settings', '/inbox/contacts'].some(
+  return ['/marketing', '/newsletter', '/project/settings', '/inbox/settings', '/inbox/contacts'].some(
     (base) => clean === base || clean.startsWith(`${base}/`)
   )
 }

@@ -7,6 +7,7 @@ export const RESERVED_SLUGS = new Set([
   'help',
   'support',
   'inbox',
+  'newsletter',
   'status',
   'blog',
   'mail',

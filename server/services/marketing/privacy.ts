@@ -11,6 +11,7 @@ import {
   testimonial,
 } from '~/server/database/schema/marketing'
 import { eraseImportedPeople } from '~/server/services/imports/claim'
+import { eraseNewsletterSubscribers, lockWorkspaceEmail } from '~/server/services/newsletter/privacy'
 import { revokeToken } from '~/server/services/google/search-console'
 import { findGscConnection, gscAad, removeGscConnection } from '~/server/services/marketing/search/connection'
 import { hashEmail, hashEmailCandidates, normalizeMarketingEmail } from '~/server/utils/marketing-email-hash'
@@ -20,6 +21,7 @@ export interface EraseContactResult {
   reviewRequestsDeleted: number
   testimonialsDeleted: number
   importedPeople: number
+  newsletterSubscribersDeleted: number
   suppressed: true
 }
 
@@ -67,7 +69,8 @@ export async function writeSuppression(
  * Erases one person's Marketing data across a workspace: every review request and testimonial for the
  * address in the workspace's projects, matched case-insensitively by address OR by keyed hash (rows the
  * retention task anonymised only have the hash). A suppression (address and hash) is kept or created so
- * the person is never contacted again; it is the only trace left, as the durable opt-out record.
+ * the person is never contacted again; it is the only trace left, as the durable opt-out record. Newsletter
+ * subscribers with the address are deleted too, with their subscriptions and consent history.
  *
  * Testimonials are matched by their own `authorEmail` / `authorEmailHash` and by the review request they
  * came from. They are deleted first, so no review request is left referenced and every match is deleted.
@@ -79,6 +82,8 @@ export async function eraseContact(organizationId: string, rawEmail: string): Pr
   const emailHashes = hashEmailCandidates(email)
 
   return db.transaction(async (tx) => {
+    // Waits for an in-flight newsletter signup of the address, and holds new ones until the suppression commits.
+    await lockWorkspaceEmail(tx, organizationId, emailHash)
     const orgProjects = tx.select({ id: project.id }).from(project).where(eq(project.organizationId, organizationId))
     const matchesRequest = and(
       sql`${reviewRequest.projectId} in (${orgProjects})`,
@@ -101,12 +106,15 @@ export async function eraseContact(organizationId: string, rawEmail: string): Pr
 
     const importedPeople = await eraseImportedPeople(organizationId, email, tx)
 
+    const newsletterSubscribersDeleted = await eraseNewsletterSubscribers(tx, organizationId, email, emailHashes)
+
     await writeSuppression(tx, { organizationId, email, emailHash })
 
     return {
       reviewRequestsDeleted: removedRequests.length,
       testimonialsDeleted: removedTestimonials.length,
       importedPeople,
+      newsletterSubscribersDeleted,
       suppressed: true as const,
     }
   })

@@ -14,6 +14,9 @@ export const BLOCKED_API_PREFIXES = [
   '/api/user/api-keys',
   '/api/test',
   '/api/device',
+  // Token links from newsletter emails act for the recipient, never for the key owner.
+  '/api/newsletter/confirm',
+  '/api/newsletter/u',
 ] as const
 
 // eslint-disable-next-line no-control-regex

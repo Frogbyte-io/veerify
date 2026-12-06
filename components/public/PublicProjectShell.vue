@@ -151,6 +151,10 @@
         <div v-else class="space-y-4" aria-hidden="true">
           <Skeleton v-for="n in 3" :key="n" class="h-28 w-full" />
         </div>
+
+        <ClientOnly v-if="projectData?.modules?.newsletterEnabled">
+          <PublicNewsletterSignup :org-slug="orgSlug" :project-slug="projectSlug" :accent-color="accentColor" />
+        </ClientOnly>
       </div>
 
       <div v-if="projectData" class="mt-auto py-3 text-center text-xs text-muted-foreground space-y-1">

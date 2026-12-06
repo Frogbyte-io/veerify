@@ -16,7 +16,8 @@ const deploymentMode =
 // Dashboard pages get their layout from route meta, so the layout (sidebar, header) stays mounted
 // across navigation instead of being re-created inside every page. Options API pages cannot call
 // definePageMeta, hence this hook. Matched against the page file path relative to pages/.
-const DASHBOARD_PAGE = /^(dashboard|feedback|reports|help|submissions|settings|workspace|project|marketing|inbox)\//
+const DASHBOARD_PAGE =
+  /^(dashboard|feedback|reports|help|submissions|settings|workspace|project|marketing|inbox|newsletter)\//
 const NOT_DASHBOARD_PAGE = /^feedback\/\[id\]\/edit\.vue$/
 const FLUSH_DASHBOARD_PAGE = /^inbox\/index\.vue$/
 
@@ -99,6 +100,7 @@ export default defineNuxtConfig({
       '20 * * * *': ['marketing:search-sync'],
       '0 7-11 * * *': ['marketing:mentions-digest'],
       '30 3 * * *': ['marketing:retention'],
+      '40 3 * * *': ['newsletter:retention'],
     },
   },
   devServer: {

@@ -714,6 +714,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/newsletter-retention": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Delete unconfirmed newsletter signups",
+      "operationId": "cronNewsletterRetention",
+      "responses": {
+        "200": {
+          "description": "Retention purge executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/status-checks": {
     "get": {
       "tags": [
@@ -6648,6 +6665,162 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/newsletter/confirm/{token}": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Newsletter confirmation page",
+      "description": "Opened from the double opt-in email. Shows the lists the link confirms and a button that POSTs to this URL. Nothing changes on GET, so mail scanners that prefetch links cannot confirm anyone.\n",
+      "operationId": "getNewsletterConfirmationPage",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Confirmation page (text/html)"
+        },
+        "404": {
+          "description": "Unknown",
+          "used or expired link (text/html)": null
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Confirm a newsletter subscription",
+      "description": "Confirms every pending subscription the link covers and records the confirmation in the consent history (time, keyed hash of the IP, user agent, and the wording the person was shown). Responds with an HTML page.\n",
+      "operationId": "confirmNewsletterSubscription",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Confirmed (text/html)"
+        },
+        "404": {
+          "description": "Unknown",
+          "used or expired link (text/html)": null
+        }
+      }
+    }
+  },
+  "/api/newsletter/u/{token}": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Newsletter preferences page",
+      "description": "Opened from the unsubscribe link in a newsletter. Lists the person's lists in that project with a button per list and one for all lists, each POSTing to this URL. Nothing changes on GET.\n",
+      "operationId": "getNewsletterPreferencesPage",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Preferences page (text/html)"
+        },
+        "404": {
+          "description": "Invalid link",
+          "or the subscriber was deleted (text/html)": null
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Unsubscribe from newsletter lists",
+      "description": "The preferences page posts `list=<listId>` or `list=all`. Also the RFC 8058 one-click target: a body of `List-Unsubscribe=One-Click` (form-urlencoded or multipart/form-data) leaves the list the email was sent for, or every list of the project when the link names none. A link for a list that no longer exists changes nothing. Pending subscriptions are withdrawn too. Recorded in the consent history. Responds with an HTML page.\n",
+      "operationId": "unsubscribeNewsletter",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "content": {
+          "application/x-www-form-urlencoded": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "list": {
+                  "type": "string",
+                  "description": "A list id",
+                  "or `all`": null
+                },
+                "List-Unsubscribe": {
+                  "type": "string",
+                  "enum": [
+                    "One-Click"
+                  ]
+                }
+              }
+            }
+          },
+          "multipart/form-data": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "list": {
+                  "type": "string",
+                  "description": "A list id",
+                  "or `all`": null
+                },
+                "List-Unsubscribe": {
+                  "type": "string",
+                  "enum": [
+                    "One-Click"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Unsubscribed (text/html)"
+        },
+        "404": {
+          "description": "Invalid link",
+          "or the subscriber was deleted (text/html)": null
+        }
+      }
+    }
+  },
   "/api/notifications": {
     "get": {
       "tags": [
@@ -7826,7 +7999,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Update project",
-      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
+      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
       "operationId": "updateProject",
       "security": [
         {
@@ -7914,6 +8087,10 @@ export const openapiPaths = {
                     "statusEnabled": {
                       "type": "boolean",
                       "description": "Status monitors tool (default false)"
+                    },
+                    "newsletterEnabled": {
+                      "type": "boolean",
+                      "description": "Newsletter tool (default false)"
                     },
                     "accentColor": {
                       "type": "string",
@@ -9962,6 +10139,501 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/projects/{slug}/newsletter/lists": {
+    "get": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "List a project's newsletter lists",
+      "description": "Every list with its signup settings and subscriber counts by status. Any project member.",
+      "operationId": "listNewsletterLists",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`data: { lists }`"
+        },
+        "403": {
+          "description": "No project access",
+          "or Newsletter is off (`NEWSLETTER_DISABLED`)": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Create a newsletter list",
+      "description": "Project admins only. The slug defaults to one made from the name. `consentText` is what subscribers agree to; it is versioned and stored with every consent event. Website signups need at least one allowed origin. `apiConsentAllowed` lets the server API mark subscribers confirmed without a confirmation email. At most 20 lists per project.\n",
+      "operationId": "createNewsletterList",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "slug": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "nullable": true
+                },
+                "consentText": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "productIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50
+                },
+                "allowedOrigins": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "description": "e.g. https://acme.com or https://*.acme.com"
+                },
+                "browserSignupsEnabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "showOnPublicSite": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "apiConsentAllowed": {
+                  "type": "boolean",
+                  "default": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`data: { list }`"
+        },
+        "400": {
+          "description": "Validation failed",
+          "unknown product": null,
+          "or the project already has 20 lists": null
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Newsletter is off": null
+        },
+        "409": {
+          "description": "Slug already used in this project"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/newsletter/lists/{listId}": {
+    "delete": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Delete a newsletter list",
+      "description": "Project admins only. Deletes the list with its subscriptions and their consent history. Subscribers stay while they belong to another list of the project. Website forms that use the list's public id stop working.\n",
+      "operationId": "deleteNewsletterList",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "listId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Newsletter is off": null
+        },
+        "404": {
+          "description": "List not found (`LIST_NOT_FOUND`)"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Update a newsletter list",
+      "description": "Project admins only. Send only the fields to change. Changing `consentText` bumps `consentTextVersion`; earlier consent events keep the wording they were given.\n",
+      "operationId": "updateNewsletterList",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "listId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "slug": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "nullable": true
+                },
+                "consentText": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "productIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50
+                },
+                "allowedOrigins": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "browserSignupsEnabled": {
+                  "type": "boolean"
+                },
+                "showOnPublicSite": {
+                  "type": "boolean"
+                },
+                "apiConsentAllowed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`data: { list }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Newsletter is off": null
+        },
+        "404": {
+          "description": "List not found (`LIST_NOT_FOUND`)"
+        },
+        "409": {
+          "description": "Slug already used in this project"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/newsletter/subscribers": {
+    "get": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "List newsletter subscribers",
+      "description": "Newest first, with each subscriber's lists and status. Filter by list, status (needs `listId` to mean a status on that list; otherwise any list) and a search over email and name. Any project member.\n",
+      "operationId": "listNewsletterSubscribers",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "listId",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "confirmed",
+              "unsubscribed"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "schema": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        {
+          "in": "query",
+          "name": "cursor",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`data: { subscribers, nextCursor }`"
+        },
+        "400": {
+          "description": "Invalid query"
+        },
+        "403": {
+          "description": "No project access",
+          "or Newsletter is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Add a subscriber",
+      "description": "Any project member. The person gets a confirmation email and is subscribed only once they confirm: a team member cannot give consent on someone's behalf. Use an import for lists that already have consent. Suppressed addresses are accepted and ignored (`suppressed: true`).\n",
+      "operationId": "addNewsletterSubscriber",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "email",
+                "listIds"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "nullable": true
+                },
+                "listIds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`data: { subscriberId, suppressed, lists, confirmationRequired }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "403": {
+          "description": "No project access",
+          "or Newsletter is off": null
+        },
+        "404": {
+          "description": "A list does not exist in this project (`LIST_NOT_FOUND`)"
+        },
+        "429": {
+          "description": "Too many adds by this member or in this project in the last hour"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/newsletter/subscribers/{subscriberId}": {
+    "delete": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Delete a subscriber",
+      "description": "Project admins only. Deletes the subscriber from this project with their subscriptions and consent history. To erase a person from the whole workspace and keep them from being added again, use `POST /api/workspace/erase-contact`.\n",
+      "operationId": "deleteNewsletterSubscriber",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "subscriberId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Newsletter is off": null
+        },
+        "404": {
+          "description": "Subscriber not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Everything stored about a subscriber",
+      "description": "The subscriber, their lists and the full consent history (who agreed to what, when, where, with which wording). This is the answer to a data access or portability request (GDPR Art. 15 and 20). IP addresses are never returned; `ipRecorded` says whether a keyed hash was kept. Any project member, from a browser session only: like every export, personal API keys get 403.\n",
+      "operationId": "getNewsletterSubscriber",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "subscriberId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`data: { subscriber, subscriptions, consentHistory }`"
+        },
+        "403": {
+          "description": "No project access",
+          "Newsletter is off": null,
+          "or called with a personal API key": null
+        },
+        "404": {
+          "description": "Subscriber not found"
+        }
+      }
+    }
+  },
   "/api/projects/{slug}/products": {
     "get": {
       "tags": [
@@ -10873,6 +11545,79 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/public/newsletter/{publicId}/subscribe": {
+    "options": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "CORS preflight for browser newsletter signups",
+      "description": "Grants CORS (POST, Content-Type) to the list's allowed origins only.",
+      "operationId": "preflightNewsletterFromBrowser",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "publicId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "204": {
+          "description": "Preflight answered; CORS headers only for an allowed origin"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Subscribe to a newsletter list from a browser",
+      "description": "For signup forms on a customer's website. Off unless the list has website signups switched on, and accepted only from the list's allowed origins (checked against the `Origin` header; CORS is granted to those origins only). `consent` must be true: show an unticked checkbox with the list's consent text. The person always gets a confirmation email first (double opt-in). `lists` may name the public ids of other lists of the same project that accept website signups from this origin. The `_hp` honeypot must be empty. Accepts JSON or form-encoded fields (`email`, `name`, `timezone`, `locale`, `lists`, `consent`, `consent_version`, `_page_url`, `_hp`). Optionally send the consent text version the form showed (`consentVersions` keyed by public id in JSON, or `consent_version` for this list); a stale version is refused with 409 so the consent history never records wording the visitor did not see. The answer is the same whether or not the address was already subscribed.\n",
+      "operationId": "subscribeNewsletterFromBrowser",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "publicId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Accepted; a confirmation email is on its way. `data: { status: 'confirmation_sent' }`"
+        },
+        "400": {
+          "description": "Invalid body",
+          "email address": null,
+          "or consent not given": null
+        },
+        "403": {
+          "description": "Origin not allowed (`ORIGIN_NOT_ALLOWED`)"
+        },
+        "404": {
+          "description": "Unknown list, website signups off, or Newsletter off (`LIST_NOT_FOUND`)"
+        },
+        "409": {
+          "description": "The list's consent text changed since the form was shown (`CONSENT_TEXT_CHANGED`)"
+        },
+        "413": {
+          "description": "Body larger than 16 KiB"
+        },
+        "415": {
+          "description": "Unsupported content type"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/public/o/{orgSlug}": {
     "get": {
       "tags": [
@@ -11081,6 +11826,167 @@ export const openapiPaths = {
           "description": "Not found",
           "a draft": null,
           "or Changelog disabled": null
+        }
+      }
+    }
+  },
+  "/api/public/o/{orgSlug}/{projectSlug}/newsletter": {
+    "get": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Newsletter lists offered on the public project site",
+      "description": "Lists with \"show on public site\" on, with the consent text to show next to each checkbox. Empty when Newsletter is off.",
+      "operationId": "getPublicNewsletterLists",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "orgSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`data: { lists: [{ id, name, description, consentText, consentTextVersion }] }`"
+        },
+        "403": {
+          "description": "Project is not public"
+        },
+        "404": {
+          "description": "Workspace or project not found"
+        }
+      }
+    }
+  },
+  "/api/public/o/{orgSlug}/{projectSlug}/newsletter/subscribe": {
+    "post": {
+      "tags": [
+        "Public"
+      ],
+      "summary": "Subscribe from the public project site",
+      "description": "The signup box on the public site. `lists` are ids of lists shown on the public site; `consent` must be true, and `consentVersions` gives the consent text version shown for each chosen list (409 when one changed since). The person always gets a confirmation email first. The answer is the same whether or not the address was already subscribed.\n",
+      "operationId": "subscribeNewsletterFromPublicSite",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "orgSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectSlug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "email",
+                "lists",
+                "consent",
+                "consentVersions"
+              ],
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "nullable": true
+                },
+                "timezone": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "nullable": true
+                },
+                "locale": {
+                  "type": "string",
+                  "maxLength": 35,
+                  "nullable": true
+                },
+                "pageUrl": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "nullable": true
+                },
+                "lists": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "consent": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "consentVersions": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "description": "List id to the consent text version shown"
+                },
+                "_hp": {
+                  "type": "string",
+                  "description": "Honeypot; must be empty"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "202": {
+          "description": "Accepted. `data: { status: 'confirmation_sent' }`"
+        },
+        "400": {
+          "description": "Invalid body",
+          "email address": null,
+          "no list chosen": null,
+          "or consent not given": null
+        },
+        "403": {
+          "description": "Project is not public"
+        },
+        "404": {
+          "description": "Workspace",
+          "project or list not found": null,
+          "or Newsletter is off (`LIST_NOT_FOUND`)": null
+        },
+        "409": {
+          "description": "A list's consent text changed since the page loaded (`CONSENT_TEXT_CHANGED`)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }
@@ -16459,6 +17365,144 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/v1/newsletter/subscribers": {
+    "post": {
+      "tags": [
+        "Newsletter"
+      ],
+      "summary": "Subscribe someone to newsletter lists from a website backend",
+      "description": "Takes a project server key (`Authorization: Bearer vfy_srv_...`), never a browser. Subscribes the address to the named lists of the key's project. New subscriptions are `pending` and the person gets a confirmation email (double opt-in). Pass `consent.confirmed: true` only when your site already collected and can prove consent, and only for lists that allow it (`apiConsentAllowed`); the subscription then starts `confirmed` and the consent history records the attestation. Someone who unsubscribed always has to confirm again. Addresses suppressed in the workspace are accepted and ignored (`suppressed: true`). Calling again for a confirmed subscriber changes nothing except name, locale, timezone and fields.\n",
+      "operationId": "subscribeNewsletterFromServer",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "email",
+                "lists"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "nullable": true
+                },
+                "locale": {
+                  "type": "string",
+                  "maxLength": 35,
+                  "nullable": true
+                },
+                "timezone": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "nullable": true,
+                  "description": "IANA zone, e.g. Europe/Oslo. Used for sending in the recipient's timezone."
+                },
+                "fields": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "maxProperties": 10
+                },
+                "lists": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "List slugs or ids"
+                },
+                "consent": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "confirmed"
+                  ],
+                  "properties": {
+                    "confirmed": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 1000,
+                      "description": "Wording the person agreed to; defaults to the list's consent text"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When they agreed; defaults to now"
+                    },
+                    "source": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "description": "Where they agreed",
+                      "e.g. the signup page URL": null
+                    }
+                  }
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "pageUrl": {
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "clientIp": {
+                      "type": "string",
+                      "maxLength": 64,
+                      "description": "The visitor's IP; stored only as a keyed hash in the consent history"
+                    },
+                    "userAgent": {
+                      "type": "string",
+                      "maxLength": 2048
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`data: { subscriberId, suppressed, lists: [{ listId, status }], confirmationRequired }`"
+        },
+        "400": {
+          "description": "Invalid body or email address"
+        },
+        "401": {
+          "description": "Missing",
+          "unknown or revoked server key": null
+        },
+        "403": {
+          "description": "Newsletter is off (`NEWSLETTER_DISABLED`), or a list does not accept attested consent (`CONSENT_NOT_ALLOWED`)"
+        },
+        "404": {
+          "description": "A named list does not exist in the key's project (`LIST_NOT_FOUND`)"
+        },
+        "413": {
+          "description": "Body larger than 16 KiB"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/workspace/api-keys": {
     "get": {
       "tags": [
@@ -16704,7 +17748,7 @@ export const openapiPaths = {
         "Marketing"
       ],
       "summary": "Erase a person's Marketing data",
-      "description": "Workspace owner or admin only. Deletes every review request and testimonial for the email address (case-insensitive) across the workspace's projects, and keeps or creates a suppression so the address is never contacted again. Imported people with the address (authors and voters from an import) are erased too: their name and email are erased, and cleared from their posts and comments. Works whether or not Marketing is switched on.\n",
+      "description": "Workspace owner or admin only. Deletes every review request and testimonial for the email address (case-insensitive) across the workspace's projects, and keeps or creates a suppression so the address is never contacted again. Imported people with the address (authors and voters from an import) are erased too: their name and email are erased, and cleared from their posts and comments. Newsletter subscribers with the address are deleted with their consent history. Works whether or not Marketing is switched on.\n",
       "operationId": "eraseMarketingContact",
       "requestBody": {
         "required": true,
@@ -16727,7 +17771,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "Counts of deleted review requests and testimonials, plus imported people removed"
+          "description": "Counts of deleted review requests, testimonials and newsletter subscribers, plus imported people removed"
         },
         "400": {
           "description": "Validation failed"
