@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   updateTaskSettings: vi.fn(),
   notifyTaskAssigned: vi.fn(),
   publishTasksChanged: vi.fn(),
-  requireAuthWithResolvedProject: vi.fn(),
+  requireAuth: vi.fn(),
   getProjectById: vi.fn(),
   resolveProjectRole: vi.fn(),
 }))
@@ -53,8 +53,8 @@ vi.mock('~/server/utils/task-realtime', () => ({
   notifyTaskAssigned: mocks.notifyTaskAssigned,
   publishTasksChanged: mocks.publishTasksChanged,
 }))
-vi.mock('~/server/utils/project-context', () => ({
-  requireAuthWithResolvedProject: mocks.requireAuthWithResolvedProject,
+vi.mock('~/server/utils/auth-middleware', () => ({
+  requireAuth: mocks.requireAuth,
 }))
 vi.mock('~/server/utils/project-access', () => ({
   getProjectById: mocks.getProjectById,
@@ -183,7 +183,7 @@ describe('task routes', () => {
 
   describe('resolve', () => {
     beforeEach(() => {
-      mocks.requireAuthWithResolvedProject.mockResolvedValue({ session, activeProject: { ...project, role: 'member' } })
+      mocks.requireAuth.mockResolvedValue({ ...session, session: { activeOrganizationId: 'o1' } })
       mocks.findTaskByKey.mockResolvedValue({ projectId: 'p2', taskId: 't9', key: 'APP-3' })
       mocks.getProjectById.mockResolvedValue({ id: 'p2', organizationId: 'o1', settings: { tasksEnabled: true } })
       mocks.resolveProjectRole.mockResolvedValue('member')
@@ -205,6 +205,16 @@ describe('task routes', () => {
         statusCode: 404,
         data: { error: { message: 'Task not found' } },
       })
+    })
+
+    it('returns 404 when the session has no active workspace', async () => {
+      mocks.requireAuth.mockResolvedValue({ ...session, session: {} })
+      const handler = await route('resolve/[ref].get')
+      await expect(handler(event)).rejects.toMatchObject({
+        statusCode: 404,
+        data: { error: { message: 'Task not found' } },
+      })
+      expect(mocks.findTaskByKey).not.toHaveBeenCalled()
     })
 
     it('returns 404 when the tool is off', async () => {
