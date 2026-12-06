@@ -2,7 +2,13 @@ import { expect, test } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { db } from './helpers/db'
-import { loginViaProgrammaticPage, signInAndGetSessionCookie, withAuthHeaders } from './helpers/auth'
+import {
+  loginViaProgrammatic,
+  loginViaProgrammaticPage,
+  signInAndGetSessionCookie,
+  withAuthHeaders,
+  withOriginHeaders,
+} from './helpers/auth'
 import { project } from '../../server/database/schema/feedback'
 import { newsletterList, newsletterSubscriber } from '../../server/database/schema/newsletter'
 
@@ -74,5 +80,123 @@ test('an admin creates a list, adds a subscriber and sees their consent history'
       .update(project)
       .set({ settings: sql`coalesce(${project.settings}, '{}'::jsonb) - 'newsletterEnabled'` })
       .where(eq(project.id, active.id))
+  }
+})
+
+const MCP_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+
+/**
+ * An agent with a personal API key runs the newsletter through MCP (`search_api` + `call_api`), following the
+ * recipe in docs/mcp.md: switch the tool on, create and edit a list, add and remove a subscriber. Reading a
+ * subscriber's export and following email token links stay closed to keys.
+ */
+test('an agent manages newsletter lists and subscribers through MCP', async ({ playwright }) => {
+  const cookieContext = await playwright.request.newContext()
+  const bareContext = await playwright.request.newContext()
+  let rpcId = 0
+  let keyId: string | null = null
+  let projectId: string | null = null
+  try {
+    await loginViaProgrammatic(cookieContext, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    const created = await cookieContext.post('/api/user/api-keys', {
+      headers: withOriginHeaders('/settings'),
+      data: { name: 'MCP newsletter e2e' },
+    })
+    expect(created.status()).toBe(201)
+    const { id, key } = (await created.json()).data as { id: string; key: string }
+    keyId = id
+
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const response = await bareContext.post('/mcp', {
+        headers: { ...MCP_HEADERS, authorization: `Bearer ${key}` },
+        data: { jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: args } },
+      })
+      expect(response.status()).toBe(200)
+      const result = (await response.json()).result as { isError?: boolean; content: Array<{ text: string }> }
+      return { isError: Boolean(result.isError), text: result.content.map((item) => item.text).join('\n') }
+    }
+    const callApi = async (method: string, path: string, body?: unknown, query?: Record<string, string>) => {
+      const result = await tool('call_api', { method, path, ...(body ? { body } : {}), ...(query ? { query } : {}) })
+      expect(result.isError).toBe(false)
+      return JSON.parse(result.text) as { status: number; body: any }
+    }
+
+    const whoami = await tool('whoami', {})
+    expect(whoami.isError).toBe(false)
+    const search = await tool('search_api', { tag: 'Newsletter' })
+    expect(search.text).toContain('createNewsletterList')
+    expect(search.text).toContain('addNewsletterSubscriber')
+
+    // Switch the tool on: settings are replaced, so send the current object plus the flag.
+    const active = await callApi('GET', '/api/projects/active')
+    expect(active.status).toBe(200)
+    const slug = active.body.data.project.slug as string
+    projectId = active.body.data.project.id as string
+    const current = await callApi('GET', `/api/projects/${slug}`)
+    const settings = { ...(current.body.data.settings ?? {}), newsletterEnabled: true }
+    const enabled = await callApi('PUT', `/api/projects/${slug}`, { settings })
+    expect(enabled.status).toBe(200)
+
+    const suffix = randomUUID().slice(0, 8)
+    const createdList = await callApi('POST', `/api/projects/${slug}/newsletter/lists`, {
+      name: `Agent news ${suffix}`,
+      consentText: 'Send me product news by email.',
+    })
+    expect(createdList.status).toBe(201)
+    const list = createdList.body.data.list as { id: string; consentTextVersion: number }
+
+    const edited = await callApi('PUT', `/api/projects/${slug}/newsletter/lists/${list.id}`, {
+      consentText: 'Send me product news and launch invites by email.',
+      showOnPublicSite: true,
+    })
+    expect(edited.status).toBe(200)
+    expect(edited.body.data.list.consentTextVersion).toBe(list.consentTextVersion + 1)
+    expect(edited.body.data.list.showOnPublicSite).toBe(true)
+
+    const email = `agent-${suffix}@example.com`
+    const added = await callApi('POST', `/api/projects/${slug}/newsletter/subscribers`, {
+      email,
+      name: 'Agent Added',
+      listIds: [list.id],
+    })
+    expect(added.status).toBe(201)
+    expect(added.body.data.confirmationRequired).toBe(true)
+    const subscriberId = added.body.data.subscriberId as string
+
+    const listed = await callApi('GET', `/api/projects/${slug}/newsletter/subscribers`, undefined, { listId: list.id })
+    expect(listed.status).toBe(200)
+    const row = listed.body.data.subscribers.find((subscriber: { id: string }) => subscriber.id === subscriberId)
+    expect(row?.email).toBe(email)
+    expect(JSON.stringify(row)).toContain('"status":"pending"')
+
+    // The full export of one person is for a human in a browser.
+    const exported = await tool('call_api', {
+      method: 'GET',
+      path: `/api/projects/${slug}/newsletter/subscribers/${subscriberId}`,
+    })
+    expect(exported.isError).toBe(true)
+    expect(exported.text).toContain('403')
+
+    // Email token links act for the recipient, so call_api refuses them before any request is made.
+    const tokenLink = await tool('call_api', { method: 'POST', path: '/api/newsletter/u/anything' })
+    expect(tokenLink.isError).toBe(true)
+    expect(tokenLink.text).toContain('blocked prefix')
+
+    const removed = await callApi('DELETE', `/api/projects/${slug}/newsletter/subscribers/${subscriberId}`)
+    expect(removed.status).toBe(200)
+    const deletedList = await callApi('DELETE', `/api/projects/${slug}/newsletter/lists/${list.id}`)
+    expect(deletedList.status).toBe(200)
+  } finally {
+    if (projectId) {
+      await db.delete(newsletterList).where(eq(newsletterList.projectId, projectId))
+      await db.delete(newsletterSubscriber).where(eq(newsletterSubscriber.projectId, projectId))
+      await db
+        .update(project)
+        .set({ settings: sql`coalesce(${project.settings}, '{}'::jsonb) - 'newsletterEnabled'` })
+        .where(eq(project.id, projectId))
+    }
+    if (keyId) await cookieContext.delete(`/api/user/api-keys/${keyId}`, { headers: withOriginHeaders('/settings') })
+    await cookieContext.dispose()
+    await bareContext.dispose()
   }
 })
