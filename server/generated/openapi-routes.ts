@@ -11654,6 +11654,48 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/status/combined": {
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Status monitors across projects",
+      "description": "Every monitor of every project in the caller's scope that has the Status tool on: the active project in single-project mode, every project they can open in All projects. Narrow it with `projects` (comma-separated project ids; an id outside the scope is 403). Each monitor has the same shape as in `GET /api/status/projects/{projectId}/monitors` plus its `projectId`; configs are redacted and `heartbeatUrl` hidden in projects the caller does not administer. `projects` lists the projects in view with `canManage` (project admin). `counts` is the number of monitors per project of the whole scope, for the filter chips. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listCombinedStatusMonitors",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "projects",
+          "description": "Comma-separated project ids to narrow the scope to",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ monitors, projects, counts, limits }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "A requested project is outside the caller's scope"
+        },
+        "409": {
+          "description": "The caller can open no project"
+        }
+      }
+    }
+  },
   "/api/status/projects/{projectId}/incidents": {
     "get": {
       "tags": [

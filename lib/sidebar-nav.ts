@@ -131,7 +131,6 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
         url: '/dashboard/status',
         icon: 'lucide:activity',
         module: 'statusEnabled',
-        hideInAllProjects: true,
       },
     ],
   },

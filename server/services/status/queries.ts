@@ -134,10 +134,23 @@ async function openIncidents(monitorIds: string[]) {
 }
 
 export async function listMonitorSummaries(projectId: string, options: { canManage: boolean }, now = new Date()) {
+  return listMonitorSummariesForProjects([projectId], new Set(options.canManage ? [projectId] : []), now)
+}
+
+/**
+ * Monitor summaries of several projects (All projects), ordered by name. In `managedProjectIds` (projects the
+ * caller administers) configs are shown in full with heartbeat URLs. Each summary carries its `projectId`.
+ */
+export async function listMonitorSummariesForProjects(
+  projectIds: string[],
+  managedProjectIds: ReadonlySet<string>,
+  now = new Date()
+) {
+  if (projectIds.length === 0) return []
   const monitors = await db
     .select()
     .from(statusMonitor)
-    .where(eq(statusMonitor.projectId, projectId))
+    .where(inArray(statusMonitor.projectId, projectIds))
     .orderBy(statusMonitor.name, statusMonitor.id)
   const ids = monitors.map((m) => m.id)
   const [day, month, bars, open] = await Promise.all([
@@ -151,7 +164,8 @@ export async function listMonitorSummaries(projectId: string, options: { canMana
     const mo = month.get(m.id)
     const incident = open.get(m.id)
     return {
-      ...serializeMonitor(m, options),
+      ...serializeMonitor(m, { canManage: managedProjectIds.has(m.projectId) }),
+      projectId: m.projectId,
       uptime24h: d ? uptimePercent(d.checks, d.failures) : null,
       uptime30d: mo ? uptimePercent(mo.checks, mo.failures) : null,
       days: bars.get(m.id) ?? [],
