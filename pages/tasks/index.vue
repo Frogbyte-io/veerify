@@ -260,8 +260,10 @@ export default {
       showCreate: false,
       // While a card is dragged, refetches wait (they would swap the arrays Sortable is moving).
       dragging: false,
-      // A move request is in flight; list responses wait for it too.
-      moving: false,
+      // Move requests in flight (a second drag may start before the first settles); list responses wait.
+      movesInFlight: 0,
+      // List params of the last applied response, to catch filter changes during the first load.
+      loadedParams: '',
       refreshPending: false,
       createStatus: 'backlog',
       refreshError: null,
@@ -314,6 +316,8 @@ export default {
   methods: {
     async loadTasksData() {
       await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers()])
+      // Filters changed while members were still loading (controls work before the page is ready).
+      if (this.loadedParams !== JSON.stringify(taskListParams(this.filters))) await this.fetchTasks()
     },
 
     async fetchTasks({ initial = false } = {}) {
@@ -325,6 +329,7 @@ export default {
         const response = await $fetch(this.tasksApi(), { query: params })
         if (this.project?.id !== projectId || request !== this.listRequest) return
         this.applyTasks(response.data || [])
+        this.loadedParams = JSON.stringify(params)
         this.refreshError = null
       } catch (err) {
         if (this.project?.id !== projectId || request !== this.listRequest) return
@@ -338,7 +343,7 @@ export default {
 
     /** Shows a list response, unless a card is being dragged or moved: then one refresh runs afterwards. */
     applyTasks(list) {
-      if (this.dragging || this.moving) {
+      if (this.dragging || this.movesInFlight > 0) {
         this.refreshPending = true
         return
       }
@@ -347,7 +352,7 @@ export default {
     },
 
     runPendingRefresh() {
-      if (!this.refreshPending || this.dragging || this.moving) return
+      if (!this.refreshPending || this.dragging || this.movesInFlight > 0) return
       this.refreshPending = false
       this.onTasksRealtimeChange()
     },
@@ -367,7 +372,7 @@ export default {
     /** Realtime: another person (or tab) changed a task. Quiet refetch that keeps the board on errors. */
     async onTasksRealtimeChange() {
       if (!this.ready) return
-      if (this.dragging || this.moving) {
+      if (this.dragging || this.movesInFlight > 0) {
         this.refreshPending = true
         return
       }
@@ -448,7 +453,10 @@ export default {
       const moved = column[index]
       const anchors = moveAnchors(column, index)
       moved.status = toStatus
-      this.moving = true
+      // Reads started before the drop would put the card back: drop them and read once the move settles.
+      this.listRequest++
+      this.refreshPending = true
+      this.movesInFlight++
       let failed = false
       try {
         const response = await $fetch(this.tasksApi(`/${moved.id}/move`), {
@@ -462,9 +470,9 @@ export default {
         toast.error(apiErrorMessage(err, 'Could not move the task'))
         failed = true
       } finally {
-        this.moving = false
+        this.movesInFlight--
       }
-      if (failed) {
+      if (failed && this.movesInFlight === 0) {
         this.refreshPending = false
         await this.fetchTasks()
       } else {
