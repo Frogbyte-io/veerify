@@ -164,3 +164,33 @@ export function mergeTaskDrafts(draft: TaskDraft, previous: TaskDraft, next: Tas
     description: draft.description === previous.description ? next.description : draft.description,
   }
 }
+
+/** One text field's saves: the value of the request in flight and the newest value waiting for it. */
+export type FieldSave = { sending: string | null; queued: string | null }
+
+/**
+ * What to do when a field is committed (blur, Enter). The draft is compared with the newest value
+ * already intended (queued, else in flight, else stored); while a request is in flight the draft waits
+ * as the queued value, so saves of one field never overlap and the last one wins.
+ */
+export function planFieldSave(
+  state: FieldSave,
+  draft: string,
+  stored: string
+): { state: FieldSave; send: string | null } {
+  const intended = state.queued ?? state.sending ?? stored
+  if (draft === intended) return { state, send: null }
+  if (state.sending !== null) return { state: { ...state, queued: draft }, send: null }
+  return { state: { sending: draft, queued: null }, send: draft }
+}
+
+/** After a field's request settles (either way): send the queued value next, if any. */
+export function finishFieldSave(state: FieldSave): { state: FieldSave; send: string | null } {
+  if (state.queued !== null) return { state: { sending: state.queued, queued: null }, send: state.queued }
+  return { state: { sending: null, queued: null }, send: null }
+}
+
+/** A draft takes the saved value only while it still holds what the request sent. */
+export function reconcileDraftField(draft: string, sent: string, saved: string): string {
+  return draft === sent ? saved : draft
+}
