@@ -497,7 +497,8 @@ The hierarchy is **Organization (UI: "workspace") → Project → Product**. The
   (Inbox, Marketing, Newsletter) and otherwise from a gear in the tool page's header (Feedback, Status). Every setting
   on these pages has a documented API operation that works with personal keys (`tests/tool-settings.test.ts`).
 - Project server keys (`vfy_srv_`, `project_api_key.kind = 'server'`) belong to the project, not to a tool: they are
-  managed only in Project settings → API keys (`ProjectSettingsApiKeys`, project admins). Tools that take one (Inbox
+  managed in Project settings → API keys in the UI (`ProjectSettingsApiKeys`, project admins), and through
+  `/api/projects/[slug]/api-keys` with a personal key. Tools that take one (Inbox
   website forms, Newsletter) show `ProjectServerKeyNotice` instead of their own key list. Feedback app keys
   (`vfy_pub_`, product-scoped, not secret) stay in Feedback settings → App keys.
 - The Support tool is called **Inbox** in the UI (dashboard routes `/inbox`, `/inbox/contacts`, `/inbox/settings` with one

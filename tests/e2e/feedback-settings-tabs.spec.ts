@@ -164,6 +164,18 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
     await expect(page).toHaveURL(/tab=categories/)
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 180_000 })
     await expect(page.getByRole('heading', { name: 'Feedback Categories' })).toBeVisible()
+
+    // `?project=` (the GitHub OAuth return) opens that project even when another one became active meanwhile.
+    const projects = (await (await page.request.get('/api/projects')).json()).data as Array<{ id: string }>
+    const other = projects.find((p) => p.id !== projectId)
+    if (other) {
+      await setActiveProject(page.request, other.id)
+      await page.goto(`/feedback/settings?tab=categories&project=${projectId}`, { waitUntil: 'domcontentloaded' })
+      await expect(page).not.toHaveURL(/project=/, { timeout: 20_000 })
+      await expect(page.getByTestId('feedback-settings-page')).toContainText('Feedback Settings Warm Cache')
+      const active = (await (await page.request.get('/api/projects/active')).json()).data.project
+      expect(active.id).toBe(projectId)
+    }
   } finally {
     await page.unroute(`**/api/projects/${projectSlug}/github`).catch(() => {})
     await deleteProjectViaApi(page.request, projectSlug).catch(() => {})

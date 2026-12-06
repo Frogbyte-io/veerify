@@ -248,10 +248,13 @@ export default {
 
     async loadWebhooks() {
       this.webhooksError = null
+      const projectId = this.project.id
       try {
         const response = await $fetch(`/api/projects/${this.project.slug}/discord-webhooks`)
+        if (this.project?.id !== projectId) return
         this.webhooks = Array.isArray(response?.data) ? response.data : []
       } catch (err) {
+        if (this.project?.id !== projectId) return
         this.webhooksError = apiErrorMessage(err, 'Could not load Discord webhooks')
       }
     },

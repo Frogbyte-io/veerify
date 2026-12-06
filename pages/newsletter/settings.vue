@@ -106,7 +106,7 @@
             </SettingsSection>
 
             <SettingsSection
-              description="Your backend calls POST /api/v1/newsletter/subscribers with a project server key. New subscribers get a confirmation email, unless the list lets your website confirm consent itself."
+              description="Your backend calls POST /api/v1/newsletter/subscribers with a project server key. New subscribers get a confirmation email, unless the list lets your server attest consent your site already collected."
               data-testid="newsletter-settings-server"
             >
               <template #title>
@@ -126,7 +126,7 @@
                 </Button>
               </SettingsRow>
               <div class="px-4 py-3">
-                <ProjectServerKeyNotice />
+                <ProjectServerKeyNotice :is-admin="isAdmin" />
               </div>
             </SettingsSection>
           </template>

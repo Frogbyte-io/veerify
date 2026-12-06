@@ -72,19 +72,24 @@ test('status settings turn alert emails on and list who gets them', async ({ pag
   await expect(alerts).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('status-settings-integrations-link')).toBeVisible()
 
-  const toggle = page.getByTestId('status-settings-email-toggle')
-  if ((await toggle.getAttribute('data-state')) === 'checked') await toggle.click()
-  await expect(page.getByTestId('status-settings-subscriber')).toHaveCount(0)
-  await toggle.click()
-  await expect(page.getByTestId('status-settings-subscriber')).toHaveCount(1)
+  try {
+    const toggle = page.getByTestId('status-settings-email-toggle')
+    if ((await toggle.getAttribute('data-state')) === 'checked') await toggle.click()
+    await expect(page.getByTestId('status-settings-subscriber')).toHaveCount(0)
+    await toggle.click()
+    await expect(page.getByTestId('status-settings-subscriber')).toHaveCount(1)
 
-  // The same setting through the API, as an agent would read it.
-  const api = await page.request.get(`/api/status/projects/${projectId}/subscription`)
-  expect(api.ok()).toBeTruthy()
-  const body = (await api.json()).data
-  expect(body.subscribed).toBe(true)
-  expect(body.subscribers).toHaveLength(1)
-  await shot(page, 'status-settings')
+    // The same setting through the API, as an agent would read it.
+    const api = await page.request.get(`/api/status/projects/${projectId}/subscription`)
+    expect(api.ok()).toBeTruthy()
+    const body = (await api.json()).data
+    expect(body.subscribed).toBe(true)
+    expect(body.subscribers).toHaveLength(1)
+    await shot(page, 'status-settings')
+  } finally {
+    // Later tests take monitors down; nobody here should get alert mail for them.
+    await page.request.put(`/api/status/projects/${projectId}/subscription`, { data: { subscribed: false } })
+  }
 })
 
 test('an admin adds a heartbeat monitor that goes up after a ping', async ({ page }) => {

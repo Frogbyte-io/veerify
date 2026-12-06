@@ -95,7 +95,8 @@ export default {
   watch: {
     // Same-page hash changes (setup checklist links) re-focus the target section
     '$route.hash'(hash) {
-      this.focusTarget = this.hashSection(hash)
+      // SettingsTabs clears the hash when it turns it into `?tab=`; keep the pending target then.
+      if (hash) this.focusTarget = this.hashSection(hash)
       if (this.focusTarget && !this.isLoading) this.focusHashSection()
     },
   },

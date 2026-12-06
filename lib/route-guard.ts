@@ -85,11 +85,11 @@ export function legacySupportRedirect(path: string, search = ''): string | null 
 
 /**
  * Feedback settings were a view of the board (`/feedback?view=settings&section=<id>`). They are their own page
- * now, `/feedback/settings?tab=<id>`; old links (bookmarks, the GitHub OAuth return) are forwarded with the
+ * now, `/feedback/settings?tab=<id>`; old links (bookmarks) are forwarded with the
  * rest of the query.
  */
 export function legacyFeedbackSettingsRedirect(path: string, search = ''): string | null {
-  if (path !== '/feedback') return null
+  if (path !== '/feedback' && path !== '/feedback/') return null
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   if (params.get('view') !== 'settings') return null
   const section = params.get('section')

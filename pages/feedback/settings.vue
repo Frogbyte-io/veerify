@@ -29,6 +29,15 @@
     </div>
 
     <div
+      v-else-if="noProject"
+      class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground"
+      data-testid="feedback-settings-no-project"
+    >
+      Feedback works in a project.
+      <NuxtLink to="/onboarding" class="underline hover:no-underline">Create your first project</NuxtLink>.
+    </div>
+
+    <div
       v-else-if="isAll"
       class="rounded-lg border bg-card px-4 py-8 text-center text-sm text-muted-foreground"
       data-testid="feedback-settings-all-projects"
@@ -45,6 +54,7 @@
 <script>
 import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage } from '~/lib/api-error'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 
 const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
 
@@ -57,8 +67,11 @@ export default {
       project: null,
       isAll: false,
       feedbackOff: false,
+      noProject: false,
       isLoading: true,
       error: null,
+      loadToken: 0,
+      ignoreProjectEvent: false,
     }
   },
 
@@ -83,25 +96,50 @@ export default {
 
   methods: {
     async init(options = {}) {
+      const token = ++this.loadToken
       if (!options.silent) this.isLoading = true
       this.error = null
+      this.noProject = false
       try {
-        const context = await loadActiveProject({ force: Boolean(options.silent) })
+        let context = await loadActiveProject({ force: Boolean(options.silent) })
+        if (token !== this.loadToken) return
+        // The GitHub OAuth return names the project it connected (`?project=<id>`): open that one, even if another
+        // tab switched the active project meanwhile. The query stays until the switch worked, so Retry retries it.
+        const wanted = typeof this.$route.query.project === 'string' ? this.$route.query.project : ''
+        if (wanted) {
+          if (wanted !== context?.project?.id || context?.scope === 'all') {
+            await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
+            clearDashboardBootstrapCache()
+            context = await loadActiveProject({ force: true })
+            if (token !== this.loadToken) return
+            // Refreshes the sidebar; this page has its project already.
+            this.ignoreProjectEvent = true
+            try {
+              window.dispatchEvent(new CustomEvent(ACTIVE_PROJECT_CHANGED_EVENT, { detail: { projectId: wanted } }))
+            } finally {
+              this.ignoreProjectEvent = false
+            }
+          }
+          await this.$router.replace({ query: { ...this.$route.query, project: undefined } })
+        }
         if (!context?.project) {
-          this.error = 'No active project found'
+          this.noProject = true
+          this.project = null
           return
         }
         this.project = context.project
         this.isAll = context.scope === 'all'
         this.feedbackOff = context.modules?.feedbackEnabled === false
       } catch (err) {
+        if (token !== this.loadToken) return
         this.error = apiErrorMessage(err, 'Could not load the active project')
       } finally {
-        this.isLoading = false
+        if (token === this.loadToken) this.isLoading = false
       }
     },
 
     onProjectChanged() {
+      if (this.ignoreProjectEvent) return
       this.init({ silent: true })
     },
   },

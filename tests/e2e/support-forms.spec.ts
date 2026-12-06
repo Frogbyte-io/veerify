@@ -21,8 +21,8 @@ const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 test.setTimeout(90_000)
 
 /**
- * Website forms end to end: an admin builds a form and a server key in Inbox
- * settings, a site submits through the server API, the submission shows up in
+ * Website forms end to end: an admin builds a form in Inbox settings and a
+ * server key in Project settings → API keys, a site submits through the server API, the submission shows up in
  * the inbox laid out as fields, and an agent reply is queued to the
  * submitter's email.
  */

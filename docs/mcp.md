@@ -166,8 +166,8 @@ Connecting GitHub is still a browser OAuth flow; the rest of Feedback settings i
 ### "Create a server key for my website"
 
 Server keys (`vfy_srv_…`) belong to the project, not to a tool: one key serves Inbox website forms and newsletter
-signups. They are secrets. A server key skips the allowed-websites check, the hidden spam field and the rate limits,
-and can start newsletter subscriptions as confirmed on lists with `apiConsentAllowed`.
+signups. They are secrets. A server key skips the allowed-websites check, the hidden spam field and the per-visitor
+limits (it has its own per-key and per-IP limits), and can start newsletter subscriptions as confirmed on lists with `apiConsentAllowed`.
 
 1. `whoami`. Project admins only.
 2. `call_api` `GET /api/projects/{slug}/api-keys` with `query: { "kind": "server" }` to see existing keys (names,
@@ -222,8 +222,8 @@ Newsletter settings (`/newsletter/settings`) shows every signup option, list by 
   public projects.
 - A form on your own website: `updateNewsletterList` with
   `{ "browserSignupsEnabled": true, "allowedOrigins": ["https://www.example.com"] }`. The form posts to
-  `/api/public/newsletter/{publicId}/subscribe` with the list's `publicId`, the consent text and `consent_version`;
-  no key.
+  `/api/public/newsletter/{publicId}/subscribe` with `email`, `consent: true` (after showing the list's consent text) and optionally
+  `consent_version`, the version of the text shown; no key.
 - From your backend: a project server key (see "Create a server key for my website") and
   `POST /api/v1/newsletter/subscribers`.
 

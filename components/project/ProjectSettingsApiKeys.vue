@@ -19,8 +19,9 @@
         <div class="space-y-1">
           <p class="font-medium">Keep server keys secret</p>
           <p class="text-[13px] text-muted-foreground">
-            A server key skips the allowed-websites check, the hidden spam field and the rate limits, and can start
-            newsletter subscriptions as confirmed. Store it as a secret on your server and send it as
+            A server key skips the allowed-websites check, the hidden spam field and the per-visitor limits (it has its
+            own per-key limits), and can start newsletter subscriptions as confirmed. Store it as a secret on your
+            server and send it as
             <code class="text-xs">Authorization: Bearer vfy_srv_…</code>. Never put it in browser code, a mobile app or
             a public repository. If one leaks, revoke it and create a new one.
           </p>

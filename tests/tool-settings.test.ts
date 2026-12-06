@@ -50,6 +50,7 @@ describe('tool settings pages', () => {
     expect(legacyFeedbackSettingsRedirect('/feedback', '?product=app&view=settings&section=statuses')).toBe(
       '/feedback/settings?tab=statuses'
     )
+    expect(legacyFeedbackSettingsRedirect('/feedback/', '?view=settings')).toBe('/feedback/settings')
     expect(legacyFeedbackSettingsRedirect('/feedback', '?product=app')).toBeNull()
     expect(legacyFeedbackSettingsRedirect('/feedback/settings', '?view=settings')).toBeNull()
   })

@@ -82,6 +82,7 @@ below). All work with personal API keys, so agents can use them through MCP `sea
 | `POST`   | `monitors/[monitorId]/heartbeat-token` | New ping URL                                                                                |
 | `GET`    | `incidents`                            | Latest 50 incidents                                                                         |
 | `POST`   | `incidents/[incidentId]/acknowledge`   | Stop reminders                                                                              |
+| `GET`    | `subscription`                         | `{ subscribed, canManage, subscribers }`; `subscribers` (current members only) for admins   |
 | `PUT`    | `subscription`                         | `{ subscribed }` alert emails for the caller                                                |
 
 In All projects the Status page lists every project with Status on, one card per project (projects with a monitor

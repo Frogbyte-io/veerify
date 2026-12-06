@@ -108,5 +108,9 @@ export default defineEventHandler(async (event) => {
     maxAge: 60 * 60 * 12,
   })
 
-  return sendRedirect(event, '/feedback/settings?tab=github&githubConnected=1')
+  // `project` makes the settings page open the project the token was saved for, even if another tab switched.
+  return sendRedirect(
+    event,
+    `/feedback/settings?tab=github&githubConnected=1&project=${encodeURIComponent(project.id)}`
+  )
 })
