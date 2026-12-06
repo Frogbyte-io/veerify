@@ -8670,7 +8670,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Update project",
-      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
+      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled, newsletterEnabled, tasksEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
       "operationId": "updateProject",
       "security": [
         {
@@ -8762,6 +8762,10 @@ export const openapiPaths = {
                     "newsletterEnabled": {
                       "type": "boolean",
                       "description": "Newsletter tool (default false)"
+                    },
+                    "tasksEnabled": {
+                      "type": "boolean",
+                      "description": "Tasks tool (default false)"
                     },
                     "accentColor": {
                       "type": "string",

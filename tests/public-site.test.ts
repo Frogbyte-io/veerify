@@ -45,6 +45,7 @@ function snapshot(overrides: Partial<PublicProjectSnapshot> = {}): PublicProject
       marketingEnabled: false,
       statusEnabled: false,
       newsletterEnabled: false,
+      tasksEnabled: false,
     },
     statuses: [
       { value: 'open', name: 'Open', description: null },
