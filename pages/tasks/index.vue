@@ -262,6 +262,8 @@ export default {
       dragging: false,
       // Move requests in flight (a second drag may start before the first settles); list responses wait.
       movesInFlight: 0,
+      // Bumped when the project changes: moves started in another project no longer count.
+      moveEpoch: 0,
       // List params of the last applied response, to catch filter changes during the first load.
       loadedParams: '',
       refreshPending: false,
@@ -292,6 +294,11 @@ export default {
   },
 
   watch: {
+    'project.id'() {
+      this.moveEpoch++
+      this.movesInFlight = 0
+      this.refreshPending = false
+    },
     '$route.query'(query) {
       if (this.$route.path !== '/tasks') return
       const next = parseTaskFilters(query)
@@ -328,8 +335,7 @@ export default {
       try {
         const response = await $fetch(this.tasksApi(), { query: params })
         if (this.project?.id !== projectId || request !== this.listRequest) return
-        this.applyTasks(response.data || [])
-        this.loadedParams = JSON.stringify(params)
+        if (this.applyTasks(response.data || [])) this.loadedParams = JSON.stringify(params)
         this.refreshError = null
       } catch (err) {
         if (this.project?.id !== projectId || request !== this.listRequest) return
@@ -342,13 +348,15 @@ export default {
     },
 
     /** Shows a list response, unless a card is being dragged or moved: then one refresh runs afterwards. */
+    /** Returns whether the list was applied. */
     applyTasks(list) {
       if (this.dragging || this.movesInFlight > 0) {
         this.refreshPending = true
-        return
+        return false
       }
       this.tasks = list
       this.columns = groupBoardColumns(list.map((task) => ({ ...task })))
+      return true
     },
 
     runPendingRefresh() {
@@ -457,6 +465,7 @@ export default {
       this.listRequest++
       this.refreshPending = true
       this.movesInFlight++
+      const epoch = this.moveEpoch
       let failed = false
       try {
         const response = await $fetch(this.tasksApi(`/${moved.id}/move`), {
@@ -464,14 +473,17 @@ export default {
           body: { status: toStatus, ...anchors },
         })
         const updated = response.data
+        if (epoch !== this.moveEpoch) return
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
         Object.assign(moved, updated)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not move the task'))
         failed = true
       } finally {
-        this.movesInFlight--
+        if (epoch === this.moveEpoch) this.movesInFlight--
       }
+      // The page has moved on to another project: this move's board is gone.
+      if (epoch !== this.moveEpoch) return
       if (failed && this.movesInFlight === 0) {
         this.refreshPending = false
         await this.fetchTasks()
