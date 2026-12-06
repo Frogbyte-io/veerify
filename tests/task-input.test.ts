@@ -47,3 +47,21 @@ describe('task input', () => {
     expect(updateTaskSettingsSchema.safeParse({ doneRetentionDays: 365 }).success).toBe(true)
   })
 })
+
+describe('epic input', () => {
+  it('rejects an empty title and an impossible target date', async () => {
+    const { createEpicSchema, updateEpicSchema } = await import('../server/utils/task-input')
+    expect(createEpicSchema.safeParse({ title: ' ' }).success).toBe(false)
+    expect(createEpicSchema.safeParse({ title: 'Launch', targetDate: '2026-13-01' }).success).toBe(false)
+    expect(createEpicSchema.safeParse({ title: 'Launch', targetDate: '2026-02-30' }).success).toBe(false)
+    expect(createEpicSchema.safeParse({ title: 'Launch', targetDate: '2026-12-31' }).success).toBe(true)
+    expect(updateEpicSchema.safeParse({}).success).toBe(false)
+    expect(updateEpicSchema.safeParse({ targetDate: null }).success).toBe(true)
+  })
+
+  it('does not accept feedbackId on update', async () => {
+    const { updateTaskSchema } = await import('../server/utils/task-input')
+    const parsed = updateTaskSchema.safeParse({ feedbackId: 'f1' })
+    expect(parsed.success).toBe(false)
+  })
+})

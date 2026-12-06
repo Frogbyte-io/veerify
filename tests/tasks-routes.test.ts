@@ -156,7 +156,7 @@ describe('task routes', () => {
     await (
       await route('projects/[projectId]/[taskRef]/move.post')
     )(event)
-    expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body)
+    expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body, 'u1')
     await (
       await route('projects/[projectId]/[taskRef]/index.delete')
     )(event)
