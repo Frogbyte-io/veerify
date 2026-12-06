@@ -70,10 +70,11 @@ export default {
   },
   methods: {
     async loadTasksData() {
-      const run = this.bootstrapRun
+      // Same ordering as loadEpics (a refresh started meanwhile wins), but errors reach the page gate.
+      const projectId = this.project.id
+      const request = ++this.epicsRequest
       const response = await $fetch(this.tasksApi('/epics'))
-      // Another project was picked while this was loading.
-      if (run === this.bootstrapRun) this.epics = response.data || []
+      if (request === this.epicsRequest && this.project?.id === projectId) this.epics = response.data || []
     },
     onTasksRealtimeChange() {
       if (this.ready) this.loadEpics()
