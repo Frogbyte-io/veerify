@@ -1,0 +1,120 @@
+<template>
+  <div class="relative">
+    <Textarea
+      :id="id"
+      ref="input"
+      :model-value="modelValue"
+      :class="textareaClass"
+      :placeholder="placeholder"
+      :disabled="disabled"
+      :data-testid="testid"
+      @update:model-value="onInput"
+      @keydown="onKeydown"
+      @click="updatePicker"
+      @blur="onBlur"
+    />
+    <div
+      v-if="picker && matches.length"
+      class="absolute left-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-md border bg-popover shadow-md"
+      role="listbox"
+      data-testid="mention-picker"
+    >
+      <button
+        v-for="(person, index) in matches"
+        :key="person.userId"
+        type="button"
+        role="option"
+        :aria-selected="index === active"
+        :class="['block w-full px-3 py-1.5 text-left text-sm', index === active ? 'bg-muted' : 'hover:bg-muted/60']"
+        :data-testid="`mention-option-${person.userId}`"
+        @mousedown.prevent="choose(person)"
+      >
+        {{ person.name }}
+      </button>
+    </div>
+  </div>
+</template>
+
+<script>
+import { insertMention, mentionQueryAt } from '~/lib/task-mentions'
+
+/**
+ * A textarea where typing `@` opens a picker of `members` (people who can open the project); picking one
+ * inserts `@[Name](user:<id>)`. Arrow keys move, Enter or Tab picks, Escape closes.
+ */
+export default {
+  name: 'TaskMentionTextarea',
+  props: {
+    modelValue: { type: String, default: '' },
+    members: { type: Array, default: () => [] },
+    id: { type: String, default: undefined },
+    placeholder: { type: String, default: '' },
+    disabled: { type: Boolean, default: false },
+    testid: { type: String, default: undefined },
+    textareaClass: { type: String, default: '' },
+  },
+  emits: ['update:modelValue', 'blur'],
+  data() {
+    return { picker: null, active: 0 }
+  },
+  computed: {
+    matches() {
+      if (!this.picker) return []
+      const query = this.picker.query.toLowerCase()
+      return this.members.filter((person) => person.name.toLowerCase().includes(query)).slice(0, 8)
+    },
+  },
+  methods: {
+    element() {
+      return this.$refs.input?.$el
+    },
+    onInput(value) {
+      this.$emit('update:modelValue', String(value))
+      this.$nextTick(this.updatePicker)
+    },
+    updatePicker() {
+      const el = this.element()
+      const found = el ? mentionQueryAt(el.value, el.selectionStart ?? el.value.length) : null
+      if (found?.start !== this.picker?.start || found?.query !== this.picker?.query) this.active = 0
+      this.picker = found
+    },
+    onKeydown(event) {
+      if (!this.picker || !this.matches.length) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        this.active = (this.active + step + this.matches.length) % this.matches.length
+      } else if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        this.choose(this.matches[this.active])
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        this.picker = null
+      }
+    },
+    choose(person) {
+      const el = this.element()
+      if (!el || !this.picker) return
+      const caret = el.selectionStart ?? el.value.length
+      const result = insertMention(el.value, this.picker.start, caret, {
+        kind: 'user',
+        id: person.userId,
+        name: person.name,
+      })
+      this.picker = null
+      this.$emit('update:modelValue', result.text)
+      this.$nextTick(() => {
+        el.focus()
+        el.setSelectionRange(result.caret, result.caret)
+      })
+    },
+    onBlur(event) {
+      this.picker = null
+      this.$emit('blur', event)
+    },
+    focus() {
+      this.element()?.focus()
+    },
+  },
+}
+</script>

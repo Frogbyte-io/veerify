@@ -419,6 +419,13 @@
             </div>
           </section>
 
+          <FeedbackLinkedTasks
+            v-if="canManageFeedback && item.project?.id"
+            :project-id="item.project.id"
+            :feedback-id="item.id"
+            :feedback-title="item.title"
+          />
+
           <section
             v-if="canManageFeedback"
             data-testid="feedback-detail-admin-card"
