@@ -94,6 +94,17 @@ export const listEpicsQuerySchema = z.object({
   status: z.enum(EPIC_STATUSES).optional(),
 })
 
+const commentBody = z.string().trim().min(1, 'Comment is empty').max(20000, 'Comment must be 20000 characters or fewer')
+
+export const createTaskCommentSchema = z.object({
+  body: commentBody,
+  internal: z.boolean().optional(),
+})
+
+export const updateTaskCommentSchema = createTaskCommentSchema
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
@@ -102,3 +113,5 @@ export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
 export type CreateEpicInput = z.infer<typeof createEpicSchema>
 export type UpdateEpicInput = z.infer<typeof updateEpicSchema>
 export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
+export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
+export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
