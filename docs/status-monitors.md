@@ -81,3 +81,9 @@ through MCP `search_api` / `call_api`. Members read; project admins change monit
 | `GET`    | `incidents`                            | Latest 50 incidents                                                                         |
 | `POST`   | `incidents/[incidentId]/acknowledge`   | Stop reminders                                                                              |
 | `PUT`    | `subscription`                         | `{ subscribed }` alert emails for the caller                                                |
+
+In All projects the Status page lists every project with Status on, one card per project (projects with a monitor
+down first), with the project filter chips. It reads `GET /api/status/combined?projects=id1,id2`: the same monitor
+shape plus `projectId`, the projects in view with `canManage`, and monitor counts per project for the chips. Configs
+are redacted in projects the caller does not administer. Monitor links carry `?project=<id>`, so the detail page
+opens without switching project.

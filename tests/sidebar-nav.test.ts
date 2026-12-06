@@ -85,11 +85,12 @@ describe('All projects', () => {
     changelogEnabled: true,
     supportEnabled: true,
     marketingEnabled: true,
+    statusEnabled: true,
   }
 
-  it('hides Marketing, project settings and the inbox sub-pages', () => {
+  it('hides Marketing, project settings and the inbox sub-pages, keeps Status', () => {
     expect(visible(true, everything, { isAllProjects: true, isProjectAdmin: true })).toEqual({
-      project: ['Overview', 'Feedback', 'Roadmap', 'Changelog'],
+      project: ['Overview', 'Feedback', 'Roadmap', 'Changelog', 'Status'],
       support: ['Inbox'],
       workspace: ['Workspace settings'],
       you: ['My submissions', 'Notifications', 'Settings'],

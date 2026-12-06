@@ -111,3 +111,57 @@ test('a down monitor shows an open incident that members can acknowledge', async
   await page.getByTestId('status-open-incidents').getByRole('button', { name: 'Acknowledge' }).click()
   await expect(page.getByTestId('status-open-incidents')).toContainText('Acknowledged', { timeout: 30_000 })
 })
+
+test('All projects lists the monitors of every project with Status on', async ({ page }) => {
+  await login(page)
+  const extraSlug = `e2e-status-all-${RUN}`
+  const created = await page.request.post('/api/projects', {
+    data: { name: `E2E Status All ${RUN}`, slug: extraSlug },
+  })
+  expect(created.status()).toBe(201)
+  const extraId = (await created.json()).data.project.id as string
+  try {
+    const on = await page.request.put(`/api/projects/${extraSlug}`, { data: { settings: { statusEnabled: true } } })
+    expect(on.ok(), await on.text()).toBeTruthy()
+    const monitor = await page.request.post(`/api/status/projects/${extraId}/monitors`, {
+      data: { name: 'Nightly backup', type: 'heartbeat', intervalSeconds: 3600 },
+    })
+    expect(monitor.status()).toBe(201)
+
+    const switched = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
+    expect(switched.ok(), await switched.text()).toBeTruthy()
+
+    const api = await page.request.get(`/api/status/combined?projects=${projectId},${extraId}`)
+    expect(api.ok(), await api.text()).toBeTruthy()
+    const data = (await api.json()).data
+    expect(data.projects.map((p: { id: string }) => p.id).sort()).toEqual([projectId, extraId].sort())
+    expect(data.monitors.every((m: { projectId: string }) => [projectId, extraId].includes(m.projectId))).toBe(true)
+
+    await page.goto('/dashboard/status', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('project-scope-chips')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[data-sidebar="sidebar"] a[href="/dashboard/status"]')).toBeVisible()
+    const extraGroup = page.getByTestId(`status-group-${extraId}`)
+    await expect(extraGroup).toContainText('Nightly backup')
+    // The project with a monitor down comes first, and its incident names the project.
+    await expect(page.locator('[data-testid^="status-group-"]').first()).toHaveAttribute(
+      'data-testid',
+      `status-group-${projectId}`
+    )
+    await expect(page.getByTestId('status-open-incidents')).toContainText(`E2E Status ${RUN}`)
+    await shot(page, 'status-all-projects')
+
+    // Narrowing to one project keeps only its group.
+    await page.getByTestId(`project-scope-chip-${extraId}`).click()
+    await expect(page).toHaveURL(new RegExp(`projects=${extraId}`))
+    await expect(page.getByTestId(`status-group-${projectId}`)).toHaveCount(0)
+    await expect(extraGroup).toBeVisible()
+
+    // A monitor opens without switching project.
+    await extraGroup.getByRole('link', { name: 'Nightly backup' }).click()
+    await expect(page).toHaveURL(new RegExp(`/dashboard/status/[^?]+\\?project=${extraId}`))
+    await expect(page.getByText('Nightly backup').first()).toBeVisible({ timeout: 30_000 })
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId } }).catch(() => undefined)
+    await deleteProjectViaApi(page.request, extraSlug).catch(() => undefined)
+  }
+})
