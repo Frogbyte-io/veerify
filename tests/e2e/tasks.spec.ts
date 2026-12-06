@@ -253,6 +253,9 @@ test('moves still pending when the project switches never show on the new board'
   await expect(firstCard).toBeVisible({ timeout: 30_000 })
   await dragCard(page, firstCard, page.getByTestId('tasks-column-in_progress'))
   await expect.poll(() => held.length).toBe(1)
+  // Let the first drop settle (Sortable animates it) before starting the next drag.
+  await expect(page.getByTestId('tasks-column-in_progress').getByTestId(`task-card-${first.key}`)).toBeVisible()
+  await page.waitForTimeout(300)
   await dragCard(page, page.getByTestId(`task-card-${second.key}`), page.getByTestId('tasks-column-review'))
   await expect.poll(() => held.length).toBe(2)
 
