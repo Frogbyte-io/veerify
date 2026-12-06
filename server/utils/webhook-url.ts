@@ -170,8 +170,14 @@ export async function postWebhookJson(value: string, body: unknown, timeoutMs = 
         method: 'POST',
         headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
         servername: family ? undefined : hostname,
-        lookup: (_host, _options, callback) => callback(null, address, addressFamily as 4 | 6),
-      },
+        // Node asks for a list (`all: true`) when it races IPv4 and IPv6 (autoSelectFamily, the default since
+        // Node 20), and for a single address otherwise. Answering a list request with a bare address fails with
+        // "Invalid IP address: undefined", so both forms are answered.
+        lookup: (_host: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => {
+          if (options?.all) callback(null, [{ address, family: addressFamily }])
+          else callback(null, address, addressFamily)
+        },
+      } as http.RequestOptions,
       (response) => {
         response.resume()
         resolve(response.statusCode ?? 0)
