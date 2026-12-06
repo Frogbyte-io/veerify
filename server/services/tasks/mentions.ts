@@ -56,3 +56,14 @@ export async function syncTaskMentions(
     .returning({ userId: taskMention.mentionedUserId })
   return inserted.map((row) => row.userId)
 }
+
+/**
+ * Personal tasks cannot mention people (nobody else can open them): a mention in `next` that `previous` did not
+ * have is 400. Mentions already in the text (a comment written while the task was in a project) may stay.
+ */
+export function assertNoNewMentions(previous: string, next: string): void {
+  const before = new Set(parseMentions(previous).map((mention) => `${mention.kind}:${mention.id}`))
+  if (parseMentions(next).some((mention) => !before.has(`${mention.kind}:${mention.id}`))) {
+    badRequest('Personal tasks cannot mention people')
+  }
+}
