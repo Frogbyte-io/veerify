@@ -7,7 +7,7 @@
           class="text-destructive"
           :disabled="!task || busy"
           data-testid="task-delete"
-          @click="showDelete = true"
+          @click="openDelete"
         >
           <Icon name="lucide:trash-2" class="mr-2 h-4 w-4" />
           Delete
@@ -174,7 +174,7 @@
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle class="text-destructive">Delete task</DialogTitle>
-          <DialogDescription>Delete {{ task?.key }} "{{ task?.title }}"?</DialogDescription>
+          <DialogDescription>Delete {{ deleteTarget?.key }} "{{ deleteTarget?.title }}"?</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" @click="showDelete = false">Cancel</Button>
@@ -249,6 +249,8 @@ export default {
       showCreate: false,
       // The epic select waits for its save, so the last pick is the one stored.
       epicSaving: false,
+      // The task the open delete dialog is about, fixed when it opened.
+      deleteTarget: null,
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
       draft: { title: '', description: '' },
@@ -303,6 +305,9 @@ export default {
       this.savesInFlight = 0
       this.refreshPending = false
       this.epicSaving = false
+      this.showDelete = false
+      this.deleting = false
+      this.deleteTarget = null
       this.bootstrap()
     },
   },
@@ -326,18 +331,23 @@ export default {
       // A link that names the project (e.g. from a feedback post of another workspace) is looked up there:
       // the same key in the active workspace may be another task.
       const project = this.$route.query.project
+      // A lookup for a task the page has since left writes nothing (its bootstrap is stale too).
+      const epoch = this.taskEpoch
       try {
         if (typeof project === 'string' && project) {
           // As typed: the server matches keys in any case, and ids are case-sensitive.
           const ref = encodeURIComponent(String(this.$route.params.key || ''))
           const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          if (epoch !== this.taskEpoch) return null
           this.taskId = response.data.id
           return response.data.projectId
         }
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
+        if (epoch !== this.taskEpoch) return null
         this.taskId = response.data.taskId
         return response.data.projectId
       } catch (err) {
+        if (epoch !== this.taskEpoch) return null
         if (apiErrorStatus(err) === 404 || (project && apiErrorStatus(err) === 403)) {
           this.notFound = true
           return null
@@ -462,11 +472,13 @@ export default {
     },
 
     async saveEpic(epicId) {
+      const epoch = this.taskEpoch
       this.epicSaving = true
       try {
         await this.save({ epicId })
       } finally {
-        this.epicSaving = false
+        // Not for a previous task's save: the current task's may be pending.
+        if (epoch === this.taskEpoch) this.epicSaving = false
       }
     },
 
@@ -520,17 +532,27 @@ export default {
       return value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''
     },
 
+    openDelete() {
+      if (!this.task) return
+      this.deleteTarget = { id: this.task.id, key: this.task.key, title: this.task.title }
+      this.showDelete = true
+    },
+
     async remove() {
+      const target = this.deleteTarget
+      if (!target) return
+      const epoch = this.taskEpoch
       this.deleting = true
       try {
-        await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'DELETE' })
-        toast.success(`${this.task.key} deleted`)
+        await $fetch(this.tasksApi(`/${target.id}`), { method: 'DELETE' })
+        if (epoch !== this.taskEpoch) return
+        toast.success(`${target.key} deleted`)
         this.showDelete = false
         await navigateTo(this.backTo)
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not delete the task'))
+        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not delete the task'))
       } finally {
-        this.deleting = false
+        if (epoch === this.taskEpoch) this.deleting = false
       }
     },
 
