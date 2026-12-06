@@ -7001,7 +7001,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, marketingDigest"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, marketingDigest"
         },
         "401": {
           "description": "Not authenticated"
@@ -7057,6 +7057,10 @@ export const openapiPaths = {
                 },
                 "taskAssigned": {
                   "type": "boolean"
+                },
+                "taskMentions": {
+                  "type": "boolean",
+                  "description": "Being mentioned in a task description or comment"
                 },
                 "marketingDigest": {
                   "type": "boolean",
@@ -17702,7 +17706,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List tasks",
-      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`. `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTasks",
       "security": [
         {
@@ -17765,6 +17769,22 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "epic",
+          "schema": {
+            "type": "string",
+            "description": "An epic id, or none for tasks without an epic"
+          }
+        },
+        {
+          "in": "query",
+          "name": "feedback",
+          "schema": {
+            "type": "string",
+            "description": "A feedback post id: tasks linked to it"
+          }
+        },
+        {
+          "in": "query",
           "name": "board",
           "schema": {
             "type": "string",
@@ -17776,7 +17796,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, createdByUserId, createdAt, updatedAt, completedAt"
+          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt"
         },
         "400": {
           "description": "Invalid query parameters"
@@ -17798,7 +17818,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Create a task",
-      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTask",
       "security": [
         {
@@ -17876,6 +17896,15 @@ export const openapiPaths = {
                   },
                   "maxItems": 20,
                   "uniqueItems": true
+                },
+                "epicId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "An epic of this project"
+                },
+                "feedbackId": {
+                  "type": "string",
+                  "description": "Links the new task to this feedback post of the project"
                 }
               }
             }
@@ -17887,8 +17916,7 @@ export const openapiPaths = {
           "description": "Task created"
         },
         "400": {
-          "description": "Validation failed",
-          "or an assignee cannot open the project": null
+          "description": "Validation failed, an assignee or mentioned person cannot open the project, or the epic is not in it"
         },
         "401": {
           "description": "Not authenticated"
@@ -17898,7 +17926,7 @@ export const openapiPaths = {
           "or Tasks is off": null
         },
         "404": {
-          "description": "Project not found"
+          "description": "Project or feedback post not found"
         }
       }
     }
@@ -18009,7 +18037,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Update a task",
-      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified). Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified), and the epic (`epicId`). People newly mentioned in the description as `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTask",
       "security": [
         {
@@ -18091,6 +18119,11 @@ export const openapiPaths = {
                   },
                   "maxItems": 20,
                   "uniqueItems": true
+                },
+                "epicId": {
+                  "type": "string",
+                  "nullable": true,
+                  "description": "An epic of this project, or null"
                 }
               }
             }
@@ -18102,8 +18135,7 @@ export const openapiPaths = {
           "description": "The updated task"
         },
         "400": {
-          "description": "Validation failed",
-          "or an assignee cannot open the project": null
+          "description": "Validation failed, an assignee or newly mentioned person cannot open the project, or the epic is not in it"
         },
         "401": {
           "description": "Not authenticated"
@@ -18203,6 +18235,329 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List epics",
+      "description": "The project's epics by number, each with its live task counts per status for progress. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskEpics",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of epics. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total"
+        },
+        "400": {
+          "description": "Invalid query"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create an epic",
+      "description": "Creates an epic. Epics take their number from the project's task counter and show as KEY-E<n> (VEER-E12). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskEpic",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "title"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000,
+                  "description": "Markdown"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "closed"
+                  ]
+                },
+                "targetDate": {
+                  "type": "string",
+                  "format": "date",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Epic created. Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/epics/{epicRef}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete an epic",
+      "description": "Deletes the epic. Its tasks stay, without an epic. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskEpic",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get an epic",
+      "description": "One epic by id or key (VEER-E12, any case), with task counts per status. Its tasks: list tasks with `epic=<id>`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskEpic",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Epic: id, projectId, number, key (VEER-E12), title, description, status, targetDate, createdByUserId, createdAt, updatedAt, counts (tasks per status), total"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Update an epic",
+      "description": "Changes any of title, description, status (open or closed) and target date. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskEpic",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "epicRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Epic id or key, e.g. VEER-E12"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000,
+                  "description": "Markdown"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "closed"
+                  ]
+                },
+                "targetDate": {
+                  "type": "string",
+                  "format": "date",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The updated epic"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or epic not found"
         }
       }
     }
