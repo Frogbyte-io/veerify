@@ -24,6 +24,8 @@ const tasksPageMixin = {
       error: null as string | null,
       members: [] as { userId: string; name: string; email: string; image: string | null }[],
       ignoreProjectEvent: false,
+      // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
+      bootstrapRun: 0,
       unsubscribeTasks: null as null | (() => void),
       unregisterReconnect: null as null | (() => void),
     }
@@ -45,6 +47,7 @@ const tasksPageMixin = {
   },
 
   beforeUnmount(this: Host) {
+    this.bootstrapRun++
     window.removeEventListener('veerify:active-project-changed', this.onTasksProjectChanged)
     this.stopTasksRealtime()
     if (this.unregisterReconnect) this.unregisterReconnect()
@@ -53,12 +56,15 @@ const tasksPageMixin = {
 
   methods: {
     async bootstrap(this: Host) {
+      const run = ++this.bootstrapRun
+      const stale = () => run !== this.bootstrapRun
       this.isLoading = true
       this.error = null
       this.gate = null
       try {
         let context = await loadActiveProject()
         const wanted = this.resolveWantedProjectId ? await this.resolveWantedProjectId() : null
+        if (stale()) return
         if (wanted && (wanted !== context?.project?.id || context?.scope === 'all')) {
           await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
           clearDashboardBootstrapCache()
@@ -70,6 +76,7 @@ const tasksPageMixin = {
           }
           context = await loadActiveProject({ force: true })
         }
+        if (stale()) return
         if (!context) {
           this.project = null
           this.gate = 'none'
@@ -88,9 +95,9 @@ const tasksPageMixin = {
         this.startTasksRealtime()
         await this.loadTasksData()
       } catch (err) {
-        this.handleTasksError(err, 'Could not load tasks')
+        if (!stale()) this.handleTasksError(err, 'Could not load tasks')
       } finally {
-        this.isLoading = false
+        if (!stale()) this.isLoading = false
       }
     },
 

@@ -123,6 +123,7 @@
                 chosen-class="shadow-lg"
                 class="min-h-[420px] space-y-3 p-3"
                 :data-status="column.value"
+                @start="dragging = true"
                 @end="onDragEnd"
               >
                 <TaskCard v-for="task in columns[column.value]" :key="task.id" :task="task" @open="openTask" />
@@ -243,6 +244,9 @@ export default {
       sort: { key: 'key', direction: 'desc' },
       listRequest: 0,
       showCreate: false,
+      // While a card is dragged, refetches wait (they would swap the arrays Sortable is moving).
+      dragging: false,
+      refetchAfterDrag: false,
       createStatus: 'backlog',
       refreshError: null,
       selectClass: SELECT_CLASS,
@@ -328,6 +332,10 @@ export default {
     /** Realtime: another person (or tab) changed a task. Quiet refetch that keeps the board on errors. */
     async onTasksRealtimeChange() {
       if (!this.ready) return
+      if (this.dragging) {
+        this.refetchAfterDrag = true
+        return
+      }
       const projectId = this.project.id
       const request = ++this.listRequest
       try {
@@ -387,6 +395,12 @@ export default {
     },
 
     async onDragEnd(evt) {
+      this.dragging = false
+      if (this.refetchAfterDrag) {
+        this.refetchAfterDrag = false
+        // After this move is sent, so the refetch includes it.
+        setTimeout(() => this.onTasksRealtimeChange(), 0)
+      }
       const toStatus = evt.to?.dataset?.status
       const fromStatus = evt.from?.dataset?.status
       if (!toStatus || !fromStatus) return

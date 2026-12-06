@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
-import { deleteProjectViaApi } from './helpers/projects'
+import { deleteProjectViaApi, getActiveProjectViaApi, switchProjectFromSidebar } from './helpers/projects'
 
 /**
  * Tasks tool (Stage 01B): gating, board, drag and drop, quick-create, the task page and settings.
@@ -152,6 +152,34 @@ test('a task is deleted from its page after confirming', async ({ page }) => {
   await expect(page).toHaveURL(/\/tasks$/)
   await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId(`task-card-${task.key}`)).toHaveCount(0)
+})
+
+test('a description typed and left without blurring is still saved', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Unsaved edits' })
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId(`task-card-${task.key}`).click({ timeout: 30_000 })
+  await expect(page.getByTestId('task-description')).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('task-description').fill('Typed, then browser Back')
+  const saved = page.waitForResponse(
+    (r) => r.url().includes('/api/tasks/projects/') && r.request().method() === 'PATCH'
+  )
+  await page.goBack()
+  expect((await saved).ok()).toBeTruthy()
+  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}`)
+  expect((await stored.json()).data.description).toBe('Typed, then browser Back')
+})
+
+test('switching project on a task page keeps the newly picked project', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Stay or go' })
+  await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-title')).toHaveValue('Stay or go', { timeout: 30_000 })
+  await switchProjectFromSidebar(page, { projectName: 'Demo Project' })
+  // The switcher leaves project pages; the task page must not switch back to the task's project on the way.
+  await expect(page).not.toHaveURL(new RegExp(`/tasks/${task.key}`), { timeout: 15_000 })
+  await page.waitForTimeout(2_000)
+  expect((await getActiveProjectViaApi(page.request)).name).toBe('Demo Project')
 })
 
 test('an unknown task key shows not found', async ({ page }) => {
