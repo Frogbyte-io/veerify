@@ -17,6 +17,8 @@ export type TaskFilters = {
   assignee: string
   type: TaskType | ''
   priority: TaskPriority | ''
+  /** '' (any), 'none' (no epic) or an epic id */
+  epic: string
 }
 
 function stringParam(value: unknown): string {
@@ -34,6 +36,7 @@ export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
     assignee: stringParam(query.assignee).slice(0, 200),
     type: oneOf(query.type, TASK_TYPES),
     priority: oneOf(query.priority, TASK_PRIORITIES),
+    epic: stringParam(query.epic).slice(0, 200),
   }
 }
 
@@ -44,6 +47,7 @@ export function taskFiltersToQuery(filters: TaskFilters): Record<string, string>
   if (filters.assignee) query.assignee = filters.assignee
   if (filters.type) query.type = filters.type
   if (filters.priority) query.priority = filters.priority
+  if (filters.epic) query.epic = filters.epic
   return query
 }
 
@@ -53,6 +57,7 @@ export function taskListParams(filters: TaskFilters): Record<string, string> {
   if (filters.assignee) params.assignee = filters.assignee
   if (filters.type) params.type = filters.type
   if (filters.priority) params.priority = filters.priority
+  if (filters.epic) params.epic = filters.epic
   if (filters.view === 'board') params.board = '1'
   return params
 }

@@ -1,3 +1,5 @@
+import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from '~/lib/tasks'
+
 /** What the task activity log records (`task_activity.kind`). */
 export const TASK_ACTIVITY_KINDS = [
   'created',
@@ -42,4 +44,45 @@ export function diffTaskActivity(before: TaskSnapshot, after: TaskSnapshot): Tas
   const removed = before.assigneeIds.filter((id) => !after.assigneeIds.includes(id))
   if (added.length || removed.length) entries.push({ kind: 'assignees_changed', data: { added, removed } })
   return entries
+}
+
+function label(labels: Record<string, string>, value: unknown): string {
+  return labels[String(value)] ?? String(value)
+}
+
+function people(ids: unknown, name: (userId: string) => string): string {
+  const list = (Array.isArray(ids) ? ids : []).map((id) => name(String(id)))
+  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
+}
+
+/** One short sentence (after the actor's name) for an activity entry. */
+export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: string) => string): string {
+  const { from, to, title } = entry.data
+  switch (entry.kind) {
+    case 'created':
+      return 'created the task'
+    case 'status_changed':
+      return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`
+    case 'priority_changed':
+      return `changed priority to ${label(TASK_PRIORITY_LABELS, to)}`
+    case 'type_changed':
+      return `changed type to ${label(TASK_TYPE_LABELS, to)}`
+    case 'title_changed':
+      return `renamed it to "${String(to)}"`
+    case 'epic_changed':
+      return to ? 'changed the epic' : 'removed the epic'
+    case 'assignees_changed': {
+      const added = people(entry.data.added, name)
+      const removed = people(entry.data.removed, name)
+      return [added && `assigned ${added}`, removed && `unassigned ${removed}`].filter(Boolean).join(' and ')
+    }
+    case 'feedback_linked':
+      return `linked feedback "${String(title ?? '')}"`
+    case 'feedback_unlinked':
+      return `unlinked feedback "${String(title ?? '')}"`
+    case 'comment_deleted':
+      return 'deleted a comment'
+    default:
+      return 'changed the task'
+  }
 }
