@@ -22,7 +22,7 @@ Success: the team plans and runs its week from the Veerify board. Developers nev
 - Quick-create: the `N` shortcut, the global command palette (#125) and a "New task" button on task pages; "Create task" from a feedback post. No task button in the dashboard header.
 - A Tasks settings page per project (`/tasks/settings`, like `/inbox/settings`).
 - Comments on tasks, synced two-way with GitHub issue comments, with an "internal" toggle for comments that never leave Veerify, and `@` mentions of people that notify them.
-- Link tasks to feedback posts. When a task is completed, offer a one-click update of the linked posts to completed (which notifies voters through the existing feedback flow).
+- Link tasks to feedback posts. When a task is completed, offer a one-click update of the linked posts to completed (through the existing feedback status flow, which notifies the project's members in the app, people subscribed to the post in the app or by email, contacts of linked support conversations and the project's Discord webhook).
 - GitHub via a GitHub App:
   - many repos per project and many projects per repo;
   - create an issue from a task;
