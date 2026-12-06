@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { MODULES, moduleSettingsUrl } from '~/lib/modules'
@@ -66,23 +66,46 @@ const SETTINGS_OPERATIONS: [string, string][] = [
   // Feedback settings
   ['get', '/api/projects/{slug}/categories'],
   ['post', '/api/projects/{slug}/categories'],
+  ['put', '/api/projects/{slug}/categories/{categoryId}'],
+  ['delete', '/api/projects/{slug}/categories/{categoryId}'],
   ['get', '/api/projects/{slug}/statuses'],
   ['post', '/api/projects/{slug}/statuses'],
+  ['put', '/api/projects/{slug}/statuses/{statusId}'],
+  ['delete', '/api/projects/{slug}/statuses/{statusId}'],
   ['get', '/api/projects/{slug}/github'],
   ['put', '/api/projects/{slug}/github'],
   // Inbox settings → Website forms
   ['get', '/api/support/projects/{projectId}/forms'],
   ['post', '/api/support/projects/{projectId}/forms'],
-  // Marketing settings
+  ['put', '/api/support/projects/{projectId}/forms/{formId}'],
+  ['delete', '/api/support/projects/{projectId}/forms/{formId}'],
+  // Marketing settings: Site and Search terms
   ['get', '/api/marketing/projects/{projectId}/site'],
+  ['put', '/api/marketing/projects/{projectId}/site'],
+  ['get', '/api/marketing/projects/{projectId}/terms'],
+  ['post', '/api/marketing/projects/{projectId}/terms'],
+  ['put', '/api/marketing/projects/{projectId}/terms/{termId}'],
+  ['delete', '/api/marketing/projects/{projectId}/terms/{termId}'],
   // Status settings
   ['get', '/api/status/projects/{projectId}/subscription'],
   ['put', '/api/status/projects/{projectId}/subscription'],
   ['get', '/api/projects/{slug}/discord-webhooks'],
+  ['patch', '/api/projects/{slug}/discord-webhooks/{webhookId}'],
   // Newsletter settings
   ['get', '/api/projects/{slug}/newsletter/lists'],
   ['put', '/api/projects/{slug}/newsletter/lists/{listId}'],
 ]
+
+/** `server/api/...` file of an operation: `/api/a/{b}` + put -> `a/[b].put.ts` or `a/[b]/index.put.ts`. */
+function handlerFile(method: string, path: string): string {
+  const route = path.replace(/^\/api\//, '').replace(/\{([^}]+)\}/g, '[$1]')
+  const candidates = [`${route}.${method}.ts`, `${route}/index.${method}.ts`].map((file) =>
+    resolve(ROOT, 'server/api', file)
+  )
+  const found = candidates.find((file) => existsSync(file))
+  if (!found) throw new Error(`No handler file for ${method} ${path}`)
+  return found
+}
 
 type Operation = { tags?: readonly string[]; security?: readonly Record<string, unknown>[] }
 
@@ -96,9 +119,12 @@ describe('settings are available to agents', () => {
       if (operation!.security) {
         expect(
           operation!.security.some((entry) => 'userApiKeyAuth' in entry),
-          `${method} ${path} accepts personal API keys`
+          `${method} ${path} documents personal API keys`
         ).toBe(true)
       }
+      // What decides whether keys work is the handler: it must not require a browser session.
+      const source = readFileSync(handlerFile(method, path), 'utf8')
+      expect(source, `${method} ${path} handler`).not.toMatch(/requireInteractiveSession|auth\.api\.getSession/)
       const concrete = normalizeApiPath(path.replace(/\{[^}]+\}/g, 'x'))
       expect(concrete).not.toBeNull()
       expect(isBlockedApiPath(concrete!)).toBe(false)

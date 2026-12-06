@@ -236,6 +236,7 @@ export default {
       editorOpen: false,
       editing: null,
       savingId: null,
+      loadToken: 0,
     }
   },
 
@@ -260,14 +261,23 @@ export default {
 
   methods: {
     async init() {
+      const token = ++this.loadToken
       this.isLoading = this.lists.length === 0
       this.error = null
       this.newsletterOff = false
       try {
         const context = await loadActiveProject()
+        if (token !== this.loadToken) return
         if (!context?.project?.slug) {
           this.error = 'No active project found'
           return
+        }
+        // Another project: drop the previous project's lists so no row acts on the new one.
+        if (context.project.slug !== this.projectSlug) {
+          this.lists = []
+          this.editorOpen = false
+          this.editing = null
+          this.isLoading = true
         }
         this.projectSlug = context.project.slug
         this.projectIsPublic = context.project.isPublic === true
@@ -278,15 +288,17 @@ export default {
           return
         }
         const response = await $fetch(`/api/projects/${this.projectSlug}/newsletter/lists`)
+        if (token !== this.loadToken) return
         this.lists = response?.data?.lists || []
       } catch (err) {
+        if (token !== this.loadToken) return
         if (apiErrorStatus(err) === 403 && /off/i.test(apiErrorMessage(err, ''))) {
           this.newsletterOff = true
         } else {
           this.error = apiErrorMessage(err, 'Something went wrong. Please try again.')
         }
       } finally {
-        this.isLoading = false
+        if (token === this.loadToken) this.isLoading = false
       }
     },
 

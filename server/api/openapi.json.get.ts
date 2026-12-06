@@ -59,7 +59,8 @@ export default defineEventHandler(() => {
         serverKeyAuth: {
           type: 'http',
           scheme: 'bearer',
-          description: 'Project server key (vfy_srv_...) for website form submissions, created in Inbox settings',
+          description:
+            'Project server key (vfy_srv_...) for website forms and newsletter signups, created in Project settings → API keys',
         },
         userApiKeyAuth: {
           type: 'http',

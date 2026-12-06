@@ -259,20 +259,29 @@ export default {
     async setSubscribed(value) {
       this.savingSubscription = true
       const previous = this.subscribed
+      const projectId = this.project.id
       this.subscribed = value
       try {
-        await $fetch(`/api/status/projects/${this.project.id}/subscription`, {
+        await $fetch(`/api/status/projects/${projectId}/subscription`, {
           method: 'PUT',
           body: { subscribed: value },
         })
         toast.success(value ? 'You will get an email when a monitor goes down' : 'Status emails turned off')
-        if (this.canManage) {
-          const response = await $fetch(`/api/status/projects/${this.project.id}/subscription`)
-          this.subscribers = response.data.subscribers || []
-        }
       } catch (err) {
-        this.subscribed = previous
+        if (this.project?.id === projectId) this.subscribed = previous
         toast.error(apiErrorMessage(err, 'Could not change your email setting'))
+        this.savingSubscription = false
+        return
+      }
+      // The setting is saved; a failed refresh only leaves the list stale. The switch stays disabled until the
+      // list is refreshed, so a second toggle cannot race this response.
+      try {
+        if (this.canManage) {
+          const response = await $fetch(`/api/status/projects/${projectId}/subscription`)
+          if (this.project?.id === projectId) this.subscribers = response.data.subscribers || []
+        }
+      } catch {
+        // Shown on the next load.
       } finally {
         this.savingSubscription = false
       }

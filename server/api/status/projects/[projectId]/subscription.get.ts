@@ -23,34 +23,33 @@
  *     responses:
  *       200: { description: "`{ subscribed, canManage, subscribers: [{ userId, name, email, image, since }] | null }`" }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Status is off }
+ *       403: { description: "No access to this project, or Status is off" }
  *       404: { description: Project not found }
  */
-import { asc, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { user } from '~/server/database/schema/auth'
 import { statusAlertSubscriber } from '~/server/database/schema/status'
+import { listProjectMembers } from '~/server/utils/project-summary'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireStatusAccess } from '~/server/utils/status-access'
 
 export default defineEventHandler(async (event) => {
   const { session, project, canManage } = await requireStatusAccess(event)
   const rows = await db
-    .select({
-      userId: statusAlertSubscriber.userId,
-      name: user.name,
-      email: user.email,
-      image: user.image,
-      since: statusAlertSubscriber.createdAt,
-    })
+    .select({ userId: statusAlertSubscriber.userId, since: statusAlertSubscriber.createdAt })
     .from(statusAlertSubscriber)
-    .innerJoin(user, eq(user.id, statusAlertSubscriber.userId))
     .where(eq(statusAlertSubscriber.projectId, project.id))
-    .orderBy(asc(user.name))
+  const since = new Map(rows.map((row) => [row.userId, row.since]))
+  // Only members who can still open the project get emails (services/status/alerts.ts), so list only those.
+  const subscribers = canManage
+    ? (await listProjectMembers(project))
+        .filter((m) => since.has(m.userId))
+        .map((m) => ({ userId: m.userId, name: m.name, email: m.email, image: m.image, since: since.get(m.userId) }))
+    : null
   return createSuccessResponse({
-    subscribed: rows.some((row) => row.userId === session.user.id),
+    subscribed: since.has(session.user.id),
     canManage,
     // Who gets alerts is the admins' business; members only learn their own setting.
-    subscribers: canManage ? rows : null,
+    subscribers,
   })
 })

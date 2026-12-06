@@ -13168,8 +13168,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Status is off": null
+          "description": "No access to this project, or Status is off"
         },
         "404": {
           "description": "Project not found"
