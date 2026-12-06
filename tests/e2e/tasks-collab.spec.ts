@@ -287,4 +287,12 @@ test('changing only ?project= on a task page loads that project task and saves t
   expect(response.url()).toContain(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
   const stored = await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
   expect((await stored.json()).data.title).toBe('Task in B, renamed')
+
+  // A delete dialog left open does not survive the switch, so it cannot delete the next task.
+  await page.getByTestId('task-delete').click()
+  await expect(page.getByTestId('task-delete-confirm')).toBeVisible()
+  await routerPush(page, `/tasks/${inB.id}?project=${projectId}`)
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-delete-confirm')).toHaveCount(0)
+  expect((await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)).ok()).toBeTruthy()
 })
