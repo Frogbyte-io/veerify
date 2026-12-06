@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
+import { EPIC_STATUSES, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -13,7 +13,17 @@ const taskFields = {
   status: z.enum(TASK_STATUSES),
   priority: z.enum(TASK_PRIORITIES),
   assigneeIds,
+  epicId: z.string().min(1).nullable(),
 }
+
+/** A calendar date `YYYY-MM-DD` that exists. */
+const calendarDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
+  }, 'Not a valid date')
 
 export const createTaskSchema = z.object({
   title: taskFields.title,
@@ -22,9 +32,13 @@ export const createTaskSchema = z.object({
   status: taskFields.status.optional(),
   priority: taskFields.priority.optional(),
   assigneeIds: taskFields.assigneeIds.optional(),
+  epicId: taskFields.epicId.optional(),
+  // Links the new task to this feedback post of the same project.
+  feedbackId: z.string().min(1).optional(),
 })
 
 export const updateTaskSchema = createTaskSchema
+  .omit({ feedbackId: true })
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
@@ -45,6 +59,10 @@ export const listTasksQuerySchema = z.object({
   type: z.enum(TASK_TYPES).optional(),
   priority: z.enum(TASK_PRIORITIES).optional(),
   board: z.literal('1').optional(),
+  // An epic id or 'none'
+  epic: z.string().min(1).optional(),
+  // Tasks linked to this feedback post
+  feedback: z.string().min(1).optional(),
 })
 
 export const updateTaskSettingsSchema = z
@@ -54,8 +72,33 @@ export const updateTaskSettingsSchema = z
   })
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
+const epicFields = {
+  title: z.string().trim().min(1, 'Title is required').max(200, 'Title must be 200 characters or fewer'),
+  description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
+  status: z.enum(EPIC_STATUSES),
+  targetDate: calendarDate.nullable(),
+}
+
+export const createEpicSchema = z.object({
+  title: epicFields.title,
+  description: epicFields.description.optional(),
+  status: epicFields.status.optional(),
+  targetDate: epicFields.targetDate.optional(),
+})
+
+export const updateEpicSchema = createEpicSchema
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+export const listEpicsQuerySchema = z.object({
+  status: z.enum(EPIC_STATUSES).optional(),
+})
+
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>
 export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
+export type CreateEpicInput = z.infer<typeof createEpicSchema>
+export type UpdateEpicInput = z.infer<typeof updateEpicSchema>
+export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
