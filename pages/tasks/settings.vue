@@ -37,7 +37,7 @@
               :model-value="form.key"
               class="max-w-[200px] font-mono uppercase"
               maxlength="10"
-              :readonly="!isAdmin"
+              :readonly="!isAdmin || saving"
               data-testid="tasks-settings-key"
               @update:model-value="form.key = String($event).toUpperCase()"
             />
@@ -61,7 +61,7 @@
                 min="1"
                 max="365"
                 class="max-w-[120px]"
-                :readonly="!isAdmin"
+                :readonly="!isAdmin || saving"
                 data-testid="tasks-settings-retention"
               />
               <span class="text-sm text-muted-foreground">days</span>
