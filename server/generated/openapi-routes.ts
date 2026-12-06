@@ -8676,7 +8676,7 @@ export const openapiPaths = {
                 },
                 "mentionOnDown": {
                   "type": "boolean",
-                  "description": "Mention @here on status monitor down alerts and their reminders. No other event ever pings."
+                  "description": "Mention @here on status monitor down alerts and their reminders. No other event ever pings. Saved as false unless the webhook's events include monitor_down."
                 }
               }
             }
@@ -8828,7 +8828,7 @@ export const openapiPaths = {
                 },
                 "mentionOnDown": {
                   "type": "boolean",
-                  "description": "Mention @here on status monitor down alerts and their reminders. No other event ever pings."
+                  "description": "Mention @here on status monitor down alerts and their reminders. No other event ever pings. Saved as false unless the webhook's events include monitor_down."
                 },
                 "enabled": {
                   "type": "boolean"
@@ -10815,7 +10815,7 @@ export const openapiPaths = {
         "Status"
       ],
       "summary": "Send a heartbeat ping",
-      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL and 300 per minute per client. Pings to a paused monitor are accepted and ignored.\n",
+      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL and 300 per minute per client. Pings to a paused monitor are recorded (shown as the last ping) but do not change its status or send alerts.\n",
       "operationId": "statusHeartbeatPing",
       "security": [],
       "parameters": [
@@ -11798,7 +11798,7 @@ export const openapiPaths = {
         "Status"
       ],
       "summary": "Create a status monitor",
-      "description": "Adds a monitor. `config` depends on `type`: `http` { url, method GET|HEAD, expectedStatusCodes[] (empty = any 2xx/3xx), keyword, keywordMode contains|not_contains, timeoutMs }; `provider_status` { url (Atlassian Statuspage), failOn minor|major }; `ssl` { host, port, warnDays }; `smtp` { host, port, security starttls|tls|none, timeoutMs }; `imap` { host, port, security tls|none, timeoutMs }; `domain` { domain, warnDays }; `heartbeat` { graceSeconds } (the response's `heartbeatUrl` is what the job calls); `mail_delivery` { windowMinutes, minFailures, failureRatePercent } (this project's outgoing Inbox mail). `intervalSeconds` is one of 60, 300, 900, 3600, 21600, 86400 (heartbeat also 604800). `failureThreshold` (1-10) is the failed checks in a row that count as down. The first check runs within a minute. Targets that resolve to private addresses are refused at check time unless the server sets STATUS_MONITOR_ALLOW_PRIVATE=true. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Adds a monitor. `config` depends on `type`: `http` { url, method GET|HEAD, expectedStatusCodes[] (max 20, empty = any 2xx/3xx), keyword (GET only, first 1 MiB of the body), keywordMode contains|not_contains, timeoutMs }; `provider_status` { url (Atlassian Statuspage), failOn minor|major }; `ssl` { host, port, warnDays }; `smtp` { host, port, security starttls|tls|none, timeoutMs }; `imap` { host, port, security tls|none, timeoutMs }; `domain` { domain, warnDays }; `heartbeat` { graceSeconds } (the response's `heartbeatUrl` is what the job calls; the monitor goes down once no ping arrives within `intervalSeconds` plus `graceSeconds`); `mail_delivery` { windowMinutes, minFailures, failureRatePercent } (this project's outgoing Inbox mail). `intervalSeconds` is one of 60, 300, 900, 3600, 21600, 86400 (heartbeat also 604800). `failureThreshold` (1-10) is the failed checks in a row that count as down. The first check runs within a minute. Targets that resolve to private addresses are refused at check time unless the server sets STATUS_MONITOR_ALLOW_PRIVATE=true. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createStatusMonitor",
       "security": [
         {
@@ -11884,6 +11884,9 @@ export const openapiPaths = {
         "403": {
           "description": "Not a project admin",
           "or Status is off": null
+        },
+        "404": {
+          "description": "Project not found"
         },
         "409": {
           "description": "The project has the maximum number of monitors"

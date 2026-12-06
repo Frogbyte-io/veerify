@@ -27,6 +27,11 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`
 }
 
+/** "in 9 days", or "in less than a day" when under 24 hours remain. */
+function inDays(daysLeft: number): string {
+  return daysLeft < 1 ? 'in less than a day' : `in ${plural(daysLeft, 'day')}`
+}
+
 export function evaluateHttpResponse(
   response: { statusCode: number; body: string; latencyMs: number },
   config: { expectedStatusCodes: number[]; keyword: string; keywordMode: 'contains' | 'not_contains' }
@@ -102,7 +107,7 @@ export function evaluateCertificate(
   if (!cert.authorized) {
     return down(`The certificate is not trusted (${cert.authorizationError || 'verification failed'})`, latencyMs)
   }
-  if (daysLeft < warnDays) return down(`The certificate expires in ${plural(daysLeft, 'day')}`, latencyMs)
+  if (daysLeft < warnDays) return down(`The certificate expires ${inDays(daysLeft)}`, latencyMs)
   return up(`Valid for ${plural(daysLeft, 'more day')}`, latencyMs)
 }
 
@@ -123,7 +128,7 @@ export function evaluateDomainRdap(body: string, warnDays: number, latencyMs: nu
   const daysLeft = Math.floor((date.getTime() - now.getTime()) / DAY_MS)
   const day = date.toISOString().slice(0, 10)
   if (daysLeft < 0) return down(`The domain expired on ${day}`, latencyMs)
-  if (daysLeft < warnDays) return down(`The domain expires in ${plural(daysLeft, 'day')} (${day})`, latencyMs)
+  if (daysLeft < warnDays) return down(`The domain expires ${inDays(daysLeft)} (${day})`, latencyMs)
   return up(`Registered until ${day}`, latencyMs)
 }
 

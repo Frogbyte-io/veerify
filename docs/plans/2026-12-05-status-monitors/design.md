@@ -7,23 +7,23 @@ it stays down, and when it recovers. Internal only: no public status page yet, b
 
 ## Decisions (from the exploration)
 
-| Topic            | Decision                                                                                                                                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Scope            | Per project tool, `statusEnabled` in `lib/modules.ts` (default off). Dashboard at `/dashboard/status`.                                                                                                 |
-| Public page      | Not in v1. Bare `/status` stays free for it (same reason Changelog lives under `/dashboard`).                                                                                                          |
-| v1 monitor types | HTTP(S) + keyword, heartbeat, provider status page (Atlassian Statuspage), SSL expiry, SMTP, IMAP, domain expiry, Veerify outbound mail                                                                |
-| Later            | Email round trip (v2), TCP, DNS, RSS status feeds, in-app bell alerts, Slack/webhook channels                                                                                                          |
-| Interval         | Per monitor: 1, 5, 15, 60 min, 6 h, 24 h. Scheduler ticks every minute.                                                                                                                                |
-| Down after       | N failed checks in a row, 1-10 per monitor. Defaults: 3 (HTTP, SMTP, IMAP), 2 (provider status, SSL, domain); heartbeat and mail delivery are fixed at 1. A failing monitor is re-checked after 1 min. |
-| Location         | The Veerify server. If most network monitors fail in the same tick and public canaries (1.1.1.1, 8.8.8.8) are unreachable too, failures are not counted (we are the problem).                          |
-| Watching Veerify | Coolify health checks (out of scope here).                                                                                                                                                             |
-| Discord          | Existing project webhooks. New events `monitor_down` and `monitor_up`. Per-webhook `mentionOnDown` toggle adds `@here` to down alerts only.                                                            |
-| Email            | Project members opt in per project ("Email me status alerts"). A monitor can be excluded with `emailAlerts: false`.                                                                                    |
-| Reminders        | Discord every 30 min while down. Email once on down and once on recovery. Acknowledging an incident stops reminders.                                                                                   |
-| Maintenance      | Pause switch per monitor. Pausing closes an open incident without a recovery alert.                                                                                                                    |
-| Retention        | Raw checks 7 days, hourly rollups and resolved incidents 90 days.                                                                                                                                      |
-| Limits           | No plan limits. An enforced cap of 200 monitors per project (409 beyond it) guards against runaway scripts.                                                                                            |
-| API / MCP        | Full CRUD, check now, acknowledge, pause. Documented with `@openapi`, so MCP `search_api`/`call_api` reach it.                                                                                         |
+| Topic            | Decision                                                                                                                                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Scope            | Per project tool, `statusEnabled` in `lib/modules.ts` (default off). Dashboard at `/dashboard/status`.                                                                                                                         |
+| Public page      | Not in v1. Bare `/status` stays free for it (same reason Changelog lives under `/dashboard`).                                                                                                                                  |
+| v1 monitor types | HTTP(S) + keyword, heartbeat, provider status page (Atlassian Statuspage), SSL expiry, SMTP, IMAP, domain expiry, Veerify outbound mail                                                                                        |
+| Later            | Email round trip (v2), TCP, DNS, RSS status feeds, in-app bell alerts, Slack/webhook channels                                                                                                                                  |
+| Interval         | Per monitor: 1, 5, 15, 60 min, 6 h, 24 h. Scheduler ticks every minute.                                                                                                                                                        |
+| Down after       | N failed checks in a row, 1-10 per monitor. Defaults: 3 (HTTP, SMTP, IMAP), 2 (provider status, SSL, domain); heartbeat and mail delivery are fixed at 1. With a threshold above 1, a first failure is re-checked after 1 min. |
+| Location         | The Veerify server. If most network monitors fail in the same tick and public canaries (1.1.1.1, 8.8.8.8) are unreachable too, failures are not counted (we are the problem).                                                  |
+| Watching Veerify | Coolify health checks (out of scope here).                                                                                                                                                                                     |
+| Discord          | Existing project webhooks. New events `monitor_down` and `monitor_up`. Per-webhook `mentionOnDown` toggle adds `@here` to down alerts only.                                                                                    |
+| Email            | Project members opt in per project ("Email me status alerts"). A monitor can be excluded with `emailAlerts: false`.                                                                                                            |
+| Reminders        | Discord every 30 min while down. Email once on down and once on recovery. Acknowledging an incident stops reminders.                                                                                                           |
+| Maintenance      | Pause switch per monitor. Pausing closes an open incident without a recovery alert.                                                                                                                                            |
+| Retention        | Raw checks 7 days, hourly rollups and resolved incidents 90 days.                                                                                                                                                              |
+| Limits           | No plan limits. An enforced cap of 200 monitors per project (409 beyond it) guards against runaway scripts.                                                                                                                    |
+| API / MCP        | Full CRUD, check now, acknowledge, pause. Documented with `@openapi`, so MCP `search_api`/`call_api` reach it.                                                                                                                 |
 
 ## Data model (`server/database/schema/status.ts`)
 
@@ -33,7 +33,8 @@ it stays down, and when it recovers. Internal only: no public status page yet, b
   `lastHeartbeatAt`), `claimedUntil` (lease so two ticks never run the same monitor).
 - `status_check`: one row per check (monitor, time, ok, latency, message). 7 days.
 - `status_check_hourly`: rollup per monitor and hour (checks, failures, latency sum). Uptime numbers read this. 90 days.
-- `status_incident`: monitor, project, started/resolved, cause, `lastNotifiedAt`, acknowledged by/at.
+- `status_incident`: monitor, project, started/resolved, `resolution`, cause, `lastNotifiedAt` (down alert and
+  reminders sent), `recoveryNotifiedAt` (recovery alert sent), acknowledged by/at.
 - `status_alert_subscriber`: (project, user) email opt-in.
 - `discord_webhook.mention_on_down` boolean.
 
@@ -49,7 +50,8 @@ Each checker returns `{ ok, message, latencyMs, statusCode?, networkError? }` an
 - **smtp** / **imap**: connect (plain or implicit TLS), expect `220` / `* OK` banner; SMTP can also EHLO + STARTTLS.
   No login in v1, so no stored credentials.
 - **domain**: RDAP (`rdap.org`) expiration event, fails within `warnDays` (default 30).
-- **heartbeat**: a job calls `GET|POST /api/public/heartbeat/<token>`. Down when no ping within interval + grace.
+- **heartbeat**: a job calls `GET|POST|HEAD /api/public/heartbeat/<token>`. Down when no ping arrives within the
+  interval plus `graceSeconds` (config, default 300, 0-86400).
 - **mail_delivery**: Veerify's own outgoing Inbox mail in the project over a window (default 60 min). Down when at
   least `minFailures` (3) messages failed or bounced and they are at least `failureRatePercent` (50) of the finished
   ones.

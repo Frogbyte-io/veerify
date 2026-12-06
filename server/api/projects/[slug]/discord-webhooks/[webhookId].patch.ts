@@ -33,7 +33,7 @@
  *                 type: array
  *                 minItems: 1
  *                 items: { type: string, enum: [new_feedback, new_comment, status_change, new_conversation, inbound_message, sla_breach, monitor_down, monitor_up] }
- *               mentionOnDown: { type: boolean, description: "Mention @here on status monitor down alerts and their reminders. No other event ever pings." }
+ *               mentionOnDown: { type: boolean, description: "Mention @here on status monitor down alerts and their reminders. No other event ever pings. Saved as false unless the webhook's events include monitor_down." }
  *               enabled: { type: boolean }
  *     responses:
  *       200: { description: "Updated webhook" }

@@ -66,7 +66,6 @@ export const statusMonitor = pgTable(
       .notNull(),
   },
   (table) => ({
-    projectIdx: index('status_monitor_project_idx').on(table.projectId),
     dueIdx: index('status_monitor_due_idx').on(table.paused, table.nextCheckAt),
     heartbeatTokenIdx: uniqueIndex('status_monitor_heartbeat_token_idx').on(table.heartbeatToken),
     // Target of the incident's (project, monitor) foreign key.

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
+import { deleteProjectViaApi } from './helpers/projects'
 
 /**
  * Status tool smoke coverage. Only heartbeat monitors are used, so no test reaches an external network. The tests share one project and run serially. Set STATUS_E2E_SHOTS to a directory to
@@ -23,6 +24,17 @@ async function login(page: Page) {
     expect(response.ok(), await response.text()).toBeTruthy()
   }
 }
+
+test.afterAll(async ({ browser }) => {
+  if (!projectId) return
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await deleteProjectViaApi(page.request, PROJECT_SLUG)
+  } finally {
+    await page.close()
+  }
+})
 
 async function shot(page: Page, name: string) {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })

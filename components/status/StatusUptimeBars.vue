@@ -26,6 +26,7 @@ export default {
     /** Screen readers get the bars as one image: the label names the days with failures (worst first). */
     summary() {
       const bad = this.days.filter((d) => d.failures > 0)
+      if (this.days.every((d) => !d.checks)) return `No checks recorded in the last ${this.days.length} days`
       if (!bad.length) return `No failed checks in the last ${this.days.length} days`
       const worst = [...bad]
         .sort((a, b) => b.failures / b.checks - a.failures / a.checks)

@@ -6,13 +6,15 @@
  *     summary: Create a status monitor
  *     description: >
  *       Adds a monitor. `config` depends on `type`:
- *       `http` { url, method GET|HEAD, expectedStatusCodes[] (empty = any 2xx/3xx), keyword, keywordMode contains|not_contains, timeoutMs };
+ *       `http` { url, method GET|HEAD, expectedStatusCodes[] (max 20, empty = any 2xx/3xx), keyword (GET only, first
+ *       1 MiB of the body), keywordMode contains|not_contains, timeoutMs };
  *       `provider_status` { url (Atlassian Statuspage), failOn minor|major };
  *       `ssl` { host, port, warnDays };
  *       `smtp` { host, port, security starttls|tls|none, timeoutMs };
  *       `imap` { host, port, security tls|none, timeoutMs };
  *       `domain` { domain, warnDays };
- *       `heartbeat` { graceSeconds } (the response's `heartbeatUrl` is what the job calls);
+ *       `heartbeat` { graceSeconds } (the response's `heartbeatUrl` is what the job calls; the monitor goes down once
+ *       no ping arrives within `intervalSeconds` plus `graceSeconds`);
  *       `mail_delivery` { windowMinutes, minFailures, failureRatePercent } (this project's outgoing Inbox mail).
  *       `intervalSeconds` is one of 60, 300, 900, 3600, 21600, 86400 (heartbeat also 604800). `failureThreshold`
  *       (1-10) is the failed checks in a row that count as down. The first check runs within a minute. Targets
@@ -48,6 +50,7 @@
  *       400: { description: Validation failed }
  *       401: { description: Not authenticated }
  *       403: { description: Not a project admin, or Status is off }
+ *       404: { description: Project not found }
  *       409: { description: The project has the maximum number of monitors }
  */
 import { count, eq } from 'drizzle-orm'

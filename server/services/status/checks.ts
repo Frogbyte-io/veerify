@@ -1,4 +1,4 @@
-import net from 'node:net'
+import net, { isIP } from 'node:net'
 import tls from 'node:tls'
 import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -16,6 +16,7 @@ import {
   statuspageJsonUrl,
   type CheckResult,
 } from './evaluate'
+import { appBaseUrl } from '~/server/services/discord/dispatch'
 import { describeSocketError, MonitorTargetError, resolveTarget, safeHttpRequest, withTimeout } from './net'
 
 /**
@@ -41,6 +42,12 @@ async function withDeadline<T>(
     )
   } finally {
     for (const socket of sockets) socket.destroy()
+    sockets.clear()
+    // Work still running past the deadline (a DNS answer arriving late) must not open anything new.
+    sockets.add = (socket) => {
+      socket.destroy()
+      return sockets
+    }
   }
 }
 
@@ -281,6 +288,23 @@ function firstLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, 120)
 }
 
+/**
+ * The EHLO name: the app's own host when it is a real domain, else this connection's address literal
+ * (RFC 5321 4.1.3), so servers that check the client identity accept it.
+ */
+function ehloIdentity(socket: net.Socket): string {
+  try {
+    const host = new URL(appBaseUrl()).hostname
+    if (host.includes('.') && isIP(host) === 0 && !host.endsWith('.local') && host !== 'localhost') return host
+  } catch {
+    // Fall through to the address literal.
+  }
+  const address = socket.localAddress?.replace(/^::ffff:/, '') ?? ''
+  if (isIP(address) === 4) return `[${address}]`
+  if (isIP(address) === 6) return `[IPv6:${address}]`
+  return 'localhost'
+}
+
 async function checkSmtp(config: MonitorConfig<'smtp'>, sockets: SocketSet): Promise<CheckResult> {
   const label = `${config.host}:${config.port}`
   const { socket, latencyMs } = await connect(
@@ -296,7 +320,7 @@ async function checkSmtp(config: MonitorConfig<'smtp'>, sockets: SocketSet): Pro
       return down(`Unexpected greeting: ${firstLine(banner.lines.join(' '))}`, latencyMs)
     }
     if (config.security === 'starttls') {
-      socket.write('EHLO status.veerify.local\r\n')
+      socket.write(`EHLO ${ehloIdentity(socket)}\r\n`)
       const ehlo = await reader.reply()
       if (ehlo.code !== 250) return down(`EHLO refused: ${firstLine(ehlo.lines.join(' '))}`, latencyMs)
       if (!ehlo.lines.some((line) => /^250[ -]STARTTLS\b/i.test(line))) {

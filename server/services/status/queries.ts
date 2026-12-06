@@ -10,7 +10,7 @@ import {
   type StatusMonitorRow,
 } from '~/server/database/schema/status'
 import { appBaseUrl } from '~/server/services/discord/dispatch'
-import { describeMonitorTarget, effectiveFailureThreshold, isMonitorType } from './config'
+import { describeMonitorTarget, effectiveFailureThreshold, isMonitorType, redactMonitorConfig } from './config'
 
 /** API shapes for the Status tool. */
 
@@ -38,25 +38,10 @@ export function serializeIncident(
   }
 }
 
-/** Drops a URL's query and fragment, which may carry an API token. */
-function redactUrl(value: unknown): unknown {
-  if (typeof value !== 'string') return value
-  try {
-    const url = new URL(value)
-    if (!url.search && !url.hash) return value
-    return `${url.origin}${url.pathname}?…`
-  } catch {
-    return value
-  }
-}
-
 export function serializeMonitor(row: StatusMonitorRow, options: { canManage: boolean }) {
   const type = isMonitorType(row.type) ? row.type : 'http'
   // A monitored URL can carry a token in its query: only admins (who can edit it) see it in full.
-  const config =
-    options.canManage || !row.config || typeof row.config.url !== 'string'
-      ? row.config
-      : { ...row.config, url: redactUrl(row.config.url) }
+  const config = options.canManage ? row.config : redactMonitorConfig(row.config)
   return {
     id: row.id,
     name: row.name,
@@ -138,12 +123,14 @@ async function dailyBars(monitorIds: string[], days: number, now: Date) {
 }
 
 async function openIncidents(monitorIds: string[]) {
-  if (monitorIds.length === 0) return new Map<string, StatusIncidentRow>()
+  if (monitorIds.length === 0)
+    return new Map<string, { incident: StatusIncidentRow; acknowledgedByName: string | null }>()
   const rows = await db
-    .select()
+    .select({ incident: statusIncident, acknowledgedByName: user.name })
     .from(statusIncident)
+    .leftJoin(user, eq(user.id, statusIncident.acknowledgedByUserId))
     .where(and(inArray(statusIncident.monitorId, monitorIds), isNull(statusIncident.resolvedAt)))
-  return new Map(rows.map((r) => [r.monitorId, r]))
+  return new Map(rows.map((r) => [r.incident.monitorId, r]))
 }
 
 export async function listMonitorSummaries(projectId: string, options: { canManage: boolean }, now = new Date()) {
@@ -168,7 +155,9 @@ export async function listMonitorSummaries(projectId: string, options: { canMana
       uptime24h: d ? uptimePercent(d.checks, d.failures) : null,
       uptime30d: mo ? uptimePercent(mo.checks, mo.failures) : null,
       days: bars.get(m.id) ?? [],
-      openIncident: incident ? serializeIncident(incident) : null,
+      openIncident: incident
+        ? serializeIncident(incident.incident, { acknowledgedByName: incident.acknowledgedByName })
+        : null,
     }
   })
 }

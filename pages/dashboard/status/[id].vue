@@ -100,7 +100,7 @@
           <CardTitle class="text-base">Ping URL</CardTitle>
           <CardDescription>
             Call this from your job every time it finishes. Expected {{ intervalLabel.toLowerCase() }}, with
-            {{ graceLabel }} of grace.
+            {{ graceLabel }} of grace: the monitor goes down once that much time passes with no ping.
             <template v-if="monitor.lastHeartbeatAt">
               Last ping {{ formatRelative(monitor.lastHeartbeatAt, now) }}.</template
             >
@@ -121,7 +121,7 @@
               </Button>
             </div>
             <pre class="overflow-x-auto rounded-md bg-muted p-3 text-xs"><code>{{ curlExample }}</code></pre>
-            <Button variant="ghost" size="sm" :disabled="busy" @click="rotateToken">
+            <Button variant="ghost" size="sm" :disabled="busy" @click="showRotate = true">
               <Icon name="lucide:key-round" class="mr-2 h-4 w-4" />
               Replace URL
             </Button>
@@ -288,6 +288,21 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <Dialog :open="showRotate" @update:open="showRotate = $event">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle>Replace ping URL</DialogTitle>
+          <DialogDescription>
+            The current URL stops working at once. Pings from jobs that still use it are refused until you update them.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="showRotate = false">Cancel</Button>
+          <Button :disabled="busy" @click="rotateToken">Replace URL</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </PageContainer>
 </template>
 
@@ -320,6 +335,7 @@ export default {
       busy: false,
       showForm: false,
       showDelete: false,
+      showRotate: false,
       now: Date.now(),
       timer: null,
     }
@@ -423,10 +439,12 @@ export default {
     this.timer = setInterval(() => {
       if (document.visibilityState === 'visible') this.refresh()
     }, REFRESH_MS)
+    window.addEventListener('veerify:active-project-changed', this.onProjectChanged)
     await this.load()
   },
 
   beforeUnmount() {
+    window.removeEventListener('veerify:active-project-changed', this.onProjectChanged)
     if (this.timer) clearInterval(this.timer)
   },
 
@@ -525,10 +543,15 @@ export default {
         this.busy = false
       }
     },
+    /** The monitor belongs to the previous project: go back to the new project's list. */
+    onProjectChanged() {
+      navigateTo('/dashboard/status')
+    },
     async rotateToken() {
       this.busy = true
       try {
         await $fetch(this.url('/heartbeat-token'), { method: 'POST' })
+        this.showRotate = false
         toast.success('New ping URL created. Update your job; the old URL no longer works.')
         await this.refresh()
       } catch (err) {

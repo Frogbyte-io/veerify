@@ -5,6 +5,8 @@ import {
   isAllowedInterval,
   parseMonitorConfig,
   describeMonitorTarget,
+  readMonitorConfig,
+  redactMonitorConfig,
 } from '~/server/services/status/config'
 
 const now = new Date('2026-12-05T12:00:00.000Z')
@@ -102,5 +104,21 @@ describe('monitor config', () => {
   it('describes targets', () => {
     expect(describeMonitorTarget('smtp', { host: 'mail.x.test', port: 465 })).toBe('mail.x.test:465')
     expect(describeMonitorTarget('mail_delivery', {})).toBe('Outgoing Inbox mail')
+  })
+
+  it('redacts URL query strings for alerts and members', () => {
+    const config = { url: 'https://x.test/health?token=secret#frag' }
+    expect(describeMonitorTarget('http', redactMonitorConfig(config))).toBe('https://x.test/health?…')
+    expect(redactMonitorConfig({ url: 'https://x.test/health' })).toEqual({ url: 'https://x.test/health' })
+    expect(redactMonitorConfig(null)).toBeNull()
+  })
+
+  it('rejects a keyword with HEAD, and names the invalid field of a stored config', () => {
+    expect(parseMonitorConfig('http', { url: 'https://x.test', method: 'HEAD', keyword: 'ok' })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^keyword: /),
+    })
+    expect(parseMonitorConfig('http', { url: 'https://x.test', method: 'HEAD' })).toMatchObject({ ok: true })
+    expect(() => readMonitorConfig('smtp', { host: 'mail.x.test', port: 0 })).toThrow(/invalid \(port: /)
   })
 })

@@ -24,7 +24,8 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
 ## When a monitor counts as down
 
 - Each monitor has an interval (1, 5, 15 min, 1 h, 6 h, 1 day; heartbeats also 1 week) and a failure threshold
-  (1-10 failed checks in a row). After a first failure it is checked again within a minute to confirm.
+  (1-10 failed checks in a row). With a threshold above 1, a first failure is checked again within a minute to
+  confirm; with a threshold of 1 the first failure marks it down and checks continue at the normal interval.
 - Heartbeat and mail delivery monitors confirm on a single failed check.
 - If most network checks in one minute fail with network errors (4 or more checks, 80% failing) and well-known public
   addresses (1.1.1.1, 8.8.8.8) cannot be reached either, Veerify assumes its own connection is the problem and does
@@ -59,6 +60,9 @@ admins see it, and it can be replaced (`POST …/monitors/[id]/heartbeat-token`)
 - `status:retention` runs hourly: raw checks are kept 7 days, hourly rollups and resolved incidents 90 days.
 - Targets that resolve to private or local addresses are refused, so a project cannot probe the server's own network.
   A self-hosted install that should watch its own LAN sets `STATUS_MONITOR_ALLOW_PRIVATE=true`.
+- When most network checks fail in one tick and the canaries (`STATUS_NETWORK_CANARIES`, default
+  `1.1.1.1:443,8.8.8.8:443`; `off` disables) are unreachable too, that tick's network failures are not counted.
+  Set reachable canaries if the server's egress blocks the defaults.
 - Veerify cannot report its own outage. Watch the Veerify host from outside (for example Coolify's health checks).
 
 ## API and MCP

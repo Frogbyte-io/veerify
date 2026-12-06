@@ -261,6 +261,8 @@ export default {
     return {
       isLoading: true,
       ignoreProjectEvent: false,
+      // Increases with every list request; only the latest response is applied.
+      listRequest: 0,
       noProject: false,
       isAll: false,
       project: null,
@@ -387,12 +389,13 @@ export default {
       if (!initial) this.isLoading = true
       this.error = null
       const projectId = this.project.id
+      const request = ++this.listRequest
       try {
         const response = await $fetch(`/api/status/projects/${projectId}/monitors`)
-        if (this.project?.id !== projectId) return
+        if (this.project?.id !== projectId || request !== this.listRequest) return
         this.apply(response.data)
       } catch (err) {
-        if (this.project?.id !== projectId) return
+        if (this.project?.id !== projectId || request !== this.listRequest) return
         if (apiErrorStatus(err) === 403 && /not enabled/i.test(apiErrorMessage(err, ''))) {
           this.disabledMessage = apiErrorMessage(err, '')
         } else {
@@ -412,13 +415,14 @@ export default {
     async refresh() {
       if (!this.ready) return
       const projectId = this.project.id
+      const request = ++this.listRequest
       try {
         const response = await $fetch(`/api/status/projects/${projectId}/monitors`)
-        if (this.project?.id !== projectId) return
+        if (this.project?.id !== projectId || request !== this.listRequest) return
         this.apply(response.data)
         this.refreshError = null
       } catch (err) {
-        if (this.project?.id === projectId)
+        if (this.project?.id === projectId && request === this.listRequest)
           this.refreshError = apiErrorMessage(err, 'Could not refresh. Retrying in 30 seconds')
       }
     },
@@ -499,6 +503,8 @@ export default {
       try {
         await $fetch(`${this.base()}/monitors/${this.deleting.id}`, { method: 'DELETE' })
         this.monitors = this.monitors.filter((m) => m.id !== this.deleting.id)
+        // A refresh that started before the delete would bring the monitor back.
+        this.listRequest++
         this.showDelete = false
         toast.success('Monitor deleted')
       } catch (err) {

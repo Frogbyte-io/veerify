@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { MonitorTargetError, resolveTarget, withTimeout } from '~/server/services/status/net'
+import { canaryTargets, MonitorTargetError, resolveTarget, withTimeout } from '~/server/services/status/net'
 
 describe('monitor targets', () => {
   afterEach(() => {
@@ -35,5 +35,19 @@ describe('withTimeout', () => {
     const error = await withTimeout(never, 10, () => new MonitorTargetError('slow', true)).catch((e) => e)
     expect(error).toBeInstanceOf(MonitorTargetError)
     expect((error as MonitorTargetError).network).toBe(true)
+  })
+})
+
+describe('network canaries', () => {
+  it('defaults to two public resolvers, can be replaced or switched off', () => {
+    expect(canaryTargets(undefined)).toEqual([
+      { host: '1.1.1.1', port: 443 },
+      { host: '8.8.8.8', port: 443 },
+    ])
+    expect(canaryTargets(' proxy.internal:3128 , [2606:4700::1111]:443, bad ')).toEqual([
+      { host: 'proxy.internal', port: 3128 },
+      { host: '2606:4700::1111', port: 443 },
+    ])
+    expect(canaryTargets('off')).toEqual([])
   })
 })

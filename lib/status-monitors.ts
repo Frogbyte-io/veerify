@@ -70,7 +70,7 @@ export const MONITOR_TYPE_OPTIONS: MonitorTypeOption[] = [
     value: 'heartbeat',
     label: 'Heartbeat',
     icon: 'lucide:heart-pulse',
-    description: 'A backup or cron job pings a URL; alert when the ping stops',
+    description: 'A backup or cron job pings a URL; alert when no ping arrives within the interval plus a grace period',
     defaultInterval: 3600,
     defaultThreshold: 1,
     fixedThreshold: true,

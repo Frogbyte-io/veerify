@@ -249,10 +249,26 @@ export async function safeHttpRequest(rawUrl: string, options: SafeHttpOptions =
 }
 
 /** Well-known anycast addresses: when none of them answers either, the problem is this server's own network. */
-const CANARY_TARGETS = [
-  { host: '1.1.1.1', port: 443 },
-  { host: '8.8.8.8', port: 443 },
-]
+const DEFAULT_CANARIES = '1.1.1.1:443,8.8.8.8:443'
+
+/**
+ * `STATUS_NETWORK_CANARIES`: comma-separated `host:port` targets, or `off` to never discard failures. An install
+ * whose egress blocks the defaults sets reachable targets (or `off`), else real outages could be discarded.
+ */
+export function canaryTargets(raw = process.env.STATUS_NETWORK_CANARIES): Array<{ host: string; port: number }> {
+  const value = (raw ?? '').trim() || DEFAULT_CANARIES
+  if (value.toLowerCase() === 'off') return []
+  return value
+    .split(',')
+    .map((entry) => entry.trim())
+    .map((entry) => {
+      const at = entry.lastIndexOf(':')
+      const host = at > 0 ? entry.slice(0, at).replace(/^\[|\]$/g, '') : ''
+      const port = Number(entry.slice(at + 1))
+      return { host, port }
+    })
+    .filter((t) => t.host && Number.isInteger(t.port) && t.port > 0 && t.port <= 65535)
+}
 
 function tcpReachable(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -272,6 +288,9 @@ function tcpReachable(host: string, port: number, timeoutMs: number): Promise<bo
  * upstream outage, which must still alert. Only when the canaries are unreachable too is the network blamed.
  */
 export async function localNetworkLooksDown(timeoutMs = 5_000): Promise<boolean> {
-  const results = await Promise.all(CANARY_TARGETS.map((t) => tcpReachable(t.host, t.port, timeoutMs)))
+  const targets = canaryTargets()
+  // No canaries: never blame the local network (failures always count).
+  if (targets.length === 0) return false
+  const results = await Promise.all(targets.map((t) => tcpReachable(t.host, t.port, timeoutMs)))
   return results.every((ok) => !ok)
 }

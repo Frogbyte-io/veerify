@@ -60,18 +60,24 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.CONFLICT, 'This incident is already resolved'),
     })
   }
-  if (incident.acknowledgedAt) {
-    const [by] = incident.acknowledgedByUserId
-      ? await db.select({ name: user.name }).from(user).where(eq(user.id, incident.acknowledgedByUserId)).limit(1)
+  const acknowledgedBy = async (row: typeof incident) => {
+    const [by] = row.acknowledgedByUserId
+      ? await db.select({ name: user.name }).from(user).where(eq(user.id, row.acknowledgedByUserId)).limit(1)
       : []
-    return createSuccessResponse(serializeIncident(incident, { acknowledgedByName: by?.name ?? null }))
+    return createSuccessResponse(serializeIncident(row, { acknowledgedByName: by?.name ?? null }))
   }
+  if (incident.acknowledgedAt) return acknowledgedBy(incident)
+  // Only the first acknowledgement is kept: a concurrent request does not overwrite it.
   const [updated] = await db
     .update(statusIncident)
     .set({ acknowledgedAt: new Date(), acknowledgedByUserId: session.user.id })
-    .where(and(eq(statusIncident.id, incident.id), isNull(statusIncident.resolvedAt)))
+    .where(
+      and(eq(statusIncident.id, incident.id), isNull(statusIncident.resolvedAt), isNull(statusIncident.acknowledgedAt))
+    )
     .returning()
   if (!updated) {
+    const [current] = await db.select().from(statusIncident).where(eq(statusIncident.id, incident.id)).limit(1)
+    if (current && !current.resolvedAt && current.acknowledgedAt) return acknowledgedBy(current)
     // The monitor recovered (or was paused) between the read and the update.
     throw createError({
       statusCode: 409,

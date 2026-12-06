@@ -60,7 +60,13 @@
           <div class="grid gap-4 sm:grid-cols-2">
             <div class="space-y-2">
               <Label for="status-http-keyword">Page must contain (optional)</Label>
-              <Input id="status-http-keyword" v-model="config.keyword" maxlength="200" placeholder="e.g. Sign in" />
+              <Input
+                id="status-http-keyword"
+                v-model="config.keyword"
+                maxlength="200"
+                :disabled="config.method === 'HEAD'"
+                :placeholder="config.method === 'HEAD' ? 'Needs the GET method' : 'e.g. Sign in'"
+              />
             </div>
             <div class="space-y-2">
               <Label for="status-http-keyword-mode">Keyword rule</Label>
@@ -84,10 +90,20 @@
             </div>
             <div class="space-y-2">
               <Label for="status-http-timeout">Timeout (seconds)</Label>
-              <Input id="status-http-timeout" v-model.number="timeoutSeconds" type="number" min="1" max="30" />
+              <Input
+                id="status-http-timeout"
+                v-model="timeoutSeconds"
+                type="number"
+                min="1"
+                max="30"
+                @blur="clampTimeout"
+              />
             </div>
           </div>
-          <p class="text-xs text-muted-foreground">Redirects are not followed. Enter the final address.</p>
+          <p class="text-xs text-muted-foreground">
+            Redirects are not followed. Enter the final address. The keyword is looked for in the first 1 MiB of the
+            page.
+          </p>
         </template>
 
         <!-- Provider status page -->
@@ -183,8 +199,17 @@
           </p>
           <div class="space-y-2">
             <Label for="status-heartbeat-grace">Grace period (minutes)</Label>
-            <Input id="status-heartbeat-grace" v-model.number="graceMinutes" type="number" min="0" max="1440" />
-            <p class="text-xs text-muted-foreground">How late a ping may be before the monitor counts as down.</p>
+            <Input
+              id="status-heartbeat-grace"
+              v-model="graceMinutes"
+              type="number"
+              min="0"
+              max="1440"
+              @blur="clampGrace"
+            />
+            <p class="text-xs text-muted-foreground">
+              The monitor goes down once the expected interval plus this grace period passes with no ping.
+            </p>
           </div>
         </template>
 
@@ -272,6 +297,9 @@ import {
   monitorTypeOption,
 } from '~/lib/status-monitors'
 
+/** Mirrors `expectedStatusCodes` `.max(20)` in server/services/status/config.ts. */
+const MAX_EXPECTED_CODES = 20
+
 const SELECT_CLASS =
   'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
 
@@ -316,35 +344,49 @@ export default {
     namePlaceholder() {
       return NAME_HINTS[this.form.type] || ''
     },
+    // Typing is not clamped (clearing the field must not refill it); the value is clamped on blur and
+    // Save stays disabled while it is empty or out of range.
     timeoutSeconds: {
       get() {
-        return Math.round((this.config.timeoutMs || 10000) / 1000)
+        return this.config.timeoutMs == null ? '' : Math.round(this.config.timeoutMs / 1000)
       },
       set(value) {
-        this.config.timeoutMs = Math.min(30, Math.max(1, Number(value) || 10)) * 1000
+        this.config.timeoutMs = value === '' || !Number.isFinite(Number(value)) ? null : Number(value) * 1000
       },
     },
     graceMinutes: {
       get() {
-        return Math.round((this.config.graceSeconds ?? 300) / 60)
+        return this.config.graceSeconds == null ? '' : Math.round(this.config.graceSeconds / 60)
       },
       set(value) {
-        this.config.graceSeconds = Math.min(1440, Math.max(0, Number(value) || 0)) * 60
+        this.config.graceSeconds = value === '' || !Number.isFinite(Number(value)) ? null : Number(value) * 60
       },
     },
     canSave() {
       if (!this.form.name.trim()) return false
       const c = this.config
+      const inRange = (value, min, max) =>
+        value !== '' && value != null && Number.isInteger(Number(value)) && Number(value) >= min && Number(value) <= max
       switch (this.form.type) {
         case 'http':
+          return Boolean(String(c.url || '').trim()) && inRange(c.timeoutMs, 1000, 30000)
         case 'provider_status':
           return Boolean(String(c.url || '').trim())
         case 'smtp':
         case 'imap':
+          return Boolean(String(c.host || '').trim()) && inRange(c.port, 1, 65535) && inRange(c.timeoutMs, 1000, 30000)
         case 'ssl':
-          return Boolean(String(c.host || '').trim()) && Number(c.port) > 0
+          return Boolean(String(c.host || '').trim()) && inRange(c.port, 1, 65535) && inRange(c.warnDays, 1, 90)
         case 'domain':
-          return Boolean(String(c.domain || '').trim())
+          return Boolean(String(c.domain || '').trim()) && inRange(c.warnDays, 1, 365)
+        case 'heartbeat':
+          return inRange(c.graceSeconds, 0, 86400)
+        case 'mail_delivery':
+          return (
+            inRange(c.windowMinutes, 15, 1440) &&
+            inRange(c.minFailures, 1, 100) &&
+            inRange(c.failureRatePercent, 1, 100)
+          )
         default:
           return true
       }
@@ -383,6 +425,14 @@ export default {
       this.config = defaultMonitorConfig(type)
       this.expectedCodesText = ''
     },
+    clampTimeout() {
+      const seconds = Number(this.timeoutSeconds)
+      this.timeoutSeconds = this.timeoutSeconds === '' ? 10 : Math.min(30, Math.max(1, Math.round(seconds) || 10))
+    },
+    clampGrace() {
+      const minutes = Number(this.graceMinutes)
+      this.graceMinutes = this.graceMinutes === '' ? 5 : Math.min(1440, Math.max(0, Math.round(minutes) || 0))
+    },
     suggestPort() {
       const ports = { smtp: { starttls: 587, tls: 465, none: 25 }, imap: { tls: 993, none: 143 } }
       const port = ports[this.form.type]?.[this.config.security]
@@ -401,13 +451,20 @@ export default {
     },
     buildConfig() {
       const config = { ...this.config }
-      if (this.form.type === 'http') config.expectedStatusCodes = this.parseExpectedCodes() || []
+      if (this.form.type === 'http') {
+        config.expectedStatusCodes = this.parseExpectedCodes() || []
+        if (config.method === 'HEAD') config.keyword = ''
+      }
       return config
     },
     async save() {
       if (!this.canSave || this.saving) return
       if (this.form.type === 'http' && this.parseExpectedCodes() === null) {
         this.error = 'Expected status codes must be three-digit codes between 100 and 599, separated by commas'
+        return
+      }
+      if (this.form.type === 'http' && this.parseExpectedCodes().length > MAX_EXPECTED_CODES) {
+        this.error = `Enter at most ${MAX_EXPECTED_CODES} expected status codes`
         return
       }
       this.saving = true

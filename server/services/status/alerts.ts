@@ -12,7 +12,7 @@ import { sendStatusMonitorAlertEmail } from '~/lib/email'
 import { createLogger } from '~/server/utils/logger'
 import { listProjectMembers } from '~/server/utils/project-summary'
 import { appBaseUrl, dispatchDiscordEvent } from '~/server/services/discord/dispatch'
-import { describeMonitorTarget } from './config'
+import { describeMonitorTarget, redactMonitorConfig } from './config'
 import { formatDuration } from './evaluate'
 import { REMINDER_INTERVAL_MS } from './state'
 
@@ -38,7 +38,7 @@ function monitorRef(monitor: AlertMonitor) {
     id: monitor.id,
     projectId: monitor.projectId,
     name: monitor.name,
-    target: describeMonitorTarget(monitor.type, monitor.config),
+    target: describeMonitorTarget(monitor.type, redactMonitorConfig(monitor.config)),
   }
 }
 
@@ -86,7 +86,7 @@ async function sendEmails(
             kind,
             projectName: recipient.projectName,
             monitorName: monitor.name,
-            target: describeMonitorTarget(monitor.type, monitor.config),
+            target: describeMonitorTarget(monitor.type, redactMonitorConfig(monitor.config)),
             message,
             startedAt: incident.startedAt,
             downFor,
@@ -225,7 +225,12 @@ async function sendClaimed(kind: AlertKind, incidentId: string) {
   if (!row) return
   if (kind === 'down') await sendMonitorDownAlerts(row.monitor, row.incident)
   else if (kind === 'reminder') await sendMonitorReminder(row.monitor, row.incident)
-  else await sendMonitorUpAlerts(row.monitor, row.incident, row.monitor.lastResult?.message || 'Checks pass again')
+  else {
+    // The latest check may be a newer failure if the alert was queued: only quote it while it still passes.
+    const last = row.monitor.lastResult
+    const message = last?.ok && row.monitor.status === 'up' && last.message ? last.message : 'Checks pass again'
+    await sendMonitorUpAlerts(row.monitor, row.incident, message)
+  }
 }
 
 /**

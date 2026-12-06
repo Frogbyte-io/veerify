@@ -99,6 +99,9 @@ describe('evaluateCertificate', () => {
       evaluateCertificate({ validTo: new Date(now.getTime() + 9.5 * DAY), authorized: true }, 14, 30, now).message
     ).toBe('The certificate expires in 9 days')
     expect(
+      evaluateCertificate({ validTo: new Date(now.getTime() + 0.5 * DAY), authorized: true }, 14, 30, now).message
+    ).toBe('The certificate expires in less than a day')
+    expect(
       evaluateCertificate({ validTo: new Date(now.getTime() - 2 * DAY), authorized: false }, 14, 30, now).message
     ).toMatch(/^The certificate expired on \d{4}-\d{2}-\d{2}$/)
     expect(

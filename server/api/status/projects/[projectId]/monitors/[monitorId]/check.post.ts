@@ -55,36 +55,28 @@ export default defineEventHandler(async (event) => {
   }
 
   const outcome = await checkMonitorNow(monitor.id)
-  if (outcome && !outcome.recorded) {
-    const [still] = await db
-      .select({ id: statusMonitor.id })
+  if (!outcome || !outcome.recorded) {
+    // Re-read: the snapshot above may be stale if the monitor was deleted, paused or edited meanwhile.
+    const [current] = await db
+      .select({ paused: statusMonitor.paused })
       .from(statusMonitor)
       .where(and(eq(statusMonitor.id, monitor.id), eq(statusMonitor.projectId, project.id)))
       .limit(1)
-    if (!still) {
+    if (!current) {
       throw createError({
         statusCode: 404,
         statusMessage: 'Not Found',
-        data: createErrorResponse(ErrorCode.NOT_FOUND, 'The monitor was deleted during the check'),
+        data: createErrorResponse(ErrorCode.NOT_FOUND, 'The monitor was deleted'),
       })
     }
+    let message = 'A check is already running. Try again shortly'
+    if (current.paused) message = 'Resume the monitor to check it'
+    else if (outcome)
+      message = 'The monitor was edited or Status was switched off during the check, so the result was not kept'
     throw createError({
       statusCode: 409,
       statusMessage: 'Conflict',
-      data: createErrorResponse(
-        ErrorCode.CONFLICT,
-        'The monitor was paused, edited or Status was switched off during the check, so the result was not kept'
-      ),
-    })
-  }
-  if (!outcome) {
-    throw createError({
-      statusCode: 409,
-      statusMessage: 'Conflict',
-      data: createErrorResponse(
-        ErrorCode.CONFLICT,
-        monitor.paused ? 'Resume the monitor to check it' : 'A check is already running. Try again shortly'
-      ),
+      data: createErrorResponse(ErrorCode.CONFLICT, message),
     })
   }
   return createSuccessResponse({

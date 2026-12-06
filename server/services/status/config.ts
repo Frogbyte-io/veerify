@@ -115,15 +115,21 @@ const domainName = z
   )
 
 export const monitorConfigSchemas = {
-  http: z.object({
-    url: httpUrl('URL'),
-    method: z.enum(['GET', 'HEAD']).default('GET'),
-    /** Status codes that count as up. Empty: any 2xx or 3xx. */
-    expectedStatusCodes: z.array(z.number().int().min(100).max(599)).max(20).default([]),
-    keyword: z.string().trim().max(200).default(''),
-    keywordMode: z.enum(['contains', 'not_contains']).default('contains'),
-    timeoutMs,
-  }),
+  http: z
+    .object({
+      url: httpUrl('URL'),
+      method: z.enum(['GET', 'HEAD']).default('GET'),
+      /** Status codes that count as up. Empty: any 2xx or 3xx. */
+      expectedStatusCodes: z.array(z.number().int().min(100).max(599)).max(20).default([]),
+      keyword: z.string().trim().max(200).default(''),
+      keywordMode: z.enum(['contains', 'not_contains']).default('contains'),
+      timeoutMs,
+    })
+    // A HEAD response has no body to search.
+    .refine((config) => config.method === 'GET' || config.keyword === '', {
+      message: 'A keyword needs the GET method: HEAD responses have no body',
+      path: ['keyword'],
+    }),
   provider_status: z.object({
     /** An Atlassian Statuspage, e.g. https://status.postmarkapp.com (or its /api/v2/status.json). */
     url: httpUrl('Status page URL'),
@@ -196,6 +202,24 @@ export function formatInterval(seconds: number): string {
   if (seconds % 3600 === 0) return seconds === 3600 ? 'hour' : `${seconds / 3600} hours`
   if (seconds % 60 === 0) return seconds === 60 ? 'minute' : `${seconds / 60} minutes`
   return `${seconds} seconds`
+}
+
+/** Drops a URL's query and fragment, which may carry an API token. */
+export function redactMonitorUrl(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  try {
+    const url = new URL(value)
+    if (!url.search && !url.hash) return value
+    return `${url.origin}${url.pathname}?…`
+  } catch {
+    return value
+  }
+}
+
+/** The config with its URL redacted, for anyone who cannot edit the monitor (members, alerts). */
+export function redactMonitorConfig<T extends Record<string, unknown> | null | undefined>(config: T): T {
+  if (!config || typeof config.url !== 'string') return config
+  return { ...config, url: redactMonitorUrl(config.url) }
 }
 
 /** What a monitor watches, in one line (lists, alerts). */

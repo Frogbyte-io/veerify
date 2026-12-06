@@ -7,8 +7,8 @@
  *     description: >
  *       Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it
  *       finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers
- *       within a minute of the next ping. At most 30 pings per minute per URL and 300 per minute per client. Pings to a paused monitor are
- *       accepted and ignored.
+ *       within a minute of the next ping. At most 30 pings per minute per URL and 300 per minute per client. Pings to a
+ *       paused monitor are recorded (shown as the last ping) but do not change its status or send alerts.
  *     operationId: statusHeartbeatPing
  *     security: []
  *     parameters:
@@ -66,11 +66,11 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Unknown heartbeat URL'),
     })
   if (!TOKEN.test(token)) throw notFound()
-  const tooMany = () =>
+  const tooMany = (message: string) =>
     createError({
       statusCode: 429,
       statusMessage: 'Too Many Requests',
-      data: createErrorResponse(ErrorCode.RATE_LIMITED, 'Too many pings. Ping at most 30 times a minute'),
+      data: createErrorResponse(ErrorCode.RATE_LIMITED, message),
     })
 
   const clientIp = getClientIp(event) ?? 'unknown'
@@ -79,7 +79,7 @@ export default defineEventHandler(async (event) => {
     60_000,
     REQUESTS_PER_CLIENT_PER_MINUTE
   )
-  if (!clientAllowed) throw tooMany()
+  if (!clientAllowed) throw tooMany('Too many requests from this client. Try again in a minute')
 
   // Look the token up before the per-monitor limit, so random tokens never create per-monitor entries.
   const [known] = await db
@@ -90,7 +90,7 @@ export default defineEventHandler(async (event) => {
   if (!known) throw notFound()
 
   const allowed = await getRateLimitStore().consume(`status-heartbeat:${known.id}`, 60_000, PINGS_PER_MINUTE)
-  if (!allowed) throw tooMany()
+  if (!allowed) throw tooMany('Too many pings. Ping at most 30 times a minute')
 
   // One statement keyed by the token, so a ping racing a token rotation cannot land on the monitor.
   const now = sql`${new Date().toISOString()}::timestamp`

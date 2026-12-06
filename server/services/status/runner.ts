@@ -104,8 +104,16 @@ export async function recordCheckResult(
       .innerJoin(project, eq(project.id, statusMonitor.projectId))
       .where(eq(statusMonitor.id, monitor.id))
       .for('update', { of: statusMonitor })
-    if (!current || current.monitor.paused || current.statusEnabled !== 'true') return null
-    if (leaseUntil && current.monitor.claimedUntil?.getTime() !== leaseUntil.getTime()) return null
+    if (!current) return null
+    const ownsLease = !leaseUntil || current.monitor.claimedUntil?.getTime() === leaseUntil.getTime()
+    if (current.monitor.paused || current.statusEnabled !== 'true') {
+      // Release our lease, so the monitor is checked as soon as Status is switched back on.
+      if (leaseUntil && ownsLease) {
+        await tx.update(statusMonitor).set({ claimedUntil: null }).where(eq(statusMonitor.id, monitor.id))
+      }
+      return null
+    }
+    if (!ownsLease) return null
     const fresh = current.monitor
 
     // A heartbeat ping may have landed after the check read the row: judge it on the latest ping.

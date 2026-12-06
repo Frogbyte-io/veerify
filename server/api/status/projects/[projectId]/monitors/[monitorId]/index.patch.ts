@@ -47,7 +47,7 @@ import { db } from '~/server/database/drizzle'
 import { statusIncident, statusMonitor } from '~/server/database/schema/status'
 import { isMonitorType } from '~/server/services/status/config'
 import { serializeMonitor } from '~/server/services/status/queries'
-import { createSuccessResponse } from '~/server/utils/response'
+import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireStatusAccess, requireStatusMonitor } from '~/server/utils/status-access'
 import {
   invalidMonitor,
@@ -73,63 +73,77 @@ export default defineEventHandler(async (event) => {
   if (!isMonitorType(existing.type)) invalidMonitor('This monitor has an unknown type and cannot be edited')
   const type = existing.type
 
-  const now = new Date()
-  const changes: Partial<typeof statusMonitor.$inferInsert> = { updatedAt: now }
-  let restart = false
-  if (body.name !== undefined) changes.name = body.name
-  if (body.emailAlerts !== undefined) changes.emailAlerts = body.emailAlerts
-  // The edit dialog sends every field: only a real change to what is checked restarts the failure count.
-  if (body.config !== undefined) {
-    changes.config = resolveMonitorConfig(type, { ...existing.config, ...body.config })
-    if (stableJson(changes.config) !== stableJson(existing.config)) restart = true
-  }
-  if (body.intervalSeconds !== undefined) {
-    changes.intervalSeconds = resolveInterval(type, body.intervalSeconds)
-    if (changes.intervalSeconds !== existing.intervalSeconds) restart = true
-  }
-  if (body.failureThreshold !== undefined) {
-    changes.failureThreshold = body.failureThreshold
-    if (changes.failureThreshold !== existing.failureThreshold) restart = true
-  }
-
-  const pausing = body.paused === true && !existing.paused
-  const resuming = body.paused === false && existing.paused
-  if (restart && !pausing) {
-    // Settings changed: count failures afresh and check soon. Clearing the lease drops a result in flight.
-    changes.consecutiveFailures = 0
-    changes.nextCheckAt = now
-    changes.claimedUntil = null
-  }
-  if (pausing) {
-    changes.paused = true
-    changes.status = 'paused'
-    changes.statusChangedAt = now
-    changes.consecutiveFailures = 0
-    changes.claimedUntil = null
-  }
-  if (resuming) {
-    changes.paused = false
-    changes.status = 'pending'
-    changes.statusChangedAt = now
-    changes.consecutiveFailures = 0
-    changes.nextCheckAt = now
-    changes.claimedUntil = null
-    // A heartbeat that was paused should not be down the moment it resumes.
-    if (type === 'heartbeat') changes.lastHeartbeatAt = now
-  }
-
   const updated = await db.transaction(async (tx) => {
-    // Monitor first: this waits for a check being recorded (it holds the row lock) and then clears the lease,
-    // so the incident update below sees any incident that check opened and no later check can open one.
-    const [row] = await tx.update(statusMonitor).set(changes).where(eq(statusMonitor.id, existing.id)).returning()
+    // Lock the row first: this waits for a check being recorded and for a concurrent edit, so pause and resume
+    // are decided from the current row. Clearing the lease below drops any later result in flight.
+    const [current] = await tx
+      .select()
+      .from(statusMonitor)
+      .where(and(eq(statusMonitor.id, existing.id), eq(statusMonitor.projectId, project.id)))
+      .for('update')
+    if (!current) return null
+    const now = new Date()
+    const changes: Partial<typeof statusMonitor.$inferInsert> = { updatedAt: now }
+    let restart = false
+    if (body.name !== undefined) changes.name = body.name
+    if (body.emailAlerts !== undefined) changes.emailAlerts = body.emailAlerts
+    // The edit dialog sends every field: only a real change to what is checked restarts the failure count.
+    if (body.config !== undefined) {
+      changes.config = resolveMonitorConfig(type, { ...current.config, ...body.config })
+      if (stableJson(changes.config) !== stableJson(current.config)) restart = true
+    }
+    if (body.intervalSeconds !== undefined) {
+      changes.intervalSeconds = resolveInterval(type, body.intervalSeconds)
+      if (changes.intervalSeconds !== current.intervalSeconds) restart = true
+    }
+    if (body.failureThreshold !== undefined) {
+      changes.failureThreshold = body.failureThreshold
+      if (changes.failureThreshold !== current.failureThreshold) restart = true
+    }
+
+    const pausing = body.paused === true && !current.paused
+    const resuming = body.paused === false && current.paused
+    if (restart && !pausing) {
+      // Settings changed: count failures afresh and check soon. Clearing the lease drops a result in flight.
+      changes.consecutiveFailures = 0
+      changes.nextCheckAt = now
+      changes.claimedUntil = null
+    }
+    if (pausing) {
+      changes.paused = true
+      changes.status = 'paused'
+      changes.statusChangedAt = now
+      changes.consecutiveFailures = 0
+      changes.claimedUntil = null
+    }
+    if (resuming) {
+      changes.paused = false
+      changes.status = 'pending'
+      changes.statusChangedAt = now
+      changes.consecutiveFailures = 0
+      changes.nextCheckAt = now
+      changes.claimedUntil = null
+      // A heartbeat that was paused should not be down the moment it resumes.
+      if (type === 'heartbeat') changes.lastHeartbeatAt = now
+    }
+
+    const [row] = await tx.update(statusMonitor).set(changes).where(eq(statusMonitor.id, current.id)).returning()
+    // After the monitor update, so the incident update sees any incident a just-recorded check opened.
     if (pausing || resuming) {
       await tx
         .update(statusIncident)
         .set({ resolvedAt: now, resolution: 'paused' })
-        .where(and(eq(statusIncident.monitorId, existing.id), isNull(statusIncident.resolvedAt)))
+        .where(and(eq(statusIncident.monitorId, current.id), isNull(statusIncident.resolvedAt)))
     }
     return row
   })
+  if (!updated) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Monitor not found'),
+    })
+  }
 
   return createSuccessResponse(serializeMonitor(updated, { canManage: true }))
 })
