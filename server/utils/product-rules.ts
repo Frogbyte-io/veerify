@@ -14,6 +14,7 @@ export const RESERVED_PRODUCT_SLUGS = new Set([
   'settings',
   'api',
   'newsletter',
+  'tasks',
 ])
 
 export function slugifyName(name: string): string {
