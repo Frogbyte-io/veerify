@@ -235,10 +235,10 @@ plain members can only list them. Better-Auth's own `/api/auth/organization/*` e
 2. `call_api` `POST /api/orgs/{slug}/invitations` with `{ "email": "sam@example.com", "role": "member" }` (`admin`
    and `owner` are allowed too; only owners can invite an owner). The response is the pending invitation; it expires
    after 48 hours. Check `data.emailSent`: when `false`, the invitation exists but the email did not go out, so
-   resend it. A 409 carries `data.code`:
+   send the same body again with `"resend": true`. A 409 carries `data.code`:
    - `INVITATION_ALREADY_EXISTS`: send the same body with `"resend": true` to extend it and email again;
-   - `ALREADY_MEMBER` / `EMAIL_ALREADY_IN_ORG`: a person belongs to one workspace, so they must leave the other one
-     first;
+   - `ALREADY_MEMBER`: they are already in this workspace;
+   - `EMAIL_ALREADY_IN_ORG`: a person belongs to one workspace, so they must leave their other one first;
    - `MEMBERSHIP_LIMIT_REACHED` (50 members) or `INVITATION_LIMIT_REACHED` (100 pending).
 3. `call_api` `GET /api/orgs/{slug}/invitations` to see who has not accepted yet (expired ones carry `expired:
 true`); `DELETE /api/orgs/{slug}/invitations/{invitationId}` revokes one.
@@ -246,8 +246,8 @@ true`); `DELETE /api/orgs/{slug}/invitations/{invitationId}` revokes one.
    - `PATCH /api/orgs/{slug}/members/{memberId}` with `{ "role": "admin" }` to change their workspace role;
    - `DELETE /api/orgs/{slug}/members/{memberId}` to remove them from the workspace.
 
-The rules are the browser's: admins only invite, promote and remove plain members (never admins or owners, and
-never grant `owner`); owners can change anyone, including other owners and themselves, but a workspace always keeps
+The rules are the browser's: admins invite and revoke `member` and `admin` invitations, and change or remove plain
+members only (never admins or owners, and never grant `owner`); owners can change anyone, including other owners and themselves, but a workspace always keeps
 one owner (409 `LAST_OWNER`). Project roles are separate: `/api/projects/{slug}/members`.
 
 ## 6. Importing feedback from another tool

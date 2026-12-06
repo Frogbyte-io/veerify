@@ -370,12 +370,13 @@ export default {
 
     async confirmRemoveMember() {
       if (!this.memberToRemove || !this.organization?.id) return
+      const memberId = this.memberToRemove.id
       try {
         this.isRemovingMember = true
-        await $fetch(`/api/orgs/${this.organization.slug}/members/${encodeURIComponent(this.memberToRemove.id)}`, {
+        await $fetch(`/api/orgs/${this.organization.slug}/members/${encodeURIComponent(memberId)}`, {
           method: 'DELETE',
         })
-        this.members = this.members.filter((m) => m.id !== this.memberToRemove.id)
+        this.members = this.members.filter((m) => m.id !== memberId)
         this.showRemoveMemberDialog = false
         this.memberToRemove = null
         toast.success('Member removed from workspace')
@@ -464,7 +465,7 @@ export default {
     },
 
     errorMessage(error, fallback) {
-      return error?.data?.statusMessage || error?.data?.data?.error?.message || error?.statusMessage || fallback
+      return error?.data?.data?.error?.message || error?.data?.statusMessage || error?.statusMessage || fallback
     },
 
     formatDate(date) {

@@ -30,10 +30,6 @@ export function hasRole(roles: string | null | undefined, role: OrganizationRole
     .includes(role)
 }
 
-export function isOrganizationRole(value: unknown): value is OrganizationRole {
-  return typeof value === 'string' && (ORGANIZATION_ROLES as readonly string[]).includes(value)
-}
-
 function isManager(actorRole: string): boolean {
   return hasRole(actorRole, 'owner') || hasRole(actorRole, 'admin')
 }

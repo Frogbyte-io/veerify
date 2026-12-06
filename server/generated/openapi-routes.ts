@@ -7226,6 +7226,9 @@ export const openapiPaths = {
         },
         "409": {
           "description": "INVITATION_ALREADY_EXISTS, ALREADY_MEMBER, EMAIL_ALREADY_IN_ORG, MEMBERSHIP_LIMIT_REACHED or INVITATION_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
         }
       }
     }

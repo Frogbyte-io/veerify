@@ -29,12 +29,14 @@
  *       401: { description: "Not authenticated" }
  *       403: { description: "The caller may not invite to this organization, or not with this role" }
  *       404: { description: "Organization not found" }
+ *       429: { description: "Rate limit exceeded" }
  *       409: { description: "INVITATION_ALREADY_EXISTS, ALREADY_MEMBER, EMAIL_ALREADY_IN_ORG, MEMBERSHIP_LIMIT_REACHED or INVITATION_LIMIT_REACHED (see data.code)" }
  */
 import { z } from 'zod'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { ORGANIZATION_ROLES } from '~/server/services/organization-membership-rules'
 import { inviteOrganizationMember } from '~/server/services/organization-membership'
+import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { validateBody } from '~/server/utils/validation'
 
 const inviteSchema = z.object({
@@ -46,6 +48,7 @@ const inviteSchema = z.object({
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
+  await requireRateLimit(event, rateLimits.standard)
   const body = await validateBody(event, inviteSchema)
 
   return inviteOrganizationMember({

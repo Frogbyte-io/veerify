@@ -1,5 +1,8 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import { loginViaProgrammatic, withOriginHeaders } from './helpers/auth'
+import { eq } from 'drizzle-orm'
+import { db } from './helpers/db'
+import { invitation } from '../../server/database/schema/auth'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
 
 /**
@@ -44,6 +47,7 @@ test('a personal API key manages workspace members and invitations through MCP',
   const bare = await playwright.request.newContext()
   let fixture: WorkspaceMemberFixture | null = null
   let keyId: string | null = null
+  let invitationId: string | null = null
   const inviteEmail = `e2e-invite-${Date.now()}@example.com`
 
   try {
@@ -92,7 +96,7 @@ test('a personal API key manages workspace members and invitations through MCP',
       body: { email: inviteEmail, role: 'admin' },
     })
     expect(invited.status, invited.text).toBe(201)
-    const invitationId = invited.body.data.id as string
+    invitationId = invited.body.data.id as string
     expect(invited.body.data).toMatchObject({ email: inviteEmail, role: 'admin', status: 'pending' })
 
     const duplicate = await callApi(bare, key, {
@@ -139,6 +143,7 @@ test('a personal API key manages workspace members and invitations through MCP',
       expect(direct.status(), path).toBe(404)
     }
   } finally {
+    if (invitationId) await db.delete(invitation).where(eq(invitation.id, invitationId))
     if (fixture) await cleanupWorkspaceMember(fixture)
     if (keyId) {
       await cookieContext.delete(`/api/user/api-keys/${keyId}`, { headers: withOriginHeaders('/settings') })

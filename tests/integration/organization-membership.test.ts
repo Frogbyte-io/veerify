@@ -121,6 +121,9 @@ describe('updateOrganizationMemberRole', () => {
       updateOrganizationMemberRole({ organizationId: orgId, actorId: b.userId, memberId: a.memberId, role: 'member' }),
     ])
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult
+    // The loser waited for the lock, then found itself demoted (403) or the other the last owner (409).
+    expect([403, 409]).toContain((rejected.reason as { statusCode: number }).statusCode)
     const owners = await db
       .select()
       .from(member)
