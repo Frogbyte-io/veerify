@@ -1,0 +1,40 @@
+import { notifyUser } from '~/server/utils/notifications'
+import { createLogger } from '~/server/utils/logger'
+import { projectChannel, publishRealtime } from '~/server/services/realtime'
+import type { TaskDto } from '~/server/services/tasks/tasks'
+
+const logger = createLogger('tasks')
+
+/** Tells newly added assignees (except whoever assigned them) about the task. Never throws. */
+export async function notifyTaskAssigned(params: {
+  task: Pick<TaskDto, 'key' | 'title'>
+  projectId: string
+  assigneeIds: string[]
+  actor: { id: string; name: string }
+}): Promise<void> {
+  const { task, projectId, actor } = params
+  for (const userId of params.assigneeIds) {
+    if (userId === actor.id) continue
+    try {
+      await notifyUser(userId, {
+        type: 'task_assigned',
+        title: `${actor.name} assigned you ${task.key}`,
+        body: task.title,
+        link: `/tasks/${task.key}`,
+        projectId,
+        actorUserId: actor.id,
+        actorName: actor.name,
+      })
+    } catch (error) {
+      logger.error('Failed to notify task assignee', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+}
+
+/** Tells open boards of the project to refetch. */
+export async function publishTasksChanged(projectId: string): Promise<void> {
+  await publishRealtime(projectChannel(projectId), { type: 'tasks.changed', projectId })
+}

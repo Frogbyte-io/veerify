@@ -25,6 +25,7 @@
  *               newComments: { type: boolean }
  *               conversationAssigned: { type: boolean }
  *               conversationMentions: { type: boolean }
+ *               taskAssigned: { type: boolean }
  *               marketingDigest: { type: boolean, description: "Daily Marketing mentions digest email (team admins only receive it)" }
  *     responses:
  *       200: { description: "The full stored preferences object after the merge" }
@@ -52,6 +53,7 @@ const preferencesSchema = z.object({
   newComments: z.boolean().optional(),
   conversationAssigned: z.boolean().optional(),
   conversationMentions: z.boolean().optional(),
+  taskAssigned: z.boolean().optional(),
   marketingDigest: z.boolean().optional(),
 })
 

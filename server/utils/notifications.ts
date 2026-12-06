@@ -20,6 +20,7 @@ export type NotificationType =
   | 'conversation_mention'
   /** A support reply the user wrote finally failed or bounced (`reply-failure-notifications.ts`). */
   | 'reply_failed'
+  | 'task_assigned'
 
 /**
  * Which user preference key gates each notification type.
@@ -39,6 +40,7 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   new_comment: 'newComments',
   conversation_assigned: 'conversationAssigned',
   conversation_mention: 'conversationMentions',
+  task_assigned: 'taskAssigned',
 }
 
 /** The slice of `user.settings` this module reads. */
