@@ -83,3 +83,11 @@ describe('allowedFeedbackStatuses', () => {
     expect(await allowedFeedbackStatuses('p1')).toEqual(['shipped'])
   })
 })
+
+describe('changeFeedbackStatus onlyFromCurrent', () => {
+  it('writes and sends nothing when the post changed meanwhile', async () => {
+    mocks.updated = undefined as never
+    expect(await changeFeedbackStatus(fb, 'completed', actor, { onlyFromCurrent: true })).toBeNull()
+    expect(mocks.notifyProjectMembers).not.toHaveBeenCalled()
+  })
+})

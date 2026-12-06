@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackStatus, feedbackSubscription } from '~/server/database/schema/feedback'
 import { sendStatusChangeNotificationEmail } from '~/lib/email'
@@ -23,16 +23,22 @@ export async function allowedFeedbackStatuses(projectId: string): Promise<string
  * Sets a feedback post's status and, when it changed, tells everyone the feedback status route tells:
  * project members, subscribers (in-app and email), Discord, linked support contacts and the marketing
  * review hook. Callers check access and that `status` is allowed.
+ *
+ * With `onlyFromCurrent`, the post changes only if its status is still `fb.status`; otherwise (someone
+ * changed it meanwhile, e.g. a second click) nothing is written or sent and the result is null.
  */
 export async function changeFeedbackStatus(
   fb: FeedbackRow,
   status: string,
-  actor: { id: string; name: string }
-): Promise<FeedbackRow> {
+  actor: { id: string; name: string },
+  options: { onlyFromCurrent?: boolean } = {}
+): Promise<FeedbackRow | null> {
   const id = fb.id
   const now = new Date()
-  const [updated] = await db.update(feedback).set({ status, updatedAt: now }).where(eq(feedback.id, id)).returning()
-  if (!updated || updated.status === fb.status) return updated ?? fb
+  const match = options.onlyFromCurrent ? and(eq(feedback.id, id), eq(feedback.status, fb.status)) : eq(feedback.id, id)
+  const [updated] = await db.update(feedback).set({ status, updatedAt: now }).where(match).returning()
+  if (!updated) return options.onlyFromCurrent ? null : fb
+  if (updated.status === fb.status) return updated
 
   const subscribedEmails = new Set<string>()
   const notifParams = {

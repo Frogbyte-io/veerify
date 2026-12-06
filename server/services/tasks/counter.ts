@@ -1,8 +1,13 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { taskCounter } from '~/server/database/schema/tasks'
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** Serializes task writes within a project (positions, numbers, mentions) until the transaction ends. */
+export async function lockProjectTasks(tx: Tx, projectId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'tasks:' + projectId}))`)
+}
 
 /**
  * Next task number for a project, gap-free under concurrency (same algorithm as

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import {
@@ -27,7 +27,7 @@ import { hasProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskInput, ListTasksQuery, MoveTaskInput, UpdateTaskInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import { allocateTaskNumber, type Tx } from './counter'
+import { allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
 import { linkTaskFeedback } from './feedback-links'
 import { syncTaskMentions } from './mentions'
@@ -83,8 +83,8 @@ async function assertAssignable(projectId: string, assigneeIds: string[] | undef
   }
 }
 
-async function assertProjectEpic(projectId: string, epicId: string | null | undefined) {
-  if (epicId && !(await isProjectEpic(projectId, epicId))) badRequest('Epic not found in this project')
+async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | null | undefined) {
+  if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
 }
 
 function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
@@ -168,10 +168,7 @@ async function lastPosition(tx: Tx, projectId: string, status: TaskStatus): Prom
   return row?.value ?? null
 }
 
-/** Serializes task writes within a project until the transaction ends. */
-export async function lockProjectTasks(tx: Tx, projectId: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'tasks:' + projectId}))`)
-}
+export { lockProjectTasks }
 
 /** The live task, read after `lockProjectTasks`; 404 when it is missing or deleted. */
 async function lockedTaskRow(tx: Tx, projectId: string, taskId: string): Promise<TaskRow> {
@@ -198,13 +195,13 @@ export async function createTaskDetailed(
   input: CreateTaskInput
 ): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
-  await assertProjectEpic(project.id, input.epicId)
   const settings = await ensureTaskSettings(project)
   const status = input.status ?? 'backlog'
 
   let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
+    await assertProjectEpic(tx, project.id, input.epicId)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, project.id, status), null)
     const [inserted] = await tx
@@ -314,7 +311,6 @@ export async function updateTask(
   patch: UpdateTaskInput
 ): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
   await assertAssignable(projectId, patch.assigneeIds)
-  await assertProjectEpic(projectId, patch.epicId)
 
   const { assigneeIds, ...fields } = patch
   let addedAssigneeIds: string[] = []
@@ -322,6 +318,7 @@ export async function updateTask(
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, projectId)
     const existing = await lockedTaskRow(tx, projectId, taskId)
+    await assertProjectEpic(tx, projectId, patch.epicId)
     const current = await assigneeIdsOf(tx, taskId)
     const [updated] = await tx
       .update(task)
