@@ -714,6 +714,40 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/status-checks": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Check due status monitors",
+      "operationId": "cronStatusChecks",
+      "responses": {
+        "200": {
+          "description": "Status check pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
+  "/api/cron/status-retention": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Prune old status monitor history",
+      "operationId": "cronStatusRetention",
+      "responses": {
+        "200": {
+          "description": "Status retention pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/support-attachment-cleanup": {
     "get": {
       "tags": [
@@ -7792,7 +7826,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Update project",
-      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
+      "description": "Updates project fields. Project admins only. Every field is optional. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). `settings` REPLACES the stored settings object, it is not merged: send the complete object (including the module flags) or omitted keys fall back to their defaults. `settings: null` clears all settings and deletes uploaded logo and banner assets. Unknown keys are accepted and stored as-is. Tools are switched per project with the module flags in `settings`: feedbackEnabled (default true), roadmapEnabled, changelogEnabled, supportEnabled, marketingEnabled, statusEnabled (default false). Set `customDomain` to a hostname to connect it, or null/empty to disconnect.\n",
       "operationId": "updateProject",
       "security": [
         {
@@ -7876,6 +7910,10 @@ export const openapiPaths = {
                     "marketingEnabled": {
                       "type": "boolean",
                       "description": "Marketing tool (default false)"
+                    },
+                    "statusEnabled": {
+                      "type": "boolean",
+                      "description": "Status monitors tool (default false)"
                     },
                     "accentColor": {
                       "type": "string",
@@ -8630,9 +8668,15 @@ export const openapiPaths = {
                       "status_change",
                       "new_conversation",
                       "inbound_message",
-                      "sla_breach"
+                      "sla_breach",
+                      "monitor_down",
+                      "monitor_up"
                     ]
                   }
+                },
+                "mentionOnDown": {
+                  "type": "boolean",
+                  "description": "Mention @here on status monitor down alerts and their reminders. No other event ever pings. Saved as false unless the webhook's events include monitor_down."
                 }
               }
             }
@@ -8776,9 +8820,15 @@ export const openapiPaths = {
                       "status_change",
                       "new_conversation",
                       "inbound_message",
-                      "sla_breach"
+                      "sla_breach",
+                      "monitor_down",
+                      "monitor_up"
                     ]
                   }
+                },
+                "mentionOnDown": {
+                  "type": "boolean",
+                  "description": "Mention @here on status monitor down alerts and their reminders. No other event ever pings. Saved as false unless the webhook's events include monitor_down."
                 },
                 "enabled": {
                   "type": "boolean"
@@ -10759,6 +10809,70 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/public/heartbeat/{token}": {
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Send a heartbeat ping",
+      "description": "Public. A scheduled job calls its heartbeat monitor's URL (GET, POST or HEAD, no body needed) every time it finishes. The monitor goes down when no ping arrives within its interval plus grace period, and recovers within a minute of the next ping. At most 30 pings per minute per URL and 300 per minute per client. Pings to a paused monitor are recorded (shown as the last ping) but do not change its status or send alerts.\n",
+      "operationId": "statusHeartbeatPing",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ ok: true }`"
+        },
+        "404": {
+          "description": "Unknown heartbeat URL"
+        },
+        "405": {
+          "description": "Method not allowed"
+        },
+        "429": {
+          "description": "Too many pings"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Send a heartbeat ping (POST)",
+      "operationId": "statusHeartbeatPingPost",
+      "security": [],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "token",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ ok: true }`"
+        },
+        "404": {
+          "description": "Unknown heartbeat URL"
+        },
+        "429": {
+          "description": "Too many pings"
+        }
+      }
+    }
+  },
   "/api/public/o/{orgSlug}": {
     "get": {
       "tags": [
@@ -11536,6 +11650,606 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or product not found"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/incidents": {
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "List recent status incidents",
+      "description": "The 50 latest incidents across the project's monitors, newest first, open ones included. Any project member; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listStatusIncidents",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Incidents"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/incidents/{incidentId}/acknowledge": {
+    "post": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Acknowledge an open status incident",
+      "description": "Marks the incident as being handled, which stops the 30 minute Discord reminders. The recovery alert is still sent. Any project member; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "acknowledgeStatusIncident",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "incidentId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The incident"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project or incident not found"
+        },
+        "409": {
+          "description": "The incident is already resolved"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/monitors": {
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "List status monitors",
+      "description": "Every monitor of the project with its current status, last check, 24 hour and 30 day uptime, one bar per day for the last 30 days and its open incident. Also returns whether the caller can manage monitors and gets alert emails. Any project member; the Status tool must be on. `heartbeatUrl` is only shown to project admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listStatusMonitors",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ monitors, canManage, subscribed, limits }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Create a status monitor",
+      "description": "Adds a monitor. `config` depends on `type`: `http` { url, method GET|HEAD, expectedStatusCodes[] (max 20, empty = any 2xx/3xx), keyword (GET only, first 1 MiB of the body), keywordMode contains|not_contains, timeoutMs }; `provider_status` { url (Atlassian Statuspage), failOn minor|major }; `ssl` { host, port, warnDays }; `smtp` { host, port, security starttls|tls|none, timeoutMs }; `imap` { host, port, security tls|none, timeoutMs }; `domain` { domain, warnDays }; `heartbeat` { graceSeconds } (the response's `heartbeatUrl` is what the job calls; the monitor goes down once no ping arrives within `intervalSeconds` plus `graceSeconds`); `mail_delivery` { windowMinutes, minFailures, failureRatePercent } (this project's outgoing Inbox mail). `intervalSeconds` is one of 60, 300, 900, 3600, 21600, 86400 (heartbeat also 604800). `failureThreshold` (1-10) is the failed checks in a row that count as down. The first check runs within a minute. Targets that resolve to private addresses are refused at check time unless the server sets STATUS_MONITOR_ALLOW_PRIVATE=true. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createStatusMonitor",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "type",
+                "config"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "http",
+                    "provider_status",
+                    "ssl",
+                    "smtp",
+                    "imap",
+                    "domain",
+                    "heartbeat",
+                    "mail_delivery"
+                  ]
+                },
+                "config": {
+                  "type": "object"
+                },
+                "intervalSeconds": {
+                  "type": "integer"
+                },
+                "failureThreshold": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "emailAlerts": {
+                  "type": "boolean",
+                  "description": "Send alert emails to subscribers (default true)"
+                },
+                "paused": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Monitor created"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "The project has the maximum number of monitors"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/monitors/{monitorId}": {
+    "delete": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Delete a status monitor",
+      "description": "Deletes the monitor with its checks and incidents. No alert is sent. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteStatusMonitor",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "monitorId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Monitor deleted"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project or monitor not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Get a status monitor with its history",
+      "description": "The monitor plus 24 hour, 30 day and 90 day uptime, one bar per day for 90 days, hourly response times for 7 days, the 50 latest checks and the 20 latest incidents. Any project member; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getStatusMonitor",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "monitorId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Monitor detail"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project or monitor not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Update, pause or resume a status monitor",
+      "description": "Changes the name, `config` (same shape as on create; the type cannot change), interval, failure threshold or email alerts. Changing what is checked restarts the failure count and checks again within a minute. `paused: true` stops checks and closes an open incident without a recovery alert; `paused: false` resumes. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateStatusMonitor",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "monitorId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "config": {
+                  "type": "object"
+                },
+                "intervalSeconds": {
+                  "type": "integer"
+                },
+                "failureThreshold": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "emailAlerts": {
+                  "type": "boolean"
+                },
+                "paused": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "Updated monitor"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project or monitor not found"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/monitors/{monitorId}/check": {
+    "post": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Check a status monitor now",
+      "description": "Runs the check immediately and applies the result like a scheduled check (it can open or resolve an incident and send alerts). At most 6 per minute per monitor. 409 when the monitor is paused, a check is already running, or the monitor was paused or edited (or Status switched off) during the check, in which case the result is not kept. 404 when the monitor was deleted during the check. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "checkStatusMonitorNow",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "monitorId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ result, monitor }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project or monitor not found"
+        },
+        "409": {
+          "description": "Paused",
+          "a check is already running": null,
+          "or the monitor changed during the check": null
+        },
+        "429": {
+          "description": "Too many checks"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/monitors/{monitorId}/heartbeat-token": {
+    "post": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Replace a heartbeat monitor's ping URL",
+      "description": "Issues a new ping URL; the old one stops working at once. Heartbeat monitors only. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "rotateStatusHeartbeatToken",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "monitorId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Monitor with the new heartbeatUrl"
+        },
+        "400": {
+          "description": "Not a heartbeat monitor"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin",
+          "or Status is off": null
+        },
+        "404": {
+          "description": "Project or monitor not found"
+        }
+      }
+    }
+  },
+  "/api/status/projects/{projectId}/subscription": {
+    "put": {
+      "tags": [
+        "Status"
+      ],
+      "summary": "Turn status alert emails on or off for yourself",
+      "description": "With `subscribed: true` the caller gets an email when a monitor of this project goes down and when it recovers (monitors with email alerts off are skipped). Any project member; the Status tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "setStatusSubscription",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "subscribed"
+              ],
+              "properties": {
+                "subscribed": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ subscribed }`"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Status is off": null
         }
       }
     }

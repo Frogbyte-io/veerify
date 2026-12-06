@@ -1,6 +1,6 @@
 # Discord notifications
 
-A project can post its feedback and Inbox events into Discord channels through Discord **incoming webhooks**.
+A project can post its feedback, Inbox and Status events into Discord channels through Discord **incoming webhooks**.
 There is no bot to host and no OAuth: a project admin pastes a channel's webhook URL into Veerify.
 
 ## Setup
@@ -14,21 +14,25 @@ it, adding a webhook answers 503.
 
 ## Events
 
-| Key                | Fires when                                                 | Source                                                                                                          |
-| ------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `new_feedback`     | Feedback is created (dashboard, public board, app key)     | `server/api/feedback/index.post.ts`, `server/api/public/.../feedback.post.ts`, `server/api/v1/feedback.post.ts` |
-| `new_comment`      | A public comment is added (internal notes are skipped)     | `server/api/feedback/[id]/comments.post.ts`                                                                     |
-| `status_change`    | A feedback item's status changes                           | `server/api/feedback/[id]/status.patch.ts`                                                                      |
-| `new_conversation` | Inbound mail or a website form opens an Inbox conversation | `announceInboundMessage` in `server/utils/inbound-intake.ts`                                                    |
-| `inbound_message`  | A customer replies on an existing conversation             | same                                                                                                            |
-| `sla_breach`       | A Helpdesk conversation misses an SLA target               | `server/utils/sla-sweeper.ts`                                                                                   |
+| Key                | Fires when                                                                          | Source                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `new_feedback`     | Feedback is created (dashboard, public board, app key)                              | `server/api/feedback/index.post.ts`, `server/api/public/.../feedback.post.ts`, `server/api/v1/feedback.post.ts` |
+| `new_comment`      | A public comment is added (internal notes are skipped)                              | `server/api/feedback/[id]/comments.post.ts`                                                                     |
+| `status_change`    | A feedback item's status changes                                                    | `server/api/feedback/[id]/status.patch.ts`                                                                      |
+| `new_conversation` | Inbound mail or a website form opens an Inbox conversation                          | `announceInboundMessage` in `server/utils/inbound-intake.ts`                                                    |
+| `inbound_message`  | A customer replies on an existing conversation                                      | same                                                                                                            |
+| `sla_breach`       | A Helpdesk conversation misses an SLA target                                        | `server/utils/sla-sweeper.ts`                                                                                   |
+| `monitor_down`     | A status monitor goes down, and every 30 min while it stays down until acknowledged | `server/services/status/alerts.ts`                                                                              |
+| `monitor_up`       | A status monitor recovers                                                           | `server/services/status/alerts.ts`                                                                              |
 
 Spam and other quietly filed mail never reaches Discord. Imports never reach Discord: the import committer writes
 records directly and calls none of these sites (a unit test guards this).
 
 Each message is one embed: title, link to the item in the dashboard (`BETTER_AUTH_URL` is the base), a short snippet
 (500 characters at most), the project's accent colour and the project name in the footer. `allowed_mentions` is
-empty, so user text such as `@everyone` never pings anyone. Inbox embeds include the sender's name and email and a
+empty, so user text such as `@everyone` never pings anyone. The one exception: a webhook with **Mention @here on
+monitor down alerts** (`mentionOnDown`) sends `monitor_down` messages whose content is exactly `@here`, with `allowed_mentions` set to the everyone group
+(which covers `@here` and `@everyone`; the content only ever holds `@here`, and embeds never ping). Monitor messages keep their red and green colours instead of the project accent. Inbox embeds include the sender's name and email and a
 snippet of their message, so only connect channels the whole audience may read.
 
 ## Delivery
@@ -61,13 +65,13 @@ Code: `server/services/discord/` (`url.ts` validation, `payload.ts` embeds, `cli
 
 ## API
 
-| Method   | Path                                              | Purpose                                              |
-| -------- | ------------------------------------------------- | ---------------------------------------------------- |
-| `GET`    | `/api/projects/[slug]/discord-webhooks`           | List webhooks (masked)                               |
-| `POST`   | `/api/projects/[slug]/discord-webhooks`           | Add `{ name, url, events }` (max 10 per project)     |
-| `PATCH`  | `/api/projects/[slug]/discord-webhooks/[id]`      | Change `name`, `url`, `events`, `enabled`            |
-| `DELETE` | `/api/projects/[slug]/discord-webhooks/[id]`      | Remove                                               |
-| `POST`   | `/api/projects/[slug]/discord-webhooks/[id]/test` | Send a test message: `{ delivered, error, webhook }` |
+| Method   | Path                                              | Purpose                                                         |
+| -------- | ------------------------------------------------- | --------------------------------------------------------------- |
+| `GET`    | `/api/projects/[slug]/discord-webhooks`           | List webhooks (masked)                                          |
+| `POST`   | `/api/projects/[slug]/discord-webhooks`           | Add `{ name, url, events, mentionOnDown }` (max 10 per project) |
+| `PATCH`  | `/api/projects/[slug]/discord-webhooks/[id]`      | Change `name`, `url`, `events`, `enabled`, `mentionOnDown`      |
+| `DELETE` | `/api/projects/[slug]/discord-webhooks/[id]`      | Remove                                                          |
+| `POST`   | `/api/projects/[slug]/discord-webhooks/[id]/test` | Send a test message: `{ delivered, error, webhook }`            |
 
 ## Not built (yet)
 

@@ -168,3 +168,55 @@ describe('helpers', () => {
     expect(truncate('hello world', 6)).toBe('hello…')
   })
 })
+
+describe('status monitor messages', () => {
+  const monitor = { id: 'mon-1', name: 'client-site.no', target: 'https://client-site.no/' }
+  const startedAt = new Date('2026-12-05T09:15:00.000Z')
+
+  it('renders a red down alert with a dashboard link and never pings by default', () => {
+    const message = buildDiscordMessage(
+      { type: 'monitor_down', monitor, cause: 'HTTP 502, expected 2xx or 3xx', startedAt },
+      ctx
+    )
+    expect(message.allowed_mentions).toEqual({ parse: [] })
+    expect(message.content).toBeUndefined()
+    expect(message.embeds[0]).toMatchObject({
+      title: '🔴 client-site.no is down',
+      url: 'https://app.veerify.test/dashboard/status/mon-1',
+      description: 'HTTP 502, expected 2xx or 3xx',
+      color: 0xef4444,
+    })
+  })
+
+  it('links to the monitor in its project, so the link works with another project active', () => {
+    const message = buildDiscordMessage(
+      { type: 'monitor_up', monitor: { ...monitor, projectId: 'proj 1' }, message: 'ok', downMinutes: 3 },
+      ctx
+    )
+    expect(message.embeds[0].url).toBe('https://app.veerify.test/dashboard/status/mon-1?project=proj%201')
+  })
+
+  it('mentions @here only for down alerts when asked', () => {
+    const down = buildDiscordMessage({ type: 'monitor_down', monitor, cause: 'x', startedAt, reminder: true }, ctx, {
+      mentionHere: true,
+    })
+    expect(down.content).toBe('@here')
+    expect(down.allowed_mentions).toEqual({ parse: ['everyone'] })
+    expect(down.embeds[0].title).toBe('🔴 Still down: client-site.no (45 minutes)')
+
+    const up = buildDiscordMessage(
+      { type: 'monitor_up', monitor, message: 'HTTP 200 in 80 ms', downMinutes: 14 },
+      ctx,
+      {
+        mentionHere: true,
+      }
+    )
+    expect(up.content).toBeUndefined()
+    expect(up.allowed_mentions).toEqual({ parse: [] })
+    expect(up.embeds[0]).toMatchObject({
+      title: '🟢 client-site.no is back up',
+      description: 'Down for 14 minutes. HTTP 200 in 80 ms',
+      color: 0x22c55e,
+    })
+  })
+})

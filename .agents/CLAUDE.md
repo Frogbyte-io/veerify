@@ -250,6 +250,23 @@ Projects post events to Discord through incoming webhooks (Project settings → 
   `components/project/ProjectSettingsIntegrations.vue`, and the OpenAPI enums of the webhook routes.
 - Only Discord webhook URLs are accepted (`url.ts`: discord.com, discordapp.com, ptb./canary.discord.com, optional
   `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
+- `monitor_down` is the only event that may ping: with the webhook's `mentionOnDown` its `content` is `@here`.
+
+### Status monitors
+
+The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,
+certificates, domains, heartbeats and the project's own outgoing Inbox mail. Details: `docs/status-monitors.md`.
+
+- Code: `server/services/status/` (`config.ts` types and validation, `checks.ts` + `net.ts` the checks, `evaluate.ts`
+  and `state.ts` pure verdicts and the up/down state machine, `runner.ts` the `status:checks` tick, `alerts.ts`).
+  Tables in `server/database/schema/status.ts`. Client constants mirror `config.ts` in `lib/status-monitors.ts`.
+- Monitor targets are user input: connect only through `net.ts` (`resolveTarget` / `safeHttpRequest`), which refuses
+  private addresses unless `STATUS_MONITOR_ALLOW_PRIVATE=true` and pins the socket to the checked address.
+- Alerts: Discord `monitor_down` (with a reminder every 30 min until acknowledged) and `monitor_up`; email once on
+  down and once on recovery to `status_alert_subscriber` members who can still open the project.
+- New monitor type: add it to `MONITOR_TYPES` and `monitorConfigSchemas` (`config.ts`), a case in `checks.ts`, the
+  option and defaults in `lib/status-monitors.ts`, fields in `components/status/StatusMonitorDialog.vue` and the
+  OpenAPI enum on the create route.
 
 ### Route Guard — `middleware/auth.global.ts`
 
@@ -495,26 +512,28 @@ A `project_member` row with role `admin` makes them a project admin.
 
 ### Endpoint Authorization Rules
 
-| Endpoint                                                                                    | Auth     | Access Rule                                                                                                     |
-| ------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
-| `GET /api/feedback`                                                                         | Optional | Project access per requested project; anonymous callers see only public products of public projects             |
-| `POST /api/feedback`                                                                        | Optional | Authenticated: project access. Anonymous: public project and public product                                     |
-| `GET /api/feedback/[id]`                                                                    | Optional | Authenticated: project access. Anonymous: public project and public product                                     |
-| `DELETE /api/feedback/[id]`                                                                 | Required | Author OR anyone with access to the project                                                                     |
-| `POST /api/feedback/[id]/vote`                                                              | Optional | Project and product must be public (voting is public-facing)                                                    |
-| `GET /api/dashboard/overview`                                                               | Required | Overview for the scope (`requireScopedProjects`, `?projects=`); only tools on, inboxes you can work in          |
-| `POST /api/v1/feedback`                                                                     | App key  | Creates feedback on the key's product (key is the authorization; bypasses public checks)                        |
-| `/api/projects/[slug]/api-keys`                                                             | Required | Project admins manage app keys (Feedback settings → App keys)                                                   |
-| `POST /api/v1/forms/[formSlug]/submissions`                                                 | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`      |
-| `POST /api/public/forms/[publicId]/submissions`                                             | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`     |
-| `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                   | Required | Project admins manage website forms (Inbox settings → Website forms)                                            |
-| `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)             | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                 |
-| `/api/user/api-keys` (+ `/[keyId]`)                                                         | Required | Browser session only (`requireInteractiveSession`); 403 for personal keys. Max 25 active keys per user          |
-| `POST /api/device/code`, `POST /api/device/token`                                           | Public   | Device login start and poll; rate limited per IP; errors are RFC 8628 bodies                                    |
-| `/api/device/requests/[userCode]` (+ `/approve`, `/deny`)                                   | Required | Browser session only; approving mints a 90-day personal key                                                     |
-| `/api/projects/[slug]/imports` (+ `/[runId]`, `/records`, `/preview`, `/commit`, `/cancel`) | Required | Project admins only (`requireProjectBySlug` with `admin: true`); work with keys. MCP tools `import_*` wrap them |
-| `GET /api/imports/schema`                                                                   | Required | The `veerify-import/1` JSON Schema and example                                                                  |
-| `POST /mcp`                                                                                 | User key | Personal key principals only (cookie-only gets 401); acts with the key owner's permissions                      |
+| Endpoint                                                                                     | Auth     | Access Rule                                                                                                     |
+| -------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `GET /api/feedback`                                                                          | Optional | Project access per requested project; anonymous callers see only public products of public projects             |
+| `POST /api/feedback`                                                                         | Optional | Authenticated: project access. Anonymous: public project and public product                                     |
+| `GET /api/feedback/[id]`                                                                     | Optional | Authenticated: project access. Anonymous: public project and public product                                     |
+| `DELETE /api/feedback/[id]`                                                                  | Required | Author OR anyone with access to the project                                                                     |
+| `POST /api/feedback/[id]/vote`                                                               | Optional | Project and product must be public (voting is public-facing)                                                    |
+| `GET /api/dashboard/overview`                                                                | Required | Overview for the scope (`requireScopedProjects`, `?projects=`); only tools on, inboxes you can work in          |
+| `POST /api/v1/feedback`                                                                      | App key  | Creates feedback on the key's product (key is the authorization; bypasses public checks)                        |
+| `/api/projects/[slug]/api-keys`                                                              | Required | Project admins manage app keys (Feedback settings → App keys)                                                   |
+| `POST /api/v1/forms/[formSlug]/submissions`                                                  | Srv key  | Website form submission (`vfy_srv_` key, `kind: 'server'`); filed through `server/utils/inbound-intake.ts`      |
+| `POST /api/public/forms/[publicId]/submissions`                                              | Public   | Browser form submission: form's origin allowlist, honeypot, per-IP/per-form limits. See `docs/forms-api.md`     |
+| `/api/support/projects/[projectId]/forms` (+ `/[formId]`)                                    | Required | Project admins manage website forms (Inbox settings → Website forms)                                            |
+| `/api/status/projects/[projectId]/monitors` (+ `/[monitorId]`, `/check`, `/heartbeat-token`) | Required | Members read (Status tool on); project admins create, edit, pause, check now. Incidents: members acknowledge    |
+| `GET/POST/HEAD /api/public/heartbeat/[token]`                                                | Public   | Heartbeat ping for a heartbeat monitor; 30/min per URL, 300/min per client                                      |
+| `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)              | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                 |
+| `/api/user/api-keys` (+ `/[keyId]`)                                                          | Required | Browser session only (`requireInteractiveSession`); 403 for personal keys. Max 25 active keys per user          |
+| `POST /api/device/code`, `POST /api/device/token`                                            | Public   | Device login start and poll; rate limited per IP; errors are RFC 8628 bodies                                    |
+| `/api/device/requests/[userCode]` (+ `/approve`, `/deny`)                                    | Required | Browser session only; approving mints a 90-day personal key                                                     |
+| `/api/projects/[slug]/imports` (+ `/[runId]`, `/records`, `/preview`, `/commit`, `/cancel`)  | Required | Project admins only (`requireProjectBySlug` with `admin: true`); work with keys. MCP tools `import_*` wrap them |
+| `GET /api/imports/schema`                                                                    | Required | The `veerify-import/1` JSON Schema and example                                                                  |
+| `POST /mcp`                                                                                  | User key | Personal key principals only (cookie-only gets 401); acts with the key owner's permissions                      |
 
 ### Imports
 

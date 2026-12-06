@@ -126,6 +126,13 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
       },
       { title: 'Roadmap', url: '/dashboard/roadmap', icon: 'lucide:map', module: 'roadmapEnabled' },
       { title: 'Changelog', url: '/dashboard/changelog', icon: 'lucide:scroll-text', module: 'changelogEnabled' },
+      {
+        title: 'Status',
+        url: '/dashboard/status',
+        icon: 'lucide:activity',
+        module: 'statusEnabled',
+        hideInAllProjects: true,
+      },
     ],
   },
   {

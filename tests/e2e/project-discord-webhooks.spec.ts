@@ -68,3 +68,40 @@ test('a project admin adds, edits, tests and removes a Discord webhook', async (
     await deleteProjectViaApi(page.request, projectSlug)
   }
 })
+
+test('@here is only kept while monitor_down is subscribed', async ({ page }) => {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+
+  const projectSlug = `e2e-discord-mention-${Date.now()}`
+  const created = await createProjectViaApi(page.request, { name: 'Discord Mentions', slug: projectSlug })
+  await setActiveProject(page.request, created.project.id)
+  const base = `/api/projects/${projectSlug}/discord-webhooks`
+
+  try {
+    const without = await page.request.post(base, {
+      data: { name: 'no-down', url: HOOK_URL, events: ['new_feedback'], mentionOnDown: true },
+    })
+    expect(without.status(), await without.text()).toBe(201)
+    expect((await without.json()).data.mentionOnDown).toBe(false)
+
+    const withDown = await page.request.post(base, {
+      data: { name: 'down', url: HOOK_URL, events: ['monitor_down'], mentionOnDown: true },
+    })
+    expect(withDown.status(), await withDown.text()).toBe(201)
+    const hook = (await withDown.json()).data as { id: string; mentionOnDown: boolean }
+    expect(hook.mentionOnDown).toBe(true)
+
+    // Keeping monitor_down keeps the flag; removing it clears the flag.
+    const kept = await page.request.patch(`${base}/${hook.id}`, {
+      data: { events: ['monitor_down', 'monitor_up'], mentionOnDown: true },
+    })
+    expect(kept.ok(), await kept.text()).toBeTruthy()
+    expect((await kept.json()).data.mentionOnDown).toBe(true)
+
+    const cleared = await page.request.patch(`${base}/${hook.id}`, { data: { events: ['monitor_up'] } })
+    expect(cleared.ok(), await cleared.text()).toBeTruthy()
+    expect((await cleared.json()).data.mentionOnDown).toBe(false)
+  } finally {
+    await deleteProjectViaApi(page.request, projectSlug)
+  }
+})

@@ -6,6 +6,8 @@ export const DISCORD_EVENT_TYPES = [
   'new_conversation',
   'inbound_message',
   'sla_breach',
+  'monitor_down',
+  'monitor_up',
 ] as const
 
 export type DiscordEventType = (typeof DISCORD_EVENT_TYPES)[number]
@@ -17,6 +19,15 @@ export function isDiscordEventType(value: unknown): value is DiscordEventType {
 export interface DiscordFeedbackRef {
   id: string
   title: string
+}
+
+export interface DiscordMonitorRef {
+  id: string
+  /** Added to the link, so it opens while the reader has another project active. */
+  projectId?: string
+  name: string
+  /** What it watches, e.g. a URL or host:port. */
+  target: string
 }
 
 export interface DiscordConversationRef {
@@ -58,4 +69,18 @@ export type DiscordEvent =
       type: 'sla_breach'
       conversation: DiscordConversationRef
       metric: string
+    }
+  | {
+      type: 'monitor_down'
+      monitor: DiscordMonitorRef
+      cause: string
+      startedAt: Date
+      /** A reminder while the monitor stays down, not the first alert. */
+      reminder?: boolean
+    }
+  | {
+      type: 'monitor_up'
+      monitor: DiscordMonitorRef
+      message: string
+      downMinutes: number
     }

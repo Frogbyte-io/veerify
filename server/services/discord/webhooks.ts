@@ -15,6 +15,7 @@ export function toDiscordWebhookSummary(row: DiscordWebhookRow) {
     urlHint: row.urlHint,
     events: normalizeDiscordEvents(row.events),
     enabled: row.enabled,
+    mentionOnDown: row.mentionOnDown,
     disabledReason: row.disabledReason,
     consecutiveFailures: row.consecutiveFailures,
     lastError: row.lastError,

@@ -29,7 +29,8 @@
  *               events:
  *                 type: array
  *                 minItems: 1
- *                 items: { type: string, enum: [new_feedback, new_comment, status_change, new_conversation, inbound_message, sla_breach] }
+ *                 items: { type: string, enum: [new_feedback, new_comment, status_change, new_conversation, inbound_message, sla_breach, monitor_down, monitor_up] }
+ *               mentionOnDown: { type: boolean, description: "Mention @here on status monitor down alerts and their reminders. No other event ever pings. Saved as false unless the webhook's events include monitor_down." }
  *     responses:
  *       201: { description: "Webhook created" }
  *       400: { description: "Validation failed (including a non-Discord URL)" }
@@ -63,6 +64,7 @@ const createSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(80, 'Name is too long'),
   url: z.string().max(512, 'URL is too long'),
   events: discordEventsSchema,
+  mentionOnDown: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -90,6 +92,7 @@ export default defineEventHandler(async (event) => {
 
   const id = crypto.randomUUID()
   const now = new Date()
+  const events = normalizeDiscordEvents(body.events)
   const [created] = await db
     .insert(discordWebhook)
     .values({
@@ -98,8 +101,10 @@ export default defineEventHandler(async (event) => {
       name: body.name,
       encryptedUrl: encryptDiscordWebhookUrl(id, parsed.url),
       urlHint: maskDiscordWebhookUrl(parsed.url),
-      events: normalizeDiscordEvents(body.events),
+      events,
       enabled: true,
+      // Only meaningful with down alerts: never stored on a webhook that would later gain them silently.
+      mentionOnDown: (body.mentionOnDown ?? false) && events.includes('monitor_down'),
       createdByUserId: session.user.id,
       createdAt: now,
       updatedAt: now,
