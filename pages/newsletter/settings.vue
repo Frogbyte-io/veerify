@@ -274,6 +274,7 @@ export default {
       this.isLoading = this.lists.length === 0
       this.error = null
       this.newsletterOff = false
+      this.isAll = false
       try {
         const context = await loadActiveProject()
         if (token !== this.loadToken) return
