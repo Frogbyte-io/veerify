@@ -1,7 +1,8 @@
 <template>
   <section class="space-y-2" data-testid="task-activity">
     <h2 class="text-sm font-semibold">Activity</h2>
-    <ol class="space-y-1 text-xs text-muted-foreground">
+    <Skeleton v-if="loading" class="h-12 w-full" />
+    <ol v-else class="space-y-1 text-xs text-muted-foreground">
       <li v-for="entry in entries" :key="entry.id" :data-testid="`task-activity-${entry.kind}`">
         <span class="font-medium text-foreground">{{ entry.actor?.name || 'Someone' }}</span>
         {{ describe(entry) }} · {{ formatDate(entry.createdAt) }}
@@ -21,11 +22,12 @@ export default {
     members: { type: Array, default: () => [] },
   },
   data() {
-    return { entries: [], request: 0 }
+    return { entries: [], loading: true, request: 0 }
   },
   watch: {
     api() {
       this.entries = []
+      this.loading = true
       this.load()
     },
   },
@@ -40,6 +42,8 @@ export default {
         if (request === this.request) this.entries = response.data || []
       } catch {
         // Keep what is shown; the next change tries again.
+      } finally {
+        if (request === this.request) this.loading = false
       }
     },
     describe(entry) {

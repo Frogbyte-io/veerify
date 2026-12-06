@@ -98,7 +98,9 @@
         >
           <option value="">Any epic</option>
           <option value="none">No epic</option>
-          <option v-if="filters.epic && !epicChoice" :value="filters.epic">Unknown epic</option>
+          <option v-if="filters.epic && filters.epic !== 'none' && !epicChoice" :value="filters.epic">
+            Unknown epic
+          </option>
           <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
         </select>
         <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
@@ -318,12 +320,14 @@ export default {
   },
 
   watch: {
-    'project.id'() {
+    'project.id'(id, previous) {
       this.moveEpoch++
       this.movesInFlight = 0
       this.refreshPending = false
       // A drag in progress when the board unmounted never reaches onDragEnd.
       this.dragging = false
+      // Epics belong to one project: an epic filter from the old one would empty the new board.
+      if (previous && this.filters.epic && this.filters.epic !== 'none') this.setFilter('epic', '')
     },
     '$route.query'(query) {
       if (this.$route.path !== '/tasks') return

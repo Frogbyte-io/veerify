@@ -18,7 +18,8 @@
         </button>
       </li>
     </ul>
-    <p v-else-if="!loading" class="text-sm text-muted-foreground">No links.</p>
+    <Skeleton v-else-if="loading" class="h-8 w-full" />
+    <p v-else class="text-sm text-muted-foreground">No links.</p>
     <form class="flex flex-wrap gap-2" @submit.prevent="add">
       <Input
         v-model="url"

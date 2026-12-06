@@ -137,8 +137,7 @@ const tasksPageMixin = {
         const response: any = await $fetch(this.tasksApi('/epics'))
         if (run === this.bootstrapRun) this.epics = response?.data || []
       } catch {
-        // Epic choices stay empty; tasks still work.
-        if (run === this.bootstrapRun) this.epics = []
+        // Tasks still work; a failed refresh keeps the choices already shown.
       }
     },
 

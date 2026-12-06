@@ -37,7 +37,8 @@
         </button>
       </li>
     </ul>
-    <p v-else-if="!loading" class="text-sm text-muted-foreground">No linked feedback.</p>
+    <Skeleton v-else-if="loading" class="h-8 w-full" />
+    <p v-else class="text-sm text-muted-foreground">No linked feedback.</p>
 
     <div class="relative">
       <Input
@@ -46,6 +47,8 @@
         aria-label="Search feedback to link"
         data-testid="task-feedback-search"
         @update:model-value="queueSearch"
+        @keydown.escape="results = []"
+        @blur="results = []"
       />
       <div
         v-if="results.length"
@@ -57,7 +60,7 @@
           type="button"
           class="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-muted/60"
           :data-testid="`task-feedback-result-${result.id}`"
-          @click="link(result)"
+          @mousedown.prevent="link(result)"
         >
           {{ result.title }}
         </button>

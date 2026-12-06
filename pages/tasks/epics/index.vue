@@ -70,8 +70,10 @@ export default {
   },
   methods: {
     async loadTasksData() {
+      const run = this.bootstrapRun
       const response = await $fetch(this.tasksApi('/epics'))
-      this.epics = response.data || []
+      // Another project was picked while this was loading.
+      if (run === this.bootstrapRun) this.epics = response.data || []
     },
     onTasksRealtimeChange() {
       if (this.ready) this.loadEpics()
