@@ -8,10 +8,15 @@ import {
   uniqueIndex,
   primaryKey,
   check,
+  date,
+  jsonb,
+  boolean,
+  unique,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
-import { project } from './feedback'
+import { feedback, project } from './feedback'
 
 /**
  * Tasks (the Tasks tool, `project.settings.tasksEnabled`). See `docs/plans/2026-12-06-tasks-module/design.md`
@@ -62,6 +67,7 @@ export const task = pgTable(
       .notNull()
       .references(() => project.id, { onDelete: 'cascade' }),
     number: integer('number').notNull(),
+    epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     // 'bug' | 'story' | 'task'
     type: text('type').notNull().default('task'),
     // 'backlog' | 'todo' | 'in_progress' | 'review' | 'done'
@@ -89,6 +95,7 @@ export const task = pgTable(
       table.status,
       table.position
     ),
+    epicIdx: index('task_epic_idx').on(table.epicId),
     typeCheck: check('task_type_check', sql`${table.type} in ('bug','story','task')`),
     statusCheck: check('task_status_check', sql`${table.status} in ('backlog','todo','in_progress','review','done')`),
     priorityCheck: check('task_priority_check', sql`${table.priority} in ('none','low','medium','high','urgent')`),
@@ -114,5 +121,152 @@ export const taskAssignee = pgTable(
   })
 )
 
+/** Epics group tasks. Their numbers come from `task_counter` too, shown as `VEER-E12` (`formatEpicKey`). */
+export const epic = pgTable(
+  'epic',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    // 'open' | 'closed'
+    status: text('status').notNull().default('open'),
+    targetDate: date('target_date', { mode: 'string' }),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectNumberIdx: uniqueIndex('epic_project_number_idx').on(table.projectId, table.number),
+    statusCheck: check('epic_status_check', sql`${table.status} in ('open','closed')`),
+  })
+)
+
+/** A comment on a task. `internal` comments never leave Veerify (no GitHub sync). */
+export const taskComment = pgTable(
+  'task_comment',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    authorUserId: text('author_user_id').references(() => user.id, { onDelete: 'set null' }),
+    // For comments synced from GitHub by people outside Veerify (Stage 07).
+    githubAuthor: jsonb('github_author').$type<{ login: string; avatarUrl?: string | null } | null>(),
+    // Markdown, mentions as `@[Name](user:<id>)` (`lib/task-mentions.ts`).
+    body: text('body').notNull(),
+    internal: boolean('internal').notNull().default(false),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    deletedAt: timestamp('deleted_at'),
+  },
+  (table) => ({
+    taskIdx: index('task_comment_task_idx').on(table.taskId, table.createdAt),
+  })
+)
+
+/** One row per mention in a task description (`commentId` null) or comment; the current text, not history. */
+export const taskMention = pgTable(
+  'task_mention',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    commentId: text('comment_id').references(() => taskComment.id, { onDelete: 'cascade' }),
+    // 'user' today; room for agents later.
+    kind: text('kind').notNull().default('user'),
+    mentionedUserId: text('mentioned_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    uniqueMention: unique('task_mention_unique')
+      .on(table.taskId, table.commentId, table.kind, table.mentionedUserId)
+      .nullsNotDistinct(),
+    userIdx: index('task_mention_user_idx').on(table.mentionedUserId),
+    kindCheck: check('task_mention_kind_check', sql`${table.kind} in ('user')`),
+  })
+)
+
+export const taskFeedbackLink = pgTable(
+  'task_feedback_link',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    feedbackId: text('feedback_id')
+      .notNull()
+      .references(() => feedback.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.feedbackId] }),
+    feedbackIdx: index('task_feedback_link_feedback_idx').on(table.feedbackId),
+  })
+)
+
+/** Who changed what on a task, and when (`lib/task-activity.ts` lists the kinds). */
+export const taskActivity = pgTable(
+  'task_activity',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskIdx: index('task_activity_task_idx').on(table.taskId, table.createdAt),
+  })
+)
+
+/** External links on a task (a URL today; T3 threads, PRs or drafts later). */
+export const taskLink = pgTable(
+  'task_link',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull().default('url'),
+    url: text('url').notNull(),
+    title: text('title'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskIdx: index('task_link_task_idx').on(table.taskId),
+  })
+)
+
 export type TaskRow = typeof task.$inferSelect
+export type EpicRow = typeof epic.$inferSelect
+export type TaskCommentRow = typeof taskComment.$inferSelect
+export type TaskActivityRow = typeof taskActivity.$inferSelect
+export type TaskLinkRow = typeof taskLink.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
