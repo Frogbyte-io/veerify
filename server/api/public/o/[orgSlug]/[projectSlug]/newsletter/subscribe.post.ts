@@ -33,9 +33,9 @@
  *               _hp: { type: string, description: Honeypot; must be empty }
  *     responses:
  *       202: { description: "Accepted. `data: { status: 'confirmation_sent' }`" }
- *       400: { description: Invalid body, email address, no list chosen, or consent not given }
+ *       400: { description: "Invalid body, email address, no list chosen, or consent not given" }
  *       403: { description: Project is not public }
- *       404: { description: Workspace, project or list not found, or Newsletter is off (`LIST_NOT_FOUND`) }
+ *       404: { description: "Workspace, project or list not found, or Newsletter is off (`LIST_NOT_FOUND`)" }
  *       409: { description: "A list's consent text changed since the page loaded (`CONSENT_TEXT_CHANGED`)" }
  *       429: { description: Rate limit exceeded }
  */

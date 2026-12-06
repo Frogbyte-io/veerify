@@ -35,8 +35,8 @@
  *               apiConsentAllowed: { type: boolean, default: false }
  *     responses:
  *       201: { description: "`data: { list }`" }
- *       400: { description: Validation failed, unknown product, or the project already has 20 lists }
- *       403: { description: Not a project admin, or Newsletter is off }
+ *       400: { description: "Validation failed, unknown product, or the project already has 20 lists" }
+ *       403: { description: "Not a project admin, or Newsletter is off" }
  *       409: { description: Slug already used in this project }
  */
 import { randomUUID } from 'node:crypto'

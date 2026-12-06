@@ -13,7 +13,7 @@
  *         schema: { type: string }
  *     responses:
  *       200: { description: "`data: { lists }`" }
- *       403: { description: No project access, or Newsletter is off (`NEWSLETTER_DISABLED`) }
+ *       403: { description: "No project access, or Newsletter is off (`NEWSLETTER_DISABLED`)" }
  *       404: { description: Project not found }
  */
 import { asc, eq } from 'drizzle-orm'

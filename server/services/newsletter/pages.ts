@@ -13,6 +13,25 @@ export function sendPage(event: H3Event, page: { title: string; body: string; st
   return renderNoticePage({ title: page.title, body: page.body })
 }
 
+/**
+ * A plain HTML form (the copy-paste website snippet) navigates to the response, so it gets a page, not JSON.
+ * Script callers send JSON or ask for JSON and keep getting the JSON body.
+ */
+export function wantsSignupPage(event: H3Event): boolean {
+  const headers = event.node.req.headers
+  const contentType = String(headers['content-type'] ?? '').toLowerCase()
+  return (
+    contentType.startsWith('application/x-www-form-urlencoded') && String(headers.accept ?? '').includes('text/html')
+  )
+}
+
+export function signupSentPage(event: H3Event) {
+  return sendPage(event, {
+    title: 'Check your email',
+    body: '<p>We sent you an email. Click the link in it to confirm your subscription.</p>',
+  })
+}
+
 export function invalidLinkPage(event: H3Event) {
   return sendPage(event, {
     status: 404,

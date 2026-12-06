@@ -16,7 +16,8 @@
  *         schema: { type: string }
  *     responses:
  *       200: { description: Preferences page (text/html) }
- *       404: { description: Invalid link, or the subscriber was deleted (text/html) }
+ *       404: { description: "Invalid link, or the subscriber was deleted (text/html)" }
+ *       429: { description: Too many requests }
  */
 import { requireRateLimit } from '~/server/utils/rate-limit'
 import { loadPreferences } from '~/server/services/newsletter/preferences'

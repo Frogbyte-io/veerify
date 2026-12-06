@@ -21,7 +21,7 @@
  *         schema: { type: string }
  *     responses:
  *       200: { description: "`data: { subscriber, subscriptions, consentHistory }`" }
- *       403: { description: No project access, Newsletter is off, or called with a personal API key }
+ *       403: { description: "No project access, Newsletter is off, or called with a personal API key" }
  *       404: { description: Subscriber not found }
  */
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'

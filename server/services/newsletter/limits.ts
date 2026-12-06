@@ -5,7 +5,7 @@ export const NEWSLETTER_API_IP_LIMIT = { maxRequests: 120, windowSeconds: 60, id
 /** Server API, per server key: a site's whole signup traffic. */
 export const NEWSLETTER_API_KEY_LIMIT = { maxRequests: 3000, windowSeconds: 3600, identifier: 'newsletter-api-key' }
 
-/** Browser endpoint and public site box, per list and visitor IP. */
+/** Per visitor IP: per list on the browser endpoint, per project on the public site box. */
 export const NEWSLETTER_VISITOR_LIMIT = { maxRequests: 5, windowSeconds: 600, identifier: 'newsletter-visitor' }
 /** Browser endpoint and public site box, per project across all visitors: caps confirmation mail a botnet can cause. */
 export const NEWSLETTER_PROJECT_LIMIT = { maxRequests: 300, windowSeconds: 3600, identifier: 'newsletter-project' }

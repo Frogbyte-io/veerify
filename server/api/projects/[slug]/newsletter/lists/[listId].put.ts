@@ -37,7 +37,7 @@
  *     responses:
  *       200: { description: "`data: { list }`" }
  *       400: { description: Validation failed }
- *       403: { description: Not a project admin, or Newsletter is off }
+ *       403: { description: "Not a project admin, or Newsletter is off" }
  *       404: { description: List not found (`LIST_NOT_FOUND`) }
  *       409: { description: Slug already used in this project }
  */

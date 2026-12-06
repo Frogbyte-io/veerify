@@ -182,6 +182,8 @@ export default {
 
   methods: {
     async init() {
+      // A subscriber from the previous project must not stay open in the new one.
+      this.openId = null
       this.isLoading = true
       this.error = null
       this.newsletterOff = false

@@ -6689,8 +6689,10 @@ export const openapiPaths = {
           "description": "Confirmation page (text/html)"
         },
         "404": {
-          "description": "Unknown",
-          "used or expired link (text/html)": null
+          "description": "Unknown, used or expired link (text/html)"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     },
@@ -6717,8 +6719,10 @@ export const openapiPaths = {
           "description": "Confirmed (text/html)"
         },
         "404": {
-          "description": "Unknown",
-          "used or expired link (text/html)": null
+          "description": "Unknown, used or expired link (text/html)"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     }
@@ -6747,8 +6751,10 @@ export const openapiPaths = {
           "description": "Preferences page (text/html)"
         },
         "404": {
-          "description": "Invalid link",
-          "or the subscriber was deleted (text/html)": null
+          "description": "Invalid link, or the subscriber was deleted (text/html)"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     },
@@ -6815,8 +6821,10 @@ export const openapiPaths = {
           "description": "Unsubscribed (text/html)"
         },
         "404": {
-          "description": "Invalid link",
-          "or the subscriber was deleted (text/html)": null
+          "description": "Invalid link, or the subscriber was deleted (text/html)"
+        },
+        "429": {
+          "description": "Too many requests"
         }
       }
     }
@@ -10162,8 +10170,7 @@ export const openapiPaths = {
           "description": "`data: { lists }`"
         },
         "403": {
-          "description": "No project access",
-          "or Newsletter is off (`NEWSLETTER_DISABLED`)": null
+          "description": "No project access, or Newsletter is off (`NEWSLETTER_DISABLED`)"
         },
         "404": {
           "description": "Project not found"
@@ -10254,13 +10261,10 @@ export const openapiPaths = {
           "description": "`data: { list }`"
         },
         "400": {
-          "description": "Validation failed",
-          "unknown product": null,
-          "or the project already has 20 lists": null
+          "description": "Validation failed, unknown product, or the project already has 20 lists"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Newsletter is off": null
+          "description": "Not a project admin, or Newsletter is off"
         },
         "409": {
           "description": "Slug already used in this project"
@@ -10299,8 +10303,7 @@ export const openapiPaths = {
           "description": "Deleted"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Newsletter is off": null
+          "description": "Not a project admin, or Newsletter is off"
         },
         "404": {
           "description": "List not found (`LIST_NOT_FOUND`)"
@@ -10394,8 +10397,7 @@ export const openapiPaths = {
           "description": "Validation failed"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Newsletter is off": null
+          "description": "Not a project admin, or Newsletter is off"
         },
         "404": {
           "description": "List not found (`LIST_NOT_FOUND`)"
@@ -10476,8 +10478,7 @@ export const openapiPaths = {
           "description": "Invalid query"
         },
         "403": {
-          "description": "No project access",
-          "or Newsletter is off": null
+          "description": "No project access, or Newsletter is off"
         },
         "404": {
           "description": "Project not found"
@@ -10489,7 +10490,7 @@ export const openapiPaths = {
         "Newsletter"
       ],
       "summary": "Add a subscriber",
-      "description": "Any project member. The person gets a confirmation email and is subscribed only once they confirm: a team member cannot give consent on someone's behalf. Use an import for lists that already have consent. Suppressed addresses are accepted and ignored (`suppressed: true`).\n",
+      "description": "Any project member. The person gets a confirmation email and is subscribed only once they confirm: a team member cannot give consent on someone's behalf. Suppressed addresses are accepted and ignored (`suppressed: true`).\n",
       "operationId": "addNewsletterSubscriber",
       "parameters": [
         {
@@ -10543,8 +10544,7 @@ export const openapiPaths = {
           "description": "Validation failed"
         },
         "403": {
-          "description": "No project access",
-          "or Newsletter is off": null
+          "description": "No project access, or Newsletter is off"
         },
         "404": {
           "description": "A list does not exist in this project (`LIST_NOT_FOUND`)"
@@ -10586,8 +10586,7 @@ export const openapiPaths = {
           "description": "Deleted"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Newsletter is off": null
+          "description": "Not a project admin, or Newsletter is off"
         },
         "404": {
           "description": "Subscriber not found"
@@ -10624,9 +10623,7 @@ export const openapiPaths = {
           "description": "`data: { subscriber, subscriptions, consentHistory }`"
         },
         "403": {
-          "description": "No project access",
-          "Newsletter is off": null,
-          "or called with a personal API key": null
+          "description": "No project access, Newsletter is off, or called with a personal API key"
         },
         "404": {
           "description": "Subscriber not found"
@@ -11575,7 +11572,7 @@ export const openapiPaths = {
         "Public"
       ],
       "summary": "Subscribe to a newsletter list from a browser",
-      "description": "For signup forms on a customer's website. Off unless the list has website signups switched on, and accepted only from the list's allowed origins (checked against the `Origin` header; CORS is granted to those origins only). `consent` must be true: show an unticked checkbox with the list's consent text. The person always gets a confirmation email first (double opt-in). `lists` may name the public ids of other lists of the same project that accept website signups from this origin. The `_hp` honeypot must be empty. Accepts JSON or form-encoded fields (`email`, `name`, `timezone`, `locale`, `lists`, `consent`, `consent_version`, `_page_url`, `_hp`). Optionally send the consent text version the form showed (`consentVersions` keyed by public id in JSON, or `consent_version` for this list); a stale version is refused with 409 so the consent history never records wording the visitor did not see. The answer is the same whether or not the address was already subscribed.\n",
+      "description": "For signup forms on a customer's website. Off unless the list has website signups switched on, and accepted only from the list's allowed origins (checked against the `Origin` header; CORS is granted to those origins only). `consent` must be true: show an unticked checkbox with the list's consent text. The person always gets a confirmation email first (double opt-in). `lists` may name the public ids of other lists of the same project that accept website signups from this origin. The `_hp` honeypot must be empty. Accepts JSON or form-encoded fields (`email`, `name`, `timezone`, `locale`, `lists`, `consent`, `consent_version`, `_page_url`, `_hp`). A form-encoded post that accepts `text/html` (a plain HTML form) gets a \"check your email\" page instead of JSON. Optionally send the consent text version the form showed (`consentVersions` keyed by public id in JSON, or `consent_version` for this list); a stale version is refused with 409 so the consent history never records wording the visitor did not see. The answer is the same whether or not the address was already subscribed.\n",
       "operationId": "subscribeNewsletterFromBrowser",
       "security": [],
       "parameters": [
@@ -11593,9 +11590,7 @@ export const openapiPaths = {
           "description": "Accepted; a confirmation email is on its way. `data: { status: 'confirmation_sent' }`"
         },
         "400": {
-          "description": "Invalid body",
-          "email address": null,
-          "or consent not given": null
+          "description": "Invalid body, email address, or consent not given"
         },
         "403": {
           "description": "Origin not allowed (`ORIGIN_NOT_ALLOWED`)"
@@ -11969,18 +11964,13 @@ export const openapiPaths = {
           "description": "Accepted. `data: { status: 'confirmation_sent' }`"
         },
         "400": {
-          "description": "Invalid body",
-          "email address": null,
-          "no list chosen": null,
-          "or consent not given": null
+          "description": "Invalid body, email address, no list chosen, or consent not given"
         },
         "403": {
           "description": "Project is not public"
         },
         "404": {
-          "description": "Workspace",
-          "project or list not found": null,
-          "or Newsletter is off (`LIST_NOT_FOUND`)": null
+          "description": "Workspace, project or list not found, or Newsletter is off (`LIST_NOT_FOUND`)"
         },
         "409": {
           "description": "A list's consent text changed since the page loaded (`CONSENT_TEXT_CHANGED`)"
@@ -17373,6 +17363,11 @@ export const openapiPaths = {
       "summary": "Subscribe someone to newsletter lists from a website backend",
       "description": "Takes a project server key (`Authorization: Bearer vfy_srv_...`), never a browser. Subscribes the address to the named lists of the key's project. New subscriptions are `pending` and the person gets a confirmation email (double opt-in). Pass `consent.confirmed: true` only when your site already collected and can prove consent, and only for lists that allow it (`apiConsentAllowed`); the subscription then starts `confirmed` and the consent history records the attestation. Someone who unsubscribed always has to confirm again. Addresses suppressed in the workspace are accepted and ignored (`suppressed: true`). Calling again for a confirmed subscriber changes nothing except name, locale, timezone and fields.\n",
       "operationId": "subscribeNewsletterFromServer",
+      "security": [
+        {
+          "serverKeyAuth": []
+        }
+      ],
       "requestBody": {
         "required": true,
         "content": {
@@ -17485,8 +17480,7 @@ export const openapiPaths = {
           "description": "Invalid body or email address"
         },
         "401": {
-          "description": "Missing",
-          "unknown or revoked server key": null
+          "description": "Missing, unknown or revoked server key"
         },
         "403": {
           "description": "Newsletter is off (`NEWSLETTER_DISABLED`), or a list does not accept attested consent (`CONSENT_NOT_ALLOWED`)"

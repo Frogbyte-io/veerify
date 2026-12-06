@@ -19,7 +19,7 @@
  *         schema: { type: string }
  *     responses:
  *       200: { description: Deleted }
- *       403: { description: Not a project admin, or Newsletter is off }
+ *       403: { description: "Not a project admin, or Newsletter is off" }
  *       404: { description: List not found (`LIST_NOT_FOUND`) }
  */
 import { eq, sql } from 'drizzle-orm'

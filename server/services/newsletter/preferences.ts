@@ -4,7 +4,7 @@
  * RFC 8058 one-click request.
  */
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, lte, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
@@ -186,7 +186,7 @@ export async function unsubscribe(
   )
   if (!targets.length) return []
 
-  await db.transaction(async (tx) => {
+  const changedIds = await db.transaction(async (tx) => {
     const changed = await tx
       .update(newsletterSubscription)
       .set({ status: 'unsubscribed', confirmTokenHash: null, unsubscribedAt: now, updatedAt: now })
@@ -196,7 +196,9 @@ export async function unsubscribe(
           inArray(
             newsletterSubscription.listId,
             targets.map((list) => list.listId)
-          )
+          ),
+          // A concurrent unsubscribe already recorded its event.
+          ne(newsletterSubscription.status, 'unsubscribed')
         )
       )
       .returning({ listId: newsletterSubscription.listId })
@@ -218,7 +220,8 @@ export async function unsubscribe(
         }))
       )
     }
+    return new Set(changed.map((row) => row.listId))
   })
 
-  return targets.map((list) => list.name)
+  return targets.filter((list) => changedIds.has(list.listId)).map((list) => list.name)
 }

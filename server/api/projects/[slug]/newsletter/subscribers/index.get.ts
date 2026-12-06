@@ -21,7 +21,7 @@
  *     responses:
  *       200: { description: "`data: { subscribers, nextCursor }`" }
  *       400: { description: Invalid query }
- *       403: { description: No project access, or Newsletter is off }
+ *       403: { description: "No project access, or Newsletter is off" }
  *       404: { description: Project not found }
  */
 import { and, desc, eq, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm'

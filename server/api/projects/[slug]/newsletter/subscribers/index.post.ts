@@ -6,7 +6,7 @@
  *     summary: Add a subscriber
  *     description: >
  *       Any project member. The person gets a confirmation email and is subscribed only once they confirm: a team
- *       member cannot give consent on someone's behalf. Use an import for lists that already have consent.
+ *       member cannot give consent on someone's behalf.
  *       Suppressed addresses are accepted and ignored (`suppressed: true`).
  *     operationId: addNewsletterSubscriber
  *     parameters:
@@ -29,7 +29,7 @@
  *     responses:
  *       201: { description: "`data: { subscriberId, suppressed, lists: [{ listId, status }], confirmationRequired, confirmationSent }`. `confirmationRequired`: a confirmation email was due for at least one list (not for lists already confirmed, or mailed in the last 10 minutes). `confirmationSent`: the mail server accepted it." }
  *       400: { description: Validation failed }
- *       403: { description: No project access, or Newsletter is off }
+ *       403: { description: "No project access, or Newsletter is off" }
  *       404: { description: A list does not exist in this project (`LIST_NOT_FOUND`) }
  *       429: { description: Too many adds by this member or in this project in the last hour }
  */
@@ -57,14 +57,15 @@ const bodySchema = z
 
 export default defineEventHandler(async (event) => {
   const { project, session } = await requireNewsletterProject(event)
-  await requireRateLimit(event, { ...NEWSLETTER_ADMIN_ADD_USER_LIMIT, subject: session.user.id })
-  await requireRateLimit(event, { ...NEWSLETTER_ADMIN_ADD_PROJECT_LIMIT, subject: project.id })
   const body = await validateBody(event, bodySchema)
   const email = normalizeSubscriberEmail(body.email)
   if (!email) throw validationFailed('Enter a valid email address', [{ path: ['email'], message: 'Invalid email' }])
 
   const { lists, missing } = await findProjectLists(project.id, body.listIds, 'id')
   if (missing.length) throw listNotFound()
+  // Charged only for adds that would be filed, so malformed requests cannot use up the project's budget.
+  await requireRateLimit(event, { ...NEWSLETTER_ADMIN_ADD_USER_LIMIT, subject: session.user.id })
+  await requireRateLimit(event, { ...NEWSLETTER_ADMIN_ADD_PROJECT_LIMIT, subject: project.id })
 
   const result = await subscribe({
     project,

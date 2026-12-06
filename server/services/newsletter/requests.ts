@@ -39,7 +39,7 @@ export const apiSubscribeSchema = z
         /** True: the website already collected consent; the subscription starts confirmed. */
         confirmed: z.literal(true),
         /** The wording the person agreed to on the website. Defaults to the list's consent text. */
-        text: z.string().max(NEWSLETTER_LIMITS.consentTextLength).optional(),
+        text: z.string().trim().min(1).max(NEWSLETTER_LIMITS.consentTextLength).optional(),
         /** When they agreed (ISO 8601). Defaults to now; may not be in the future. */
         at: z.string().datetime({ offset: true }).optional(),
         /** Where they agreed, e.g. the signup page URL. */

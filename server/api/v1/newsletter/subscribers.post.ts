@@ -13,6 +13,8 @@
  *       confirm again. Addresses suppressed in the workspace are accepted and ignored (`suppressed: true`).
  *       Calling again for a confirmed subscriber changes nothing except name, locale, timezone and fields.
  *     operationId: subscribeNewsletterFromServer
+ *     security:
+ *       - serverKeyAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -47,7 +49,7 @@
  *     responses:
  *       200: { description: "`data: { subscriberId, suppressed, lists: [{ listId, status }], confirmationRequired }`" }
  *       400: { description: Invalid body or email address }
- *       401: { description: Missing, unknown or revoked server key }
+ *       401: { description: "Missing, unknown or revoked server key" }
  *       403: { description: "Newsletter is off (`NEWSLETTER_DISABLED`), or a list does not accept attested consent (`CONSENT_NOT_ALLOWED`)" }
  *       404: { description: "A named list does not exist in the key's project (`LIST_NOT_FOUND`)" }
  *       413: { description: Body larger than 16 KiB }

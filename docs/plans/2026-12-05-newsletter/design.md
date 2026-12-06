@@ -80,20 +80,20 @@ newsletters; RSS-to-email beyond the changelog digest.
 
 ## 4. GDPR baseline
 
-| Requirement                       | How it is met                                                                                                        |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Consent with proof (Art. 7(1))    | `newsletter_consent_event` per action: source, consent text version, hashed IP, user agent, time                     |
-| Granular, unbundled (Art. 7(2))   | One checkbox per list on the signup box, never pre-ticked; consent text per list, versioned                          |
-| Easy withdrawal (Art. 7(3), 21)   | Unsubscribe link in every email, no login; `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058)                 |
-| Erasure (Art. 17)                 | `eraseContact` extended: deletes subscriber, subscriptions, consent events and sends; keeps the hashed suppression   |
-| Access, portability (Art. 15, 20) | Per-person JSON export (subscriptions, consent history, sends); list export as CSV, audit-logged                     |
-| Minimisation (Art. 5(1)(c))       | Email required; name, locale, timezone optional; up to 10 custom fields per list, no free-form profile data          |
-| Retention (Art. 5(1)(e))          | Unconfirmed rows deleted after 30 days; per-recipient send rows purged after 13 months, aggregates kept              |
-| Tracking (ePrivacy 5(3))          | Off by default; turning it on appends a disclosure line to every list's consent text (new version)                   |
-| Lawful basis for imports (Art. 6) | Attestation stored per import and per row (D7)                                                                       |
-| Accuracy (Art. 5(1)(d))           | Hard bounces and complaints suppress; three soft bounces in 30 days pause the subscriber                             |
-| Sender identity (Art. 13)         | Required footer: legal name, postal address, privacy policy link (project settings); sending blocked until filled    |
-| Processor duties (Art. 28, 30)    | DPA and subprocessor list name the sending provider; audit log of imports, exports, deletes and consent text changes |
+| Requirement                       | How it is met                                                                                                         |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Consent with proof (Art. 7(1))    | `newsletter_consent_event` per action: source, consent text version, hashed IP, user agent, time                      |
+| Granular, unbundled (Art. 7(2))   | One checkbox per list on the signup box, never pre-ticked; consent text per list, versioned                           |
+| Easy withdrawal (Art. 7(3), 21)   | Unsubscribe link in every email, no login; `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058)                  |
+| Erasure (Art. 17)                 | `eraseContact` extended: deletes subscriber, subscriptions, consent events and sends; keeps the workspace suppression |
+| Access, portability (Art. 15, 20) | Per-person JSON export (subscriptions, consent history, sends); list export as CSV, audit-logged                      |
+| Minimisation (Art. 5(1)(c))       | Email required; name, locale, timezone optional; up to 10 custom fields per list, no free-form profile data           |
+| Retention (Art. 5(1)(e))          | Unconfirmed rows deleted after 30 days; per-recipient send rows purged after 13 months, aggregates kept               |
+| Tracking (ePrivacy 5(3))          | Off by default; turning it on appends a disclosure line to every list's consent text (new version)                    |
+| Lawful basis for imports (Art. 6) | Attestation stored per import and per row (D7)                                                                        |
+| Accuracy (Art. 5(1)(d))           | Hard bounces and complaints suppress; three soft bounces in 30 days pause the subscriber                              |
+| Sender identity (Art. 13)         | Required footer: legal name, postal address, privacy policy link (project settings); sending blocked until filled     |
+| Processor duties (Art. 28, 30)    | DPA and subprocessor list name the sending provider; audit log of imports, exports, deletes and consent text changes  |
 
 IP addresses are stored as `hmac(ip)` with the same keyed hash as `marketing-email-hash`, never in plain text.
 
@@ -126,8 +126,8 @@ newsletter_subscription
 
 newsletter_consent_event
   id, subscriberId, listId, action: 'requested'|'confirmed'|'unsubscribed'|'imported'|'api_attested',
-  source: 'api'|'form'|'public_site'|'import'|'admin', sourceDetail (form URL, key prefix, import id),
-  consentTextVersion, ipHash?, userAgent?, attestedByUserId?, lawfulBasis?, at
+  source: 'api'|'form'|'public_site'|'import'|'admin'|'email_link', sourceDetail (form URL, key prefix, import id),
+  consentText, consentTextVersion, ipHash?, userAgent?, attestedByUserId?, lawfulBasis?, at
 
 newsletter_template
   id, projectId, name, kind: 'layout'|'custom_html', layoutKey?, html?, blocks jsonb?, isDefault
@@ -170,7 +170,8 @@ changes `newsletter_subscription`; "unsubscribe from all" sets every subscriptio
 | `GET /api/newsletter/u/[token]`                    | Token                                          | Preference page: per list, or all             |
 | `POST /api/newsletter/u/[token]`                   | Token                                          | RFC 8058 one-click target                     |
 
-`publicId` is per list group (one public signup config can offer several lists), mirroring `support_form`.
+`publicId` is per list. A website form may add other lists of the same project that accept signups from its
+origin by sending their public IDs in `lists`.
 Responses never reveal whether an address was already subscribed.
 
 ### 6.2 Double opt-in rules (D4)
@@ -178,9 +179,9 @@ Responses never reveal whether an address was already subscribed.
 - Browser sources always create `pending` subscriptions and send a confirmation email. The token is stored as a
   hash and expires with the row (30 days).
 - The server API creates `pending` by default. It may pass `consent: { confirmed: true, text, at, source }`
-  only when the key has the `newsletter:attest` scope, which a project admin grants on key creation with a
-  warning. The request is then recorded as `api_attested` with the key prefix.
-- Re-subscribing an unsubscribed address always goes through confirmation, even with the attest scope.
+  only for lists where a project admin turned on `apiConsentAllowed`. The request is then recorded as
+  `api_attested` with the key prefix.
+- Re-subscribing an unsubscribed address always goes through confirmation, even on such a list.
 - A suppressed address is accepted silently and never stored or emailed.
 
 ### 6.3 Subscribe notifications (D6)
@@ -347,7 +348,7 @@ Answered December 5, 2026.
 
 ### N1 (built)
 
-- Schema `server/database/schema/newsletter.ts`, migration `0075_newsletter`: lists, subscribers, subscriptions,
+- Schema `server/database/schema/newsletter.ts`, migration `0078_newsletter`: lists, subscribers, subscriptions,
   consent events. Lists gained `apiConsentAllowed` (per list, off by default) instead of a key scope: project keys
   have no scopes, and the decision is about the list's consent wording, not the key.
 - Entry points: server API, browser endpoint (per-list `publicId`; extra lists by public id), public site box

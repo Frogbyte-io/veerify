@@ -16,7 +16,8 @@
  *         schema: { type: string }
  *     responses:
  *       200: { description: Confirmation page (text/html) }
- *       404: { description: Unknown, used or expired link (text/html) }
+ *       404: { description: "Unknown, used or expired link (text/html)" }
+ *       429: { description: Too many requests }
  */
 import { requireRateLimit } from '~/server/utils/rate-limit'
 import { escapeHtmlText } from '~/server/utils/marketing-notice-page'

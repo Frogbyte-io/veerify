@@ -11,7 +11,8 @@
  *       The person always gets a confirmation email first (double opt-in). `lists` may name the public ids of
  *       other lists of the same project that accept website signups from this origin. The `_hp` honeypot must be
  *       empty. Accepts JSON or form-encoded fields (`email`, `name`, `timezone`, `locale`, `lists`, `consent`,
- *       `consent_version`, `_page_url`, `_hp`). Optionally send the consent text version the form showed
+ *       `consent_version`, `_page_url`, `_hp`). A form-encoded post that accepts `text/html` (a plain HTML form)
+ *       gets a "check your email" page instead of JSON. Optionally send the consent text version the form showed
  *       (`consentVersions` keyed by public id in JSON, or `consent_version` for this list); a stale version is
  *       refused with 409 so the consent history never records wording the visitor did not see. The answer is
  *       the same whether or not the address was already subscribed.
@@ -24,7 +25,7 @@
  *         schema: { type: string }
  *     responses:
  *       202: { description: "Accepted; a confirmation email is on its way. `data: { status: 'confirmation_sent' }`" }
- *       400: { description: Invalid body, email address, or consent not given }
+ *       400: { description: "Invalid body, email address, or consent not given" }
  *       403: { description: "Origin not allowed (`ORIGIN_NOT_ALLOWED`)" }
  *       409: { description: "The list's consent text changed since the form was shown (`CONSENT_TEXT_CHANGED`)" }
  *       404: { description: "Unknown list, website signups off, or Newsletter off (`LIST_NOT_FOUND`)" }
@@ -32,6 +33,7 @@
  *       415: { description: Unsupported content type }
  *       429: { description: Rate limit exceeded }
  */
+import { signupSentPage, wantsSignupPage } from '~/server/services/newsletter/pages'
 import { createLogger } from '~/server/utils/logger'
 import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse } from '~/server/utils/response'
@@ -71,6 +73,7 @@ export default defineEventHandler(async (event) => {
 
   if (signup.honeypot.trim() !== '') {
     logger.info('Dropped a newsletter signup that filled the honeypot', { listId: list.id })
+    if (wantsSignupPage(event)) return signupSentPage(event)
     setResponseStatus(event, 202)
     return createSuccessResponse({ status: 'confirmation_sent' })
   }
@@ -116,6 +119,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // The same answer for new, pending, confirmed and suppressed addresses.
+  if (wantsSignupPage(event)) return signupSentPage(event)
   setResponseStatus(event, 202)
   return createSuccessResponse({ status: 'confirmation_sent' })
 })

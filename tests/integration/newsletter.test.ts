@@ -153,6 +153,7 @@ interface CallOptions {
   contentType?: string
   origin?: string | null
   ip?: string
+  accept?: string
 }
 
 async function call(path: string, options: CallOptions = {}) {
@@ -164,6 +165,7 @@ async function call(path: string, options: CallOptions = {}) {
   }
   if (options.key) headers.authorization = `Bearer ${options.key}`
   if (options.origin) headers.origin = options.origin
+  if (options.accept) headers.accept = options.accept
   const hasBody = !['GET', 'OPTIONS', 'DELETE'].includes(method)
   const response = await handle(
     new Request(`http://veerify.test${path}`, {
@@ -505,6 +507,20 @@ describe('browser endpoint', () => {
     expect(subscriptions.map((row) => row.status)).toEqual(['pending', 'pending'])
     const events = await eventsOf(subscriber!.id)
     expect(events[0]).toMatchObject({ source: 'form', sourceDetail: 'https://shop.example.test/blog' })
+  })
+
+  it('shows a page instead of JSON when a plain HTML form posts', async () => {
+    const body = new URLSearchParams({ email: email('html-form'), consent: 'on' })
+    const response = await subscribeBrowser(`nl_pub_${ids.news}`, undefined, {
+      rawBody: body.toString(),
+      contentType: 'application/x-www-form-urlencoded',
+      accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/html')
+    expect(response.text).toContain('Check your email')
+    // The email goes out in the background; let it land before the next test resets the mailbox.
+    await vi.waitFor(() => expect(mail.sent).toHaveLength(1))
   })
 })
 

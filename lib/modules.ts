@@ -83,7 +83,7 @@ export const MODULES: readonly VeerifyModule[] = [
     key: 'newsletterEnabled',
     label: 'Newsletter',
     icon: 'lucide:mail',
-    description: 'Collect subscribers with their consent and send newsletters to them',
+    description: 'Collect newsletter subscribers with double opt-in and a consent record',
     dataLabel: 'newsletter lists and subscribers',
     default: false,
   },

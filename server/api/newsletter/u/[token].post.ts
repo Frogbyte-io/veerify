@@ -33,7 +33,8 @@
  *               List-Unsubscribe: { type: string, enum: [One-Click] }
  *     responses:
  *       200: { description: Unsubscribed (text/html) }
- *       404: { description: Invalid link, or the subscriber was deleted (text/html) }
+ *       404: { description: "Invalid link, or the subscriber was deleted (text/html)" }
+ *       429: { description: Too many requests }
  */
 import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'

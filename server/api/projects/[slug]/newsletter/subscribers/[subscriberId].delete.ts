@@ -20,7 +20,7 @@
  *         schema: { type: string }
  *     responses:
  *       200: { description: Deleted }
- *       403: { description: Not a project admin, or Newsletter is off }
+ *       403: { description: "Not a project admin, or Newsletter is off" }
  *       404: { description: Subscriber not found }
  */
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
