@@ -1,23 +1,21 @@
 <template>
-  <div class="space-y-6" data-testid="changelog-editor">
+  <div class="space-y-5" data-testid="changelog-editor">
     <ChangelogEditorSkeleton v-if="isLoading" />
 
-    <Card v-else-if="loadError">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">Failed to load the entry</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ loadError }}</p>
-        <Button variant="outline" @click="load">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try again
-        </Button>
-      </CardContent>
-    </Card>
+    <div v-else-if="loadError" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-6 w-6 text-destructive" />
+      <p class="mb-2 text-sm font-medium">Failed to load the entry</p>
+      <p class="text-sm text-muted-foreground mb-4">{{ loadError }}</p>
+      <Button variant="outline" @click="load">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try again
+      </Button>
+    </div>
 
     <template v-else>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
-          <Badge :variant="isPublished ? 'default' : 'outline'" class="capitalize">{{ status }}</Badge>
+          <Badge :variant="isPublished ? 'success' : 'muted'" class="capitalize">{{ status }}</Badge>
           <a
             v-if="isPublished && publicUrl"
             :href="publicUrl"
@@ -121,7 +119,7 @@
             v-for="label in labelOptions"
             :key="label"
             type="button"
-            class="rounded-full border px-3 py-1 text-sm capitalize transition-colors"
+            class="rounded-full border px-2.5 py-0.5 text-[13px] capitalize transition-colors"
             :class="labels.includes(label) ? 'bg-primary text-primary-foreground border-primary' : 'hover:bg-accent'"
             :aria-pressed="labels.includes(label)"
             :data-testid="`changelog-label-${label}`"
@@ -476,7 +474,7 @@ export default {
 
     chipClass(active) {
       return cn(
-        'rounded-full border px-3 py-1 text-sm transition-colors',
+        'inline-flex h-7 items-center rounded-full border px-2.5 text-xs transition-colors',
         active ? 'bg-primary text-primary-foreground border-primary' : 'hover:bg-accent'
       )
     },

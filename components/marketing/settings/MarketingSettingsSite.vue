@@ -1,29 +1,27 @@
 <template>
-  <Card id="site" class="scroll-mt-20" data-testid="marketing-settings-site">
-    <CardHeader>
-      <div class="flex min-w-0 flex-col items-start gap-3 sm:flex-row sm:justify-between">
-        <div class="min-w-0">
-          <CardTitle role="heading" aria-level="2">Site</CardTitle>
-          <CardDescription>
-            The website Marketing audits and monitors. You must prove you own it before anything runs.
-          </CardDescription>
-        </div>
-        <Badge v-if="site && site.verified" variant="default" class="shrink-0" data-testid="marketing-site-verified">
-          <Icon name="lucide:check" />
-          Verified{{ methodLabel ? ` (${methodLabel})` : '' }}
-        </Badge>
-        <Badge v-else-if="site" variant="outline" class="shrink-0" data-testid="marketing-site-unverified">
-          <Icon name="lucide:clock" />
-          Not verified
-        </Badge>
-      </div>
-    </CardHeader>
+  <SettingsSection
+    id="site"
+    class="scroll-mt-20"
+    data-testid="marketing-settings-site"
+    title="Site"
+    description="The website Marketing audits and monitors. You must prove you own it before anything runs."
+  >
+    <template v-if="site" #actions>
+      <Badge v-if="site.verified" variant="success" class="shrink-0" data-testid="marketing-site-verified">
+        <Icon name="lucide:check" />
+        Verified{{ methodLabel ? ` (${methodLabel})` : '' }}
+      </Badge>
+      <Badge v-else variant="warning" class="shrink-0" data-testid="marketing-site-unverified">
+        <Icon name="lucide:clock" />
+        Not verified
+      </Badge>
+    </template>
 
-    <CardContent class="min-w-0 space-y-5">
-      <p v-if="!canManage" class="rounded-md border border-muted bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-        Only project admins can change the site or verify it.
-      </p>
+    <p v-if="!canManage" class="bg-muted/40 px-4 py-2.5 text-[13px] text-muted-foreground">
+      Only project admins can change the site or verify it.
+    </p>
 
+    <div class="min-w-0 space-y-5 p-4">
       <form class="space-y-2" @submit.prevent="saveOrigin" @keydown.esc="origin = site?.origin || ''">
         <Label for="marketing-site-origin">Site address</Label>
         <div class="flex flex-col gap-2 sm:flex-row">
@@ -54,8 +52,11 @@
         <p v-if="saveError" class="text-sm text-destructive" role="alert">{{ saveError }}</p>
       </form>
 
-      <div v-if="site && verification && !site.verified" class="space-y-4" data-testid="marketing-site-verification">
-        <Separator />
+      <div
+        v-if="site && verification && !site.verified"
+        class="-mx-4 space-y-4 border-t px-4 pt-4"
+        data-testid="marketing-site-verification"
+      >
         <div>
           <p class="text-sm font-medium">Verify ownership</p>
           <p class="text-xs text-muted-foreground mt-0.5">Pick one method, set it up, then press Verify.</p>
@@ -112,11 +113,14 @@
           </div>
         </div>
 
-        <div v-if="site.lastVerificationError" class="rounded-md border border-destructive/30 bg-destructive/5 p-3">
-          <p class="text-sm text-destructive" role="alert" data-testid="marketing-site-verify-error">
-            {{ site.lastVerificationError }}
-          </p>
-        </div>
+        <p
+          v-if="site.lastVerificationError"
+          class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          role="alert"
+          data-testid="marketing-site-verify-error"
+        >
+          {{ site.lastVerificationError }}
+        </p>
 
         <Button :disabled="!canManage || verifying" data-testid="marketing-site-verify" @click="verify">
           <Icon v-if="verifying" name="lucide:loader-circle" class="w-4 h-4 mr-2 animate-spin" />
@@ -125,8 +129,8 @@
         </Button>
         <p v-if="verifyError" class="text-sm text-destructive" role="alert">{{ verifyError }}</p>
       </div>
-    </CardContent>
-  </Card>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

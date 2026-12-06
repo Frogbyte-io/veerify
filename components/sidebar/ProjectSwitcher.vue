@@ -29,7 +29,7 @@
             <div
               v-if="compact && loadError"
               data-testid="project-switcher-compact-error"
-              class="flex aspect-square size-8 items-center justify-center rounded-lg bg-red-500/10 text-red-500"
+              class="flex aspect-square size-8 items-center justify-center rounded-md bg-destructive/10 text-destructive"
             >
               <Icon name="lucide:alert-circle" class="size-4" />
             </div>
@@ -46,7 +46,7 @@
               :class="compact ? 'hidden' : ''"
             >
               <template v-if="activeOrganization">
-                <span data-testid="project-switcher-active-name" class="truncate font-semibold">
+                <span data-testid="project-switcher-active-name" class="truncate font-medium">
                   {{ isAllProjects ? 'All projects' : activeProject ? activeProject.name : 'No project' }}
                 </span>
                 <span data-testid="project-switcher-active-org" class="truncate text-xs text-muted-foreground">
@@ -54,13 +54,13 @@
                 </span>
               </template>
               <template v-else>
-                <span class="truncate font-semibold text-red-500">Error loading</span>
-                <span class="truncate text-xs text-red-400">Please retry</span>
+                <span class="truncate font-medium text-destructive">Error loading</span>
+                <span class="truncate text-xs text-destructive/80">Please retry</span>
               </template>
             </div>
             <Icon
               name="lucide:chevrons-up-down"
-              class="ml-auto group-data-[collapsible=icon]:hidden"
+              class="ml-auto text-muted-foreground group-data-[collapsible=icon]:hidden"
               :class="compact ? 'hidden' : ''"
             />
           </SidebarMenuButton>
@@ -72,7 +72,7 @@
           :side-offset="4"
         >
           <div v-if="loadError" class="p-2">
-            <div class="flex items-center gap-2 text-red-500">
+            <div class="flex items-center gap-2 text-destructive">
               <Icon name="lucide:alert-circle" class="size-4" />
               <span class="text-sm">{{ loadError }}</span>
             </div>
@@ -113,7 +113,7 @@
               <span :data-testid="`project-switcher-item-${project.id}`" class="flex-1 truncate">
                 {{ project.name }}
               </span>
-              <Badge variant="outline" class="text-[10px]">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
+              <Badge variant="muted" class="text-[10px]">{{ project.isPublic ? 'Public' : 'Private' }}</Badge>
               <kbd v-if="allProjectsAvailable && index < 9" :class="kbdClass">{{ shortcutPrefix }}{{ index + 1 }}</kbd>
               <Icon
                 v-if="!isAllProjects && activeProject?.id === project.id"
@@ -131,8 +131,8 @@
               class="gap-2 p-2"
               @click="openCreateDialog"
             >
-              <div class="flex size-6 items-center justify-center rounded-md border bg-background">
-                <Icon name="lucide:plus" class="size-4" />
+              <div class="flex size-6 items-center justify-center">
+                <Icon name="lucide:plus" class="size-4 text-muted-foreground" />
               </div>
               <div class="font-medium text-muted-foreground">New project</div>
             </DropdownMenuItem>
@@ -147,8 +147,8 @@
                 :disabled="isSwitching"
                 @click="switchOrganization(org)"
               >
-                <div class="flex size-6 items-center justify-center rounded-sm border">
-                  <Icon name="lucide:building-2" class="size-4 shrink-0" />
+                <div class="flex size-6 items-center justify-center">
+                  <Icon name="lucide:building-2" class="size-4 shrink-0 text-muted-foreground" />
                 </div>
                 <span :data-testid="`org-switcher-item-${org.id}`" class="flex-1 truncate">{{ org.name }}</span>
                 <Icon v-if="activeOrganization?.id === org.id" name="lucide:check" class="size-4 text-primary" />
@@ -157,14 +157,14 @@
 
             <DropdownMenuSeparator />
             <DropdownMenuItem data-testid="org-switcher-create" class="gap-2 p-2" @click="goToCreateOrganization">
-              <div class="flex size-6 items-center justify-center rounded-md border bg-background">
-                <Icon name="lucide:building-2" class="size-4" />
+              <div class="flex size-6 items-center justify-center">
+                <Icon name="lucide:building-2" class="size-4 text-muted-foreground" />
               </div>
               <div class="font-medium text-muted-foreground">Create workspace</div>
             </DropdownMenuItem>
             <DropdownMenuItem data-testid="project-switcher-manage" class="gap-2 p-2" @click="goToWorkspaceSettings">
-              <div class="flex size-6 items-center justify-center rounded-md border bg-background">
-                <Icon name="lucide:settings" class="size-4" />
+              <div class="flex size-6 items-center justify-center">
+                <Icon name="lucide:settings" class="size-4 text-muted-foreground" />
               </div>
               <div class="font-medium text-muted-foreground">Workspace settings</div>
             </DropdownMenuItem>
@@ -228,7 +228,7 @@
             Public site: {{ newProjectUrlPreview }}
           </p>
         </div>
-        <p v-if="createError" class="text-sm text-red-500" data-testid="project-create-error">{{ createError }}</p>
+        <p v-if="createError" class="text-sm text-destructive" data-testid="project-create-error">{{ createError }}</p>
         <DialogFooter>
           <Button type="button" variant="outline" :disabled="isCreating" @click="createDialogOpen = false">
             Cancel
@@ -238,7 +238,7 @@
             data-testid="project-create-submit"
             :disabled="isCreating || !newProjectName.trim() || !newProjectSlug.trim()"
           >
-            <Icon v-if="isCreating" name="lucide:loader-2" class="mr-2 size-4 animate-spin" />
+            <Icon v-if="isCreating" name="lucide:loader-2" class="size-4 animate-spin" />
             Create project
           </Button>
         </DialogFooter>

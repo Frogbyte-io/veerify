@@ -12,37 +12,36 @@
       <template #actions>
         <template v-if="projectData">
           <Button v-if="publicBoardUrl" variant="outline" size="sm" as="a" :href="publicBoardUrl" target="_blank">
-            <Icon name="lucide:external-link" class="w-4 h-4 mr-1.5" />
+            <Icon name="lucide:external-link" class="h-4 w-4" />
             Preview site
           </Button>
-          <span
-            class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium"
-            :class="
-              projectData.isPublic
-                ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-                : 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200'
-            "
-          >
+          <Badge :variant="projectData.isPublic ? 'success' : 'muted'">
             {{ projectData.isPublic ? 'Public' : 'Private' }}
-          </span>
+          </Badge>
         </template>
         <template v-else-if="isLoading">
           <Skeleton class="h-8 w-28" />
-          <Skeleton class="h-6 w-16 rounded-full" />
+          <Skeleton class="h-5 w-14" />
         </template>
       </template>
     </PageHeader>
 
     <!-- Error State -->
-    <div v-if="error && !isLoading" class="rounded-lg border bg-card p-8 text-center">
-      <Icon name="lucide:alert-circle" class="w-12 h-12 mx-auto text-destructive mb-4" />
-      <p class="text-lg font-medium mb-2">Failed to load project settings</p>
-      <p class="text-muted-foreground mb-4">{{ error }}</p>
-      <Button variant="outline" @click="load">
-        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-        Retry
-      </Button>
-    </div>
+    <Empty v-if="error && !isLoading" class="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon name="lucide:alert-circle" class="text-destructive" />
+        </EmptyMedia>
+        <EmptyTitle>Failed to load project settings</EmptyTitle>
+        <EmptyDescription>{{ error }}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button variant="outline" @click="load">
+          <Icon name="lucide:refresh-cw" class="h-4 w-4" />
+          Retry
+        </Button>
+      </EmptyContent>
+    </Empty>
 
     <SettingsTabs
       v-else

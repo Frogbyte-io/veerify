@@ -33,7 +33,7 @@
           :key="project.id"
           :to="`/${project.slug}`"
           prefetch-on="interaction"
-          class="block rounded-lg border bg-card p-6 hover:shadow-sm transition-shadow"
+          class="block rounded-lg border bg-card p-6 transition-colors hover:bg-accent/50"
         >
           <div class="flex items-start gap-4">
             <div class="flex size-10 items-center justify-center rounded-md bg-primary/10 shrink-0">

@@ -14,9 +14,9 @@
     <NuxtLayout v-else-if="isRoot" name="clean">
       <div class="min-h-screen flex items-center justify-center bg-background">
         <div class="text-center">
-          <Icon name="lucide:zap" class="mx-auto h-16 w-16 text-primary mb-4" />
-          <h1 class="text-2xl font-bold text-foreground mb-2">Veerify</h1>
-          <p class="text-muted-foreground mb-8">Feedback collection and management</p>
+          <Icon name="lucide:zap" class="mx-auto mb-3 h-10 w-10 text-primary" />
+          <h1 class="mb-1 text-xl font-semibold text-foreground">Veerify</h1>
+          <p class="mb-6 text-sm text-muted-foreground">Feedback collection and management</p>
           <Skeleton class="h-4 w-32 mx-auto" />
         </div>
       </div>
@@ -24,10 +24,10 @@
     <NuxtLayout v-else name="clean">
       <div class="min-h-screen flex items-center justify-center bg-background">
         <div class="text-center">
-          <Icon name="lucide:file-question" class="mx-auto h-16 w-16 text-muted-foreground mb-4" />
-          <h1 class="text-3xl font-bold text-foreground mb-2">404</h1>
-          <p class="text-muted-foreground mb-6">Page not found</p>
-          <NuxtLink to="/" class="text-primary hover:underline">Go home</NuxtLink>
+          <Icon name="lucide:file-question" class="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
+          <h1 class="mb-1 text-2xl font-semibold text-foreground">404</h1>
+          <p class="mb-5 text-sm text-muted-foreground">Page not found</p>
+          <NuxtLink to="/" class="text-sm text-primary hover:underline">Go home</NuxtLink>
         </div>
       </div>
     </NuxtLayout>

@@ -1,6 +1,6 @@
 <template>
   <div data-testid="support-from-picker" :data-policy="effectivePolicy">
-    <Skeleton v-if="loading" class="mt-2 h-10 w-full" />
+    <Skeleton v-if="loading" class="h-8 w-full" />
 
     <!-- legacy policy: today's free-text input -->
     <Input
@@ -9,7 +9,6 @@
       :model-value="modelValue"
       type="email"
       placeholder="support@yourdomain.com"
-      class="mt-2"
       :disabled="disabled"
       :readonly="readonly"
       data-testid="support-from-picker-input"
@@ -17,7 +16,7 @@
     />
 
     <!-- project policy: local part @ owned domain -->
-    <div v-else class="mt-2 space-y-2">
+    <div v-else class="space-y-2">
       <div class="flex items-center gap-2">
         <Input
           v-if="!isPlatformSelected"
@@ -101,7 +100,7 @@
 
 <script>
 const SELECT_CLASSES =
-  'flex h-10 rounded-lg border border-input bg-transparent px-3 py-2 text-sm shadow-sm outline-none transition-all duration-200 focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 min-w-0 flex-1'
+  'flex h-8 rounded-md border border-input bg-transparent px-2.5 py-1 text-sm shadow-xs outline-none transition-all duration-200 focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 min-w-0 flex-1'
 
 export default {
   name: 'SupportFromAddressPicker',

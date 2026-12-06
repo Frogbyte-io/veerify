@@ -7,41 +7,44 @@
       <div class="flex items-center gap-2">
         <Skeleton v-for="n in 4" :key="n" class="h-8 w-20" />
       </div>
-      <div class="space-y-3">
-        <Skeleton v-for="n in 4" :key="n" class="h-[88px] w-full rounded-lg" />
+      <div class="divide-y overflow-hidden rounded-lg border bg-card">
+        <div v-for="n in 4" :key="n" class="flex items-center justify-between gap-4 px-4 py-3">
+          <div class="flex-1 space-y-2">
+            <Skeleton class="h-4 w-1/2" />
+            <Skeleton class="h-3.5 w-3/4" />
+            <Skeleton class="h-3 w-1/3" />
+          </div>
+          <Skeleton class="h-5 w-16" />
+        </div>
       </div>
     </div>
 
     <!-- Error -->
-    <Card v-else-if="error">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">Failed to load submissions</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
-        <Button variant="outline" @click="loadSubmissions">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try again
-        </Button>
-      </CardContent>
-    </Card>
+    <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-6 w-6 text-destructive" />
+      <p class="mb-2 text-sm font-medium">Failed to load submissions</p>
+      <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
+      <Button variant="outline" @click="loadSubmissions">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try again
+      </Button>
+    </div>
 
     <!-- Empty state -->
-    <Card v-else-if="submissions.length === 0">
-      <CardContent class="text-center py-12">
-        <div class="flex justify-center mb-4">
-          <div class="flex items-center justify-center w-14 h-14 rounded-full bg-muted">
-            <Icon name="lucide:message-square" class="w-7 h-7 text-muted-foreground" />
-          </div>
+    <div v-else-if="submissions.length === 0" class="rounded-lg border bg-card px-4 py-12 text-center">
+      <div class="mb-3 flex justify-center">
+        <div class="flex size-10 items-center justify-center rounded-lg bg-muted">
+          <Icon name="lucide:message-square" class="h-5 w-5 text-muted-foreground" />
         </div>
-        <p class="font-medium text-lg mb-1">No submissions yet</p>
-        <p class="text-sm text-muted-foreground max-w-sm mx-auto">
-          When you submit feedback on public boards, your submissions will appear here so you can track their progress.
-        </p>
-      </CardContent>
-    </Card>
+      </div>
+      <p class="mb-1 font-medium">No submissions yet</p>
+      <p class="text-sm text-muted-foreground max-w-sm mx-auto">
+        When you submit feedback on public boards, your submissions will appear here so you can track their progress.
+      </p>
+    </div>
 
     <!-- Submissions list -->
-    <template v-else>
+    <div v-else class="space-y-4">
       <!-- Status filter -->
       <div class="flex items-center gap-2 flex-wrap">
         <Button
@@ -59,20 +62,20 @@
       </div>
 
       <!-- List -->
-      <div class="space-y-3">
+      <div class="divide-y overflow-hidden rounded-lg border bg-card">
         <NuxtLink
           v-for="item in filteredSubmissions"
           :key="item.id"
           :to="`/feedback/${item.id}`"
           prefetch-on="interaction"
-          class="flex items-center justify-between rounded-lg border bg-card p-4 cursor-pointer hover:bg-accent/50 transition-colors"
+          class="flex items-center justify-between gap-4 px-4 py-3 cursor-pointer hover:bg-muted/50 transition-colors"
         >
           <div class="min-w-0 flex-1">
-            <p class="font-medium">{{ item.title }}</p>
+            <p class="text-sm font-medium">{{ item.title }}</p>
             <p v-if="item.body" class="text-sm text-muted-foreground truncate mt-0.5">
               {{ item.body }}
             </p>
-            <div class="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
+            <div class="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
               <span class="flex items-center gap-1">
                 <Icon name="lucide:package" class="w-3 h-3" />
                 {{ item.projectName || 'Unknown project' }}
@@ -84,7 +87,7 @@
               </span>
             </div>
           </div>
-          <div class="flex items-center gap-3 shrink-0 ml-4">
+          <div class="flex items-center gap-3 shrink-0">
             <Badge :variant="getStatusVariant(item.status)" class="text-xs">
               {{ formatStatus(item.status) }}
             </Badge>
@@ -97,14 +100,14 @@
       </div>
 
       <!-- Pagination -->
-      <div v-if="totalPages > 1" class="flex items-center justify-between mt-6">
+      <div v-if="totalPages > 1" class="flex items-center justify-between">
         <p class="text-sm text-muted-foreground">Page {{ page }} of {{ totalPages }} ({{ totalCount }} submissions)</p>
         <div class="flex gap-2">
           <Button variant="outline" size="sm" :disabled="page <= 1" @click="goToPage(page - 1)"> Previous </Button>
           <Button variant="outline" size="sm" :disabled="page >= totalPages" @click="goToPage(page + 1)"> Next </Button>
         </div>
       </div>
-    </template>
+    </div>
   </PageContainer>
 </template>
 
@@ -201,10 +204,9 @@ export default {
     },
 
     getStatusVariant(status) {
-      if (status === 'completed') return 'default'
-      if (status === 'in_progress' || status === 'planned') return 'secondary'
-      if (status === 'declined' || status === 'closed') return 'outline'
-      return 'secondary'
+      if (status === 'completed') return 'success'
+      if (status === 'in_progress' || status === 'planned') return 'info'
+      return 'muted'
     },
   },
 }

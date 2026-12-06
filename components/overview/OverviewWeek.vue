@@ -1,7 +1,7 @@
 <template>
   <section class="flex flex-col gap-2" data-testid="overview-week">
     <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-      <h2 class="text-sm font-semibold">Last 7 days</h2>
+      <h2 class="text-[15px] font-semibold">Last 7 days</h2>
       <p class="text-xs text-muted-foreground" :title="previousTitle">{{ rangeLabel }}</p>
       <span class="flex-1" />
       <div v-if="showSplit" class="flex flex-wrap gap-x-2.5 gap-y-1 text-[11.5px] text-muted-foreground">
@@ -15,7 +15,7 @@
       <div
         v-for="tile in tiles"
         :key="tile.key"
-        class="flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card px-3.5 py-3"
+        class="flex min-w-0 flex-col gap-1.5 rounded-lg border bg-card p-4"
         :data-testid="`overview-tile-${tile.key}`"
       >
         <span class="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -56,7 +56,7 @@ import { PROJECT_PALETTE } from '~/lib/project-identity'
 
 const COLUMNS = { 1: 'lg:grid-cols-1', 2: 'lg:grid-cols-2', 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4' }
 const DELTA_TONES = {
-  good: 'text-emerald-600 dark:text-emerald-400',
+  good: 'text-success',
   bad: 'text-destructive',
   neutral: 'text-muted-foreground',
 }

@@ -119,7 +119,7 @@
             <label
               v-for="option in behaviourOptions"
               :key="option.value"
-              class="flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors has-[:checked]:border-primary has-[:checked]:bg-primary/5"
+              class="flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-primary/5"
               :data-testid="`mail-address-behaviour-${option.value}`"
             >
               <input
@@ -167,7 +167,7 @@
             <label
               v-for="option in deliveryOptions"
               :key="option.value"
-              class="flex cursor-pointer items-start gap-2 rounded-lg border p-3 transition-colors has-[:checked]:border-primary has-[:checked]:bg-primary/5"
+              class="flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2.5 transition-colors hover:bg-muted/50 has-[:checked]:border-primary has-[:checked]:bg-primary/5"
               :data-testid="`mail-address-delivery-${option.value}`"
             >
               <input
@@ -192,24 +192,20 @@
 
           <div v-if="forwardsEnabled" class="space-y-2" data-testid="mail-address-forwards">
             <Label>Forward to</Label>
-            <ul v-if="keptForwards.length > 0" class="space-y-2">
+            <ul v-if="keptForwards.length > 0" class="divide-y rounded-lg border">
               <li
                 v-for="forward in keptForwards"
                 :key="forward.id"
-                class="rounded-lg border p-2.5"
+                class="px-3 py-2"
                 data-testid="mail-address-forward-existing"
                 :data-status="forward.status"
               >
                 <div class="flex items-center gap-2">
                   <span class="min-w-0 flex-1 break-all font-mono text-[13px]">{{ forward.email }}</span>
-                  <span
-                    class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium"
-                    :class="forwardMeta(forward).classes"
-                    data-testid="mail-address-forward-status"
-                  >
+                  <Badge :variant="forwardMeta(forward).variant" data-testid="mail-address-forward-status">
                     <Icon :name="forwardMeta(forward).icon" class="h-3 w-3" />
                     {{ forwardMeta(forward).label }}
-                  </span>
+                  </Badge>
                   <Button
                     v-if="canResend(forward)"
                     type="button"
@@ -220,7 +216,7 @@
                     data-testid="mail-address-forward-resend"
                     @click="resend(forward)"
                   >
-                    <Icon v-if="resending[forward.id]" name="lucide:loader-2" class="mr-1 h-3 w-3 animate-spin" />
+                    <Icon v-if="resending[forward.id]" name="lucide:loader-2" class="h-3 w-3 animate-spin" />
                     Resend
                   </Button>
                   <Button
@@ -264,7 +260,7 @@
                 type="button"
                 variant="ghost"
                 size="icon"
-                class="h-9 w-9 shrink-0"
+                class="shrink-0"
                 aria-label="Remove forward address"
                 data-testid="mail-address-forward-remove"
                 @click="removeNew(index)"
@@ -283,7 +279,7 @@
               data-testid="mail-address-forward-add"
               @click="addNew"
             >
-              <Icon name="lucide:plus" class="mr-1 h-3.5 w-3.5" />
+              <Icon name="lucide:plus" class="h-3.5 w-3.5" />
               Add address
             </Button>
             <p v-else class="text-xs text-muted-foreground">
@@ -308,7 +304,7 @@
       <DialogFooter>
         <Button variant="outline" :disabled="isSaving" @click="onToggle(false)">Cancel</Button>
         <Button :disabled="isSaving || !canSubmit" data-testid="mail-address-submit" @click="submit">
-          <Icon v-if="isSaving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+          <Icon v-if="isSaving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
           {{ isEdit ? 'Save changes' : 'Create address' }}
         </Button>
       </DialogFooter>
@@ -333,13 +329,10 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 let rowCounter = 0
 
 const FORWARD_META = {
-  pending: { icon: 'lucide:clock', classes: 'bg-amber-500/10 text-amber-700 dark:text-amber-400' },
-  verified: {
-    icon: 'lucide:check-circle-2',
-    classes: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  },
-  suspended: { icon: 'lucide:alert-triangle', classes: 'bg-destructive/10 text-destructive' },
-  revoked: { icon: 'lucide:ban', classes: 'bg-muted text-muted-foreground' },
+  pending: { icon: 'lucide:clock', variant: 'warning' },
+  verified: { icon: 'lucide:check-circle-2', variant: 'success' },
+  suspended: { icon: 'lucide:alert-triangle', variant: 'danger' },
+  revoked: { icon: 'lucide:ban', variant: 'muted' },
 }
 
 const REVOKE_REASONS = {
@@ -419,7 +412,7 @@ export default {
         { value: 'both', label: 'Inbox + forward' },
       ],
       selectClasses:
-        'flex h-10 w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm shadow-sm outline-none transition-all duration-200 focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+        'flex h-8 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none transition-all duration-200 focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
       behaviourOptions: [
         { value: 'mail', label: 'Mail', description: 'No auto-reply, SLA or satisfaction survey. Just mail.' },
         {

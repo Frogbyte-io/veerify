@@ -2,9 +2,9 @@
   <NuxtLayout name="clean">
     <AuthCard title="Sign in">
       <div class="space-y-3" data-testid="auth-redirect-loading">
-        <Skeleton class="h-10 w-full" />
-        <Skeleton class="h-10 w-full" />
-        <Skeleton class="h-10 w-full" />
+        <Skeleton class="h-8 w-full" />
+        <Skeleton class="h-8 w-full" />
+        <Skeleton class="h-8 w-full" />
       </div>
     </AuthCard>
   </NuxtLayout>

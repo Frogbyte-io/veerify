@@ -1,435 +1,407 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:palette" class="h-5 w-5" />
-          Board Appearance
-        </CardTitle>
-        <CardDescription>Customize how your public feedback board looks.</CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <!-- Hidden file inputs triggered from the preview -->
-        <input
-          ref="logoInput"
-          :key="logoInputKey"
-          data-testid="appearance-logo-upload-input"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          class="sr-only"
-          @change="handleFileSelect('logo', $event)"
-        />
-        <input
-          ref="bannerInput"
-          :key="bannerInputKey"
-          data-testid="appearance-banner-upload-input"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          class="sr-only"
-          @change="handleFileSelect('banner', $event)"
-        />
+    <!-- Hidden file inputs triggered from the preview -->
+    <input
+      ref="logoInput"
+      :key="logoInputKey"
+      data-testid="appearance-logo-upload-input"
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      class="sr-only"
+      @change="handleFileSelect('logo', $event)"
+    />
+    <input
+      ref="bannerInput"
+      :key="bannerInputKey"
+      data-testid="appearance-banner-upload-input"
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      class="sr-only"
+      @change="handleFileSelect('banner', $event)"
+    />
 
-        <div class="space-y-2">
-          <Label>Accent Color</Label>
+    <SettingsSection title="Board Appearance" description="Customize how your public feedback board looks.">
+      <FieldGroup class="p-4">
+        <Field>
+          <FieldLabel>Accent Color</FieldLabel>
           <ColorPicker v-model="form.accentColor" />
-          <p class="text-xs text-muted-foreground">Used for buttons and links on your public board.</p>
-        </div>
+          <FieldDescription class="text-[13px]">Used for buttons and links on your public board.</FieldDescription>
+        </Field>
 
-        <div class="space-y-2">
-          <Label>Theme Mode</Label>
+        <Field>
+          <FieldLabel>Theme Mode</FieldLabel>
           <select
             v-model="form.themeMode"
-            class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            class="flex h-8 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
             <option value="system">System (follow visitor's preference)</option>
             <option value="light">Always Light</option>
             <option value="dark">Always Dark</option>
           </select>
-          <p class="text-xs text-muted-foreground">Controls the default theme for your public feedback board.</p>
-        </div>
+          <FieldDescription class="text-[13px]"
+            >Controls the default theme for your public feedback board.</FieldDescription
+          >
+        </Field>
 
-        <div class="space-y-2">
-          <Label>Vote Style</Label>
+        <Field>
+          <FieldLabel>Vote Style</FieldLabel>
           <div
-            class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2"
+            class="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7"
             data-testid="appearance-vote-style-selector"
           >
             <button
               v-for="style in voteStyleOptions"
               :key="style.value"
               type="button"
-              class="flex flex-col items-center gap-1.5 rounded-md border px-3 py-2.5 text-sm transition-colors hover:bg-accent"
+              class="flex flex-col items-center gap-1 rounded-md border px-3 py-2 text-sm transition-colors hover:bg-accent"
               :class="
                 form.voteStyle === style.value
-                  ? 'border-primary bg-primary/5 text-primary font-medium'
+                  ? 'border-primary bg-primary/5 font-medium text-primary'
                   : 'border-border text-muted-foreground'
               "
               :data-testid="'appearance-vote-style-' + style.value"
               @click="form.voteStyle = style.value"
             >
               <div class="flex items-center gap-1">
-                <Icon :name="style.upIcon" class="w-4 h-4" />
-                <Icon :name="style.downIcon" class="w-4 h-4" />
+                <Icon :name="style.upIcon" class="h-4 w-4" />
+                <Icon :name="style.downIcon" class="h-4 w-4" />
               </div>
               <span class="text-xs">{{ style.label }}</span>
             </button>
           </div>
-          <p class="text-xs text-muted-foreground">The icons shown on vote buttons on your public board.</p>
+          <FieldDescription class="text-[13px]">The icons shown on vote buttons on your public board.</FieldDescription>
+        </Field>
+      </FieldGroup>
+
+      <SettingsRow description="Display a small attribution badge on your public board.">
+        <template #label>Show "Powered by Veerify"</template>
+        <Switch v-model="form.showPoweredBy" data-testid="appearance-toggle-powered-by" />
+      </SettingsRow>
+
+      <SettingsRow
+        label="Show GitHub footer links"
+        description="Display open-source and issue-report links in the public board footer."
+      >
+        <Switch v-model="form.showGithubFooter" data-testid="appearance-toggle-github-footer" />
+      </SettingsRow>
+
+      <SettingsRow
+        label="Use custom footer"
+        description="Replace Veerify footer links with your own branding and links."
+      >
+        <Switch v-model="form.customFooterEnabled" data-testid="appearance-toggle-custom-footer" />
+      </SettingsRow>
+
+      <FieldGroup v-if="form.customFooterEnabled" class="gap-3 bg-muted/30 p-4">
+        <Field>
+          <FieldLabel for="custom-footer-branding">Branding</FieldLabel>
+          <Input
+            id="custom-footer-branding"
+            v-model="form.customFooterBranding"
+            data-testid="appearance-custom-footer-branding"
+            placeholder="Acme Inc."
+          />
+        </Field>
+
+        <Field>
+          <FieldLabel for="custom-footer-text">Footer text</FieldLabel>
+          <Textarea
+            id="custom-footer-text"
+            v-model="form.customFooterText"
+            data-testid="appearance-custom-footer-text"
+            rows="2"
+            placeholder="Built with care by the Acme design team."
+            class="min-h-[64px] bg-background"
+          />
+        </Field>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel for="custom-footer-primary-label">Primary link label</FieldLabel>
+            <Input
+              id="custom-footer-primary-label"
+              v-model="form.customFooterPrimaryLabel"
+              data-testid="appearance-custom-footer-primary-label"
+              placeholder="Visit Acme"
+            />
+          </Field>
+          <Field>
+            <FieldLabel for="custom-footer-primary-url">Primary link URL</FieldLabel>
+            <Input
+              id="custom-footer-primary-url"
+              v-model="form.customFooterPrimaryUrl"
+              data-testid="appearance-custom-footer-primary-url"
+              placeholder="https://acme.com"
+            />
+          </Field>
+          <Field>
+            <FieldLabel for="custom-footer-secondary-label">Secondary link label</FieldLabel>
+            <Input
+              id="custom-footer-secondary-label"
+              v-model="form.customFooterSecondaryLabel"
+              data-testid="appearance-custom-footer-secondary-label"
+              placeholder="Support"
+            />
+          </Field>
+          <Field>
+            <FieldLabel for="custom-footer-secondary-url">Secondary link URL</FieldLabel>
+            <Input
+              id="custom-footer-secondary-url"
+              v-model="form.customFooterSecondaryUrl"
+              data-testid="appearance-custom-footer-secondary-url"
+              placeholder="https://acme.com/support"
+            />
+          </Field>
         </div>
+        <FieldDescription class="text-[13px]">Leave link label or URL empty to hide that link.</FieldDescription>
+      </FieldGroup>
 
-        <div class="flex items-center justify-between">
-          <div>
-            <p class="font-medium text-sm">Show "Powered by Veerify"</p>
-            <p class="text-xs text-muted-foreground">Display a small attribution badge on your public board.</p>
-          </div>
-          <Switch v-model="form.showPoweredBy" data-testid="appearance-toggle-powered-by" />
-        </div>
-
-        <div class="flex items-center justify-between">
-          <div>
-            <p class="font-medium text-sm">Show GitHub footer links</p>
-            <p class="text-xs text-muted-foreground">
-              Display open-source and issue-report links in the public board footer.
-            </p>
-          </div>
-          <Switch v-model="form.showGithubFooter" data-testid="appearance-toggle-github-footer" />
-        </div>
-
-        <div class="rounded-lg border p-4 space-y-4">
-          <div class="flex items-center justify-between">
-            <div>
-              <p class="font-medium text-sm">Use custom footer</p>
-              <p class="text-xs text-muted-foreground">
-                Replace Veerify footer links with your own branding and links.
-              </p>
-            </div>
-            <Switch v-model="form.customFooterEnabled" data-testid="appearance-toggle-custom-footer" />
-          </div>
-
-          <div v-if="form.customFooterEnabled" class="space-y-3">
-            <div class="space-y-2">
-              <Label for="custom-footer-branding">Branding</Label>
-              <Input
-                id="custom-footer-branding"
-                v-model="form.customFooterBranding"
-                data-testid="appearance-custom-footer-branding"
-                placeholder="Acme Inc."
-              />
-            </div>
-
-            <div class="space-y-2">
-              <Label for="custom-footer-text">Footer text</Label>
-              <textarea
-                id="custom-footer-text"
-                v-model="form.customFooterText"
-                data-testid="appearance-custom-footer-text"
-                rows="2"
-                placeholder="Built with care by the Acme design team."
-                class="flex min-h-[64px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              />
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="space-y-2">
-                <Label for="custom-footer-primary-label">Primary link label</Label>
-                <Input
-                  id="custom-footer-primary-label"
-                  v-model="form.customFooterPrimaryLabel"
-                  data-testid="appearance-custom-footer-primary-label"
-                  placeholder="Visit Acme"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label for="custom-footer-primary-url">Primary link URL</Label>
-                <Input
-                  id="custom-footer-primary-url"
-                  v-model="form.customFooterPrimaryUrl"
-                  data-testid="appearance-custom-footer-primary-url"
-                  placeholder="https://acme.com"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label for="custom-footer-secondary-label">Secondary link label</Label>
-                <Input
-                  id="custom-footer-secondary-label"
-                  v-model="form.customFooterSecondaryLabel"
-                  data-testid="appearance-custom-footer-secondary-label"
-                  placeholder="Support"
-                />
-              </div>
-              <div class="space-y-2">
-                <Label for="custom-footer-secondary-url">Secondary link URL</Label>
-                <Input
-                  id="custom-footer-secondary-url"
-                  v-model="form.customFooterSecondaryUrl"
-                  data-testid="appearance-custom-footer-secondary-url"
-                  placeholder="https://acme.com/support"
-                />
-              </div>
-            </div>
-            <p class="text-xs text-muted-foreground">Leave link label or URL empty to hide that link.</p>
-          </div>
-        </div>
-
-        <div class="flex justify-end">
-          <Button :disabled="isSaving || !hasChanges" @click="save">
-            <Icon v-if="isSaving" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-            Save Changes
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+      <template #footer>
+        <Button :disabled="isSaving || !hasChanges" @click="save">
+          <Icon v-if="isSaving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+          Save Changes
+        </Button>
+      </template>
+    </SettingsSection>
 
     <!-- Live Preview -->
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:eye" class="h-5 w-5" />
-          Preview
-        </CardTitle>
-        <CardDescription>
-          Live preview — updates as you change settings above.
-          <span v-if="hasChanges" class="text-amber-500 font-medium">Unsaved changes.</span>
-          Click the banner or logo to change them.
-        </CardDescription>
-      </CardHeader>
-      <CardContent class="p-0">
-        <!-- Board preview wrapper -->
-        <div class="rounded-b-lg overflow-hidden border-t text-[13px] leading-snug" :class="previewThemeClass">
-          <!-- Banner: click to change -->
+    <SettingsSection title="Preview" bare>
+      <template #description>
+        Live preview — updates as you change settings above.
+        <span v-if="hasChanges" class="font-medium text-warning">Unsaved changes.</span>
+        Click the banner or logo to change them.
+      </template>
+      <!-- Board preview wrapper -->
+      <div class="overflow-hidden rounded-lg border text-[13px] leading-snug" :class="previewThemeClass">
+        <!-- Banner: click to change -->
+        <div
+          class="w-full h-28 relative overflow-hidden cursor-pointer group"
+          data-testid="appearance-preview-banner"
+          @click="$refs.bannerInput.click()"
+        >
+          <img
+            v-if="previewBannerUrl"
+            :src="previewBannerUrl"
+            alt="Banner"
+            class="w-full h-full object-cover"
+            @error="$event.target.style.display = 'none'"
+          />
           <div
-            class="w-full h-28 relative overflow-hidden cursor-pointer group"
-            data-testid="appearance-preview-banner"
-            @click="$refs.bannerInput.click()"
+            v-else
+            class="absolute inset-0"
+            :style="{
+              background: `linear-gradient(135deg, ${form.accentColor} 0%, ${form.accentColor}cc 50%, ${form.accentColor}80 100%)`,
+            }"
+          />
+          <div v-if="!previewBannerUrl" class="absolute inset-0 flex items-end px-5 pb-3">
+            <p class="text-white/60 text-xs font-medium tracking-wide uppercase">Feedback Board</p>
+          </div>
+          <!-- Hover overlay -->
+          <div
+            class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 text-white"
           >
-            <img
-              v-if="previewBannerUrl"
-              :src="previewBannerUrl"
-              alt="Banner"
-              class="w-full h-full object-cover"
-              @error="$event.target.style.display = 'none'"
-            />
+            <Icon name="lucide:image-plus" class="w-6 h-6" />
+            <span class="text-xs font-medium">{{ previewBannerUrl ? 'Change banner' : 'Upload banner' }}</span>
+          </div>
+          <!-- Remove banner button -->
+          <button
+            v-if="showBannerRemoveButton"
+            type="button"
+            class="absolute top-2 right-2 z-10 rounded-md bg-black/60 hover:bg-black/80 text-white px-2 py-1 text-xs flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
+            data-testid="appearance-banner-remove"
+            @click.stop="markAssetForRemoval('banner')"
+          >
+            <Icon name="lucide:x" class="w-3 h-3" />
+            Remove
+          </button>
+        </div>
+
+        <!-- Header -->
+        <div class="px-5 pt-5 pb-4 bg-background">
+          <div class="flex items-center gap-2.5 mb-1.5">
+            <!-- Logo: click to change -->
             <div
-              v-else
-              class="absolute inset-0"
-              :style="{
-                background: `linear-gradient(135deg, ${form.accentColor} 0%, ${form.accentColor}cc 50%, ${form.accentColor}80 100%)`,
-              }"
-            />
-            <div v-if="!previewBannerUrl" class="absolute inset-0 flex items-end px-5 pb-3">
-              <p class="text-white/60 text-xs font-medium tracking-wide uppercase">Feedback Board</p>
-            </div>
-            <!-- Hover overlay -->
-            <div
-              class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 text-white"
+              class="relative cursor-pointer group/logo shrink-0"
+              data-testid="appearance-preview-logo"
+              @click="$refs.logoInput.click()"
             >
-              <Icon name="lucide:image-plus" class="w-6 h-6" />
-              <span class="text-xs font-medium">{{ previewBannerUrl ? 'Change banner' : 'Upload banner' }}</span>
+              <img
+                v-if="previewLogoUrl"
+                :src="previewLogoUrl"
+                alt="Logo"
+                class="h-9 w-9 rounded object-cover border bg-muted"
+                @error="$event.target.style.display = 'none'"
+              />
+              <div
+                v-else
+                class="h-9 w-9 rounded flex items-center justify-center text-white font-bold text-base select-none"
+                :style="{ backgroundColor: form.accentColor }"
+              >
+                {{ project.name?.[0]?.toUpperCase() || '?' }}
+              </div>
+              <!-- Logo hover overlay -->
+              <div
+                class="absolute inset-0 bg-black/50 rounded opacity-0 group-hover/logo:opacity-100 transition-opacity flex items-center justify-center"
+              >
+                <Icon name="lucide:camera" class="w-4 h-4 text-white" />
+              </div>
+              <!-- Remove logo button -->
+              <button
+                v-if="showLogoRemoveButton"
+                type="button"
+                class="absolute -top-1.5 -right-1.5 z-10 rounded-full bg-destructive text-destructive-foreground w-4 h-4 flex items-center justify-center opacity-0 group-hover/logo:opacity-100 transition-opacity"
+                data-testid="appearance-logo-remove"
+                @click.stop="markAssetForRemoval('logo')"
+              >
+                <Icon name="lucide:x" class="w-2.5 h-2.5" />
+              </button>
             </div>
-            <!-- Remove banner button -->
-            <button
-              v-if="showBannerRemoveButton"
-              type="button"
-              class="absolute top-2 right-2 z-10 rounded-md bg-black/60 hover:bg-black/80 text-white px-2 py-1 text-xs flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
-              data-testid="appearance-banner-remove"
-              @click.stop="markAssetForRemoval('banner')"
+            <span class="text-xs text-muted-foreground">{{ project.organization?.name || 'Your Workspace' }}</span>
+          </div>
+          <h2 class="text-xl font-bold text-foreground">{{ project.name }}</h2>
+          <p v-if="project.description" class="text-xs text-muted-foreground mt-1">{{ project.description }}</p>
+
+          <!-- Navigation tabs -->
+          <div class="flex items-center gap-1 mt-4 border-b">
+            <span
+              class="px-3 py-1.5 text-xs font-medium border-b-2 -mb-px flex items-center gap-1"
+              :style="{ borderColor: form.accentColor, color: form.accentColor }"
             >
-              <Icon name="lucide:x" class="w-3 h-3" />
-              Remove
-            </button>
-          </div>
-
-          <!-- Header -->
-          <div class="px-5 pt-5 pb-4 bg-background">
-            <div class="flex items-center gap-2.5 mb-1.5">
-              <!-- Logo: click to change -->
-              <div
-                class="relative cursor-pointer group/logo shrink-0"
-                data-testid="appearance-preview-logo"
-                @click="$refs.logoInput.click()"
-              >
-                <img
-                  v-if="previewLogoUrl"
-                  :src="previewLogoUrl"
-                  alt="Logo"
-                  class="h-9 w-9 rounded object-cover border bg-muted"
-                  @error="$event.target.style.display = 'none'"
-                />
-                <div
-                  v-else
-                  class="h-9 w-9 rounded flex items-center justify-center text-white font-bold text-base select-none"
-                  :style="{ backgroundColor: form.accentColor }"
-                >
-                  {{ project.name?.[0]?.toUpperCase() || '?' }}
-                </div>
-                <!-- Logo hover overlay -->
-                <div
-                  class="absolute inset-0 bg-black/50 rounded opacity-0 group-hover/logo:opacity-100 transition-opacity flex items-center justify-center"
-                >
-                  <Icon name="lucide:camera" class="w-4 h-4 text-white" />
-                </div>
-                <!-- Remove logo button -->
-                <button
-                  v-if="showLogoRemoveButton"
-                  type="button"
-                  class="absolute -top-1.5 -right-1.5 z-10 rounded-full bg-destructive text-destructive-foreground w-4 h-4 flex items-center justify-center opacity-0 group-hover/logo:opacity-100 transition-opacity"
-                  data-testid="appearance-logo-remove"
-                  @click.stop="markAssetForRemoval('logo')"
-                >
-                  <Icon name="lucide:x" class="w-2.5 h-2.5" />
-                </button>
-              </div>
-              <span class="text-xs text-muted-foreground">{{ project.organization?.name || 'Your Workspace' }}</span>
-            </div>
-            <h2 class="text-xl font-bold text-foreground">{{ project.name }}</h2>
-            <p v-if="project.description" class="text-xs text-muted-foreground mt-1">{{ project.description }}</p>
-
-            <!-- Navigation tabs -->
-            <div class="flex items-center gap-1 mt-4 border-b">
-              <span
-                class="px-3 py-1.5 text-xs font-medium border-b-2 -mb-px flex items-center gap-1"
-                :style="{ borderColor: form.accentColor, color: form.accentColor }"
-              >
-                <Icon name="lucide:message-square" class="w-3 h-3" />
-                Feedback
-              </span>
-              <span
-                class="px-3 py-1.5 text-xs font-medium text-muted-foreground border-b-2 border-transparent -mb-px flex items-center gap-1"
-              >
-                <Icon name="lucide:map" class="w-3 h-3" />
-                Roadmap
-              </span>
-            </div>
-          </div>
-
-          <!-- Stats -->
-          <div class="grid grid-cols-4 gap-3 px-5 pb-4 bg-background">
-            <div class="rounded-lg border bg-card p-3">
-              <p class="text-[10px] text-muted-foreground">Total</p>
-              <p class="text-lg font-bold text-foreground">12</p>
-            </div>
-            <div class="rounded-lg border bg-card p-3">
-              <p class="text-[10px] text-muted-foreground">Open</p>
-              <p class="text-lg font-bold text-orange-600">7</p>
-            </div>
-            <div class="rounded-lg border bg-card p-3">
-              <p class="text-[10px] text-muted-foreground">In Progress</p>
-              <p class="text-lg font-bold text-blue-600">3</p>
-            </div>
-            <div class="rounded-lg border bg-card p-3">
-              <p class="text-[10px] text-muted-foreground">Completed</p>
-              <p class="text-lg font-bold text-green-600">2</p>
-            </div>
-          </div>
-
-          <!-- Actions bar -->
-          <div class="px-5 pb-4 bg-background flex items-center justify-between gap-3">
-            <div class="flex items-center gap-2">
-              <div
-                class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1"
-              >
-                All Status
-                <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
-              </div>
-              <div
-                class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1"
-              >
-                Category
-                <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
-              </div>
-            </div>
-            <button
-              type="button"
-              class="h-8 rounded-md px-3 text-xs font-medium text-white flex items-center gap-1.5"
-              :style="{ backgroundColor: form.accentColor }"
+              <Icon name="lucide:message-square" class="w-3 h-3" />
+              Feedback
+            </span>
+            <span
+              class="px-3 py-1.5 text-xs font-medium text-muted-foreground border-b-2 border-transparent -mb-px flex items-center gap-1"
             >
-              <Icon name="lucide:plus" class="w-3 h-3" />
-              Submit Feedback
-            </button>
-          </div>
-
-          <!-- Mock feedback items -->
-          <div class="px-5 pb-5 space-y-3 bg-background">
-            <div v-for="item in mockFeedbackItems" :key="item.id" class="rounded-lg border bg-card p-3 flex gap-3">
-              <!-- Vote column -->
-              <div class="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
-                <button
-                  type="button"
-                  class="p-1 rounded hover:bg-accent transition-colors"
-                  :style="{ color: item.voted ? form.accentColor : undefined }"
-                >
-                  <Icon :name="voteIcons.up" class="w-4 h-4" />
-                </button>
-                <span class="text-xs font-semibold leading-none">{{ item.votes }}</span>
-                <button type="button" class="p-1 rounded hover:bg-accent transition-colors text-muted-foreground">
-                  <Icon :name="voteIcons.down" class="w-4 h-4" />
-                </button>
-              </div>
-              <!-- Content -->
-              <div class="flex-1 min-w-0">
-                <p class="text-sm font-medium text-foreground">{{ item.title }}</p>
-                <p class="text-xs text-muted-foreground mt-0.5 line-clamp-1">{{ item.body }}</p>
-                <div class="flex items-center gap-2 mt-2">
-                  <span
-                    v-if="item.category"
-                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium"
-                    :style="{ backgroundColor: item.category.color + '20', color: item.category.color }"
-                  >
-                    {{ item.category.name }}
-                  </span>
-                  <span class="text-[10px] text-muted-foreground">{{ item.status }}</span>
-                  <span class="text-[10px] text-muted-foreground ml-auto flex items-center gap-1">
-                    <Icon name="lucide:message-circle" class="w-3 h-3" />
-                    {{ item.comments }}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Footer -->
-          <div class="border-t px-5 py-3 text-center space-y-1 bg-background">
-            <template v-if="showPreviewCustomFooter">
-              <p v-if="form.customFooterBranding" class="text-xs font-medium text-foreground">
-                {{ form.customFooterBranding }}
-              </p>
-              <p v-if="form.customFooterText" class="text-xs text-muted-foreground">
-                {{ form.customFooterText }}
-              </p>
-              <div
-                v-if="previewCustomFooterLinks.length > 0"
-                class="flex items-center justify-center gap-3 text-xs text-muted-foreground"
-              >
-                <a
-                  v-for="link in previewCustomFooterLinks"
-                  :key="`${link.label}-${link.url}`"
-                  :href="link.url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="hover:underline"
-                >
-                  {{ link.label }}
-                </a>
-              </div>
-            </template>
-            <template v-else>
-              <a
-                v-if="form.showPoweredBy"
-                href="https://veerify.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="block text-xs text-muted-foreground hover:underline"
-              >
-                Powered by Veerify
-              </a>
-              <p v-if="form.showGithubFooter" class="text-xs text-muted-foreground">
-                Open source &amp; contributions welcome
-              </p>
-            </template>
+              <Icon name="lucide:map" class="w-3 h-3" />
+              Roadmap
+            </span>
           </div>
         </div>
-      </CardContent>
-    </Card>
+
+        <!-- Stats -->
+        <div class="grid grid-cols-4 gap-3 px-5 pb-4 bg-background">
+          <div class="rounded-lg border bg-card p-3">
+            <p class="text-[10px] text-muted-foreground">Total</p>
+            <p class="text-lg font-bold text-foreground">12</p>
+          </div>
+          <div class="rounded-lg border bg-card p-3">
+            <p class="text-[10px] text-muted-foreground">Open</p>
+            <p class="text-lg font-bold text-orange-600">7</p>
+          </div>
+          <div class="rounded-lg border bg-card p-3">
+            <p class="text-[10px] text-muted-foreground">In Progress</p>
+            <p class="text-lg font-bold text-blue-600">3</p>
+          </div>
+          <div class="rounded-lg border bg-card p-3">
+            <p class="text-[10px] text-muted-foreground">Completed</p>
+            <p class="text-lg font-bold text-green-600">2</p>
+          </div>
+        </div>
+
+        <!-- Actions bar -->
+        <div class="px-5 pb-4 bg-background flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <div class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1">
+              All Status
+              <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
+            </div>
+            <div class="h-8 rounded-md border bg-background px-3 flex items-center text-xs text-muted-foreground gap-1">
+              Category
+              <Icon name="lucide:chevron-down" class="w-3 h-3 ml-1 opacity-60" />
+            </div>
+          </div>
+          <button
+            type="button"
+            class="h-8 rounded-md px-3 text-xs font-medium text-white flex items-center gap-1.5"
+            :style="{ backgroundColor: form.accentColor }"
+          >
+            <Icon name="lucide:plus" class="w-3 h-3" />
+            Submit Feedback
+          </button>
+        </div>
+
+        <!-- Mock feedback items -->
+        <div class="px-5 pb-5 space-y-3 bg-background">
+          <div v-for="item in mockFeedbackItems" :key="item.id" class="rounded-lg border bg-card p-3 flex gap-3">
+            <!-- Vote column -->
+            <div class="flex flex-col items-center gap-0.5 shrink-0 pt-0.5">
+              <button
+                type="button"
+                class="p-1 rounded hover:bg-accent transition-colors"
+                :style="{ color: item.voted ? form.accentColor : undefined }"
+              >
+                <Icon :name="voteIcons.up" class="w-4 h-4" />
+              </button>
+              <span class="text-xs font-semibold leading-none">{{ item.votes }}</span>
+              <button type="button" class="p-1 rounded hover:bg-accent transition-colors text-muted-foreground">
+                <Icon :name="voteIcons.down" class="w-4 h-4" />
+              </button>
+            </div>
+            <!-- Content -->
+            <div class="flex-1 min-w-0">
+              <p class="text-sm font-medium text-foreground">{{ item.title }}</p>
+              <p class="text-xs text-muted-foreground mt-0.5 line-clamp-1">{{ item.body }}</p>
+              <div class="flex items-center gap-2 mt-2">
+                <span
+                  v-if="item.category"
+                  class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium"
+                  :style="{ backgroundColor: item.category.color + '20', color: item.category.color }"
+                >
+                  {{ item.category.name }}
+                </span>
+                <span class="text-[10px] text-muted-foreground">{{ item.status }}</span>
+                <span class="text-[10px] text-muted-foreground ml-auto flex items-center gap-1">
+                  <Icon name="lucide:message-circle" class="w-3 h-3" />
+                  {{ item.comments }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="border-t px-5 py-3 text-center space-y-1 bg-background">
+          <template v-if="showPreviewCustomFooter">
+            <p v-if="form.customFooterBranding" class="text-xs font-medium text-foreground">
+              {{ form.customFooterBranding }}
+            </p>
+            <p v-if="form.customFooterText" class="text-xs text-muted-foreground">
+              {{ form.customFooterText }}
+            </p>
+            <div
+              v-if="previewCustomFooterLinks.length > 0"
+              class="flex items-center justify-center gap-3 text-xs text-muted-foreground"
+            >
+              <a
+                v-for="link in previewCustomFooterLinks"
+                :key="`${link.label}-${link.url}`"
+                :href="link.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hover:underline"
+              >
+                {{ link.label }}
+              </a>
+            </div>
+          </template>
+          <template v-else>
+            <a
+              v-if="form.showPoweredBy"
+              href="https://veerify.io"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="block text-xs text-muted-foreground hover:underline"
+            >
+              Powered by Veerify
+            </a>
+            <p v-if="form.showGithubFooter" class="text-xs text-muted-foreground">
+              Open source &amp; contributions welcome
+            </p>
+          </template>
+        </div>
+      </div>
+    </SettingsSection>
   </div>
 </template>
 

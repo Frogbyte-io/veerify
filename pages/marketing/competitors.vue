@@ -46,7 +46,7 @@
       <template v-else>
         <p
           v-if="site && !site.verified"
-          class="rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground"
+          class="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground"
           data-testid="competitor-unverified"
         >
           Pages are only checked once your site is verified. Verify it in
@@ -54,12 +54,9 @@
           .
         </p>
 
-        <div
-          class="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground"
-          data-testid="competitor-note"
-        >
+        <div class="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground" data-testid="competitor-note">
           <p class="flex items-center gap-2 font-medium text-foreground">
-            <Icon name="lucide:info" class="h-4 w-4" />
+            <Icon name="lucide:info" class="h-4 w-4 text-muted-foreground" />
             How watching works
           </p>
           <ul class="mt-2 list-disc space-y-1 pl-5">

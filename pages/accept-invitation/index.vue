@@ -4,13 +4,13 @@
       <div class="space-y-4">
         <div v-if="isLoading" class="space-y-3">
           <Skeleton class="mx-auto h-6 w-2/3" />
-          <Skeleton class="h-10 w-full" />
-          <Skeleton class="h-10 w-full" />
+          <Skeleton class="h-8 w-full" />
+          <Skeleton class="h-8 w-full" />
         </div>
 
         <template v-else>
           <template v-if="errorMessage">
-            <div class="flex gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-destructive">
+            <div class="flex gap-3 rounded-md bg-destructive/10 px-3 py-2.5 text-destructive">
               <Icon name="lucide:circle-alert" class="mt-0.5 h-4 w-4 shrink-0" />
               <div class="space-y-1">
                 <p class="text-sm font-medium leading-none">Invitation unavailable</p>
@@ -19,13 +19,13 @@
             </div>
 
             <template v-if="session?.user">
-              <div class="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
+              <div class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground">
                 You're signed in as <span class="font-medium text-foreground">{{ session.user.email }}</span
                 >. Try signing in with the email address this invitation was sent to.
               </div>
               <div class="grid gap-3">
                 <Button class="w-full" :disabled="isSwitching" @click="switchAccount">
-                  <Icon v-if="isSwitching" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+                  <Icon v-if="isSwitching" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
                   Sign in with a different account
                 </Button>
                 <Button as-child variant="outline" class="w-full">
@@ -43,7 +43,7 @@
           </div>
 
           <template v-else-if="!session?.user">
-            <div class="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
+            <div class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground">
               Sign in or create an account with the invited email address to accept this invitation.
             </div>
             <div class="grid gap-3">
@@ -57,7 +57,7 @@
           </template>
 
           <template v-else>
-            <div class="space-y-2 rounded-lg border p-4">
+            <div class="space-y-1 rounded-md bg-muted/60 px-3 py-2.5">
               <p class="text-sm text-muted-foreground">Signed in as</p>
               <p class="font-medium">{{ session.user.email }}</p>
               <p v-if="invitationSummary?.role" class="text-sm text-muted-foreground">
@@ -65,7 +65,7 @@
               </p>
             </div>
             <Button class="w-full" :disabled="isAccepting || !invitationId" @click="acceptInvitation">
-              <Icon v-if="isAccepting" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+              <Icon v-if="isAccepting" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
               Accept invitation
             </Button>
           </template>

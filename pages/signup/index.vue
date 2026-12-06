@@ -2,25 +2,25 @@
   <NuxtLayout name="clean">
     <AuthCard title="Create your account" description="Sign up to get started with your account">
       <form @submit.prevent="handleSubmit">
-        <div class="grid gap-6">
+        <div class="grid gap-5">
           <!-- Social Sign Up Buttons -->
-          <div class="flex flex-col gap-4">
+          <div class="flex flex-col gap-3">
             <Button type="button" variant="outline" class="w-full" :disabled="isLoading" @click="handleGitHubSignUp">
-              <Icon name="lucide:github" class="w-4 h-4 mr-2" />
+              <Icon name="lucide:github" class="w-4 h-4" />
               Continue with GitHub
             </Button>
           </div>
 
           <!-- Divider -->
           <div
-            class="after:border-border relative text-center text-sm after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t"
+            class="after:border-border relative text-center text-[13px] after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t"
           >
             <span class="bg-card text-muted-foreground relative z-10 px-2"> Or continue with email </span>
           </div>
 
           <!-- Email/Password Form -->
-          <div class="grid gap-6">
-            <div class="grid gap-3">
+          <div class="grid gap-4">
+            <div class="grid gap-2">
               <Label for="name">Full Name</Label>
               <Input
                 id="name"
@@ -31,7 +31,7 @@
                 :disabled="isLoading || !isHydrated"
               />
             </div>
-            <div class="grid gap-3">
+            <div class="grid gap-2">
               <Label for="email">Email</Label>
               <Input
                 id="email"
@@ -42,7 +42,7 @@
                 :disabled="isLoading || !isHydrated"
               />
             </div>
-            <div class="grid gap-3">
+            <div class="grid gap-2">
               <Label for="password">Password</Label>
               <Input
                 id="password"
@@ -67,10 +67,7 @@
       </form>
 
       <!-- Error Message -->
-      <div
-        v-if="error"
-        class="mt-4 p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-md text-sm"
-      >
+      <div v-if="error" class="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
         {{ error }}
       </div>
       <template #footer>

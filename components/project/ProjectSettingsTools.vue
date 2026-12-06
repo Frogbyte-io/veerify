@@ -1,40 +1,23 @@
 <template>
-  <div class="rounded-lg border bg-card">
-    <div class="p-6 border-b">
-      <h2 class="text-lg font-semibold">Tools</h2>
-      <p class="text-sm text-muted-foreground mt-1">
-        Switch tools on or off for this project. Switched-off tools are hidden from the sidebar and the public site.
-        Your data is kept.
-      </p>
-    </div>
-    <div class="p-6 space-y-3">
-      <div
-        v-for="feature in features"
-        :key="feature.key"
-        class="flex items-start justify-between rounded-lg border p-4 transition-colors"
-        :class="localFeatures[feature.key] ? 'border-border' : 'opacity-60'"
-      >
-        <div class="flex items-start gap-3 flex-1 min-w-0">
-          <div
-            class="w-9 h-9 rounded-md flex items-center justify-center shrink-0 mt-0.5"
-            :class="localFeatures[feature.key] ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'"
-          >
-            <Icon :name="feature.icon" class="w-4 h-4" />
-          </div>
-          <div class="min-w-0">
-            <p class="text-sm font-medium">{{ feature.label }}</p>
-            <p class="text-xs text-muted-foreground mt-0.5">{{ feature.description }}</p>
-          </div>
-        </div>
-        <Switch
-          :model-value="localFeatures[feature.key]"
-          :disabled="savingFeature === feature.key"
-          :aria-label="feature.label"
-          class="shrink-0 ml-4 mt-0.5"
-          @update:model-value="toggleFeature(feature.key, $event)"
-        />
-      </div>
-    </div>
+  <SettingsSection
+    title="Tools"
+    description="Switch tools on or off for this project. Switched-off tools are hidden from the sidebar and the public site. Your data is kept."
+  >
+    <SettingsRow
+      v-for="feature in features"
+      :key="feature.key"
+      :icon="feature.icon"
+      :label="feature.label"
+      :description="feature.description"
+      :muted="!localFeatures[feature.key]"
+    >
+      <Switch
+        :model-value="localFeatures[feature.key]"
+        :disabled="savingFeature === feature.key"
+        :aria-label="feature.label"
+        @update:model-value="toggleFeature(feature.key, $event)"
+      />
+    </SettingsRow>
 
     <!-- Disable Feature Confirmation Dialog -->
     <Dialog :open="showDisableDialog" @update:open="cancelDisable">
@@ -52,7 +35,7 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </div>
+  </SettingsSection>
 </template>
 
 <script>

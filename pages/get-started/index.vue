@@ -8,30 +8,30 @@
       <!-- Loading while checking auth -->
       <div v-if="isChecking" class="space-y-4" data-testid="get-started-loading">
         <Skeleton class="h-5 w-3/4 mx-auto" />
-        <Skeleton class="h-24 w-full" />
-        <Skeleton class="h-10 w-full" />
+        <Skeleton class="h-20 w-full" />
+        <Skeleton class="h-9 w-full" />
       </div>
 
       <!-- Unauthenticated: show CTA -->
       <div v-else class="space-y-4">
-        <div class="grid gap-3 rounded-lg border p-4">
+        <div class="grid gap-2.5 py-1">
           <div class="flex items-start gap-3">
-            <Icon name="lucide:check-circle" class="w-5 h-5 text-green-600 dark:text-green-400 mt-0.5 shrink-0" />
+            <Icon name="lucide:check-circle" class="mt-0.5 h-4 w-4 shrink-0 text-success" />
             <p class="text-sm">Public feedback boards for your users</p>
           </div>
           <div class="flex items-start gap-3">
-            <Icon name="lucide:check-circle" class="w-5 h-5 text-green-600 dark:text-green-400 mt-0.5 shrink-0" />
+            <Icon name="lucide:check-circle" class="mt-0.5 h-4 w-4 shrink-0 text-success" />
             <p class="text-sm">Upvoting and prioritization</p>
           </div>
           <div class="flex items-start gap-3">
-            <Icon name="lucide:check-circle" class="w-5 h-5 text-green-600 dark:text-green-400 mt-0.5 shrink-0" />
+            <Icon name="lucide:check-circle" class="mt-0.5 h-4 w-4 shrink-0 text-success" />
             <p class="text-sm">Projects for each of your brands, shared with your colleagues</p>
           </div>
         </div>
 
         <Button class="w-full" size="lg" @click="goToSignUp">
           Create your workspace
-          <Icon name="lucide:arrow-right" class="w-4 h-4 ml-2" />
+          <Icon name="lucide:arrow-right" class="h-4 w-4" />
         </Button>
 
         <p class="text-center text-sm text-muted-foreground">

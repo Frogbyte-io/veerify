@@ -1,160 +1,135 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:globe" class="h-5 w-5" />
-          Custom Domain
-        </CardTitle>
-        <CardDescription>
-          Serve your feedback board on your own domain instead of the default Veerify URL.
-        </CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <div class="space-y-2">
-          <Label for="custom-domain">Domain</Label>
-          <div class="flex gap-2">
-            <Input
-              id="custom-domain"
-              v-model="form.customDomain"
-              placeholder="feedback.yourapp.com"
-              class="font-mono"
-            />
-            <Button :disabled="isSaving" @click="save">
-              <Icon v-if="isSaving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-              Save
-            </Button>
-            <Button v-if="project.customDomain" variant="outline" :disabled="isSaving" @click="removeDomain">
-              <Icon name="lucide:unlink" class="mr-2 h-4 w-4" />
-              Remove
-            </Button>
-          </div>
-          <p class="text-xs text-muted-foreground">
-            Enter a subdomain you control, for example
-            <code class="rounded bg-muted px-1 py-0.5 font-mono">feedback.yourapp.com</code>.
-          </p>
+    <SettingsSection
+      title="Custom Domain"
+      description="Serve your feedback board on your own domain instead of the default Veerify URL."
+    >
+      <Field class="p-4">
+        <FieldLabel for="custom-domain">Domain</FieldLabel>
+        <div class="flex gap-2">
+          <Input id="custom-domain" v-model="form.customDomain" placeholder="feedback.yourapp.com" class="font-mono" />
+          <Button :disabled="isSaving" @click="save">
+            <Icon v-if="isSaving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            Save
+          </Button>
+          <Button v-if="project.customDomain" variant="outline" :disabled="isSaving" @click="removeDomain">
+            <Icon name="lucide:unlink" class="h-4 w-4" />
+            Remove
+          </Button>
         </div>
+        <FieldDescription class="text-[13px]">
+          Enter a subdomain you control, for example
+          <code class="rounded bg-muted px-1 py-0.5 font-mono">feedback.yourapp.com</code>.
+        </FieldDescription>
+      </Field>
 
-        <div
-          v-if="form.customDomain"
-          class="space-y-3 rounded-md border p-4 transition-colors"
-          :class="statusPanelClass"
-        >
-          <div class="flex items-center justify-between">
-            <div class="flex items-start gap-3">
-              <span class="flex h-2 w-2 rounded-full" :class="statusDotClass" />
-              <div class="space-y-1">
-                <p data-testid="product-domain-status-title" class="text-sm font-medium" :class="statusTextClass">
-                  {{ statusTitle }}
-                </p>
-                <p v-if="statusHint" data-testid="product-domain-status-hint" class="text-xs text-muted-foreground">
-                  {{ statusHint }}
-                </p>
-                <p v-if="formattedLastCheckedAt" class="text-xs text-muted-foreground">
-                  Last checked {{ formattedLastCheckedAt }}
-                </p>
-              </div>
+      <div v-if="form.customDomain" class="space-y-3 px-4 py-3 transition-colors" :class="statusPanelClass">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <span class="mt-1.5 flex h-2 w-2 shrink-0 rounded-full" :class="statusDotClass" />
+            <div class="space-y-0.5">
+              <p data-testid="product-domain-status-title" class="text-sm font-medium" :class="statusTextClass">
+                {{ statusTitle }}
+              </p>
+              <p v-if="statusHint" data-testid="product-domain-status-hint" class="text-[13px] text-muted-foreground">
+                {{ statusHint }}
+              </p>
+              <p v-if="formattedLastCheckedAt" class="text-xs text-muted-foreground">
+                Last checked {{ formattedLastCheckedAt }}
+              </p>
             </div>
-            <Button variant="outline" size="sm" :disabled="verifyStatus === 'checking'" @click="verify">
-              <Icon v-if="verifyStatus === 'checking'" name="lucide:loader-2" class="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              <Icon v-else name="lucide:search-check" class="mr-1.5 h-3.5 w-3.5" />
-              Check DNS
-            </Button>
           </div>
-
-          <div v-if="verifyResult && !verifyResult.verified" class="space-y-1 text-xs text-muted-foreground">
-            <p v-if="verifyResult.message" class="text-destructive">{{ verifyResult.message }}</p>
-            <p v-if="verifyResult.expected">
-              <span class="font-medium">Expected:</span>
-              <code class="ml-1 rounded bg-muted px-1 py-0.5 font-mono">{{ verifyResult.expected }}</code>
-            </p>
-            <p v-if="verifyResult.resolvedTo.length">
-              <span class="font-medium">Resolved to:</span>
-              <code
-                v-for="value in verifyResult.resolvedTo"
-                :key="value"
-                class="ml-1 rounded bg-muted px-1 py-0.5 font-mono"
-              >
-                {{ value }}
-              </code>
-            </p>
-            <p v-else>
-              No matching DNS records found for
-              <code class="rounded bg-muted px-1 py-0.5 font-mono">{{ form.customDomain }}</code
-              >.
-            </p>
-          </div>
+          <Button variant="outline" size="sm" :disabled="verifyStatus === 'checking'" @click="verify">
+            <Icon v-if="verifyStatus === 'checking'" name="lucide:loader-2" class="h-3.5 w-3.5 animate-spin" />
+            <Icon v-else name="lucide:search-check" class="h-3.5 w-3.5" />
+            Check DNS
+          </Button>
         </div>
-      </CardContent>
-    </Card>
 
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:terminal" class="h-5 w-5" />
-          DNS Setup
-        </CardTitle>
-        <CardDescription>
-          Add the DNS records below with your DNS provider, then verify the domain here.
-        </CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <div class="space-y-3">
-          <p class="text-sm font-medium">Required DNS records</p>
-          <div v-if="displayDnsRecords.length" class="space-y-3">
-            <div
-              v-for="(record, index) in displayDnsRecords"
-              :key="`${record.type}-${record.name}-${record.value}-${index}`"
-              class="grid grid-cols-1 gap-3 rounded-md border bg-muted/50 p-3 text-sm md:grid-cols-[auto_1fr_1fr]"
+        <div v-if="verifyResult && !verifyResult.verified" class="space-y-1 pl-5 text-xs text-muted-foreground">
+          <p v-if="verifyResult.message" class="text-destructive">{{ verifyResult.message }}</p>
+          <p v-if="verifyResult.expected">
+            <span class="font-medium">Expected:</span>
+            <code class="ml-1 rounded bg-muted px-1 py-0.5 font-mono">{{ verifyResult.expected }}</code>
+          </p>
+          <p v-if="verifyResult.resolvedTo.length">
+            <span class="font-medium">Resolved to:</span>
+            <code
+              v-for="value in verifyResult.resolvedTo"
+              :key="value"
+              class="ml-1 rounded bg-muted px-1 py-0.5 font-mono"
             >
-              <div class="space-y-1">
-                <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Type</p>
-                <code class="block rounded border bg-background px-2 py-1 font-mono">{{ record.type }}</code>
-              </div>
-              <div class="space-y-1">
-                <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Name / Host</p>
-                <div class="flex items-center gap-1">
-                  <code class="block min-w-0 flex-1 truncate rounded border bg-background px-2 py-1 font-mono">{{
-                    record.name
-                  }}</code>
-                  <Button variant="ghost" size="icon" class="h-7 w-7 shrink-0" @click="copyToClipboard(record.name)">
-                    <Icon :name="copiedField === record.name ? 'lucide:check' : 'lucide:copy'" class="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
-              <div class="space-y-1">
-                <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Value / Target</p>
-                <div class="flex items-center gap-1">
-                  <code class="block min-w-0 flex-1 truncate rounded border bg-background px-2 py-1 font-mono">{{
-                    record.value
-                  }}</code>
-                  <Button variant="ghost" size="icon" class="h-7 w-7 shrink-0" @click="copyToClipboard(record.value)">
-                    <Icon :name="copiedField === record.value ? 'lucide:check' : 'lucide:copy'" class="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </div>
-          <p v-else class="text-sm text-muted-foreground">Save a domain to generate the required DNS records.</p>
-          <p class="text-xs text-muted-foreground">
-            TTL can be set to <strong>Auto</strong> or <strong>3600</strong>. DNS changes can take up to 48 hours to
-            propagate, though usually much faster.
+              {{ value }}
+            </code>
           </p>
-          <p class="text-xs text-muted-foreground">
-            <strong>Note:</strong> Some DNS providers only require the subdomain part (e.g.
-            <code class="rounded bg-muted px-1 py-0.5 font-mono">feedback</code>) in the Name / Host field, as they
-            automatically append your base domain.
+          <p v-else>
+            No matching DNS records found for
+            <code class="rounded bg-muted px-1 py-0.5 font-mono">{{ form.customDomain }}</code
+            >.
           </p>
         </div>
+      </div>
+    </SettingsSection>
 
-        <ol class="list-inside list-decimal space-y-2 pl-1 text-sm text-muted-foreground">
+    <SettingsSection
+      title="DNS Setup"
+      description="Add the DNS records below with your DNS provider, then verify the domain here."
+    >
+      <div class="bg-muted/40 px-4 py-2 text-[13px] font-medium">Required DNS records</div>
+      <template v-if="displayDnsRecords.length">
+        <div
+          v-for="(record, index) in displayDnsRecords"
+          :key="`${record.type}-${record.name}-${record.value}-${index}`"
+          class="grid grid-cols-1 gap-3 px-4 py-3 text-sm md:grid-cols-[auto_1fr_1fr]"
+        >
+          <div class="space-y-1">
+            <p class="text-xs font-medium text-muted-foreground">Type</p>
+            <code class="block rounded bg-muted px-2 py-1 font-mono text-[13px]">{{ record.type }}</code>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs font-medium text-muted-foreground">Name / Host</p>
+            <div class="flex items-center gap-1">
+              <code class="block min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[13px]">{{
+                record.name
+              }}</code>
+              <Button variant="ghost" size="icon" class="h-7 w-7 shrink-0" @click="copyToClipboard(record.name)">
+                <Icon :name="copiedField === record.name ? 'lucide:check' : 'lucide:copy'" class="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs font-medium text-muted-foreground">Value / Target</p>
+            <div class="flex items-center gap-1">
+              <code class="block min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[13px]">{{
+                record.value
+              }}</code>
+              <Button variant="ghost" size="icon" class="h-7 w-7 shrink-0" @click="copyToClipboard(record.value)">
+                <Icon :name="copiedField === record.value ? 'lucide:check' : 'lucide:copy'" class="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        </div>
+      </template>
+      <p v-else class="px-4 py-3 text-sm text-muted-foreground">Save a domain to generate the required DNS records.</p>
+
+      <div class="space-y-3 p-4">
+        <p class="text-xs text-muted-foreground">
+          TTL can be set to <strong>Auto</strong> or <strong>3600</strong>. DNS changes can take up to 48 hours to
+          propagate, though usually much faster.
+        </p>
+        <p class="text-xs text-muted-foreground">
+          <strong>Note:</strong> Some DNS providers only require the subdomain part (e.g.
+          <code class="rounded bg-muted px-1 py-0.5 font-mono">feedback</code>) in the Name / Host field, as they
+          automatically append your base domain.
+        </p>
+        <ol class="list-inside list-decimal space-y-1.5 pl-1 text-sm text-muted-foreground">
           <li>Save the domain if you have not already done so.</li>
           <li>Add every DNS record shown above with your DNS provider.</li>
           <li>Wait for DNS propagation.</li>
           <li>Click <strong>Check DNS</strong> until the domain becomes verified.</li>
         </ol>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
   </div>
 </template>
 
@@ -291,8 +266,8 @@ export default {
       return ''
     },
     statusDotClass() {
-      if (this.statusPresentation === 'checking') return 'bg-blue-500 animate-pulse'
-      if (this.statusPresentation === 'active') return 'bg-green-500'
+      if (this.statusPresentation === 'checking') return 'bg-info animate-pulse'
+      if (this.statusPresentation === 'active') return 'bg-success'
       if (this.statusPresentation === 'error') return 'bg-destructive'
       if (
         this.statusPresentation === 'ownership_verification_required' ||
@@ -300,13 +275,13 @@ export default {
         this.statusPresentation === 'dns_required' ||
         this.statusPresentation === 'idle'
       ) {
-        return 'bg-amber-500'
+        return 'bg-warning'
       }
       return 'bg-muted-foreground'
     },
     statusTextClass() {
-      if (this.statusPresentation === 'active') return 'text-green-600 dark:text-green-400'
-      if (this.statusPresentation === 'checking') return 'text-blue-600 dark:text-blue-400'
+      if (this.statusPresentation === 'active') return 'text-success'
+      if (this.statusPresentation === 'checking') return 'text-info'
       if (this.statusPresentation === 'error') return 'text-destructive'
       if (
         this.statusPresentation === 'ownership_verification_required' ||
@@ -314,21 +289,21 @@ export default {
         this.statusPresentation === 'dns_required' ||
         this.statusPresentation === 'idle'
       ) {
-        return 'text-amber-700 dark:text-amber-300'
+        return 'text-warning'
       }
       return ''
     },
     statusPanelClass() {
-      if (this.statusPresentation === 'active') return 'border-green-500/30 bg-green-500/5'
-      if (this.statusPresentation === 'checking') return 'border-blue-500/30 bg-blue-500/5'
-      if (this.statusPresentation === 'error') return 'border-destructive/30 bg-destructive/5'
+      if (this.statusPresentation === 'active') return 'bg-success/5'
+      if (this.statusPresentation === 'checking') return 'bg-info/5'
+      if (this.statusPresentation === 'error') return 'bg-destructive/5'
       if (
         this.statusPresentation === 'ownership_verification_required' ||
         this.statusPresentation === 'dns_incomplete' ||
         this.statusPresentation === 'dns_required' ||
         this.statusPresentation === 'idle'
       ) {
-        return 'border-amber-500/30 bg-amber-500/5'
+        return 'bg-warning/5'
       }
       return ''
     },

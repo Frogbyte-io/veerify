@@ -1,109 +1,98 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <div class="flex items-center justify-between">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:key-round" class="h-5 w-5" />
-              App keys
-            </CardTitle>
-            <CardDescription> Let your desktop app post feedback into one of this project's products. </CardDescription>
-          </div>
-          <Button size="sm" @click="openCreateDialog">
-            <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
-            Create key
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <!-- Loading -->
-        <div v-if="isLoading" class="space-y-3">
-          <Skeleton v-for="n in 3" :key="n" class="h-14 w-full" />
-        </div>
+    <SettingsSection
+      title="App keys"
+      description="Let your desktop app post feedback into one of this project's products."
+    >
+      <template #actions>
+        <Button size="sm" @click="openCreateDialog">
+          <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
+          Create key
+        </Button>
+      </template>
 
-        <!-- Error -->
-        <div v-else-if="error" class="text-center py-6">
-          <p class="text-sm text-destructive mb-2">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="loadKeys">
-            <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-            Retry
-          </Button>
+      <!-- Loading -->
+      <div v-if="isLoading" class="divide-y">
+        <div v-for="n in 3" :key="n" class="space-y-1.5 px-4 py-3">
+          <Skeleton class="h-4 w-40" />
+          <Skeleton class="h-3 w-64" />
         </div>
+      </div>
 
-        <!-- Empty -->
-        <div v-else-if="keys.length === 0" class="text-center py-8">
-          <Icon name="lucide:key-round" class="w-10 h-10 mx-auto text-muted-foreground mb-3" />
-          <p class="text-sm text-muted-foreground mb-3">No app keys yet</p>
-          <Button size="sm" @click="openCreateDialog">Create First Key</Button>
-        </div>
+      <!-- Error -->
+      <div v-else-if="error" class="px-4 py-6 text-center">
+        <p class="text-sm text-destructive mb-2">{{ error }}</p>
+        <Button variant="outline" size="sm" @click="loadKeys">
+          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+          Retry
+        </Button>
+      </div>
 
-        <!-- List -->
-        <div v-else class="space-y-2">
-          <div
-            v-for="apiKey in keys"
-            :key="apiKey.id"
-            :data-testid="`api-key-item-${apiKey.id}`"
-            class="flex items-center justify-between rounded-lg border p-3"
-          >
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <p class="font-medium text-sm truncate">{{ apiKey.name }}</p>
-                <Badge v-if="apiKey.revokedAt" variant="destructive" class="text-xs">Revoked</Badge>
-              </div>
-              <p class="text-xs font-mono text-muted-foreground">{{ apiKey.keyPrefix }}…</p>
-              <p v-if="showProductNames && apiKey.productName" class="text-xs text-muted-foreground">
-                Posts to {{ apiKey.productName }}
-              </p>
-              <p class="text-xs text-muted-foreground">
-                Created {{ formatDate(apiKey.createdAt) }} · Last used
-                {{ apiKey.lastUsedAt ? formatDate(apiKey.lastUsedAt) : 'Never' }}
-              </p>
+      <!-- Empty -->
+      <div v-else-if="keys.length === 0" class="px-4 py-8 text-center">
+        <Icon name="lucide:key-round" class="w-8 h-8 mx-auto text-muted-foreground mb-3" />
+        <p class="text-sm text-muted-foreground mb-3">No app keys yet</p>
+        <Button size="sm" @click="openCreateDialog">Create First Key</Button>
+      </div>
+
+      <!-- List -->
+      <div v-else class="divide-y">
+        <div
+          v-for="apiKey in keys"
+          :key="apiKey.id"
+          :data-testid="`api-key-item-${apiKey.id}`"
+          class="flex items-center justify-between gap-3 px-4 py-3"
+        >
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <p class="font-medium text-sm truncate">{{ apiKey.name }}</p>
+              <Badge v-if="apiKey.revokedAt" variant="danger">Revoked</Badge>
             </div>
-            <Button
-              v-if="!apiKey.revokedAt"
-              variant="ghost"
-              size="sm"
-              class="text-destructive hover:text-destructive"
-              @click="openRevokeDialog(apiKey)"
-            >
-              <Icon name="lucide:trash-2" class="w-4 h-4 mr-2" />
-              Revoke
-            </Button>
+            <p class="text-xs font-mono text-muted-foreground">{{ apiKey.keyPrefix }}…</p>
+            <p v-if="showProductNames && apiKey.productName" class="text-xs text-muted-foreground">
+              Posts to {{ apiKey.productName }}
+            </p>
+            <p class="text-xs text-muted-foreground">
+              Created {{ formatDate(apiKey.createdAt) }} · Last used
+              {{ apiKey.lastUsedAt ? formatDate(apiKey.lastUsedAt) : 'Never' }}
+            </p>
           </div>
+          <Button
+            v-if="!apiKey.revokedAt"
+            variant="ghost"
+            size="sm"
+            class="text-destructive hover:text-destructive"
+            @click="openRevokeDialog(apiKey)"
+          >
+            <Icon name="lucide:trash-2" class="w-4 h-4 mr-2" />
+            Revoke
+          </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
 
     <!-- Usage example -->
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:terminal" class="h-5 w-5" />
-          Usage
-        </CardTitle>
-        <CardDescription>
-          Send feedback with a <code>POST</code> request. <code>type</code> is <code>bug</code> or <code>feature</code>;
-          <code>appVersion</code>, <code>os</code> and <code>osVersion</code> are optional.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div class="relative">
-          <pre class="rounded-md bg-muted px-4 py-3 text-sm font-mono overflow-x-auto whitespace-pre-wrap break-all">{{
-            curlExample
-          }}</pre>
-          <Button
-            variant="ghost"
-            size="icon"
-            class="absolute top-2 right-2 h-7 w-7"
-            :title="copiedCurl ? 'Copied!' : 'Copy example'"
-            @click="copyText(curlExample, 'curl')"
-          >
-            <Icon :name="copiedCurl ? 'lucide:check' : 'lucide:copy'" class="h-4 w-4" />
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+    <SettingsSection title="Usage" padded>
+      <template #description>
+        Send feedback with a <code>POST</code> request. <code>type</code> is <code>bug</code> or <code>feature</code>;
+        <code>appVersion</code>, <code>os</code> and <code>osVersion</code> are optional.
+      </template>
+      <div class="relative">
+        <pre
+          class="rounded-md bg-muted px-4 py-3 pr-12 text-sm font-mono overflow-x-auto whitespace-pre-wrap break-all"
+          >{{ curlExample }}</pre
+        >
+        <Button
+          variant="ghost"
+          size="icon"
+          class="absolute top-2 right-2 h-7 w-7"
+          :title="copiedCurl ? 'Copied!' : 'Copy example'"
+          @click="copyText(curlExample, 'curl')"
+        >
+          <Icon :name="copiedCurl ? 'lucide:check' : 'lucide:copy'" class="h-4 w-4" />
+        </Button>
+      </div>
+    </SettingsSection>
 
     <!-- Create dialog -->
     <Dialog :open="showCreateDialog" @update:open="showCreateDialog = $event">
@@ -127,7 +116,7 @@
               id="api-key-product"
               v-model="newKeyProductId"
               data-testid="api-key-product-select"
-              class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs"
+              class="h-8 w-full rounded-md border border-input bg-transparent px-3 text-sm"
             >
               <option v-for="item in products" :key="item.id" :value="item.id">{{ item.name }}</option>
             </select>

@@ -31,7 +31,7 @@
         <header
           v-if="isCompact !== true"
           data-testid="dashboard-header"
-          class="h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12"
+          class="h-12 shrink-0 items-center gap-2"
           :class="isCompact === null ? 'hidden lg:flex' : 'flex'"
         >
           <div class="flex w-full items-center justify-between px-4">

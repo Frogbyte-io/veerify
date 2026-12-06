@@ -1,56 +1,48 @@
 <template>
-  <Card id="forms" class="scroll-mt-16" data-testid="support-forms-settings">
-    <CardHeader>
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <CardTitle class="flex items-center gap-2">
-            <Icon name="lucide:clipboard-list" class="h-5 w-5" />
-            Website forms
-          </CardTitle>
-          <CardDescription>
-            Contact and support forms on your sites. Each submission opens a conversation from the submitter, just like
-            an email to the inbox, and your replies go to them by email.
-          </CardDescription>
-        </div>
-        <Button v-if="!draft" size="sm" data-testid="support-form-new" :disabled="isLoading" @click="startNew">
+  <div id="forms" class="grid scroll-mt-16 gap-6" data-testid="support-forms-settings">
+    <SettingsSection
+      title="Website forms"
+      description="Contact and support forms on your sites. Each submission opens a conversation from the submitter, just like an email to the inbox, and your replies go to them by email."
+      :padded="Boolean(draft)"
+    >
+      <template v-if="!draft" #actions>
+        <Button size="sm" data-testid="support-form-new" :disabled="isLoading" @click="startNew">
           <Icon name="lucide:plus" class="mr-1.5 h-4 w-4" />
           New form
         </Button>
-      </div>
-    </CardHeader>
-    <CardContent class="space-y-6">
+      </template>
+
       <!-- Editor -->
       <div v-if="draft" class="space-y-5" data-testid="support-form-editor">
         <div class="grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label for="support-form-name">Name</Label>
+          <Field>
+            <FieldLabel for="support-form-name">Name</FieldLabel>
             <Input
               id="support-form-name"
               v-model="draft.name"
-              class="mt-2"
               maxlength="80"
               placeholder="Contact form"
               @input="onNameInput"
             />
-          </div>
-          <div>
-            <Label for="support-form-slug">Slug</Label>
+          </Field>
+          <Field>
+            <FieldLabel for="support-form-slug">Slug</FieldLabel>
             <Input
               id="support-form-slug"
               v-model="draft.slug"
-              class="mt-2 font-mono"
+              class="font-mono"
               maxlength="60"
               placeholder="contact"
               @input="slugTouched = true"
             />
-            <p class="mt-1 text-xs text-muted-foreground">Used in the API URL. Changing it breaks existing sites.</p>
-          </div>
-          <div>
-            <Label for="support-form-inbox">Inbox</Label>
-            <select id="support-form-inbox" v-model="draft.inboxId" :class="selectClasses + ' mt-2'">
+            <FieldDescription class="text-xs">Used in the API URL. Changing it breaks existing sites.</FieldDescription>
+          </Field>
+          <Field>
+            <FieldLabel for="support-form-inbox">Inbox</FieldLabel>
+            <select id="support-form-inbox" v-model="draft.inboxId" :class="selectClasses">
               <option v-for="inbox in inboxes" :key="inbox.id" :value="inbox.id">{{ inbox.name }}</option>
             </select>
-          </div>
+          </Field>
           <div class="flex items-center gap-3 pt-7">
             <Switch id="support-form-enabled" v-model="draft.isEnabled" />
             <Label for="support-form-enabled">Accepting submissions</Label>
@@ -81,7 +73,7 @@
           <div
             v-for="(field, index) in draft.fields"
             :key="field.uid"
-            class="space-y-3 rounded-lg border p-3"
+            class="space-y-3 rounded-md bg-muted/40 p-3"
             data-testid="support-form-field-row"
           >
             <div class="grid gap-3 sm:grid-cols-[1fr_1fr_9rem]">
@@ -90,7 +82,7 @@
                 <Input
                   :id="`support-form-field-label-${field.uid}`"
                   v-model="field.label"
-                  class="mt-1 h-9"
+                  class="mt-1 bg-background"
                   maxlength="120"
                   @input="onFieldLabelInput(field)"
                 />
@@ -100,7 +92,7 @@
                 <Input
                   :id="`support-form-field-key-${field.uid}`"
                   v-model="field.key"
-                  class="mt-1 h-9 font-mono"
+                  class="mt-1 bg-background font-mono"
                   maxlength="40"
                   @input="field.keyTouched = true"
                 />
@@ -110,7 +102,7 @@
                 <select
                   :id="`support-form-field-type-${field.uid}`"
                   v-model="field.type"
-                  :class="selectClasses + ' mt-1 h-9'"
+                  :class="selectClasses + ' mt-1 h-8 bg-background'"
                 >
                   <option v-for="type in fieldTypes" :key="type.value" :value="type.value">{{ type.label }}</option>
                 </select>
@@ -121,7 +113,7 @@
               <Textarea
                 :id="`support-form-field-options-${field.uid}`"
                 v-model="field.optionsText"
-                class="mt-1 font-mono text-xs"
+                class="mt-1 bg-background font-mono text-xs"
                 rows="4"
                 placeholder="order | Order / Shipping&#10;support | Technical Support"
               />
@@ -138,7 +130,7 @@
                 <Button
                   variant="ghost"
                   size="icon"
-                  class="h-8 w-8"
+                  class="h-7 w-7"
                   :disabled="index === 0"
                   title="Move up"
                   @click="moveField(index, -1)"
@@ -148,7 +140,7 @@
                 <Button
                   variant="ghost"
                   size="icon"
-                  class="h-8 w-8"
+                  class="h-7 w-7"
                   :disabled="index === draft.fields.length - 1"
                   title="Move down"
                   @click="moveField(index, 1)"
@@ -158,7 +150,7 @@
                 <Button
                   variant="ghost"
                   size="icon"
-                  class="h-8 w-8 text-destructive hover:text-destructive"
+                  class="h-7 w-7 text-destructive hover:text-destructive"
                   title="Remove field"
                   @click="removeField(index)"
                 >
@@ -167,40 +159,40 @@
               </div>
             </div>
           </div>
-          <p v-if="draft.fields.length === 0" class="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+          <p v-if="draft.fields.length === 0" class="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
             No fields yet. A form needs at least a required email field.
           </p>
         </div>
 
         <!-- Mapping -->
         <div class="grid gap-4 sm:grid-cols-3">
-          <div>
-            <Label for="support-form-map-email">Contact email from</Label>
-            <select id="support-form-map-email" v-model="draft.fieldMapping.email" :class="selectClasses + ' mt-2'">
+          <Field>
+            <FieldLabel for="support-form-map-email">Contact email from</FieldLabel>
+            <select id="support-form-map-email" v-model="draft.fieldMapping.email" :class="selectClasses">
               <option value="">Choose a field</option>
               <option v-for="field in fieldsOfType(['email'])" :key="field.uid" :value="field.key">
                 {{ field.label || field.key }}
               </option>
             </select>
-          </div>
-          <div>
-            <Label for="support-form-map-name">Contact name from</Label>
-            <select id="support-form-map-name" v-model="draft.fieldMapping.name" :class="selectClasses + ' mt-2'">
+          </Field>
+          <Field>
+            <FieldLabel for="support-form-map-name">Contact name from</FieldLabel>
+            <select id="support-form-map-name" v-model="draft.fieldMapping.name" :class="selectClasses">
               <option value="">None</option>
               <option v-for="field in fieldsOfType(['text'])" :key="field.uid" :value="field.key">
                 {{ field.label || field.key }}
               </option>
             </select>
-          </div>
-          <div>
-            <Label for="support-form-map-subject">Subject from</Label>
-            <select id="support-form-map-subject" v-model="draft.fieldMapping.subject" :class="selectClasses + ' mt-2'">
+          </Field>
+          <Field>
+            <FieldLabel for="support-form-map-subject">Subject from</FieldLabel>
+            <select id="support-form-map-subject" v-model="draft.fieldMapping.subject" :class="selectClasses">
               <option value="">The form name</option>
               <option v-for="field in fieldsOfType(['text', 'select'])" :key="field.uid" :value="field.key">
                 {{ field.label || field.key }}
               </option>
             </select>
-          </div>
+          </Field>
         </div>
 
         <!-- Auto-reply -->
@@ -225,7 +217,7 @@
         </div>
 
         <!-- Browser submissions -->
-        <div class="space-y-3 rounded-lg border p-3">
+        <div class="space-y-3 border-t pt-4">
           <div class="flex items-center gap-3">
             <Switch id="support-form-browser" v-model="draft.browserSubmissionsEnabled" />
             <Label for="support-form-browser">Accept submissions straight from the browser</Label>
@@ -249,13 +241,14 @@
 
         <ul
           v-if="draftErrors.length > 0 && showDraftErrors"
-          class="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+          class="space-y-1 rounded-md bg-destructive/10 p-3 text-sm text-destructive"
           data-testid="support-form-errors"
         >
           <li v-for="message in draftErrors" :key="message">{{ message }}</li>
         </ul>
 
-        <div class="flex flex-wrap justify-end gap-2">
+        <!-- Kept inside the editor (not the section footer slot) so the save button stays scoped to it -->
+        <div class="-mx-4 -mb-4 flex flex-wrap justify-end gap-2 border-t bg-muted/40 px-4 py-2.5">
           <Button variant="outline" :disabled="isSaving" @click="cancelDraft">Cancel</Button>
           <Button data-testid="support-form-save" :disabled="isSaving" @click="saveDraft">
             <Icon v-if="isSaving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
@@ -266,24 +259,24 @@
 
       <!-- List -->
       <template v-else>
-        <div v-if="isLoading" class="space-y-2">
-          <Skeleton v-for="n in 2" :key="n" class="h-16 w-full" />
+        <div v-if="isLoading" class="space-y-2 p-4">
+          <Skeleton v-for="n in 2" :key="n" class="h-12 w-full" />
         </div>
-        <div v-else-if="error" class="py-4 text-center">
+        <div v-else-if="error" class="p-4 text-center">
           <p class="mb-2 text-sm text-destructive">{{ error }}</p>
           <Button variant="outline" size="sm" @click="loadForms">
             <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
             Retry
           </Button>
         </div>
-        <p v-else-if="forms.length === 0" class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+        <p v-else-if="forms.length === 0" class="px-4 py-6 text-center text-sm text-muted-foreground">
           No forms yet. Create one, then give your site a server key and the form's endpoint.
         </p>
-        <div v-else class="space-y-2">
+        <template v-else>
           <div
             v-for="form in forms"
             :key="form.id"
-            class="rounded-lg border p-3"
+            class="px-4 py-3"
             data-testid="support-form-row"
             :data-form-slug="form.slug"
           >
@@ -291,8 +284,8 @@
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <p class="truncate text-sm font-medium">{{ form.name }}</p>
-                  <Badge v-if="!form.isEnabled" variant="secondary" class="text-xs">Off</Badge>
-                  <Badge v-if="form.browserSubmissionsEnabled" variant="outline" class="text-xs">Browser</Badge>
+                  <Badge v-if="!form.isEnabled" variant="muted">Off</Badge>
+                  <Badge v-if="form.browserSubmissionsEnabled" variant="outline">Browser</Badge>
                 </div>
                 <p class="text-xs text-muted-foreground">
                   <code>{{ form.slug }}</code> · to {{ inboxName(form.inboxId) }} · {{ form.fields.length }}
@@ -348,11 +341,11 @@
               </p>
             </div>
           </div>
-        </div>
-
-        <SupportFormServerKeys v-if="projectSlug" :project-slug="projectSlug" />
+        </template>
       </template>
-    </CardContent>
+    </SettingsSection>
+
+    <SupportFormServerKeys v-if="projectSlug && !draft" :project-slug="projectSlug" />
 
     <Dialog :open="Boolean(deletingForm)" @update:open="(open) => !open && (deletingForm = null)">
       <DialogContent class="sm:max-w-[450px]">
@@ -372,7 +365,7 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </Card>
+  </div>
 </template>
 
 <script>
@@ -455,7 +448,7 @@ export default {
     },
     selectClasses: {
       type: String,
-      default: 'flex h-10 w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm shadow-sm',
+      default: 'flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 py-1 text-sm shadow-xs',
     },
   },
   data() {

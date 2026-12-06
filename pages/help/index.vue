@@ -6,262 +6,243 @@
     <div class="relative max-w-md">
       <Icon
         name="lucide:search"
-        class="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground"
+        class="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
       />
-      <Input type="text" placeholder="Search help articles..." class="h-11 pl-10" aria-label="Search help articles" />
+      <Input type="text" placeholder="Search help articles..." class="pl-8" aria-label="Search help articles" />
     </div>
 
     <!-- Quick Actions -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-      <div class="bg-card p-6 rounded-xl border border-border hover:shadow-md transition-shadow cursor-pointer">
-        <div class="w-12 h-12 bg-primary/10 rounded-lg flex items-center justify-center mb-4">
-          <Icon name="lucide:book-open" class="w-6 h-6 text-primary" />
-        </div>
-        <h3 class="font-semibold text-card-foreground mb-2">User Guide</h3>
-        <p class="text-sm text-muted-foreground">Complete guide to using Veerify for feedback management</p>
+    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
+        <Icon name="lucide:book-open" class="mb-3 h-4 w-4 text-muted-foreground" />
+        <h3 class="mb-1 text-sm font-medium text-card-foreground">User Guide</h3>
+        <p class="text-[13px] text-muted-foreground">Complete guide to using Veerify for feedback management</p>
       </div>
 
-      <div class="bg-card p-6 rounded-xl border border-border hover:shadow-md transition-shadow cursor-pointer">
-        <div class="w-12 h-12 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center mb-4">
-          <Icon name="lucide:video" class="w-6 h-6 text-green-600 dark:text-green-400" />
-        </div>
-        <h3 class="font-semibold text-card-foreground mb-2">Video Tutorials</h3>
-        <p class="text-sm text-muted-foreground">Step-by-step tutorials for managing feedback</p>
+      <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
+        <Icon name="lucide:video" class="mb-3 h-4 w-4 text-muted-foreground" />
+        <h3 class="mb-1 text-sm font-medium text-card-foreground">Video Tutorials</h3>
+        <p class="text-[13px] text-muted-foreground">Step-by-step tutorials for managing feedback</p>
       </div>
 
-      <div class="bg-card p-6 rounded-xl border border-border hover:shadow-md transition-shadow cursor-pointer">
-        <div class="w-12 h-12 bg-purple-100 dark:bg-purple-900/30 rounded-lg flex items-center justify-center mb-4">
-          <Icon name="lucide:message-circle" class="w-6 h-6 text-purple-600 dark:text-purple-400" />
-        </div>
-        <h3 class="font-semibold text-card-foreground mb-2">Contact Support</h3>
-        <p class="text-sm text-muted-foreground">Get help from our support team</p>
+      <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
+        <Icon name="lucide:message-circle" class="mb-3 h-4 w-4 text-muted-foreground" />
+        <h3 class="mb-1 text-sm font-medium text-card-foreground">Contact Support</h3>
+        <p class="text-[13px] text-muted-foreground">Get help from our support team</p>
       </div>
 
-      <div class="bg-card p-6 rounded-xl border border-border hover:shadow-md transition-shadow cursor-pointer">
-        <div class="w-12 h-12 bg-orange-100 dark:bg-orange-900/30 rounded-lg flex items-center justify-center mb-4">
-          <Icon name="lucide:zap" class="w-6 h-6 text-orange-600 dark:text-orange-400" />
-        </div>
-        <h3 class="font-semibold text-card-foreground mb-2">API Documentation</h3>
-        <p class="text-sm text-muted-foreground">Integration guides and API references</p>
+      <div class="cursor-pointer rounded-lg border bg-card p-4 transition-colors hover:bg-accent/50">
+        <Icon name="lucide:zap" class="mb-3 h-4 w-4 text-muted-foreground" />
+        <h3 class="mb-1 text-sm font-medium text-card-foreground">API Documentation</h3>
+        <p class="text-[13px] text-muted-foreground">Integration guides and API references</p>
       </div>
     </div>
 
     <!-- Popular Articles -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
       <!-- FAQ Section -->
-      <div class="bg-card rounded-lg border border-border">
-        <div class="p-6 border-b border-border">
-          <h2 class="text-lg font-semibold text-card-foreground">Frequently Asked Questions</h2>
-        </div>
-        <div class="p-6">
-          <div class="space-y-4">
-            <div class="border-b border-border pb-4">
-              <button class="flex items-center justify-between w-full text-left">
-                <h3 class="font-medium text-card-foreground">How do I create a feedback board?</h3>
+      <SettingsSection title="Frequently Asked Questions">
+        <div>
+          <div class="divide-y">
+            <div>
+              <button
+                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
+              >
+                <h3 class="text-sm font-medium text-card-foreground">How do I create a feedback board?</h3>
                 <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
               </button>
-              <div class="mt-3 text-sm text-muted-foreground hidden">
+              <div class="hidden px-4 pb-3 text-[13px] text-muted-foreground">
                 To create a new feedback board, navigate to your dashboard and click "Create Board"...
               </div>
             </div>
 
-            <div class="border-b border-border pb-4">
-              <button class="flex items-center justify-between w-full text-left">
-                <h3 class="font-medium text-card-foreground">How can I invite users to submit feedback?</h3>
+            <div>
+              <button
+                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
+              >
+                <h3 class="text-sm font-medium text-card-foreground">How can I invite users to submit feedback?</h3>
                 <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
               </button>
             </div>
 
-            <div class="border-b border-border pb-4">
-              <button class="flex items-center justify-between w-full text-left">
-                <h3 class="font-medium text-card-foreground">Can I customize the feedback forms?</h3>
+            <div>
+              <button
+                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
+              >
+                <h3 class="text-sm font-medium text-card-foreground">Can I customize the feedback forms?</h3>
                 <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
               </button>
             </div>
 
-            <div class="border-b border-border pb-4">
-              <button class="flex items-center justify-between w-full text-left">
-                <h3 class="font-medium text-card-foreground">How do I manage feature requests?</h3>
+            <div>
+              <button
+                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
+              >
+                <h3 class="text-sm font-medium text-card-foreground">How do I manage feature requests?</h3>
                 <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
               </button>
             </div>
 
-            <div class="pb-4">
-              <button class="flex items-center justify-between w-full text-left">
-                <h3 class="font-medium text-card-foreground">Can I integrate Veerify with other tools?</h3>
+            <div>
+              <button
+                class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50"
+              >
+                <h3 class="text-sm font-medium text-card-foreground">Can I integrate Veerify with other tools?</h3>
                 <Icon name="lucide:chevron-down" class="w-4 h-4 text-muted-foreground" />
               </button>
             </div>
           </div>
         </div>
-      </div>
+      </SettingsSection>
 
       <!-- Getting Started -->
-      <div class="bg-card rounded-lg border border-border">
-        <div class="p-6 border-b border-border">
-          <h2 class="text-lg font-semibold text-card-foreground">Getting Started</h2>
-        </div>
-        <div class="p-6">
+      <SettingsSection title="Getting Started" padded>
+        <div>
           <div class="space-y-4">
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">1</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">1</span>
               </div>
               <div>
-                <h3 class="font-medium text-card-foreground mb-1">Set up your workspace</h3>
-                <p class="text-sm text-muted-foreground">Create your first feedback board and customize settings</p>
+                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Set up your workspace</h3>
+                <p class="text-[13px] text-muted-foreground">Create your first feedback board and customize settings</p>
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">2</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">2</span>
               </div>
               <div>
-                <h3 class="font-medium text-card-foreground mb-1">Invite your users</h3>
-                <p class="text-sm text-muted-foreground">Share your feedback board with customers and users</p>
+                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Invite your users</h3>
+                <p class="text-[13px] text-muted-foreground">Share your feedback board with customers and users</p>
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">3</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">3</span>
               </div>
               <div>
-                <h3 class="font-medium text-card-foreground mb-1">Organize feedback</h3>
-                <p class="text-sm text-muted-foreground">Use tags, categories, and statuses to organize submissions</p>
+                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Organize feedback</h3>
+                <p class="text-[13px] text-muted-foreground">
+                  Use tags, categories, and statuses to organize submissions
+                </p>
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">4</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">4</span>
               </div>
               <div>
-                <h3 class="font-medium text-card-foreground mb-1">Create your roadmap</h3>
-                <p class="text-sm text-muted-foreground">Plan and share your product development roadmap</p>
+                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Create your roadmap</h3>
+                <p class="text-[13px] text-muted-foreground">Plan and share your product development roadmap</p>
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">5</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">5</span>
               </div>
               <div>
-                <h3 class="font-medium text-card-foreground mb-1">Engage with users</h3>
-                <p class="text-sm text-muted-foreground">Respond to feedback and keep users updated</p>
+                <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Engage with users</h3>
+                <p class="text-[13px] text-muted-foreground">Respond to feedback and keep users updated</p>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </SettingsSection>
     </div>
 
     <!-- Popular Resources -->
-    <div class="bg-card rounded-xl border border-border">
-      <div class="p-6 border-b border-border">
-        <h2 class="text-lg font-semibold text-card-foreground">Popular Resources</h2>
-      </div>
-      <div class="p-6">
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          <div class="flex items-start space-x-3">
-            <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center mt-1">
-              <Icon name="lucide:file-text" class="w-4 h-4 text-primary" />
-            </div>
+    <SettingsSection title="Popular Resources" padded>
+      <div>
+        <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:file-text" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
-              <h3 class="font-medium text-card-foreground mb-1">Setting up SSO</h3>
-              <p class="text-sm text-muted-foreground">Configure single sign-on for your workspace</p>
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Setting up SSO</h3>
+              <p class="text-[13px] text-muted-foreground">Configure single sign-on for your workspace</p>
             </div>
           </div>
 
-          <div class="flex items-start space-x-3">
-            <div class="w-8 h-8 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center mt-1">
-              <Icon name="lucide:code" class="w-4 h-4 text-green-600 dark:text-green-400" />
-            </div>
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:code" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
-              <h3 class="font-medium text-card-foreground mb-1">Widget Integration</h3>
-              <p class="text-sm text-muted-foreground">Embed feedback widgets in your app</p>
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Widget Integration</h3>
+              <p class="text-[13px] text-muted-foreground">Embed feedback widgets in your app</p>
             </div>
           </div>
 
-          <div class="flex items-start space-x-3">
-            <div class="w-8 h-8 bg-purple-100 dark:bg-purple-900/30 rounded-lg flex items-center justify-center mt-1">
-              <Icon name="lucide:bell" class="w-4 h-4 text-purple-600 dark:text-purple-400" />
-            </div>
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:bell" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
-              <h3 class="font-medium text-card-foreground mb-1">Notification Setup</h3>
-              <p class="text-sm text-muted-foreground">Configure alerts for new feedback</p>
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Notification Setup</h3>
+              <p class="text-[13px] text-muted-foreground">Configure alerts for new feedback</p>
             </div>
           </div>
 
-          <div class="flex items-start space-x-3">
-            <div class="w-8 h-8 bg-orange-100 dark:bg-orange-900/30 rounded-lg flex items-center justify-center mt-1">
-              <Icon name="lucide:users" class="w-4 h-4 text-orange-600 dark:text-orange-400" />
-            </div>
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:users" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
-              <h3 class="font-medium text-card-foreground mb-1">Workspace members</h3>
-              <p class="text-sm text-muted-foreground">
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Workspace members</h3>
+              <p class="text-[13px] text-muted-foreground">
                 Invite people to your workspace and choose which projects they can open
               </p>
             </div>
           </div>
 
-          <div class="flex items-start space-x-3">
-            <div class="w-8 h-8 bg-red-100 dark:bg-red-900/30 rounded-lg flex items-center justify-center mt-1">
-              <Icon name="lucide:bar-chart" class="w-4 h-4 text-red-600 dark:text-red-400" />
-            </div>
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:bar-chart" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
-              <h3 class="font-medium text-card-foreground mb-1">Analytics Guide</h3>
-              <p class="text-sm text-muted-foreground">Understanding your feedback analytics</p>
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Analytics Guide</h3>
+              <p class="text-[13px] text-muted-foreground">Understanding your feedback analytics</p>
             </div>
           </div>
 
-          <div class="flex items-start space-x-3">
-            <div class="w-8 h-8 bg-yellow-100 dark:bg-yellow-900/30 rounded-lg flex items-center justify-center mt-1">
-              <Icon name="lucide:settings" class="w-4 h-4 text-yellow-600 dark:text-yellow-400" />
-            </div>
+          <div class="flex items-start gap-3">
+            <Icon name="lucide:settings" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div>
-              <h3 class="font-medium text-card-foreground mb-1">Custom Branding</h3>
-              <p class="text-sm text-muted-foreground">Customize your feedback portal appearance</p>
+              <h3 class="mb-0.5 text-sm font-medium text-card-foreground">Custom Branding</h3>
+              <p class="text-[13px] text-muted-foreground">Customize your feedback portal appearance</p>
             </div>
           </div>
         </div>
       </div>
-    </div>
+    </SettingsSection>
 
     <!-- Marketing -->
-    <div class="bg-card rounded-xl border border-border">
-      <div class="p-6 border-b border-border">
-        <h2 class="text-lg font-semibold text-card-foreground">Marketing</h2>
-        <p class="text-sm text-muted-foreground mt-1">
-          Help your product get found by search engines, AI assistants and people discussing the problem it solves
-        </p>
-      </div>
-      <div class="p-6 space-y-8">
+    <SettingsSection
+      title="Marketing"
+      description="Help your product get found by search engines, AI assistants and people discussing the problem it solves"
+      padded
+    >
+      <div class="space-y-6">
         <!-- Marketing: Getting Started -->
         <div>
-          <h3 class="font-medium text-card-foreground mb-4">Getting started</h3>
+          <h3 class="mb-3 text-sm font-semibold text-card-foreground">Getting started</h3>
           <div class="space-y-4">
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">1</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">1</span>
               </div>
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Turn on Marketing</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Turn on Marketing</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Enable the Marketing tool in Settings, under Tools. Then turn it on for each product in that product's
                   Features tab. Marketing only appears for a product when both switches are on.
                 </p>
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">2</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">2</span>
               </div>
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Add and verify your site</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Add and verify your site</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Enter your product's website and prove you own it. Veerify accepts a DNS TXT record, a meta tag, or a
                   verification file. If your product already has a verified custom domain on the same site, it counts as
                   verified automatically. Nothing is crawled until the site is verified.
@@ -272,13 +253,13 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">3</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">3</span>
               </div>
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Add brand and competitor names</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Add brand and competitor names</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Add your brand name with any aliases, plus the competitors you want to track. Veerify uses these names
                   to find your product in AI answers and public posts. Competitors are only tracked by name and public
                   pages.
@@ -286,13 +267,13 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">4</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">4</span>
               </div>
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Add your own API keys</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Add your own API keys</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Features that call AI models or outside services use keys from your workspace. You can add keys for
                   Anthropic, OpenAI, Gemini and Perplexity, plus Firecrawl (full site crawls) and PageSpeed (Core Web
                   Vitals). Keys are encrypted and never shown again after saving, only their last four characters. Only
@@ -301,13 +282,13 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center mt-0.5">
-                <span class="text-xs font-medium text-primary">5</span>
+            <div class="flex items-start gap-3">
+              <div class="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted">
+                <span class="text-[11px] font-medium text-muted-foreground">5</span>
               </div>
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Set monthly budgets (optional)</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Set monthly budgets (optional)</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Set a monthly cap per AI provider if you want to limit spend. When a cap is reached, runs for that
                   provider stop until the next month.
                 </p>
@@ -318,15 +299,13 @@
 
         <!-- Marketing: Features -->
         <div>
-          <h3 class="font-medium text-card-foreground mb-4">Features</h3>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:gauge" class="w-4 h-4 text-primary" />
-              </div>
+          <h3 class="mb-3 text-sm font-semibold text-card-foreground">Features</h3>
+          <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:gauge" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Site audit</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Site audit</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Checks titles, descriptions, links, structured data and sitemaps across your site and gives it a
                   score. It also shows whether search and AI crawlers are allowed in robots.txt and whether your
                   llms.txt file is valid. Basic mode checks the key site files and home page. A full crawl checks more
@@ -336,13 +315,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-purple-100 dark:bg-purple-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:sparkles" class="w-4 h-4 text-purple-600 dark:text-purple-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:sparkles" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">AI visibility</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">AI visibility</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Asks AI assistants the questions your customers ask, such as "best tool for collecting feedback", and
                   checks whether they mention your product and your competitors. Each prompt runs several times, so
                   results show a mention rate and share of voice rather than a single yes or no. Results come from the
@@ -354,13 +331,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-green-100 dark:bg-green-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:search" class="w-4 h-4 text-green-600 dark:text-green-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:search" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Search</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Search</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Connect Google Search Console to see clicks, impressions, average position and top queries for your
                   verified site. Data is synced daily and shown alongside your audit results. Only sites you have
                   verified can be connected.
@@ -369,13 +344,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-orange-100 dark:bg-orange-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:at-sign" class="w-4 h-4 text-orange-600 dark:text-orange-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:at-sign" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Mentions</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Mentions</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Finds posts on Hacker News, Reddit and Bluesky that mention your brand, competitors or problem
                   keywords. Triage each mention as new, seen or dismissed, or escalate it to an inbox conversation
                   (needs Inbox enabled). A daily email digest summarises new mentions. You can turn the digest off in
@@ -385,13 +358,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-red-100 dark:bg-red-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:megaphone" class="w-4 h-4 text-red-600 dark:text-red-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:megaphone" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Announcements</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Announcements</h4>
+                <p class="text-[13px] text-muted-foreground">
                   When you publish a changelog entry, Veerify drafts posts for X, LinkedIn, Bluesky and your newsletter.
                   You can edit or regenerate each draft. Nothing is ever posted automatically. You copy the text and
                   post it yourself.
@@ -402,13 +373,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-yellow-100 dark:bg-yellow-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:star" class="w-4 h-4 text-yellow-600 dark:text-yellow-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:star" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Reviews and testimonials</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Reviews and testimonials</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Off by default for each product. When turned on, it can email customers who gave a high rating or
                   whose requested feature shipped, asking for a review or a testimonial. Only verified recipients are
                   contacted, each address at most once per cooldown period, and every email has an unsubscribe link.
@@ -418,13 +387,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-teal-100 dark:bg-teal-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:messages-square" class="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:messages-square" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Customer language</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Customer language</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Finds the words customers use in feedback and inbox conversations, and turns them into keyword and
                   prompt suggestions. Feedback and inbox text is only sent to an AI provider after a workspace admin
                   gives consent, separately for each source. You can withdraw consent at any time.
@@ -435,13 +402,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:target" class="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:target" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Competitors</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Competitors</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Watches public pages of competitors you have listed, such as pricing and changelog pages, and shows
                   what changed. Pages are checked once a day. Veerify respects each site's robots.txt and never fetches
                   a page that robots.txt blocks. Competitor sites are never crawled beyond these pages.
@@ -452,13 +417,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-pink-100 dark:bg-pink-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:rocket" class="w-4 h-4 text-pink-600 dark:text-pink-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:rocket" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Launch kit</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Launch kit</h4>
+                <p class="text-[13px] text-muted-foreground">
                   A checklist of launch sites and directories, such as Product Hunt, BetaList, AlternativeTo and G2,
                   with a submission link for each. Track each one as to do, in progress, submitted, live, rejected or
                   skipped. You can add your own directories.
@@ -467,13 +430,11 @@
               </div>
             </div>
 
-            <div class="flex items-start space-x-3">
-              <div class="w-8 h-8 bg-cyan-100 dark:bg-cyan-900/30 rounded-lg flex items-center justify-center mt-1">
-                <Icon name="lucide:list-checks" class="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-              </div>
+            <div class="flex items-start gap-3">
+              <Icon name="lucide:list-checks" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <h4 class="font-medium text-card-foreground mb-1">Changelog</h4>
-                <p class="text-sm text-muted-foreground">
+                <h4 class="mb-0.5 text-sm font-medium text-card-foreground">Changelog</h4>
+                <p class="text-[13px] text-muted-foreground">
                   Write release notes with labels such as new, improved and fixed, and link each entry to the feedback
                   it ships. Entries start as drafts and are published when you are ready. Published entries appear on
                   your public changelog page and in an RSS feed.
@@ -486,7 +447,7 @@
 
         <!-- Marketing: Privacy and Costs -->
         <div>
-          <h3 class="font-medium text-card-foreground mb-4">Privacy and costs</h3>
+          <h3 class="mb-3 text-sm font-semibold text-card-foreground">Privacy and costs</h3>
           <ul class="list-disc pl-5 space-y-2 text-sm text-muted-foreground">
             <li>
               A basic audit fetches your robots.txt, llms.txt, sitemap and home page directly from Veerify. A full crawl
@@ -519,8 +480,8 @@
 
         <!-- Marketing: Self-hosters -->
         <div>
-          <h3 class="font-medium text-card-foreground mb-2">Marketing for self-hosters</h3>
-          <p class="text-sm text-muted-foreground">
+          <h3 class="mb-1.5 text-sm font-semibold text-card-foreground">Marketing for self-hosters</h3>
+          <p class="text-[13px] text-muted-foreground">
             Every Marketing feature works on a self-hosted install. Set <code>SECRETS_ENCRYPTION_KEY</code> so
             workspaces can save their own keys. The other settings are optional and each one unlocks a single
             capability, such as <code>FIRECRAWL_API_KEY</code> for full crawls or <code>REDDIT_CLIENT_ID</code> for
@@ -529,29 +490,29 @@
           </p>
         </div>
       </div>
-    </div>
+    </SettingsSection>
 
     <!-- Contact Support -->
-    <div class="bg-primary/5 rounded-xl p-6">
-      <div class="text-center">
-        <Icon name="lucide:headphones" class="w-12 h-12 text-primary mx-auto mb-4" />
-        <h3 class="text-lg font-semibold text-foreground mb-2">Still need help?</h3>
-        <p class="text-muted-foreground mb-6">Our support team is here to help you get the most out of Veerify</p>
-        <div class="flex justify-center space-x-4">
-          <button
-            class="inline-flex items-center px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
-          >
-            <Icon name="lucide:message-circle" class="w-4 h-4 mr-2" />
+    <Empty class="rounded-lg bg-muted/50 md:p-8">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon name="lucide:headphones" />
+        </EmptyMedia>
+        <EmptyTitle>Still need help?</EmptyTitle>
+        <EmptyDescription>Our support team is here to help you get the most out of Veerify</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <div class="flex justify-center gap-2">
+          <Button>
+            <Icon name="lucide:message-circle" class="h-4 w-4" />
             Start Live Chat
-          </button>
-          <button
-            class="inline-flex items-center px-4 py-2 bg-card text-foreground border border-border rounded-md hover:bg-muted transition-colors"
-          >
-            <Icon name="lucide:mail" class="w-4 h-4 mr-2" />
+          </Button>
+          <Button variant="outline">
+            <Icon name="lucide:mail" class="h-4 w-4" />
             Send Email
-          </button>
+          </Button>
         </div>
-      </div>
-    </div>
+      </EmptyContent>
+    </Empty>
   </PageContainer>
 </template>

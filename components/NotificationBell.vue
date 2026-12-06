@@ -20,20 +20,18 @@
     <DropdownMenuContent align="end" class="w-80">
       <div class="flex items-center justify-between px-3 py-2">
         <span class="text-sm font-semibold">Notifications</span>
-        <Button v-if="unreadCount > 0" variant="ghost" size="sm" class="h-auto px-2 py-1 text-xs" @click="markAllRead">
-          Mark all read
-        </Button>
+        <Button v-if="unreadCount > 0" variant="ghost" size="xs" @click="markAllRead"> Mark all read </Button>
       </div>
       <DropdownMenuSeparator />
       <ScrollArea class="max-h-80">
         <div v-if="isLoading" class="space-y-2 p-3">
-          <Skeleton v-for="i in 3" :key="i" class="h-14 w-full" />
+          <Skeleton v-for="i in 3" :key="i" class="h-12 w-full" />
         </div>
         <div v-else-if="notifications.length === 0" class="px-3 py-8 text-center">
-          <Icon name="lucide:bell-off" class="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
+          <Icon name="lucide:bell-off" class="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
           <p class="text-sm text-muted-foreground">No notifications yet</p>
         </div>
-        <div v-else>
+        <div v-else class="divide-y">
           <div
             v-for="item in notifications"
             :key="item.id"
@@ -41,9 +39,7 @@
             :class="{ 'bg-accent/50': !item.isRead }"
             @click="handleClick(item)"
           >
-            <div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted">
-              <Icon :name="getIcon(item.type)" class="h-4 w-4 text-muted-foreground" />
-            </div>
+            <Icon :name="getIcon(item.type)" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <div class="flex-1 space-y-0.5 overflow-hidden">
               <p class="text-sm font-medium leading-tight truncate">{{ item.title }}</p>
               <p v-if="item.body" class="text-xs text-muted-foreground truncate">{{ item.body }}</p>

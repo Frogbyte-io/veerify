@@ -36,7 +36,7 @@
           <button
             v-if="file.canDelete"
             type="button"
-            class="absolute right-1 top-1 hidden h-6 w-6 items-center justify-center rounded-full bg-background/90 text-foreground shadow group-hover:flex focus-visible:flex"
+            class="absolute right-1 top-1 hidden h-6 w-6 items-center justify-center rounded-full bg-background/90 text-foreground shadow-sm group-hover:flex focus-visible:flex"
             :aria-label="`Remove ${file.fileName}`"
             :disabled="removingId === file.id"
             @click="removeAttachment(file)"

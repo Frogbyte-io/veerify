@@ -1,165 +1,162 @@
 <template>
-  <Card id="terms" class="scroll-mt-20" data-testid="marketing-settings-terms">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2">Brand and competitors</CardTitle>
-      <CardDescription>
-        Names Marketing looks for in AI answers and public posts. Veerify only records whether a competitor is named; it
-        never crawls their site.
-      </CardDescription>
-    </CardHeader>
+  <SettingsSection
+    id="terms"
+    class="scroll-mt-20"
+    data-testid="marketing-settings-terms"
+    title="Brand and competitors"
+    description="Names Marketing looks for in AI answers and public posts. Veerify only records whether a competitor is named; it never crawls their site."
+  >
+    <p v-if="!siteAdded" class="p-4 text-sm text-muted-foreground" data-testid="marketing-terms-needs-site">
+      Add your site above first. Terms belong to the site.
+    </p>
 
-    <CardContent>
-      <p v-if="!siteAdded" class="text-sm text-muted-foreground" data-testid="marketing-terms-needs-site">
-        Add your site above first. Terms belong to the site.
-      </p>
+    <div v-else-if="isLoading" class="space-y-3 p-4">
+      <Skeleton class="h-16 w-full" />
+      <Skeleton class="h-16 w-full" />
+      <Skeleton class="h-16 w-full" />
+    </div>
 
-      <div v-else-if="isLoading" class="space-y-3">
-        <Skeleton class="h-16 w-full" />
-        <Skeleton class="h-16 w-full" />
-        <Skeleton class="h-16 w-full" />
-      </div>
+    <div v-else-if="error" class="p-4 text-center" data-testid="marketing-terms-error">
+      <p class="text-sm text-destructive mb-2">{{ error }}</p>
+      <Button variant="outline" size="sm" @click="load">Retry</Button>
+    </div>
 
-      <div v-else-if="error" class="text-center py-4" data-testid="marketing-terms-error">
-        <p class="text-sm text-destructive mb-2">{{ error }}</p>
-        <Button variant="outline" size="sm" @click="load">Retry</Button>
-      </div>
+    <div v-else class="divide-y">
+      <div v-for="group in groups" :key="group.kind" :data-testid="`marketing-terms-${group.kind}`">
+        <div class="px-4 pt-3 pb-2">
+          <p class="text-sm font-medium">{{ group.title }}</p>
+          <p class="text-[13px] text-muted-foreground">{{ group.hint }}</p>
+        </div>
 
-      <div v-else class="space-y-6">
-        <div v-for="group in groups" :key="group.kind" class="space-y-3" :data-testid="`marketing-terms-${group.kind}`">
-          <div>
-            <p class="text-sm font-medium">{{ group.title }}</p>
-            <p class="text-xs text-muted-foreground">{{ group.hint }}</p>
+        <p v-if="termsOf(group.kind).length === 0" class="px-4 pb-3 text-[13px] text-muted-foreground">None yet.</p>
+
+        <ul v-else class="divide-y border-y">
+          <li v-for="term in termsOf(group.kind)" :key="term.id" class="px-4 py-2.5">
+            <form
+              v-if="editingId === term.id"
+              class="space-y-3"
+              :data-inline-form="`edit-${term.id}`"
+              @submit.prevent="saveEdit(term)"
+            >
+              <div class="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label :for="`term-label-${term.id}`">Name</Label>
+                  <Input :id="`term-label-${term.id}`" v-model="draft.label" class="mt-1" :disabled="saving" />
+                </div>
+                <div>
+                  <Label :for="`term-aliases-${term.id}`">Aliases</Label>
+                  <Input
+                    :id="`term-aliases-${term.id}`"
+                    v-model="draft.aliases"
+                    placeholder="Comma separated"
+                    class="mt-1"
+                    :disabled="saving"
+                  />
+                </div>
+                <div v-if="term.kind === 'competitor'">
+                  <Label :for="`term-domain-${term.id}`">Domain (optional)</Label>
+                  <Input
+                    :id="`term-domain-${term.id}`"
+                    v-model="draft.competitorDomain"
+                    placeholder="rival.com"
+                    class="mt-1"
+                    :disabled="saving"
+                  />
+                </div>
+              </div>
+              <p v-if="formError" class="text-sm text-destructive" role="alert">{{ formError }}</p>
+              <div class="flex gap-2">
+                <Button type="submit" size="sm" :disabled="saving">Save</Button>
+                <Button type="button" size="sm" variant="ghost" :disabled="saving" @click="cancelEdit">Cancel</Button>
+              </div>
+            </form>
+
+            <div v-else class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-sm font-medium">
+                  {{ term.label }}
+                  <span v-if="term.competitorDomain" class="text-xs font-normal text-muted-foreground">
+                    {{ term.competitorDomain }}
+                  </span>
+                </p>
+                <div v-if="term.aliases.length" class="mt-1 flex flex-wrap gap-1">
+                  <Badge v-for="alias in term.aliases" :key="alias" variant="secondary">{{ alias }}</Badge>
+                </div>
+              </div>
+              <div class="flex shrink-0 gap-1">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  :aria-label="`Edit ${term.label}`"
+                  :data-inline-opener="`edit-${term.id}`"
+                  :disabled="saving"
+                  @click="startEdit(term)"
+                >
+                  <Icon name="lucide:pencil" class="w-4 h-4" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  :aria-label="`Delete ${term.label}`"
+                  :disabled="saving"
+                  @click="remove(term)"
+                >
+                  <Icon name="lucide:trash-2" class="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+          </li>
+        </ul>
+
+        <form
+          v-if="adding === group.kind"
+          class="space-y-3 bg-muted/40 px-4 py-3"
+          :data-inline-form="`add-${group.kind}`"
+          @submit.prevent="create(group.kind)"
+        >
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <Label :for="`new-label-${group.kind}`">Name</Label>
+              <Input
+                :id="`new-label-${group.kind}`"
+                v-model="draft.label"
+                :placeholder="group.placeholder"
+                class="mt-1"
+                :disabled="saving"
+              />
+            </div>
+            <div>
+              <Label :for="`new-aliases-${group.kind}`">Aliases</Label>
+              <Input
+                :id="`new-aliases-${group.kind}`"
+                v-model="draft.aliases"
+                placeholder="Comma separated"
+                class="mt-1"
+                :disabled="saving"
+              />
+            </div>
+            <div v-if="group.kind === 'competitor'">
+              <Label for="new-domain-competitor">Domain (optional)</Label>
+              <Input
+                id="new-domain-competitor"
+                v-model="draft.competitorDomain"
+                placeholder="rival.com"
+                class="mt-1"
+                :disabled="saving"
+              />
+            </div>
           </div>
-
-          <p v-if="termsOf(group.kind).length === 0" class="text-xs text-muted-foreground">None yet.</p>
-
-          <ul v-else class="space-y-2">
-            <li v-for="term in termsOf(group.kind)" :key="term.id" class="rounded-md border p-3">
-              <form
-                v-if="editingId === term.id"
-                class="space-y-3"
-                :data-inline-form="`edit-${term.id}`"
-                @submit.prevent="saveEdit(term)"
-              >
-                <div class="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label :for="`term-label-${term.id}`">Name</Label>
-                    <Input :id="`term-label-${term.id}`" v-model="draft.label" class="mt-1" :disabled="saving" />
-                  </div>
-                  <div>
-                    <Label :for="`term-aliases-${term.id}`">Aliases</Label>
-                    <Input
-                      :id="`term-aliases-${term.id}`"
-                      v-model="draft.aliases"
-                      placeholder="Comma separated"
-                      class="mt-1"
-                      :disabled="saving"
-                    />
-                  </div>
-                  <div v-if="term.kind === 'competitor'">
-                    <Label :for="`term-domain-${term.id}`">Domain (optional)</Label>
-                    <Input
-                      :id="`term-domain-${term.id}`"
-                      v-model="draft.competitorDomain"
-                      placeholder="rival.com"
-                      class="mt-1"
-                      :disabled="saving"
-                    />
-                  </div>
-                </div>
-                <p v-if="formError" class="text-sm text-destructive" role="alert">{{ formError }}</p>
-                <div class="flex gap-2">
-                  <Button type="submit" size="sm" :disabled="saving">Save</Button>
-                  <Button type="button" size="sm" variant="ghost" :disabled="saving" @click="cancelEdit">Cancel</Button>
-                </div>
-              </form>
-
-              <div v-else class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <p class="text-sm font-medium">
-                    {{ term.label }}
-                    <span v-if="term.competitorDomain" class="text-xs font-normal text-muted-foreground">
-                      {{ term.competitorDomain }}
-                    </span>
-                  </p>
-                  <div v-if="term.aliases.length" class="mt-1 flex flex-wrap gap-1">
-                    <Badge v-for="alias in term.aliases" :key="alias" variant="secondary">{{ alias }}</Badge>
-                  </div>
-                </div>
-                <div class="flex shrink-0 gap-1">
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    :aria-label="`Edit ${term.label}`"
-                    :data-inline-opener="`edit-${term.id}`"
-                    :disabled="saving"
-                    @click="startEdit(term)"
-                  >
-                    <Icon name="lucide:pencil" class="w-4 h-4" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    :aria-label="`Delete ${term.label}`"
-                    :disabled="saving"
-                    @click="remove(term)"
-                  >
-                    <Icon name="lucide:trash-2" class="w-4 h-4" />
-                  </Button>
-                </div>
-              </div>
-            </li>
-          </ul>
-
-          <form
-            v-if="adding === group.kind"
-            class="space-y-3 rounded-md border border-dashed p-3"
-            :data-inline-form="`add-${group.kind}`"
-            @submit.prevent="create(group.kind)"
-          >
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Label :for="`new-label-${group.kind}`">Name</Label>
-                <Input
-                  :id="`new-label-${group.kind}`"
-                  v-model="draft.label"
-                  :placeholder="group.placeholder"
-                  class="mt-1"
-                  :disabled="saving"
-                />
-              </div>
-              <div>
-                <Label :for="`new-aliases-${group.kind}`">Aliases</Label>
-                <Input
-                  :id="`new-aliases-${group.kind}`"
-                  v-model="draft.aliases"
-                  placeholder="Comma separated"
-                  class="mt-1"
-                  :disabled="saving"
-                />
-              </div>
-              <div v-if="group.kind === 'competitor'">
-                <Label for="new-domain-competitor">Domain (optional)</Label>
-                <Input
-                  id="new-domain-competitor"
-                  v-model="draft.competitorDomain"
-                  placeholder="rival.com"
-                  class="mt-1"
-                  :disabled="saving"
-                />
-              </div>
-            </div>
-            <p v-if="formError" class="text-sm text-destructive" role="alert">{{ formError }}</p>
-            <div class="flex gap-2">
-              <Button type="submit" size="sm" :disabled="saving">
-                <Icon v-if="saving" name="lucide:loader-circle" class="w-4 h-4 mr-2 animate-spin" />
-                Add
-              </Button>
-              <Button type="button" size="sm" variant="ghost" :disabled="saving" @click="cancelAdd">Cancel</Button>
-            </div>
-          </form>
+          <p v-if="formError" class="text-sm text-destructive" role="alert">{{ formError }}</p>
+          <div class="flex gap-2">
+            <Button type="submit" size="sm" :disabled="saving">
+              <Icon v-if="saving" name="lucide:loader-circle" class="w-4 h-4 mr-2 animate-spin" />
+              Add
+            </Button>
+            <Button type="button" size="sm" variant="ghost" :disabled="saving" @click="cancelAdd">Cancel</Button>
+          </div>
+        </form>
+        <div v-else class="px-4 py-3">
           <Button
-            v-else
             size="sm"
             variant="outline"
             :disabled="terms.length >= limit || saving"
@@ -171,11 +168,11 @@
             Add {{ group.singular }}
           </Button>
         </div>
-
-        <p class="text-xs text-muted-foreground">{{ terms.length }} of {{ limit }} terms used.</p>
       </div>
-    </CardContent>
-  </Card>
+
+      <p class="bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">{{ terms.length }} of {{ limit }} terms used.</p>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

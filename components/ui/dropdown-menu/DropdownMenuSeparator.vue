@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import type { DropdownMenuSeparatorProps } from 'reka-ui'
 import type { HTMLAttributes } from 'vue'
 import { reactiveOmit } from '@vueuse/core'
-import { DropdownMenuSeparator, type DropdownMenuSeparatorProps } from 'reka-ui'
 import { cn } from '@/lib/utils'
+import { DropdownMenuSeparator } from 'reka-ui'
 
 const props = defineProps<
   DropdownMenuSeparatorProps & {

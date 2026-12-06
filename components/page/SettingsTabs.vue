@@ -1,16 +1,16 @@
 <template>
-  <div class="grid grid-cols-1 gap-4 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-6" data-testid="settings-tabs">
-    <!-- Side-nav on desktop, horizontal scroll strip on small screens -->
+  <div class="grid grid-cols-1 gap-5 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-8" data-testid="settings-tabs">
+    <!-- Plain list on desktop; underline tabs that scroll sideways (no visible scroll bar) on small screens -->
     <nav
       aria-label="Sections"
-      class="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:self-start lg:overflow-visible lg:rounded-lg lg:border lg:bg-card lg:p-2 lg:px-2"
+      class="-mx-4 overflow-x-auto border-b px-4 [scrollbar-width:none] lg:sticky lg:top-4 lg:mx-0 lg:self-start lg:overflow-visible lg:border-b-0 lg:px-0 [&::-webkit-scrollbar]:hidden"
     >
-      <ul v-if="loading" class="flex gap-2 lg:flex-col" data-testid="settings-tabs-skeleton">
+      <ul v-if="loading" class="flex gap-4 pb-2 lg:flex-col lg:gap-1 lg:pb-0" data-testid="settings-tabs-skeleton">
         <li v-for="n in skeletonCount" :key="n" class="shrink-0">
-          <Skeleton class="h-9 w-28 lg:w-full" />
+          <Skeleton class="h-5 w-20 lg:h-8 lg:w-full" />
         </li>
       </ul>
-      <ul v-else class="flex gap-1 lg:flex-col">
+      <ul v-else class="flex gap-4 lg:flex-col lg:gap-0.5">
         <li v-for="tab in tabs" :key="tab.id" class="shrink-0">
           <button
             type="button"
@@ -18,16 +18,21 @@
             :aria-label="ariaLabelSuffix ? `${tab.label}${ariaLabelSuffix}` : undefined"
             :aria-current="activeTab === tab.id ? 'page' : undefined"
             :class="[
-              'flex w-full items-center whitespace-nowrap rounded-md px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'flex w-full items-center whitespace-nowrap text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              // Small screens: underline tab
+              'h-10 border-b-2 lg:h-8 lg:rounded-md lg:border-b-0 lg:px-2.5',
               activeTab === tab.id
-                ? 'bg-accent font-medium text-accent-foreground'
-                : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                ? 'border-primary font-medium text-foreground lg:bg-accent'
+                : 'border-transparent text-muted-foreground hover:text-foreground lg:hover:bg-accent/60',
             ]"
             @click="select(tab.id)"
             @mouseenter="prefetch(tab.id)"
             @focus="prefetch(tab.id)"
           >
-            <Icon v-if="tab.icon" :name="tab.icon" class="mr-2 h-4 w-4 shrink-0" />
+            <!-- Nuxt Icon sets its own display, so the wrapper hides it on small screens -->
+            <span v-if="tab.icon" class="mr-2 hidden shrink-0 lg:inline-flex"
+              ><Icon :name="tab.icon" class="h-4 w-4"
+            /></span>
             {{ tab.label }}
           </button>
         </li>

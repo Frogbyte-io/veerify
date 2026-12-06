@@ -79,7 +79,7 @@
             <div
               v-for="item in column.items"
               :key="item.id"
-              class="rounded-lg border bg-card p-3 hover:shadow-sm transition-shadow cursor-pointer"
+              class="rounded-lg border bg-card p-3 transition-colors hover:bg-accent/50 cursor-pointer"
               @click="openFeedbackItem(item)"
             >
               <!-- Pin indicator -->

@@ -35,158 +35,146 @@
 
     <!-- Loading -->
     <div v-if="isLoading" class="space-y-6">
-      <Skeleton class="h-48 w-full" />
-      <Skeleton class="h-48 w-full" />
-      <Skeleton class="h-48 w-full" />
+      <div v-for="n in 3" :key="n" class="space-y-3">
+        <Skeleton class="h-5 w-40" />
+        <Skeleton class="h-40 w-full rounded-lg" />
+      </div>
     </div>
 
     <!-- Error -->
-    <Card v-else-if="error">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">Failed to load inbox settings</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
-        <Button variant="outline" @click="initPage">
-          <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-          Try again
-        </Button>
-      </CardContent>
-    </Card>
+    <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <Icon name="lucide:alert-circle" class="w-6 h-6 text-destructive mx-auto mb-3" />
+      <p class="text-sm font-medium mb-1">Failed to load inbox settings</p>
+      <p class="text-[13px] text-muted-foreground mb-4">{{ error }}</p>
+      <Button variant="outline" @click="initPage">
+        <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
+        Try again
+      </Button>
+    </div>
 
     <!-- Support switched off for this project -->
-    <Card v-else-if="supportDisabled" data-testid="support-disabled">
-      <CardContent class="text-center py-10 space-y-3">
-        <Icon name="lucide:life-buoy" class="w-8 h-8 text-muted-foreground mx-auto" />
-        <p class="font-medium">Inbox is switched off for this project</p>
-        <template v-if="activeProject?.role === 'admin'">
-          <p class="text-sm text-muted-foreground">Switch it on under Project settings, Tools.</p>
-          <Button as-child variant="outline">
-            <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
-          </Button>
-        </template>
-        <p v-else class="text-sm text-muted-foreground flex items-center justify-center gap-1.5">
-          <Icon name="lucide:lock" class="w-3.5 h-3.5" />
-          Project admins can switch the Inbox on.
-        </p>
-      </CardContent>
-    </Card>
+    <div
+      v-else-if="supportDisabled"
+      data-testid="support-disabled"
+      class="rounded-lg border bg-card px-4 py-8 text-center space-y-3"
+    >
+      <Icon name="lucide:life-buoy" class="w-6 h-6 text-muted-foreground mx-auto" />
+      <p class="text-sm font-medium">Inbox is switched off for this project</p>
+      <template v-if="activeProject?.role === 'admin'">
+        <p class="text-[13px] text-muted-foreground">Switch it on under Project settings, Tools.</p>
+        <Button as-child variant="outline">
+          <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
+        </Button>
+      </template>
+      <p v-else class="text-[13px] text-muted-foreground flex items-center justify-center gap-1.5">
+        <Icon name="lucide:lock" class="w-3.5 h-3.5" />
+        Project admins can switch the Inbox on.
+      </p>
+    </div>
 
     <!-- No inbox yet -->
-    <Card v-else-if="!hasInboxes && canManageProjectSupport">
-      <CardHeader>
-        <CardTitle>Create your inbox</CardTitle>
-        <CardDescription>
-          Your project doesn't have an inbox yet. Create one to start receiving and managing customer conversations.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label for="new-inbox-name">Name</Label>
-            <Input
-              id="new-inbox-name"
-              v-model="newInboxName"
-              placeholder="e.g. Customer Support"
-              class="mt-2"
-              :disabled="isCreatingInbox"
-              @input="onNewInboxNameInput"
-            />
-          </div>
-          <div>
-            <Label for="new-inbox-slug">Slug</Label>
-            <Input
-              id="new-inbox-slug"
-              v-model="newInboxSlug"
-              placeholder="customer-support"
-              class="mt-2"
-              :disabled="isCreatingInbox"
-              @input="onNewInboxSlugInput"
-            />
-          </div>
-        </div>
-        <div class="flex justify-end mt-4">
-          <Button :disabled="isCreatingInbox || !newInboxName.trim() || !newInboxSlug.trim()" @click="createInbox">
-            <Icon v-if="isCreatingInbox" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-            Create inbox
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+    <SettingsSection
+      v-else-if="!hasInboxes && canManageProjectSupport"
+      title="Create your inbox"
+      description="Your project doesn't have an inbox yet. Create one to start receiving and managing customer conversations."
+      padded
+    >
+      <div class="grid gap-4 sm:grid-cols-2">
+        <Field class="gap-2">
+          <FieldLabel for="new-inbox-name">Name</FieldLabel>
+          <Input
+            id="new-inbox-name"
+            v-model="newInboxName"
+            placeholder="e.g. Customer Support"
+            :disabled="isCreatingInbox"
+            @input="onNewInboxNameInput"
+          />
+        </Field>
+        <Field class="gap-2">
+          <FieldLabel for="new-inbox-slug">Slug</FieldLabel>
+          <Input
+            id="new-inbox-slug"
+            v-model="newInboxSlug"
+            placeholder="customer-support"
+            :disabled="isCreatingInbox"
+            @input="onNewInboxSlugInput"
+          />
+        </Field>
+      </div>
+      <template #footer>
+        <Button :disabled="isCreatingInbox || !newInboxName.trim() || !newInboxSlug.trim()" @click="createInbox">
+          <Icon v-if="isCreatingInbox" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+          Create inbox
+        </Button>
+      </template>
+    </SettingsSection>
 
-    <Card v-else-if="!hasInboxes" data-testid="support-no-assignment">
-      <CardHeader>
-        <CardTitle>No inboxes are assigned to you.</CardTitle>
-        <CardDescription>Ask an inbox administrator to add you to an inbox.</CardDescription>
-      </CardHeader>
-    </Card>
+    <div v-else-if="!hasInboxes" data-testid="support-no-assignment" class="rounded-lg border bg-card px-4 py-6">
+      <p class="text-[15px] font-semibold">No inboxes are assigned to you.</p>
+      <p class="mt-0.5 text-[13px] text-muted-foreground">Ask an inbox administrator to add you to an inbox.</p>
+    </div>
 
-    <Card v-else-if="!selectedInboxId" data-testid="support-no-assignment">
-      <CardHeader>
-        <CardTitle>No inboxes are assigned to you.</CardTitle>
-        <CardDescription>Ask an inbox administrator to add you to an inbox.</CardDescription>
-      </CardHeader>
-    </Card>
+    <div v-else-if="!selectedInboxId" data-testid="support-no-assignment" class="rounded-lg border bg-card px-4 py-6">
+      <p class="text-[15px] font-semibold">No inboxes are assigned to you.</p>
+      <p class="mt-0.5 text-[13px] text-muted-foreground">Ask an inbox administrator to add you to an inbox.</p>
+    </div>
 
     <template v-else>
-      <Card
+      <SettingsSection
         v-if="canManageProjectSupport"
         id="project-policy"
         class="scroll-mt-16"
         data-testid="support-project-policy"
+        title="Project support policy"
+        description="Controls how signed-in customer feedback is linked to support contacts."
       >
-        <CardHeader>
-          <CardTitle>Project support policy</CardTitle>
-          <CardDescription>Controls how signed-in customer feedback is linked to support contacts.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div class="flex items-center justify-between gap-4 rounded-lg border p-4">
-            <Label for="support-project-policy-toggle" class="text-sm font-medium">
-              Automatically link signed-in customer feedback
-            </Label>
-            <Switch
-              id="support-project-policy-toggle"
-              v-model="autoLinkFeedback"
-              data-testid="support-project-policy-toggle"
-              :disabled="isSavingProjectPolicy"
-              @update:model-value="saveProjectPolicy"
-            />
-          </div>
-        </CardContent>
-      </Card>
+        <SettingsRow label="Automatically link signed-in customer feedback" label-for="support-project-policy-toggle">
+          <Switch
+            id="support-project-policy-toggle"
+            v-model="autoLinkFeedback"
+            data-testid="support-project-policy-toggle"
+            :disabled="isSavingProjectPolicy"
+            @update:model-value="saveProjectPolicy"
+          />
+        </SettingsRow>
+      </SettingsSection>
 
-      <Card v-if="canManageProjectSupport" id="sla" class="scroll-mt-16" data-testid="support-sla-settings">
-        <CardHeader>
-          <CardTitle>SLA commitments</CardTitle>
-          <CardDescription>Set the working week and the default response and resolution targets.</CardDescription>
-        </CardHeader>
-        <CardContent class="space-y-5">
-          <div v-if="isLoadingSla" class="space-y-2">
-            <Skeleton class="h-10 w-full" />
-            <Skeleton class="h-24 w-full" />
-          </div>
-          <div v-else-if="slaError" class="text-sm">
-            <p class="text-destructive mb-2">{{ slaError }}</p>
-            <Button variant="outline" size="sm" @click="loadSlaSettings">Retry</Button>
-          </div>
-          <template v-else>
+      <SettingsSection
+        v-if="canManageProjectSupport"
+        id="sla"
+        class="scroll-mt-16"
+        data-testid="support-sla-settings"
+        title="SLA commitments"
+        description="Set the working week and the default response and resolution targets."
+      >
+        <div v-if="isLoadingSla" class="space-y-2 p-4">
+          <Skeleton class="h-8 w-full" />
+          <Skeleton class="h-24 w-full" />
+        </div>
+        <div v-else-if="slaError" class="p-4 text-sm">
+          <p class="text-destructive mb-2">{{ slaError }}</p>
+          <Button variant="outline" size="sm" @click="loadSlaSettings">Retry</Button>
+        </div>
+        <div v-else class="divide-y">
+          <div class="space-y-4 p-4">
             <div class="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label for="sla-hours-name">Schedule name</Label>
-                <Input id="sla-hours-name" v-model="slaDraft.name" class="mt-2" />
-              </div>
-              <div>
-                <Label for="sla-hours-timezone">Timezone</Label>
-                <Input id="sla-hours-timezone" v-model="slaDraft.timezone" class="mt-2" placeholder="UTC" />
-              </div>
+              <Field class="gap-2">
+                <FieldLabel for="sla-hours-name">Schedule name</FieldLabel>
+                <Input id="sla-hours-name" v-model="slaDraft.name" />
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="sla-hours-timezone">Timezone</FieldLabel>
+                <Input id="sla-hours-timezone" v-model="slaDraft.timezone" placeholder="UTC" />
+              </Field>
             </div>
 
             <div>
               <Label>Weekly hours</Label>
-              <div class="mt-2 divide-y rounded-md border">
+              <div class="mt-1 divide-y">
                 <div
                   v-for="day in slaWeekdays"
                   :key="day"
-                  class="grid grid-cols-[5.5rem_1fr_1fr] items-center gap-2 px-3 py-2"
+                  class="grid grid-cols-[5.5rem_1fr_1fr] items-center gap-2 py-1.5"
                 >
                   <span class="text-xs font-medium capitalize">{{ day }}</span>
                   <Input
@@ -206,479 +194,417 @@
               <p class="mt-1 text-xs text-muted-foreground">Use 00:00–00:00 for a closed day.</p>
             </div>
 
-            <div>
-              <Label for="sla-holidays">Holidays</Label>
-              <Input id="sla-holidays" v-model="slaHolidayText" class="mt-2" placeholder="2026-12-25, 2027-01-01" />
-              <p class="mt-1 text-xs text-muted-foreground">Comma-separated dates excluded from the schedule.</p>
-            </div>
-
-            <div class="grid gap-4 sm:grid-cols-3">
-              <div v-for="target in slaPolicyDraft.targets" :key="target.metric">
-                <Label :for="`sla-target-${target.metric}`">{{ formatSlaMetric(target.metric) }} (minutes)</Label>
-                <Input
-                  :id="`sla-target-${target.metric}`"
-                  v-model.number="target.targetMinutes"
-                  type="number"
-                  min="1"
-                  class="mt-2"
-                />
-              </div>
-            </div>
-
-            <div class="grid gap-3 rounded-md border bg-muted/20 p-3 sm:grid-cols-3">
-              <div class="flex items-center gap-2">
-                <Switch id="sla-notify-assignee" v-model="slaPolicyDraft.escalation.notifyAssignee" />
-                <Label for="sla-notify-assignee" class="text-xs">Notify assignee</Label>
-              </div>
-              <div class="flex items-center gap-2">
-                <Switch id="sla-notify-supervisor" v-model="slaPolicyDraft.escalation.notifySupervisor" />
-                <Label for="sla-notify-supervisor" class="text-xs">Notify supervisor</Label>
-              </div>
-              <div>
-                <Label for="sla-raise-priority" class="text-xs">Raise priority on breach</Label>
-                <select
-                  id="sla-raise-priority"
-                  v-model="slaPolicyDraft.escalation.raisePriority"
-                  :class="selectClasses + ' mt-2 h-8 text-xs'"
-                >
-                  <option :value="null">No change</option>
-                  <option value="normal">Normal</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between gap-3">
-              <p class="text-xs text-muted-foreground">Applies to conversations without a more specific policy.</p>
-              <Button data-testid="support-sla-save" :disabled="isSavingSla" @click="saveSlaSettings">
-                <Icon v-if="isSavingSla" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-                Save SLA settings
-              </Button>
-            </div>
-          </template>
-        </CardContent>
-      </Card>
-
-      <Card v-if="canManageProjectSupport" id="csat" class="scroll-mt-16" data-testid="support-csat-settings">
-        <CardHeader>
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <CardTitle>Customer pulse</CardTitle>
-              <CardDescription>Ask for one focused signal after a conversation is resolved or closed.</CardDescription>
-            </div>
-            <span class="rounded-full border px-2.5 py-1 text-xs text-muted-foreground">
-              {{ csatSurveys.filter((survey) => survey.isEnabled).length }} live
-            </span>
+            <Field class="gap-2">
+              <FieldLabel for="sla-holidays">Holidays</FieldLabel>
+              <Input id="sla-holidays" v-model="slaHolidayText" placeholder="2026-12-25, 2027-01-01" />
+              <FieldDescription class="text-xs">Comma-separated dates excluded from the schedule.</FieldDescription>
+            </Field>
           </div>
-        </CardHeader>
-        <CardContent class="space-y-5">
-          <div v-if="isLoadingCsatSurveys" class="space-y-2">
-            <Skeleton v-for="i in 2" :key="i" class="h-12 w-full" />
-          </div>
-          <div v-else-if="csatSurveysError" class="text-sm">
-            <p class="mb-2 text-destructive">{{ csatSurveysError }}</p>
-            <Button variant="outline" size="sm" @click="loadCsatSurveys">Retry</Button>
-          </div>
-          <template v-else>
-            <div v-if="csatSurveys.length" class="divide-y rounded-lg border">
-              <div
-                v-for="survey in csatSurveys"
-                :key="survey.id"
-                class="flex flex-wrap items-center justify-between gap-3 px-3 py-3"
-                data-testid="support-csat-survey-row"
+
+          <div class="grid gap-4 p-4 sm:grid-cols-3">
+            <Field v-for="target in slaPolicyDraft.targets" :key="target.metric" class="gap-2">
+              <FieldLabel :for="`sla-target-${target.metric}`"
+                >{{ formatSlaMetric(target.metric) }} (minutes)</FieldLabel
               >
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <span class="truncate font-medium">{{ survey.name }}</span>
-                    <span class="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
-                      {{ survey.scale.replace('_', ' ') }}
-                    </span>
-                  </div>
-                  <p class="mt-1 truncate text-xs text-muted-foreground">
-                    {{ survey.sendTrigger === 'on_resolve' ? 'On resolve' : 'On close' }} ·
-                    {{ survey.delayMinutes }} min delay · {{ survey.contactCooldownMinutes / 1440 }} day cooldown
-                  </p>
-                </div>
-                <div class="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" @click="editCsatSurvey(survey)">Edit</Button>
-                  <Button variant="ghost" size="sm" class="text-destructive" @click="deleteCsatSurvey(survey)">
-                    <Icon name="lucide:trash-2" class="h-4 w-4" />
-                  </Button>
-                  <Switch
-                    :model-value="survey.isEnabled"
-                    :aria-label="`${survey.isEnabled ? 'Disable' : 'Enable'} ${survey.name}`"
-                    @update:model-value="toggleCsatSurvey(survey, $event)"
-                  />
-                </div>
-              </div>
-            </div>
-            <p v-else class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-              No survey configured yet. Keep the first question short and specific.
-            </p>
+              <Input :id="`sla-target-${target.metric}`" v-model.number="target.targetMinutes" type="number" min="1" />
+            </Field>
+          </div>
 
-            <div class="grid gap-4 rounded-xl border bg-muted/10 p-4">
-              <div class="flex items-center justify-between gap-3">
-                <div>
-                  <p class="text-sm font-medium">{{ csatDraft.id ? 'Edit survey' : 'New survey' }}</p>
-                  <p class="text-xs text-muted-foreground">Ratings are collected without requiring sign-in.</p>
-                </div>
-                <Button v-if="csatDraft.id" variant="ghost" size="sm" @click="resetCsatDraft">New</Button>
-              </div>
-              <div class="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label for="csat-survey-name">Name</Label>
-                  <Input id="csat-survey-name" v-model="csatDraft.name" class="mt-2" placeholder="Default CSAT" />
-                </div>
-                <div>
-                  <Label for="csat-survey-inbox">Inbox scope</Label>
-                  <select id="csat-survey-inbox" v-model="csatDraft.inboxId" :class="selectClasses + ' mt-2'">
-                    <option :value="null">All inboxes</option>
-                    <option v-for="inbox in inboxes" :key="inbox.id" :value="inbox.id">{{ inbox.name }}</option>
-                  </select>
-                </div>
-                <div>
-                  <Label for="csat-survey-scale">Scale</Label>
-                  <select id="csat-survey-scale" v-model="csatDraft.scale" :class="selectClasses + ' mt-2'">
-                    <option value="csat_5">1–5 satisfaction</option>
-                    <option value="thumbs">Thumbs up / down</option>
-                    <option value="nps_10">0–10 likelihood</option>
-                  </select>
-                </div>
-                <div>
-                  <Label for="csat-survey-trigger">Send after</Label>
-                  <select id="csat-survey-trigger" v-model="csatDraft.sendTrigger" :class="selectClasses + ' mt-2'">
-                    <option value="on_resolve">Conversation resolves</option>
-                    <option value="on_close">Conversation closes</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <Label for="csat-survey-question">Question</Label>
-                <Input
-                  id="csat-survey-question"
-                  v-model="csatDraft.question"
-                  class="mt-2"
-                  placeholder="How was your support experience?"
-                />
-              </div>
-              <div>
-                <Label for="csat-survey-follow-up">Follow-up prompt (optional)</Label>
-                <Input
-                  id="csat-survey-follow-up"
-                  v-model="csatDraft.followUpQuestion"
-                  class="mt-2"
-                  placeholder="What could we improve?"
-                />
-              </div>
-              <div class="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label for="csat-survey-delay">Delay (minutes)</Label>
-                  <Input
-                    id="csat-survey-delay"
-                    v-model.number="csatDraft.delayMinutes"
-                    type="number"
-                    min="0"
-                    class="mt-2"
-                  />
-                </div>
-                <div>
-                  <Label for="csat-survey-cooldown">Contact cooldown (days)</Label>
-                  <Input
-                    id="csat-survey-cooldown"
-                    v-model.number="csatDraft.cooldownDays"
-                    type="number"
-                    min="0"
-                    class="mt-2"
-                  />
-                </div>
-              </div>
-              <div class="flex items-center justify-between gap-3">
+          <SettingsRow label="Notify assignee" label-for="sla-notify-assignee">
+            <Switch id="sla-notify-assignee" v-model="slaPolicyDraft.escalation.notifyAssignee" />
+          </SettingsRow>
+          <SettingsRow label="Notify supervisor" label-for="sla-notify-supervisor">
+            <Switch id="sla-notify-supervisor" v-model="slaPolicyDraft.escalation.notifySupervisor" />
+          </SettingsRow>
+          <SettingsRow label="Raise priority on breach" label-for="sla-raise-priority">
+            <select
+              id="sla-raise-priority"
+              v-model="slaPolicyDraft.escalation.raisePriority"
+              :class="selectClasses + ' w-36 max-w-36 text-xs'"
+            >
+              <option :value="null">No change</option>
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </SettingsRow>
+        </div>
+        <template v-if="!isLoadingSla && !slaError" #footer>
+          <p class="mr-auto text-xs text-muted-foreground">Applies to conversations without a more specific policy.</p>
+          <Button data-testid="support-sla-save" :disabled="isSavingSla" @click="saveSlaSettings">
+            <Icon v-if="isSavingSla" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            Save SLA settings
+          </Button>
+        </template>
+      </SettingsSection>
+
+      <SettingsSection
+        v-if="canManageProjectSupport"
+        id="csat"
+        class="scroll-mt-16"
+        data-testid="support-csat-settings"
+        title="Customer pulse"
+        description="Ask for one focused signal after a conversation is resolved or closed."
+      >
+        <template #actions>
+          <Badge variant="muted">{{ csatSurveys.filter((survey) => survey.isEnabled).length }} live</Badge>
+        </template>
+        <div v-if="isLoadingCsatSurveys" class="space-y-2 p-4">
+          <Skeleton v-for="i in 2" :key="i" class="h-10 w-full" />
+        </div>
+        <div v-else-if="csatSurveysError" class="p-4 text-sm">
+          <p class="mb-2 text-destructive">{{ csatSurveysError }}</p>
+          <Button variant="outline" size="sm" @click="loadCsatSurveys">Retry</Button>
+        </div>
+        <div v-else class="divide-y">
+          <template v-if="csatSurveys.length">
+            <div
+              v-for="survey in csatSurveys"
+              :key="survey.id"
+              class="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              data-testid="support-csat-survey-row"
+            >
+              <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <Switch id="csat-survey-enabled" v-model="csatDraft.isEnabled" />
-                  <Label for="csat-survey-enabled">Enable dispatch</Label>
+                  <span class="truncate text-sm font-medium">{{ survey.name }}</span>
+                  <Badge variant="muted" class="text-[10px] uppercase">
+                    {{ survey.scale.replace('_', ' ') }}
+                  </Badge>
                 </div>
-                <Button data-testid="support-csat-save" :disabled="isSavingCsatSurvey" @click="saveCsatSurvey">
-                  <Icon v-if="isSavingCsatSurvey" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-                  {{ csatDraft.id ? 'Update survey' : 'Save survey' }}
+                <p class="mt-0.5 truncate text-[13px] text-muted-foreground">
+                  {{ survey.sendTrigger === 'on_resolve' ? 'On resolve' : 'On close' }} · {{ survey.delayMinutes }} min
+                  delay · {{ survey.contactCooldownMinutes / 1440 }} day cooldown
+                </p>
+              </div>
+              <div class="flex items-center gap-2">
+                <Button variant="ghost" size="sm" @click="editCsatSurvey(survey)">Edit</Button>
+                <Button variant="ghost" size="sm" class="text-destructive" @click="deleteCsatSurvey(survey)">
+                  <Icon name="lucide:trash-2" class="h-4 w-4" />
                 </Button>
+                <Switch
+                  :model-value="survey.isEnabled"
+                  :aria-label="`${survey.isEnabled ? 'Disable' : 'Enable'} ${survey.name}`"
+                  @update:model-value="toggleCsatSurvey(survey, $event)"
+                />
               </div>
             </div>
           </template>
-        </CardContent>
-      </Card>
+          <p v-else class="px-4 py-3 text-sm text-muted-foreground">
+            No survey configured yet. Keep the first question short and specific.
+          </p>
+
+          <div class="grid gap-4 p-4">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <p class="text-sm font-medium">{{ csatDraft.id ? 'Edit survey' : 'New survey' }}</p>
+                <p class="text-[13px] text-muted-foreground">Ratings are collected without requiring sign-in.</p>
+              </div>
+              <Button v-if="csatDraft.id" variant="ghost" size="sm" @click="resetCsatDraft">New</Button>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <Field class="gap-2">
+                <FieldLabel for="csat-survey-name">Name</FieldLabel>
+                <Input id="csat-survey-name" v-model="csatDraft.name" placeholder="Default CSAT" />
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="csat-survey-inbox">Inbox scope</FieldLabel>
+                <select id="csat-survey-inbox" v-model="csatDraft.inboxId" :class="selectClasses">
+                  <option :value="null">All inboxes</option>
+                  <option v-for="inbox in inboxes" :key="inbox.id" :value="inbox.id">{{ inbox.name }}</option>
+                </select>
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="csat-survey-scale">Scale</FieldLabel>
+                <select id="csat-survey-scale" v-model="csatDraft.scale" :class="selectClasses">
+                  <option value="csat_5">1–5 satisfaction</option>
+                  <option value="thumbs">Thumbs up / down</option>
+                  <option value="nps_10">0–10 likelihood</option>
+                </select>
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="csat-survey-trigger">Send after</FieldLabel>
+                <select id="csat-survey-trigger" v-model="csatDraft.sendTrigger" :class="selectClasses">
+                  <option value="on_resolve">Conversation resolves</option>
+                  <option value="on_close">Conversation closes</option>
+                </select>
+              </Field>
+            </div>
+            <Field class="gap-2">
+              <FieldLabel for="csat-survey-question">Question</FieldLabel>
+              <Input
+                id="csat-survey-question"
+                v-model="csatDraft.question"
+                placeholder="How was your support experience?"
+              />
+            </Field>
+            <Field class="gap-2">
+              <FieldLabel for="csat-survey-follow-up">Follow-up prompt (optional)</FieldLabel>
+              <Input
+                id="csat-survey-follow-up"
+                v-model="csatDraft.followUpQuestion"
+                placeholder="What could we improve?"
+              />
+            </Field>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <Field class="gap-2">
+                <FieldLabel for="csat-survey-delay">Delay (minutes)</FieldLabel>
+                <Input id="csat-survey-delay" v-model.number="csatDraft.delayMinutes" type="number" min="0" />
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="csat-survey-cooldown">Contact cooldown (days)</FieldLabel>
+                <Input id="csat-survey-cooldown" v-model.number="csatDraft.cooldownDays" type="number" min="0" />
+              </Field>
+            </div>
+          </div>
+        </div>
+        <template v-if="!isLoadingCsatSurveys && !csatSurveysError" #footer>
+          <div class="mr-auto flex items-center gap-2">
+            <Switch id="csat-survey-enabled" v-model="csatDraft.isEnabled" />
+            <Label for="csat-survey-enabled">Enable dispatch</Label>
+          </div>
+          <Button data-testid="support-csat-save" :disabled="isSavingCsatSurvey" @click="saveCsatSurvey">
+            <Icon v-if="isSavingCsatSurvey" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            {{ csatDraft.id ? 'Update survey' : 'Save survey' }}
+          </Button>
+        </template>
+      </SettingsSection>
 
       <!-- Automation control room -->
-      <Card
+      <SettingsSection
         v-if="canManageProjectSupport"
         id="automation"
         data-testid="support-automation-settings"
-        class="overflow-hidden scroll-mt-16"
+        class="scroll-mt-16"
+        title="Automation control room"
+        description="Turn triage intent into ordered, auditable moves across every inbox."
       >
-        <CardHeader class="border-b bg-[#16211f] text-[#f5f1e8] dark:bg-[#111917]">
-          <div class="flex items-start justify-between gap-4">
-            <div>
-              <CardTitle class="font-mono tracking-tight">Automation control room</CardTitle>
-              <CardDescription class="mt-1 text-[#a9b9ae]">
-                Turn triage intent into ordered, auditable moves across every inbox.
-              </CardDescription>
-            </div>
-            <div
-              class="rounded-full border border-[#b8d96b]/40 bg-[#b8d96b]/10 px-3 py-1 font-mono text-[10px] uppercase tracking-[0.18em] text-[#cfe995]"
-            >
-              {{ automationRules.filter((rule) => rule.isEnabled).length }} live
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent class="space-y-5 bg-[#f8f7f2] p-0 dark:bg-[#18201e]">
-          <div v-if="isLoadingAutomationRules" class="space-y-2 p-5">
-            <Skeleton v-for="i in 2" :key="i" class="h-16 w-full" />
-          </div>
-          <div v-else-if="automationRulesError" class="p-5 text-sm">
-            <p class="mb-2 text-destructive">{{ automationRulesError }}</p>
-            <Button variant="outline" size="sm" @click="loadAutomationRules">Retry</Button>
+        <template #actions>
+          <Badge variant="muted">{{ automationRules.filter((rule) => rule.isEnabled).length }} live</Badge>
+        </template>
+        <div v-if="isLoadingAutomationRules" class="space-y-2 p-4">
+          <Skeleton v-for="i in 2" :key="i" class="h-12 w-full" />
+        </div>
+        <div v-else-if="automationRulesError" class="p-4 text-sm">
+          <p class="mb-2 text-destructive">{{ automationRulesError }}</p>
+          <Button variant="outline" size="sm" @click="loadAutomationRules">Retry</Button>
+        </div>
+        <div v-else class="divide-y">
+          <div v-if="automationRules.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+            No rules yet. Start with a narrow condition and one reversible action.
           </div>
           <template v-else>
-            <div v-if="automationRules.length === 0" class="border-b border-dashed p-5 text-sm text-muted-foreground">
-              No rules yet. Start with a narrow condition and one reversible action.
-            </div>
-            <div v-else class="divide-y border-b">
-              <div
-                v-for="rule in automationRules"
-                :key="rule.id"
-                class="grid gap-3 px-5 py-4 transition-colors hover:bg-[#ebece4] dark:hover:bg-[#202b28] sm:grid-cols-[1fr_auto_auto] sm:items-center"
-                data-testid="support-automation-rule-row"
-              >
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <span class="h-2 w-2 rounded-full" :class="rule.isEnabled ? 'bg-[#8aa84c]' : 'bg-slate-300'" />
-                    <p class="truncate font-medium">{{ rule.name }}</p>
-                    <span
-                      class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground"
-                    >
-                      {{ rule.trigger.replaceAll('_', ' ') }}
-                    </span>
-                  </div>
-                  <p class="mt-1 truncate pl-4 font-mono text-[11px] text-muted-foreground">
-                    {{ (rule.conditions?.all || rule.conditions?.any || []).length }} conditions ·
-                    {{ rule.actions?.length || 0 }} actions · {{ rule.runCount || 0 }} runs
-                  </p>
-                </div>
+            <div
+              v-for="rule in automationRules"
+              :key="rule.id"
+              class="grid gap-3 px-4 py-3 transition-colors hover:bg-muted/50 sm:grid-cols-[1fr_auto_auto] sm:items-center"
+              data-testid="support-automation-rule-row"
+            >
+              <div class="min-w-0">
                 <div class="flex items-center gap-2">
-                  <Button variant="ghost" size="sm" class="font-mono text-xs" @click="editAutomationRule(rule)"
-                    >Edit</Button
-                  >
-                  <Button variant="ghost" size="sm" class="font-mono text-xs" @click="loadAutomationRuns(rule)">
-                    History
-                  </Button>
-                  <Button variant="ghost" size="sm" class="text-destructive" @click="deleteAutomationRule(rule)">
-                    <Icon name="lucide:trash-2" class="h-4 w-4" />
-                  </Button>
+                  <span
+                    class="h-2 w-2 shrink-0 rounded-full"
+                    :class="rule.isEnabled ? 'bg-success' : 'bg-muted-foreground/40'"
+                  />
+                  <p class="truncate text-sm font-medium">{{ rule.name }}</p>
+                  <Badge variant="muted" class="text-[10px] uppercase">
+                    {{ rule.trigger.replaceAll('_', ' ') }}
+                  </Badge>
                 </div>
-                <Switch
-                  :model-value="rule.isEnabled"
-                  :aria-label="`${rule.isEnabled ? 'Disable' : 'Enable'} ${rule.name}`"
-                  @update:model-value="toggleAutomationRule(rule, $event)"
-                />
+                <p class="mt-0.5 truncate pl-4 text-xs text-muted-foreground">
+                  {{ (rule.conditions?.all || rule.conditions?.any || []).length }} conditions ·
+                  {{ rule.actions?.length || 0 }} actions · {{ rule.runCount || 0 }} runs
+                </p>
               </div>
-            </div>
-
-            <div class="grid gap-5 p-5 lg:grid-cols-[1.15fr_0.85fr]">
-              <div class="space-y-4 rounded-xl border bg-background p-4 shadow-sm">
-                <div class="flex items-center justify-between gap-3">
-                  <div>
-                    <p class="font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground">
-                      {{ automationDraft.id ? 'Edit rule' : 'New rule' }}
-                    </p>
-                    <p class="mt-1 text-sm text-muted-foreground">Conditions are evaluated top to bottom.</p>
-                  </div>
-                  <Button v-if="automationDraft.id" variant="ghost" size="sm" @click="resetAutomationDraft">New</Button>
-                </div>
-                <div class="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label for="automation-rule-name">Rule name</Label>
-                    <Input
-                      id="automation-rule-name"
-                      v-model="automationDraft.name"
-                      class="mt-2"
-                      placeholder="Enterprise escalation"
-                    />
-                  </div>
-                  <div>
-                    <Label for="automation-rule-trigger">Trigger</Label>
-                    <select
-                      id="automation-rule-trigger"
-                      v-model="automationDraft.trigger"
-                      :class="selectClasses + ' mt-2'"
-                    >
-                      <option value="conversation_created">Conversation created</option>
-                      <option value="conversation_updated">Conversation updated</option>
-                      <option value="message_created">Message created</option>
-                      <option value="time_based">Time based</option>
-                    </select>
-                  </div>
-                  <div>
-                    <Label for="automation-rule-order">Order</Label>
-                    <Input
-                      id="automation-rule-order"
-                      v-model.number="automationDraft.sortOrder"
-                      type="number"
-                      min="0"
-                      class="mt-2"
-                    />
-                  </div>
-                </div>
-
-                <div class="rounded-lg border border-dashed p-3">
-                  <div class="mb-3 flex items-center justify-between gap-3">
-                    <Label>Match</Label>
-                    <select v-model="automationDraft.group" :class="selectClasses + ' h-8 w-auto text-xs'">
-                      <option value="all">All conditions</option>
-                      <option value="any">Any condition</option>
-                    </select>
-                  </div>
-                  <div
-                    v-for="(condition, index) in automationDraft.conditions"
-                    :key="condition.key"
-                    class="mb-2 grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
-                  >
-                    <select v-model="condition.field" :class="selectClasses + ' h-9 text-xs'">
-                      <option value="company">Company</option>
-                      <option value="priority">Priority</option>
-                      <option value="status">Status</option>
-                      <option value="tag">Tag</option>
-                      <option value="assignee">Assignee</option>
-                      <option value="subject">Subject</option>
-                      <option value="body">Body</option>
-                    </select>
-                    <select v-model="condition.operator" :class="selectClasses + ' h-9 text-xs'">
-                      <option value="equals">Equals</option>
-                      <option value="contains">Contains</option>
-                      <option value="matches">Matches</option>
-                      <option value="not_equals">Does not equal</option>
-                    </select>
-                    <Input v-model="condition.value" class="h-9 text-xs" placeholder="Value" />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      :disabled="automationDraft.conditions.length === 1"
-                      @click="removeAutomationCondition(index)"
-                    >
-                      <Icon name="lucide:x" class="h-4 w-4" />
-                    </Button>
-                  </div>
-                  <Button variant="outline" size="sm" class="font-mono text-xs" @click="addAutomationCondition">
-                    <Icon name="lucide:plus" class="mr-1 h-3 w-3" /> Add condition
-                  </Button>
-                </div>
-
-                <div class="rounded-lg border border-dashed p-3">
-                  <div class="mb-3 flex items-center justify-between gap-3">
-                    <Label>Then do</Label>
-                    <span class="font-mono text-[10px] uppercase tracking-wide text-muted-foreground"
-                      >ordered actions</span
-                    >
-                  </div>
-                  <div
-                    v-for="(action, index) in automationDraft.actions"
-                    :key="action.key"
-                    class="mb-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
-                  >
-                    <select v-model="action.type" :class="selectClasses + ' h-9 text-xs'">
-                      <option value="set_status">Set status</option>
-                      <option value="set_priority">Set priority</option>
-                      <option value="assign_to_agent">Assign to agent</option>
-                      <option value="add_tag">Add tag</option>
-                      <option value="remove_tag">Remove tag</option>
-                      <option value="add_private_note">Add private note</option>
-                      <option value="call_webhook">Call webhook</option>
-                    </select>
-                    <Input v-model="action.value" class="h-9 text-xs" placeholder="Value or id" />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      :disabled="automationDraft.actions.length === 1"
-                      @click="removeAutomationAction(index)"
-                    >
-                      <Icon name="lucide:x" class="h-4 w-4" />
-                    </Button>
-                  </div>
-                  <Button variant="outline" size="sm" class="font-mono text-xs" @click="addAutomationAction">
-                    <Icon name="lucide:plus" class="mr-1 h-3 w-3" /> Add action
-                  </Button>
-                </div>
-
-                <div class="flex justify-end">
-                  <Button
-                    data-testid="support-automation-save"
-                    :disabled="isSavingAutomationRule"
-                    @click="saveAutomationRule"
-                  >
-                    <Icon v-if="isSavingAutomationRule" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-                    {{ automationDraft.id ? 'Update rule' : 'Save rule' }}
-                  </Button>
-                </div>
+              <div class="flex items-center gap-1">
+                <Button variant="ghost" size="sm" @click="editAutomationRule(rule)">Edit</Button>
+                <Button variant="ghost" size="sm" @click="loadAutomationRuns(rule)">History</Button>
+                <Button variant="ghost" size="sm" class="text-destructive" @click="deleteAutomationRule(rule)">
+                  <Icon name="lucide:trash-2" class="h-4 w-4" />
+                </Button>
               </div>
-
-              <div class="space-y-4">
-                <div class="rounded-xl bg-[#16211f] p-4 text-[#f5f1e8] shadow-sm dark:bg-[#111917]">
-                  <div class="flex items-center gap-2">
-                    <Icon name="lucide:flask-conical" class="h-4 w-4 text-[#cfe995]" />
-                    <p class="font-mono text-xs uppercase tracking-[0.16em]">Dry run</p>
-                  </div>
-                  <p class="mt-2 text-sm text-[#a9b9ae]">
-                    Preview matching actions against a real conversation without writing state.
-                  </p>
-                  <div class="mt-4 flex gap-2">
-                    <Input
-                      v-model="automationDryRunConversationId"
-                      class="border-[#61716a] bg-[#202d29] text-[#f5f1e8] placeholder:text-[#8fa097]"
-                      placeholder="Conversation ID"
-                    />
-                    <Button
-                      class="shrink-0 bg-[#cfe995] text-[#16211f] hover:bg-[#b8d96b]"
-                      :disabled="isRunningAutomationDryRun"
-                      @click="runAutomationDryRun"
-                    >
-                      Run
-                    </Button>
-                  </div>
-                  <p v-if="automationDryRunError" class="mt-2 text-xs text-[#ffb4a9]">{{ automationDryRunError }}</p>
-                  <div v-if="automationDryRunResult" class="mt-4 space-y-2 border-t border-[#3d5148] pt-3">
-                    <div
-                      v-for="evaluation in automationDryRunResult.evaluations"
-                      :key="evaluation.ruleId"
-                      class="rounded border border-[#3d5148] p-2"
-                    >
-                      <div class="flex items-center justify-between gap-2 text-xs">
-                        <span class="truncate font-medium">{{ evaluation.ruleName }}</span>
-                        <span class="font-mono text-[#cfe995]">{{ evaluation.actions.length }} actions</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-if="automationRuns.length" class="rounded-xl border bg-background p-4 shadow-sm">
-                  <div class="mb-3 flex items-center justify-between gap-3">
-                    <p class="font-mono text-xs uppercase tracking-[0.16em] text-muted-foreground">Run history</p>
-                    <span class="text-xs text-muted-foreground">{{ automationRuns.length }} latest</span>
-                  </div>
-                  <div class="space-y-2">
-                    <div
-                      v-for="run in automationRuns.slice(0, 6)"
-                      :key="run.id"
-                      class="flex items-center justify-between gap-3 rounded-md border p-2 text-xs"
-                    >
-                      <span class="font-mono text-muted-foreground">{{ run.status }}</span>
-                      <span class="truncate">{{ run.error || `${(run.appliedActions || []).length} actions` }}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <Switch
+                :model-value="rule.isEnabled"
+                :aria-label="`${rule.isEnabled ? 'Disable' : 'Enable'} ${rule.name}`"
+                @update:model-value="toggleAutomationRule(rule, $event)"
+              />
             </div>
           </template>
-        </CardContent>
-      </Card>
+
+          <div class="grid lg:grid-cols-[1.15fr_0.85fr] lg:divide-x max-lg:divide-y">
+            <div class="space-y-4 p-4">
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <p class="text-sm font-medium">
+                    {{ automationDraft.id ? 'Edit rule' : 'New rule' }}
+                  </p>
+                  <p class="text-[13px] text-muted-foreground">Conditions are evaluated top to bottom.</p>
+                </div>
+                <Button v-if="automationDraft.id" variant="ghost" size="sm" @click="resetAutomationDraft">New</Button>
+              </div>
+              <div class="grid gap-4 sm:grid-cols-2">
+                <Field class="gap-2">
+                  <FieldLabel for="automation-rule-name">Rule name</FieldLabel>
+                  <Input id="automation-rule-name" v-model="automationDraft.name" placeholder="Enterprise escalation" />
+                </Field>
+                <Field class="gap-2">
+                  <FieldLabel for="automation-rule-trigger">Trigger</FieldLabel>
+                  <select id="automation-rule-trigger" v-model="automationDraft.trigger" :class="selectClasses">
+                    <option value="conversation_created">Conversation created</option>
+                    <option value="conversation_updated">Conversation updated</option>
+                    <option value="message_created">Message created</option>
+                    <option value="time_based">Time based</option>
+                  </select>
+                </Field>
+                <Field class="gap-2">
+                  <FieldLabel for="automation-rule-order">Order</FieldLabel>
+                  <Input id="automation-rule-order" v-model.number="automationDraft.sortOrder" type="number" min="0" />
+                </Field>
+              </div>
+
+              <div class="space-y-2 border-t pt-4">
+                <div class="flex items-center justify-between gap-3">
+                  <Label>Match</Label>
+                  <select v-model="automationDraft.group" :class="selectClasses + ' w-auto text-xs'">
+                    <option value="all">All conditions</option>
+                    <option value="any">Any condition</option>
+                  </select>
+                </div>
+                <div
+                  v-for="(condition, index) in automationDraft.conditions"
+                  :key="condition.key"
+                  class="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
+                >
+                  <select v-model="condition.field" :class="selectClasses + ' text-xs'">
+                    <option value="company">Company</option>
+                    <option value="priority">Priority</option>
+                    <option value="status">Status</option>
+                    <option value="tag">Tag</option>
+                    <option value="assignee">Assignee</option>
+                    <option value="subject">Subject</option>
+                    <option value="body">Body</option>
+                  </select>
+                  <select v-model="condition.operator" :class="selectClasses + ' text-xs'">
+                    <option value="equals">Equals</option>
+                    <option value="contains">Contains</option>
+                    <option value="matches">Matches</option>
+                    <option value="not_equals">Does not equal</option>
+                  </select>
+                  <Input v-model="condition.value" class="text-xs" placeholder="Value" />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    :disabled="automationDraft.conditions.length === 1"
+                    @click="removeAutomationCondition(index)"
+                  >
+                    <Icon name="lucide:x" class="h-4 w-4" />
+                  </Button>
+                </div>
+                <Button variant="outline" size="sm" @click="addAutomationCondition">
+                  <Icon name="lucide:plus" class="mr-1 h-3 w-3" /> Add condition
+                </Button>
+              </div>
+
+              <div class="space-y-2 border-t pt-4">
+                <div class="flex items-center justify-between gap-3">
+                  <Label>Then do</Label>
+                  <span class="text-xs text-muted-foreground">ordered actions</span>
+                </div>
+                <div
+                  v-for="(action, index) in automationDraft.actions"
+                  :key="action.key"
+                  class="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
+                >
+                  <select v-model="action.type" :class="selectClasses + ' text-xs'">
+                    <option value="set_status">Set status</option>
+                    <option value="set_priority">Set priority</option>
+                    <option value="assign_to_agent">Assign to agent</option>
+                    <option value="add_tag">Add tag</option>
+                    <option value="remove_tag">Remove tag</option>
+                    <option value="add_private_note">Add private note</option>
+                    <option value="call_webhook">Call webhook</option>
+                  </select>
+                  <Input v-model="action.value" class="text-xs" placeholder="Value or id" />
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    :disabled="automationDraft.actions.length === 1"
+                    @click="removeAutomationAction(index)"
+                  >
+                    <Icon name="lucide:x" class="h-4 w-4" />
+                  </Button>
+                </div>
+                <Button variant="outline" size="sm" @click="addAutomationAction">
+                  <Icon name="lucide:plus" class="mr-1 h-3 w-3" /> Add action
+                </Button>
+              </div>
+
+              <div class="flex justify-end border-t pt-4">
+                <Button
+                  data-testid="support-automation-save"
+                  :disabled="isSavingAutomationRule"
+                  @click="saveAutomationRule"
+                >
+                  <Icon v-if="isSavingAutomationRule" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+                  {{ automationDraft.id ? 'Update rule' : 'Save rule' }}
+                </Button>
+              </div>
+            </div>
+
+            <div class="divide-y">
+              <div class="p-4">
+                <div class="flex items-center gap-2">
+                  <Icon name="lucide:flask-conical" class="h-4 w-4 text-muted-foreground" />
+                  <p class="text-sm font-medium">Dry run</p>
+                </div>
+                <p class="mt-0.5 text-[13px] text-muted-foreground">
+                  Preview matching actions against a real conversation without writing state.
+                </p>
+                <div class="mt-3 flex gap-2">
+                  <Input v-model="automationDryRunConversationId" placeholder="Conversation ID" />
+                  <Button
+                    variant="outline"
+                    class="shrink-0"
+                    :disabled="isRunningAutomationDryRun"
+                    @click="runAutomationDryRun"
+                  >
+                    Run
+                  </Button>
+                </div>
+                <p v-if="automationDryRunError" class="mt-2 text-xs text-destructive">{{ automationDryRunError }}</p>
+                <div v-if="automationDryRunResult" class="mt-3 divide-y border-t">
+                  <div
+                    v-for="evaluation in automationDryRunResult.evaluations"
+                    :key="evaluation.ruleId"
+                    class="flex items-center justify-between gap-2 py-2 text-xs"
+                  >
+                    <span class="truncate font-medium">{{ evaluation.ruleName }}</span>
+                    <span class="shrink-0 font-mono text-muted-foreground"
+                      >{{ evaluation.actions.length }} actions</span
+                    >
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="automationRuns.length" class="p-4">
+                <div class="flex items-center justify-between gap-3">
+                  <p class="text-sm font-medium">Run history</p>
+                  <span class="text-xs text-muted-foreground">{{ automationRuns.length }} latest</span>
+                </div>
+                <div class="mt-2 divide-y">
+                  <div
+                    v-for="run in automationRuns.slice(0, 6)"
+                    :key="run.id"
+                    class="flex items-center justify-between gap-3 py-2 text-xs"
+                  >
+                    <span class="font-mono text-muted-foreground">{{ run.status }}</span>
+                    <span class="truncate">{{ run.error || `${(run.appliedActions || []).length} actions` }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </SettingsSection>
 
       <SupportFormsSettings
         v-if="canManageProjectSupport"
@@ -689,20 +615,22 @@
       />
 
       <!-- Domains moved to Project settings -> Email -->
-      <Card id="sending-domains" class="scroll-mt-16" data-testid="support-domains-moved">
-        <CardContent class="flex flex-wrap items-center justify-between gap-3 py-4 text-sm">
-          <p class="min-w-0 flex-1 text-muted-foreground">
-            Domains and email addresses are managed per project. Connect a domain and create addresses in Project
-            settings.
-          </p>
-          <Button variant="outline" size="sm" as-child>
-            <NuxtLink to="/project/settings?tab=email">
-              <Icon name="lucide:mail" class="mr-1.5 h-4 w-4" />
-              Open Project settings → Email
-            </NuxtLink>
-          </Button>
-        </CardContent>
-      </Card>
+      <div
+        id="sending-domains"
+        class="scroll-mt-16 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3 text-sm"
+        data-testid="support-domains-moved"
+      >
+        <p class="min-w-0 flex-1 text-muted-foreground">
+          Domains and email addresses are managed per project. Connect a domain and create addresses in Project
+          settings.
+        </p>
+        <Button variant="outline" size="sm" as-child>
+          <NuxtLink to="/project/settings?tab=email">
+            <Icon name="lucide:mail" class="mr-1.5 h-4 w-4" />
+            Open Project settings → Email
+          </NuxtLink>
+        </Button>
+      </div>
 
       <!-- Inbox settings -->
       <template v-if="hasInboxes">
@@ -719,25 +647,26 @@
         </div>
 
         <!-- General -->
-        <Card id="general" class="scroll-mt-16">
-          <CardHeader>
-            <CardTitle>General</CardTitle>
-            <CardDescription>Basic identity for this inbox.</CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-4">
-            <div>
-              <Label for="general-name">Name</Label>
+        <SettingsSection
+          id="general"
+          class="scroll-mt-16"
+          title="General"
+          description="Basic identity for this inbox."
+          padded
+        >
+          <FieldGroup class="gap-4">
+            <Field class="gap-2">
+              <FieldLabel for="general-name">Name</FieldLabel>
               <Input
                 id="general-name"
                 v-model="generalName"
-                class="mt-2"
                 :disabled="isSavingGeneral || !canManageInbox"
                 :readonly="!canManageInbox"
               />
-            </div>
+            </Field>
             <div class="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label for="general-from-address">From address</Label>
+              <Field class="gap-2">
+                <FieldLabel for="general-from-address">From address</FieldLabel>
                 <SupportFromAddressPicker
                   :key="selectedInboxId"
                   v-model="generalEmailAddress"
@@ -751,19 +680,18 @@
                   :readonly="!canManageInbox"
                   @update:valid="fromPickerValid = $event"
                 />
-                <p class="text-sm text-muted-foreground mt-1">Used as the From on outgoing replies.</p>
-              </div>
-              <div>
-                <Label for="general-from-name">From name</Label>
+                <FieldDescription class="text-xs">Used as the From on outgoing replies.</FieldDescription>
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="general-from-name">From name</FieldLabel>
                 <Input
                   id="general-from-name"
                   v-model="generalFromName"
                   placeholder="Acme Support"
-                  class="mt-2"
                   :disabled="isSavingGeneral || !canManageInbox"
                   :readonly="!canManageInbox"
                 />
-              </div>
+              </Field>
             </div>
 
             <div v-if="isLoadingSendingStatus" class="space-y-2">
@@ -779,7 +707,7 @@
               </p>
               <div
                 v-else-if="sendingStatus.authorization.status === 'pending'"
-                class="flex items-start gap-2 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 p-3 text-sm"
+                class="flex items-start gap-2 rounded-md bg-warning/10 text-warning px-3 py-2.5 text-sm"
                 data-testid="support-settings-sending-pending"
               >
                 <Icon name="lucide:clock" class="w-4 h-4 mt-0.5 shrink-0" />
@@ -791,7 +719,7 @@
               </div>
               <div
                 v-else-if="sendingStatus.authorization.status === 'unauthorized'"
-                class="flex items-start gap-2 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-400 p-3 text-sm"
+                class="flex items-start gap-2 rounded-md bg-warning/10 text-warning px-3 py-2.5 text-sm"
                 data-testid="support-settings-sending-unauthorized"
                 :data-reason="sendingStatus.authorization.reason || undefined"
               >
@@ -800,7 +728,7 @@
               </div>
               <div
                 v-else-if="sendingStatus.authorization.status === 'authorized'"
-                class="flex items-center gap-2 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 p-3 text-sm"
+                class="flex items-center gap-2 rounded-md bg-success/10 text-success px-3 py-2.5 text-sm"
                 data-testid="support-settings-sending-authorized"
               >
                 <Icon name="lucide:check-circle-2" class="w-4 h-4 shrink-0" />
@@ -815,7 +743,7 @@
               </div>
               <div
                 v-else
-                class="flex items-start gap-2 rounded-md bg-muted p-3 text-sm text-muted-foreground"
+                class="flex items-start gap-2 rounded-md bg-muted px-3 py-2.5 text-sm text-muted-foreground"
                 data-testid="support-settings-sending-unknown"
               >
                 <Icon name="lucide:help-circle" class="w-4 h-4 mt-0.5 shrink-0" />
@@ -827,395 +755,374 @@
               </div>
             </template>
 
-            <div>
-              <Label for="general-signature">Signature</Label>
+            <Field class="gap-2">
+              <FieldLabel for="general-signature">Signature</FieldLabel>
               <Textarea
                 id="general-signature"
                 v-model="generalSignature"
                 rows="5"
-                class="mt-2"
                 :disabled="isSavingGeneral || !canManageInbox"
                 :readonly="!canManageInbox"
               />
-              <p class="text-sm text-muted-foreground mt-1">Appended to outgoing replies.</p>
-            </div>
-            <div v-if="canManageInbox" class="flex justify-end">
-              <Button
-                data-testid="support-inbox-settings-save"
-                :disabled="isSavingGeneral || !generalHasChanges || !fromPickerValid"
-                @click="saveGeneral"
-              >
-                <Icon v-if="isSavingGeneral" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-                Save changes
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+              <FieldDescription class="text-xs">Appended to outgoing replies.</FieldDescription>
+            </Field>
+          </FieldGroup>
+          <template v-if="canManageInbox" #footer>
+            <Button
+              data-testid="support-inbox-settings-save"
+              :disabled="isSavingGeneral || !generalHasChanges || !fromPickerValid"
+              @click="saveGeneral"
+            >
+              <Icon v-if="isSavingGeneral" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+              Save changes
+            </Button>
+          </template>
+        </SettingsSection>
 
         <!-- Canned responses -->
-        <Card id="canned-responses" class="scroll-mt-16" data-testid="support-canned-responses">
-          <CardHeader>
-            <CardTitle>Canned responses</CardTitle>
-            <CardDescription>Shortcuts agents can insert from the support composer.</CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-4">
-            <div v-if="isLoadingCannedResponses" class="space-y-2">
-              <Skeleton v-for="i in 2" :key="i" class="h-14 w-full" />
-            </div>
-            <div v-else-if="cannedResponsesError" class="text-sm">
-              <p class="text-destructive mb-2">{{ cannedResponsesError }}</p>
-              <Button variant="outline" size="sm" @click="loadCannedResponses()">Retry</Button>
-            </div>
-            <div v-else>
-              <p v-if="cannedResponses.length === 0" class="text-sm text-muted-foreground">
-                No canned responses saved yet.
-              </p>
-              <div v-else class="space-y-2">
-                <div
-                  v-for="response in cannedResponses"
-                  :key="response.id"
-                  data-testid="support-canned-response-row"
-                  class="flex items-start justify-between gap-3 rounded-lg border p-3"
-                >
-                  <div class="min-w-0 space-y-1">
-                    <div class="flex flex-wrap items-center gap-2">
-                      <span class="font-mono text-sm">/{{ response.shortcode }}</span>
-                      <span class="font-medium">{{ response.title }}</span>
-                    </div>
-                    <p class="whitespace-pre-wrap text-sm text-muted-foreground">{{ response.body }}</p>
+        <SettingsSection
+          id="canned-responses"
+          class="scroll-mt-16"
+          data-testid="support-canned-responses"
+          title="Canned responses"
+          description="Shortcuts agents can insert from the support composer."
+        >
+          <div v-if="isLoadingCannedResponses" class="space-y-2 p-4">
+            <Skeleton v-for="i in 2" :key="i" class="h-12 w-full" />
+          </div>
+          <div v-else-if="cannedResponsesError" class="p-4 text-sm">
+            <p class="text-destructive mb-2">{{ cannedResponsesError }}</p>
+            <Button variant="outline" size="sm" @click="loadCannedResponses()">Retry</Button>
+          </div>
+          <div v-else>
+            <p v-if="cannedResponses.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+              No canned responses saved yet.
+            </p>
+            <div v-else class="divide-y">
+              <div
+                v-for="response in cannedResponses"
+                :key="response.id"
+                data-testid="support-canned-response-row"
+                class="flex items-start justify-between gap-3 px-4 py-3"
+              >
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono text-sm">/{{ response.shortcode }}</span>
+                    <span class="text-sm font-medium">{{ response.title }}</span>
                   </div>
-                  <div class="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-testid="support-canned-response-edit"
-                      :aria-label="`Edit canned response ${response.shortcode}`"
-                      :disabled="isSavingCannedResponse || deletingCannedResponseId === response.id"
-                      @click="editCannedResponse(response)"
-                    >
-                      <Icon name="lucide:pencil" class="w-4 h-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      data-testid="support-canned-response-delete"
-                      :aria-label="`Delete canned response ${response.shortcode}`"
-                      :disabled="isSavingCannedResponse || deletingCannedResponseId === response.id"
-                      @click="deleteCannedResponse(response)"
-                    >
-                      <Icon name="lucide:trash-2" class="w-4 h-4" />
-                    </Button>
-                  </div>
+                  <p class="whitespace-pre-wrap text-[13px] text-muted-foreground">{{ response.body }}</p>
+                </div>
+                <div class="flex shrink-0 items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    data-testid="support-canned-response-edit"
+                    :aria-label="`Edit canned response ${response.shortcode}`"
+                    :disabled="isSavingCannedResponse || deletingCannedResponseId === response.id"
+                    @click="editCannedResponse(response)"
+                  >
+                    <Icon name="lucide:pencil" class="w-4 h-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    data-testid="support-canned-response-delete"
+                    :aria-label="`Delete canned response ${response.shortcode}`"
+                    :disabled="isSavingCannedResponse || deletingCannedResponseId === response.id"
+                    @click="deleteCannedResponse(response)"
+                  >
+                    <Icon name="lucide:trash-2" class="w-4 h-4" />
+                  </Button>
                 </div>
               </div>
             </div>
+          </div>
 
-            <Separator />
-
+          <div class="grid gap-4 p-4">
             <div class="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label for="canned-response-shortcode">Shortcode</Label>
+              <Field class="gap-2">
+                <FieldLabel for="canned-response-shortcode">Shortcode</FieldLabel>
                 <Input
                   id="canned-response-shortcode"
                   v-model="cannedResponseShortcode"
-                  class="mt-2 font-mono"
+                  class="font-mono"
                   placeholder="greeting"
                   :disabled="isSavingCannedResponse"
                 />
-              </div>
-              <div>
-                <Label for="canned-response-title">Title</Label>
+              </Field>
+              <Field class="gap-2">
+                <FieldLabel for="canned-response-title">Title</FieldLabel>
                 <Input
                   id="canned-response-title"
                   v-model="cannedResponseTitle"
-                  class="mt-2"
                   placeholder="Friendly greeting"
                   :disabled="isSavingCannedResponse"
                 />
-              </div>
+              </Field>
             </div>
-            <div>
-              <Label for="canned-response-body">Body</Label>
+            <Field class="gap-2">
+              <FieldLabel for="canned-response-body">Body</FieldLabel>
               <Textarea
                 id="canned-response-body"
                 v-model="cannedResponseBody"
                 rows="5"
-                class="mt-2"
                 placeholder="Hi {{contact.name}}, {{agent.name}} here."
                 :disabled="isSavingCannedResponse"
               />
-            </div>
-            <div class="flex justify-end gap-2">
-              <Button
-                v-if="editingCannedResponseId"
-                variant="outline"
-                :disabled="isSavingCannedResponse"
-                @click="resetCannedResponseForm"
-              >
-                Cancel
-              </Button>
-              <Button
-                data-testid="support-canned-response-submit"
-                :disabled="
-                  isSavingCannedResponse ||
-                  !cannedResponseShortcode.trim() ||
-                  !cannedResponseTitle.trim() ||
-                  !cannedResponseBody.trim()
-                "
-                @click="saveCannedResponse"
-              >
-                <Icon v-if="isSavingCannedResponse" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-                {{ editingCannedResponseId ? 'Save response' : 'Add response' }}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+            </Field>
+          </div>
+          <template #footer>
+            <Button
+              v-if="editingCannedResponseId"
+              variant="outline"
+              :disabled="isSavingCannedResponse"
+              @click="resetCannedResponseForm"
+            >
+              Cancel
+            </Button>
+            <Button
+              data-testid="support-canned-response-submit"
+              :disabled="
+                isSavingCannedResponse ||
+                !cannedResponseShortcode.trim() ||
+                !cannedResponseTitle.trim() ||
+                !cannedResponseBody.trim()
+              "
+              @click="saveCannedResponse"
+            >
+              <Icon v-if="isSavingCannedResponse" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+              {{ editingCannedResponseId ? 'Save response' : 'Add response' }}
+            </Button>
+          </template>
+        </SettingsSection>
 
         <!-- Channel (SUP-03-13) -->
-        <Card id="channel" class="scroll-mt-16" data-testid="support-settings-channel">
-          <CardHeader>
-            <CardTitle>Channel</CardTitle>
-            <CardDescription>
-              How inbound mail reaches this inbox. The provider and its webhook credentials are set once per deployment
-              as environment variables, not here — so this shows what is configured rather than editing it.
-            </CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-4">
-            <div v-if="isLoadingChannel" class="space-y-2">
-              <Skeleton v-for="i in 3" :key="i" class="h-10 w-full" />
+        <SettingsSection
+          id="channel"
+          class="scroll-mt-16"
+          data-testid="support-settings-channel"
+          title="Channel"
+          description="How inbound mail reaches this inbox. The provider and its webhook credentials are set once per deployment as environment variables, not here — so this shows what is configured rather than editing it."
+          padded
+        >
+          <div v-if="isLoadingChannel" class="space-y-2">
+            <Skeleton v-for="i in 3" :key="i" class="h-8 w-full" />
+          </div>
+
+          <div v-else-if="channelError" class="text-sm">
+            <p class="text-destructive mb-2">Could not load channel status</p>
+            <Button variant="outline" size="sm" @click="loadChannelStatus">Retry</Button>
+          </div>
+
+          <div v-else-if="channel" class="space-y-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge :variant="channelReady ? 'success' : 'warning'" data-testid="support-settings-channel-state">
+                <Icon :name="channelReady ? 'lucide:check-circle-2' : 'lucide:alert-triangle'" class="w-3.5 h-3.5" />
+                {{ channelReady ? 'Ready to receive' : 'Not receiving mail' }}
+              </Badge>
+              <span class="text-sm text-muted-foreground"
+                >Provider: <strong>{{ channel.provider }}</strong></span
+              >
             </div>
 
-            <div v-else-if="channelError" class="text-sm">
-              <p class="text-destructive mb-2">Could not load channel status</p>
-              <Button variant="outline" size="sm" @click="loadChannelStatus">Retry</Button>
-            </div>
+            <p
+              v-if="!channel.driverAvailable || !channel.credentialsConfigured"
+              class="text-sm text-muted-foreground"
+              data-testid="support-settings-channel-unavailable"
+            >
+              Email isn't available right now. Contact support.
+            </p>
 
-            <template v-else-if="channel">
+            <div class="space-y-1.5">
+              <Label>Webhook URL to register with {{ channel.provider }}</Label>
               <div class="flex items-center gap-2">
-                <span
-                  class="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium"
-                  :class="
-                    channelReady
-                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                  "
-                  data-testid="support-settings-channel-state"
-                >
-                  <Icon :name="channelReady ? 'lucide:check-circle-2' : 'lucide:alert-triangle'" class="w-3.5 h-3.5" />
-                  {{ channelReady ? 'Ready to receive' : 'Not receiving mail' }}
-                </span>
-                <span class="text-sm text-muted-foreground"
-                  >Provider: <strong>{{ channel.provider }}</strong></span
-                >
+                <Input :model-value="webhookUrl" readonly data-testid="support-settings-channel-webhook" />
+                <Button variant="outline" size="sm" @click="copy(webhookUrl)">Copy</Button>
               </div>
+            </div>
 
-              <p
-                v-if="!channel.driverAvailable || !channel.credentialsConfigured"
-                class="text-sm text-muted-foreground"
-                data-testid="support-settings-channel-unavailable"
-              >
-                Email isn't available right now. Contact support.
+            <div v-if="primaryAddress" class="space-y-1.5">
+              <Label>Forward mail to</Label>
+              <div class="flex items-center gap-2">
+                <Input :model-value="primaryAddress" readonly data-testid="support-settings-channel-forward" />
+                <Button variant="outline" size="sm" @click="copy(primaryAddress)">Copy</Button>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                Point an MX record or a forwarding rule at this address. Create more addresses in Project settings,
+                Email, to receive mail for other addresses in this inbox.
               </p>
+            </div>
+            <p v-else class="text-sm text-muted-foreground">
+              Add a receiving address below before pointing mail at this inbox.
+            </p>
 
-              <div class="space-y-1">
-                <Label>Webhook URL to register with {{ channel.provider }}</Label>
-                <div class="flex items-center gap-2">
-                  <Input :model-value="webhookUrl" readonly data-testid="support-settings-channel-webhook" />
-                  <Button variant="outline" size="sm" @click="copy(webhookUrl)">Copy</Button>
-                </div>
-              </div>
-
-              <div v-if="primaryAddress" class="space-y-1">
-                <Label>Forward mail to</Label>
-                <div class="flex items-center gap-2">
-                  <Input :model-value="primaryAddress" readonly data-testid="support-settings-channel-forward" />
-                  <Button variant="outline" size="sm" @click="copy(primaryAddress)">Copy</Button>
-                </div>
-                <p class="text-xs text-muted-foreground">
-                  Point an MX record or a forwarding rule at this address. Create more addresses in Project settings,
-                  Email, to receive mail for other addresses in this inbox.
-                </p>
-              </div>
-              <p v-else class="text-sm text-muted-foreground">
-                Add a receiving address below before pointing mail at this inbox.
-              </p>
-
-              <div v-if="platformAddress" class="space-y-1" data-testid="support-settings-platform-address">
-                <Label>Forward your support address to</Label>
-                <div class="flex items-center gap-2">
-                  <Input
-                    :model-value="platformAddress"
-                    readonly
-                    data-testid="support-settings-channel-platform-forward"
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    data-testid="support-settings-platform-copy"
-                    @click="copy(platformAddress)"
-                    >Copy</Button
-                  >
-                  <Button
-                    v-if="canManageInbox"
-                    variant="outline"
-                    size="sm"
-                    data-testid="support-settings-platform-regenerate"
-                    :disabled="isRegeneratingPlatformAddress"
-                    @click="isRegenerateDialogOpen = true"
-                    >Regenerate</Button
-                  >
-                </div>
-                <p class="text-xs text-muted-foreground">
-                  In Google Workspace or Microsoft 365, add a forwarding rule from your support address to this address.
-                  Gmail's forwarding confirmation arrives here as a ticket.
-                </p>
-              </div>
-              <div
-                v-else-if="canManageInbox && channel.platformForwardingEnabled"
-                class="space-y-1"
-                data-testid="support-settings-platform-create"
-              >
+            <div v-if="platformAddress" class="space-y-1.5" data-testid="support-settings-platform-address">
+              <Label>Forward your support address to</Label>
+              <div class="flex items-center gap-2">
+                <Input
+                  :model-value="platformAddress"
+                  readonly
+                  data-testid="support-settings-channel-platform-forward"
+                />
                 <Button
                   variant="outline"
                   size="sm"
-                  :disabled="isCreatingPlatformAddress"
-                  @click="createPlatformAddress"
+                  data-testid="support-settings-platform-copy"
+                  @click="copy(platformAddress)"
+                  >Copy</Button
                 >
-                  <Icon v-if="isCreatingPlatformAddress" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-                  Create forwarding address
-                </Button>
-                <p class="text-xs text-muted-foreground">
-                  Get a Veerify address to forward your own support mailbox to.
-                </p>
+                <Button
+                  v-if="canManageInbox"
+                  variant="outline"
+                  size="sm"
+                  data-testid="support-settings-platform-regenerate"
+                  :disabled="isRegeneratingPlatformAddress"
+                  @click="isRegenerateDialogOpen = true"
+                  >Regenerate</Button
+                >
               </div>
-            </template>
-          </CardContent>
-        </Card>
+              <p class="text-xs text-muted-foreground">
+                In Google Workspace or Microsoft 365, add a forwarding rule from your support address to this address.
+                Gmail's forwarding confirmation arrives here as a ticket.
+              </p>
+            </div>
+            <div
+              v-else-if="canManageInbox && channel.platformForwardingEnabled"
+              class="space-y-1.5"
+              data-testid="support-settings-platform-create"
+            >
+              <Button variant="outline" size="sm" :disabled="isCreatingPlatformAddress" @click="createPlatformAddress">
+                <Icon v-if="isCreatingPlatformAddress" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+                Create forwarding address
+              </Button>
+              <p class="text-xs text-muted-foreground">Get a Veerify address to forward your own support mailbox to.</p>
+            </div>
+          </div>
+        </SettingsSection>
 
         <!-- Agents -->
-        <Card id="agents" class="scroll-mt-16">
-          <CardHeader>
-            <CardTitle>Agents</CardTitle>
-            <CardDescription>
-              People who can work this inbox. Inbox access is separate from project membership — a project member does
-              not automatically get access to this inbox.
-            </CardDescription>
-          </CardHeader>
-          <CardContent class="space-y-4">
-            <div v-if="isSwitchingInbox" class="space-y-2">
-              <Skeleton v-for="i in 2" :key="i" class="h-14 w-full" />
-            </div>
-            <div v-else>
-              <p v-if="members.length === 0" class="text-sm text-muted-foreground">
-                No agents have access to this inbox yet.
-              </p>
-              <div v-else class="space-y-2">
-                <div
-                  v-for="member in members"
-                  :key="member.id"
-                  data-testid="support-inbox-member-row"
-                  class="flex items-center justify-between rounded-lg border p-3"
-                >
-                  <div class="flex items-center gap-3 min-w-0">
-                    <Avatar class="h-9 w-9 shrink-0">
-                      <AvatarFallback>{{ initials(member.userName || member.userEmail) }}</AvatarFallback>
-                    </Avatar>
-                    <div class="min-w-0">
-                      <p class="font-medium truncate">{{ member.userName || member.userEmail }}</p>
-                      <p class="text-sm text-muted-foreground truncate">{{ member.userEmail }}</p>
-                    </div>
+        <SettingsSection
+          id="agents"
+          class="scroll-mt-16"
+          title="Agents"
+          description="People who can work this inbox. Inbox access is separate from project membership — a project member does not automatically get access to this inbox."
+        >
+          <div v-if="isSwitchingInbox" class="space-y-2 p-4">
+            <Skeleton v-for="i in 2" :key="i" class="h-10 w-full" />
+          </div>
+          <div v-else>
+            <p v-if="members.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+              No agents have access to this inbox yet.
+            </p>
+            <div v-else class="divide-y">
+              <div
+                v-for="member in members"
+                :key="member.id"
+                data-testid="support-inbox-member-row"
+                class="flex items-center justify-between gap-3 px-4 py-3"
+              >
+                <div class="flex items-center gap-3 min-w-0">
+                  <Avatar class="h-8 w-8 shrink-0">
+                    <AvatarFallback>{{ initials(member.userName || member.userEmail) }}</AvatarFallback>
+                  </Avatar>
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium truncate">{{ member.userName || member.userEmail }}</p>
+                    <p class="text-[13px] text-muted-foreground truncate">{{ member.userEmail }}</p>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0 ml-4">
-                    <Badge variant="outline">{{ member.role }}</Badge>
-                    <Button
-                      v-if="canManageMembers"
-                      data-testid="support-remove-inbox-member"
-                      :aria-label="
-                        'Remove inbox member ' +
-                        (member.userName || member.userEmail) +
-                        (member.userName && member.userEmail ? ' (' + member.userEmail + ')' : '')
-                      "
-                      variant="ghost"
-                      size="icon"
-                      :disabled="removingMemberId === member.id"
-                      @click="openRemoveMemberDialog(member)"
-                    >
-                      <Icon name="lucide:x" class="w-4 h-4" />
-                    </Button>
-                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <Badge variant="outline">{{ member.role }}</Badge>
+                  <Button
+                    v-if="canManageMembers"
+                    data-testid="support-remove-inbox-member"
+                    :aria-label="
+                      'Remove inbox member ' +
+                      (member.userName || member.userEmail) +
+                      (member.userName && member.userEmail ? ' (' + member.userEmail + ')' : '')
+                    "
+                    variant="ghost"
+                    size="icon"
+                    :disabled="removingMemberId === member.id"
+                    @click="openRemoveMemberDialog(member)"
+                  >
+                    <Icon name="lucide:x" class="w-4 h-4" />
+                  </Button>
                 </div>
               </div>
             </div>
+          </div>
 
-            <Separator />
-
-            <p v-if="!isSwitchingInbox && availableProjectMembers.length === 0" class="text-sm text-muted-foreground">
-              Every project member already has access to this inbox.
-            </p>
-            <div v-else-if="!isSwitchingInbox && canManageMembers" class="flex flex-col sm:flex-row gap-2 sm:items-end">
-              <div class="flex-1">
-                <Label for="new-member-select">Project member</Label>
-                <select id="new-member-select" v-model="newMemberUserId" :class="selectClasses + ' mt-2'">
-                  <option value="" disabled>Select a project member</option>
-                  <option v-for="tm in availableProjectMembers" :key="tm.id" :value="tm.userId">
-                    {{ tm.userName || tm.userEmail }}
-                  </option>
-                </select>
-              </div>
-              <div>
-                <Label for="new-member-role">Role</Label>
-                <select id="new-member-role" v-model="newMemberRole" :class="selectClasses + ' mt-2'">
-                  <option value="agent">Agent</option>
-                  <option value="supervisor">Supervisor</option>
-                  <option value="admin">Admin</option>
-                </select>
-                <p class="mt-1 text-xs text-muted-foreground">{{ roleDescriptions[newMemberRole] }}</p>
-              </div>
-              <Button
-                data-testid="support-add-inbox-member"
-                :disabled="isAddingMember || !newMemberUserId"
-                @click="addMember"
-              >
-                <Icon v-if="isAddingMember" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
-                Add inbox member
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+          <p
+            v-if="!isSwitchingInbox && availableProjectMembers.length === 0"
+            class="px-4 py-3 text-sm text-muted-foreground"
+          >
+            Every project member already has access to this inbox.
+          </p>
+          <div
+            v-else-if="!isSwitchingInbox && canManageMembers"
+            class="flex flex-col gap-3 p-4 sm:flex-row sm:items-start"
+          >
+            <Field class="flex-1 gap-2">
+              <FieldLabel for="new-member-select">Project member</FieldLabel>
+              <select id="new-member-select" v-model="newMemberUserId" :class="selectClasses">
+                <option value="" disabled>Select a project member</option>
+                <option v-for="tm in availableProjectMembers" :key="tm.id" :value="tm.userId">
+                  {{ tm.userName || tm.userEmail }}
+                </option>
+              </select>
+            </Field>
+            <Field class="gap-2 sm:w-56">
+              <FieldLabel for="new-member-role">Role</FieldLabel>
+              <select id="new-member-role" v-model="newMemberRole" :class="selectClasses">
+                <option value="agent">Agent</option>
+                <option value="supervisor">Supervisor</option>
+                <option value="admin">Admin</option>
+              </select>
+              <FieldDescription class="text-xs">{{ roleDescriptions[newMemberRole] }}</FieldDescription>
+            </Field>
+            <Button
+              class="sm:mt-[1.375rem]"
+              data-testid="support-add-inbox-member"
+              :disabled="isAddingMember || !newMemberUserId"
+              @click="addMember"
+            >
+              <Icon v-if="isAddingMember" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+              Add inbox member
+            </Button>
+          </div>
+        </SettingsSection>
 
         <!-- Receiving addresses (read-only; managed in Project settings -> Email) -->
-        <Card id="addresses" class="scroll-mt-16" data-testid="support-settings-addresses">
-          <CardHeader>
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <CardTitle>Receiving addresses</CardTitle>
-                <CardDescription>Mail sent to any of these addresses lands in this inbox.</CardDescription>
-              </div>
-              <Button variant="outline" size="sm" as-child>
-                <NuxtLink to="/project/settings?tab=email" data-testid="support-addresses-manage">
-                  Manage addresses in Project settings → Email
-                </NuxtLink>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div v-if="isSwitchingInbox" class="space-y-2">
-              <Skeleton v-for="i in 2" :key="i" class="h-10 w-full" />
-            </div>
-            <p v-else-if="addresses.length === 0" class="text-sm text-muted-foreground">
-              No receiving addresses configured yet.
-            </p>
-            <ul v-else class="divide-y rounded-lg border">
-              <li v-for="address in addresses" :key="address.id" class="flex flex-wrap items-center gap-2 px-3 py-2">
-                <span class="font-mono text-sm break-all">{{ address.address }}</span>
-                <Badge v-if="address.address.startsWith('*@')" variant="secondary" class="text-xs">Catch-all</Badge>
-                <Badge v-if="address.isPrimary" variant="outline" class="text-xs">Primary</Badge>
-                <Badge v-if="address.kind === 'platform'" variant="outline" class="text-xs">Veerify forwarding</Badge>
-                <span v-if="address.behaviour" class="text-xs text-muted-foreground">· {{ address.behaviour }}</span>
-              </li>
-            </ul>
-          </CardContent>
-        </Card>
+        <SettingsSection
+          id="addresses"
+          class="scroll-mt-16"
+          data-testid="support-settings-addresses"
+          title="Receiving addresses"
+          description="Mail sent to any of these addresses lands in this inbox."
+        >
+          <template #actions>
+            <Button variant="outline" size="sm" as-child>
+              <NuxtLink to="/project/settings?tab=email" data-testid="support-addresses-manage">
+                Manage addresses in Project settings → Email
+              </NuxtLink>
+            </Button>
+          </template>
+          <div v-if="isSwitchingInbox" class="space-y-2 p-4">
+            <Skeleton v-for="i in 2" :key="i" class="h-8 w-full" />
+          </div>
+          <p v-else-if="addresses.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+            No receiving addresses configured yet.
+          </p>
+          <ul v-else class="divide-y">
+            <li v-for="address in addresses" :key="address.id" class="flex flex-wrap items-center gap-2 px-4 py-2.5">
+              <span class="font-mono text-sm break-all">{{ address.address }}</span>
+              <Badge v-if="address.address.startsWith('*@')" variant="muted">Catch-all</Badge>
+              <Badge v-if="address.isPrimary" variant="outline">Primary</Badge>
+              <Badge v-if="address.kind === 'platform'" variant="outline">Veerify forwarding</Badge>
+              <span v-if="address.behaviour" class="text-xs text-muted-foreground">· {{ address.behaviour }}</span>
+            </li>
+          </ul>
+        </SettingsSection>
       </template>
     </template>
 
@@ -1398,7 +1305,7 @@ export default {
       // native <select> styling shared across the pickers on this page —
       // there is no shadcn Select component available in this worktree yet.
       selectClasses:
-        'flex h-10 w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm shadow-sm outline-none transition-all duration-200 focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
+        'flex h-8 w-full rounded-md border border-input bg-transparent px-2.5 py-1 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
 
       // create-inbox form (empty state)
       newInboxName: '',

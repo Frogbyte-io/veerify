@@ -1,30 +1,30 @@
 <template>
   <NuxtLayout name="clean">
     <AuthCard title="Welcome back" description="Sign in to your account to continue">
-      <div class="grid gap-6">
+      <div class="grid gap-5">
         <!-- Social Sign In Buttons -->
-        <div class="flex flex-col gap-4">
+        <div class="flex flex-col gap-3">
           <Button type="button" variant="outline" class="w-full" :disabled="isLoading" @click="handleGitHubSignIn">
-            <Icon name="lucide:github" class="w-4 h-4 mr-2" />
+            <Icon name="lucide:github" class="w-4 h-4" />
             Continue with GitHub
           </Button>
         </div>
 
         <!-- Divider -->
         <div
-          class="after:border-border relative text-center text-sm after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t"
+          class="after:border-border relative text-center text-[13px] after:absolute after:inset-0 after:top-1/2 after:z-0 after:flex after:items-center after:border-t"
         >
           <span class="bg-card text-muted-foreground relative z-10 px-2"> Or continue with email </span>
         </div>
 
         <!-- Login Method Toggle -->
-        <div class="flex rounded-lg border border-border p-1">
+        <div class="flex rounded-md bg-muted p-0.5">
           <button
             type="button"
-            class="flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+            class="flex-1 rounded-[5px] px-3 py-1 text-[13px] font-medium transition-colors"
             :class="
               loginMethod === 'password'
-                ? 'bg-primary text-primary-foreground'
+                ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             "
             @click="loginMethod = 'password'"
@@ -33,10 +33,10 @@
           </button>
           <button
             type="button"
-            class="flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors"
+            class="flex-1 rounded-[5px] px-3 py-1 text-[13px] font-medium transition-colors"
             :class="
               loginMethod === 'magic-link'
-                ? 'bg-primary text-primary-foreground'
+                ? 'bg-background text-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             "
             @click="loginMethod = 'magic-link'"
@@ -47,8 +47,8 @@
 
         <!-- Password Form -->
         <form v-if="loginMethod === 'password'" @submit.prevent="handleSubmit">
-          <div class="grid gap-6">
-            <div class="grid gap-3">
+          <div class="grid gap-4">
+            <div class="grid gap-2">
               <Label for="email">Email</Label>
               <Input
                 id="email"
@@ -60,10 +60,13 @@
                 :disabled="isLoading || !isHydrated"
               />
             </div>
-            <div class="grid gap-3">
+            <div class="grid gap-2">
               <div class="flex items-center">
                 <Label for="password">Password</Label>
-                <NuxtLink to="/forgot-password" class="ml-auto text-sm underline-offset-4 hover:underline">
+                <NuxtLink
+                  to="/forgot-password"
+                  class="ml-auto text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
                   Forgot your password?
                 </NuxtLink>
               </div>
@@ -84,9 +87,9 @@
 
         <!-- Magic Link Form -->
         <form v-else @submit.prevent="handleMagicLink">
-          <div class="grid gap-6">
-            <div v-if="magicLinkSent" class="rounded-md border border-border bg-muted/50 p-4 text-center">
-              <Icon name="lucide:mail-check" class="mx-auto mb-2 h-8 w-8 text-primary" />
+          <div class="grid gap-4">
+            <div v-if="magicLinkSent" class="rounded-md bg-muted/60 p-4 text-center">
+              <Icon name="lucide:mail-check" class="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
               <p class="text-sm font-medium">Check your email</p>
               <p class="mt-1 text-xs text-muted-foreground">
                 We sent a sign-in link to <strong>{{ email }}</strong
@@ -104,7 +107,7 @@
               </Button>
             </div>
             <template v-else>
-              <div class="grid gap-3">
+              <div class="grid gap-2">
                 <Label for="magic-email">Email</Label>
                 <Input
                   id="magic-email"
@@ -116,7 +119,7 @@
                 />
               </div>
               <Button type="submit" class="w-full" :disabled="isLoading || !isHydrated">
-                <Icon name="lucide:wand-sparkles" class="w-4 h-4 mr-2" />
+                <Icon name="lucide:wand-sparkles" class="w-4 h-4" />
                 {{ isLoading ? 'Sending link...' : 'Send magic link' }}
               </Button>
             </template>
@@ -134,7 +137,7 @@
       <div
         v-if="error"
         data-testid="login-error"
-        class="mt-4 p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-md text-sm"
+        class="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
       >
         {{ error }}
       </div>

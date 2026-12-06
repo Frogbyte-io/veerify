@@ -37,32 +37,38 @@
       />
 
       <!-- Not verified -->
-      <Card v-else-if="site && !site.verified" data-testid="mentions-not-verified">
-        <CardContent class="py-10 text-center">
-          <Icon name="lucide:shield-check" class="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-          <p class="mb-1 font-medium">Verify your site to start monitoring</p>
-          <p class="mb-4 text-sm text-muted-foreground">
-            Mentions are only collected for sites you have proven you own.
-          </p>
+      <Empty v-else-if="site && !site.verified" class="border" data-testid="mentions-not-verified">
+        <EmptyHeader class="max-w-md">
+          <EmptyMedia variant="icon">
+            <Icon name="lucide:shield-check" class="h-5 w-5 text-muted-foreground" />
+          </EmptyMedia>
+          <EmptyTitle class="text-[15px] font-semibold">Verify your site to start monitoring</EmptyTitle>
+          <EmptyDescription> Mentions are only collected for sites you have proven you own. </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
           <Button as-child variant="outline">
             <NuxtLink :to="settingsLink">Open Marketing settings</NuxtLink>
           </Button>
-        </CardContent>
-      </Card>
+        </EmptyContent>
+      </Empty>
 
       <!-- No terms -->
-      <Card v-else-if="site && site.termCount === 0" data-testid="mentions-no-terms">
-        <CardContent class="py-10 text-center">
-          <Icon name="lucide:tags" class="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
-          <p class="mb-1 font-medium">Add brand names, competitors or keywords</p>
-          <p class="mb-4 text-sm text-muted-foreground">
+      <Empty v-else-if="site && site.termCount === 0" class="border" data-testid="mentions-no-terms">
+        <EmptyHeader class="max-w-md">
+          <EmptyMedia variant="icon">
+            <Icon name="lucide:tags" class="h-5 w-5 text-muted-foreground" />
+          </EmptyMedia>
+          <EmptyTitle class="text-[15px] font-semibold">Add brand names, competitors or keywords</EmptyTitle>
+          <EmptyDescription>
             Mentions are matched against the terms you configure. None are set up yet.
-          </p>
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
           <Button as-child variant="outline">
             <NuxtLink :to="settingsLink">Open Marketing settings</NuxtLink>
           </Button>
-        </CardContent>
-      </Card>
+        </EmptyContent>
+      </Empty>
 
       <template v-else-if="project">
         <!-- Filters -->
@@ -117,7 +123,7 @@
         <!-- New mentions arrived (realtime) -->
         <div
           v-if="newArrivals > 0 && status === 'new'"
-          class="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-2 text-sm"
+          class="flex items-center justify-between gap-3 rounded-lg border bg-muted/40 px-4 py-2 text-sm"
           role="status"
           data-testid="mentions-new-banner"
         >
@@ -169,13 +175,11 @@
           @retry="reload()"
         />
 
-        <Card v-else-if="items.length === 0" data-testid="mentions-empty">
-          <CardContent class="py-10 text-center text-sm text-muted-foreground">
-            {{ emptyMessage }}
-          </CardContent>
-        </Card>
+        <Empty v-else-if="items.length === 0" class="border md:p-10" data-testid="mentions-empty">
+          <EmptyDescription>{{ emptyMessage }}</EmptyDescription>
+        </Empty>
 
-        <ul v-else class="overflow-hidden rounded-lg border border-border" data-testid="mentions-list">
+        <ul v-else class="divide-y overflow-hidden rounded-lg border bg-card" data-testid="mentions-list">
           <MentionItem
             v-for="item in items"
             :key="item.id"

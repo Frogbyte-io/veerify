@@ -3,7 +3,7 @@
     <PopoverTrigger as-child>
       <button
         type="button"
-        class="h-9 w-9 rounded-md border-2 border-input cursor-pointer ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        class="h-8 w-8 rounded-md border border-input cursor-pointer ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         :style="{ backgroundColor: modelValue || '#3b82f6' }"
         :aria-label="`Selected color: ${modelValue}`"
       />

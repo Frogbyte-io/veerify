@@ -1,19 +1,22 @@
 <template>
-  <div class="bg-card rounded-lg border" data-testid="push-settings">
-    <div class="p-6 border-b">
-      <h2 class="text-lg font-semibold">Push notifications</h2>
-      <p class="text-sm text-muted-foreground">
-        Get notified on your phone or computer about inbox conversations, feedback and comments, even when Veerify isn't
-        open.
-      </p>
-    </div>
-    <div class="p-6 space-y-4">
-      <div v-if="isLoading" class="space-y-3">
-        <Skeleton class="h-5 w-2/3" />
-        <Skeleton class="h-9 w-40" />
+  <SettingsSection
+    data-testid="push-settings"
+    title="Push notifications"
+    description="Get notified on your phone or computer about inbox conversations, feedback and comments, even when Veerify isn't open."
+  >
+    <div class="p-4">
+      <div v-if="isLoading" class="flex items-center justify-between gap-3">
+        <div class="flex items-start gap-3">
+          <Skeleton class="h-4 w-4" />
+          <div class="space-y-1.5">
+            <Skeleton class="h-4 w-24" />
+            <Skeleton class="h-3 w-56" />
+          </div>
+        </div>
+        <Skeleton class="h-7 w-40" />
       </div>
 
-      <div v-else-if="loadError" class="text-center py-2">
+      <div v-else-if="loadError" class="py-2 text-center">
         <p class="text-sm text-destructive mb-2">Failed to load push settings</p>
         <Button variant="outline" size="sm" @click="load">Retry</Button>
       </div>
@@ -41,16 +44,16 @@
         This browser doesn't support push notifications. Try Chrome, Edge, Firefox or Safari.
       </p>
 
-      <div v-else class="space-y-4">
+      <div v-else class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-start gap-3">
             <Icon
               :name="subscribed ? 'lucide:bell-ring' : 'lucide:bell-off'"
-              :class="['h-5 w-5 mt-0.5 shrink-0', subscribed ? 'text-primary' : 'text-muted-foreground']"
+              :class="['mt-0.5 h-4 w-4 shrink-0', subscribed ? 'text-primary' : 'text-muted-foreground']"
             />
             <div>
-              <h3 class="font-medium">This device</h3>
-              <p class="text-sm text-muted-foreground" data-testid="push-status">{{ statusText }}</p>
+              <p class="text-sm font-medium">This device</p>
+              <p class="text-[13px] text-muted-foreground" data-testid="push-status">{{ statusText }}</p>
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -75,21 +78,18 @@
         </div>
         <p v-if="actionError" class="text-sm text-destructive">{{ actionError }}</p>
       </div>
-
-      <div
-        v-if="!isLoading && canInstall"
-        class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed p-3"
-      >
-        <p class="text-sm text-muted-foreground">
-          Install Veerify as an app for quick access from your dock or home screen.
-        </p>
-        <Button variant="outline" size="sm" @click="install">
-          <Icon name="lucide:download" class="h-4 w-4" />
-          Install app
-        </Button>
-      </div>
     </div>
-  </div>
+
+    <div v-if="!isLoading && canInstall" class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <p class="text-[13px] text-muted-foreground">
+        Install Veerify as an app for quick access from your dock or home screen.
+      </p>
+      <Button variant="outline" size="sm" @click="install">
+        <Icon name="lucide:download" class="h-4 w-4" />
+        Install app
+      </Button>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

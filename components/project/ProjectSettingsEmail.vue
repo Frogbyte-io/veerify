@@ -4,37 +4,29 @@
     <SupportSendingDomains :project-id="project.id" :addresses="addresses" @loaded="onDomainsLoaded" />
 
     <!-- Addresses -->
-    <Card data-testid="mail-addresses">
-      <CardHeader>
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:at-sign" class="h-5 w-5" />
-              Addresses
-            </CardTitle>
-            <CardDescription>
-              Email addresses on your domains. Mail sent to an address is delivered to an inbox.
-              <span v-if="usageLine" class="whitespace-nowrap" data-testid="mail-addresses-usage">
-                {{ usageLine }}
-              </span>
-              <span v-if="forwardsLine" class="whitespace-nowrap" data-testid="mail-forwards-usage">
-                {{ forwardsLine }}
-              </span>
-            </CardDescription>
-          </div>
-          <Button
-            v-if="canAdmin && inboxEnabled"
-            size="sm"
-            class="shrink-0"
-            :disabled="isLoading || Boolean(error) || inboxes.length === 0 || addressLimitReached"
-            :aria-describedby="addressLimitReached ? 'mail-address-add-reason' : undefined"
-            data-testid="mail-address-add"
-            @click="openCreate"
-          >
-            <Icon name="lucide:plus" class="mr-1 h-4 w-4" aria-hidden="true" />
-            New address
-          </Button>
-        </div>
+    <SettingsSection data-testid="mail-addresses" title="Addresses" bare>
+      <template #description>
+        Email addresses on your domains. Mail sent to an address is delivered to an inbox.
+        <span v-if="usageLine" class="whitespace-nowrap" data-testid="mail-addresses-usage">
+          {{ usageLine }}
+        </span>
+        <span v-if="forwardsLine" class="whitespace-nowrap" data-testid="mail-forwards-usage">
+          {{ forwardsLine }}
+        </span>
+      </template>
+      <template v-if="canAdmin && inboxEnabled" #actions>
+        <Button
+          size="sm"
+          :disabled="isLoading || Boolean(error) || inboxes.length === 0 || addressLimitReached"
+          :aria-describedby="addressLimitReached ? 'mail-address-add-reason' : undefined"
+          data-testid="mail-address-add"
+          @click="openCreate"
+        >
+          <Icon name="lucide:plus" class="h-4 w-4" aria-hidden="true" />
+          New address
+        </Button>
+      </template>
+      <div class="space-y-3">
         <p
           v-if="canAdmin && inboxEnabled && addressLimitReached"
           id="mail-address-add-reason"
@@ -43,12 +35,10 @@
         >
           Your workspace uses all {{ usage.limits.addresses }} addresses of its plan. Delete an address to add another.
         </p>
-      </CardHeader>
-      <CardContent class="space-y-4">
         <!-- Inbox tool is off -->
         <div
           v-if="!inboxEnabled"
-          class="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted p-3 text-sm"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted px-4 py-3 text-sm"
           data-testid="mail-addresses-inbox-off"
         >
           <p class="min-w-0 flex-1 text-muted-foreground">
@@ -62,20 +52,24 @@
             data-testid="mail-addresses-enable-inbox"
             @click="enableInbox"
           >
-            <Icon v-if="isEnablingInbox" name="lucide:loader-2" class="mr-1.5 h-4 w-4 animate-spin" />
+            <Icon v-if="isEnablingInbox" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Turn on Inbox
           </Button>
           <p v-else class="text-xs text-muted-foreground">Project admins can switch it on.</p>
         </div>
 
-        <div v-if="isLoading" class="space-y-2" data-testid="mail-addresses-loading">
-          <Skeleton v-for="i in 3" :key="i" class="h-11 w-full" />
+        <div v-if="isLoading" class="divide-y rounded-lg border" data-testid="mail-addresses-loading">
+          <div v-for="i in 3" :key="i" class="flex items-center gap-4 px-3 py-2.5">
+            <Skeleton class="h-4 w-48" />
+            <Skeleton class="h-4 w-32" />
+            <Skeleton class="ml-auto h-5 w-16" />
+          </div>
         </div>
 
         <div v-else-if="error" class="text-sm" data-testid="mail-addresses-error">
           <p class="mb-2 text-destructive">{{ error }}</p>
           <Button variant="outline" size="sm" @click="load()">
-            <Icon name="lucide:refresh-cw" class="mr-1.5 h-4 w-4" />
+            <Icon name="lucide:refresh-cw" class="h-4 w-4" />
             Retry
           </Button>
         </div>
@@ -83,7 +77,7 @@
         <template v-else>
           <div
             v-if="forwardingPausedDomains.length > 0"
-            class="flex items-start gap-2 rounded-md bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400"
+            class="flex items-start gap-2 rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning"
             role="status"
             data-testid="mail-forwarding-paused"
           >
@@ -96,7 +90,7 @@
 
           <div
             v-else-if="forwardsLevel === 'warning' || forwardsLevel === 'limit'"
-            class="flex items-start gap-2 rounded-md bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400"
+            class="flex items-start gap-2 rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning"
             role="status"
             data-testid="mail-forwards-warning"
           >
@@ -109,7 +103,7 @@
 
           <p
             v-if="inboxEnabled && !inboxesLoadFailed && inboxes.length === 0 && canAdmin"
-            class="rounded-md bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400"
+            class="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning"
             data-testid="mail-addresses-no-inbox"
           >
             This project has no inbox yet. Create one in
@@ -127,7 +121,7 @@
 
           <div v-else class="overflow-x-auto rounded-lg border">
             <table class="w-full text-sm" data-testid="mail-addresses-table">
-              <thead class="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+              <thead class="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th class="px-3 py-2 font-medium">Address</th>
                   <th class="px-3 py-2 font-medium">Delivers to</th>
@@ -141,7 +135,7 @@
                   <td class="px-3 py-2.5">
                     <div class="flex flex-wrap items-center gap-2">
                       <span class="break-all font-mono text-[13px]">{{ row.address }}</span>
-                      <Badge v-if="row.isCatchAll" variant="secondary" class="text-xs">Catch-all</Badge>
+                      <Badge v-if="row.isCatchAll" variant="muted">Catch-all</Badge>
                     </div>
                   </td>
                   <td class="px-3 py-2.5">
@@ -170,13 +164,13 @@
                       >
                         <span class="text-muted-foreground" aria-hidden="true">→</span>
                         <span class="break-all font-mono text-xs">{{ forward.email }}</span>
-                        <span
-                          class="whitespace-nowrap rounded px-1.5 py-px text-[11px] font-medium"
-                          :class="forwardMeta(forward).classes"
+                        <Badge
+                          :variant="forwardMeta(forward).variant"
+                          class="px-1.5 py-px text-[11px]"
                           data-testid="mail-address-forward-status"
                         >
                           {{ forwardMeta(forward).label }}
-                        </span>
+                        </Badge>
                         <button
                           v-if="canAdmin && canResend(forward)"
                           type="button"
@@ -197,17 +191,16 @@
                   </td>
                   <td class="px-3 py-2.5">
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span
-                        class="inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium"
-                        :class="statusMeta(row).classes"
+                      <Badge
+                        :variant="statusMeta(row).variant"
                         :title="statusMeta(row).description"
                         data-testid="mail-address-status"
                       >
                         <Icon :name="statusMeta(row).icon" class="h-3 w-3" aria-hidden="true" />
                         {{ statusMeta(row).label }}
-                      </span>
+                      </Badge>
                       <span class="sr-only">{{ statusMeta(row).description }}</span>
-                      <Badge v-if="row.isPrimary" variant="outline" class="text-xs">Primary</Badge>
+                      <Badge v-if="row.isPrimary" variant="outline">Primary</Badge>
                     </div>
                   </td>
                   <td v-if="canAdmin" class="px-3 py-2.5">
@@ -220,13 +213,13 @@
                         data-testid="mail-address-edit"
                         @click="openEdit(row)"
                       >
-                        <Icon name="lucide:pencil" class="mr-1 h-3.5 w-3.5" />
+                        <Icon name="lucide:pencil" class="h-3.5 w-3.5" />
                         Edit
                       </Button>
                       <Button
                         variant="ghost"
                         size="icon"
-                        class="h-8 w-8 text-destructive hover:text-destructive"
+                        class="text-destructive hover:text-destructive"
                         :aria-label="`Delete ${row.address}`"
                         title="Delete"
                         data-testid="mail-address-delete"
@@ -241,8 +234,8 @@
             </table>
           </div>
         </template>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
 
     <MailAddressDialog
       v-model:open="isEditorOpen"
@@ -276,7 +269,7 @@
             data-testid="mail-address-delete-confirm"
             @click="confirmDelete"
           >
-            <Icon v-if="isDeleting" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            <Icon v-if="isDeleting" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Delete address
           </Button>
         </DialogFooter>
@@ -292,10 +285,10 @@ import { INBOX_FALLBACK_NOTE, canResendForwardConfirmation, forwardStatusLabel }
 import { isAtLimit, usageLevel } from '~/lib/mail-setup'
 
 const FORWARD_META = {
-  pending: { classes: 'bg-amber-500/10 text-amber-700 dark:text-amber-400' },
-  verified: { classes: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' },
-  suspended: { classes: 'bg-destructive/10 text-destructive' },
-  revoked: { classes: 'bg-muted text-muted-foreground' },
+  pending: { variant: 'warning' },
+  verified: { variant: 'success' },
+  suspended: { variant: 'danger' },
+  revoked: { variant: 'muted' },
 }
 
 const STATUS_META = {
@@ -303,25 +296,25 @@ const STATUS_META = {
     label: 'Receiving',
     description: 'Mail sent to this address arrives.',
     icon: 'lucide:check-circle-2',
-    classes: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+    variant: 'success',
   },
   failed: {
     label: 'Not receiving yet',
     description: "Veerify couldn't set this address up with the mail provider yet. It retries automatically.",
     icon: 'lucide:alert-circle',
-    classes: 'bg-destructive/10 text-destructive',
+    variant: 'danger',
   },
   platform: {
     label: 'Veerify address',
     description: 'Forward mail from your own mailbox to this address to bring it into the inbox.',
     icon: 'lucide:corner-down-right',
-    classes: 'bg-muted text-muted-foreground',
+    variant: 'muted',
   },
   waiting: {
     label: 'Waiting for domain',
     description: 'Mail arrives once the domain is verified and its MX record is published.',
     icon: 'lucide:clock',
-    classes: 'bg-muted text-muted-foreground',
+    variant: 'muted',
   },
 }
 

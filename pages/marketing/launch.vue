@@ -38,9 +38,8 @@
       <MarketingLoadError v-else-if="error" title="Failed to load the launch kit" :message="error" @retry="load()" />
 
       <template v-else-if="kit">
-        <div class="rounded-lg border border-border bg-card p-4 text-sm" data-testid="launch-intro">
-          <h2 class="font-medium">How to use this checklist</h2>
-          <ol class="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">
+        <SettingsSection title="How to use this checklist" padded data-testid="launch-intro">
+          <ol class="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
             <li>Ship a good page first: a clear site, a pricing page and a few screenshots.</li>
             <li>
               Use your
@@ -54,7 +53,7 @@
               posting everywhere.
             </li>
           </ol>
-        </div>
+        </SettingsSection>
 
         <MarketingLaunchProgress :progress="kit.progress" />
 

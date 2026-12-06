@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-3" data-testid="support-dns-record-table">
+  <div class="space-y-2.5" data-testid="support-dns-record-table">
     <p v-if="operatorManaged" class="text-sm text-muted-foreground" data-testid="support-dns-operator-managed">
       Your operator provides the sending records for this domain. Publish the ownership record below to prove you
       control it.
@@ -21,12 +21,12 @@
     <!-- MX takeover warning: publishing the MX moves all of the domain's mail. -->
     <div
       v-if="mxWarningNeeded"
-      class="space-y-2 rounded-md bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
+      class="space-y-2 rounded-md bg-warning/10 p-3 text-sm"
       role="alert"
       data-testid="support-dns-mx-warning"
     >
       <p class="flex items-start gap-2">
-        <Icon name="lucide:alert-triangle" class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <Icon name="lucide:alert-triangle" class="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
         <span>
           <strong>{{ domain }}</strong> currently receives mail at
           <span class="break-all font-mono text-xs">{{ existingMxHosts.join(', ') }}</span
@@ -50,9 +50,9 @@
 
     <!-- One table: rows stack into cards below the md breakpoint (labels shown inline), so there is no
          six-column horizontal scroll on phones and every test id exists once. -->
-    <div v-else class="rounded-md border md:overflow-x-auto">
+    <div v-else class="rounded-md bg-muted/40 md:overflow-x-auto">
       <table class="block w-full text-left text-sm md:table">
-        <thead class="hidden bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground md:table-header-group">
+        <thead class="hidden text-xs text-muted-foreground md:table-header-group">
           <tr>
             <th class="px-3 py-2 font-medium">Purpose</th>
             <th class="px-3 py-2 font-medium">Type</th>
@@ -66,7 +66,7 @@
           <tr
             v-for="(record, index) in sortedRecords"
             :key="rowKey(record, index)"
-            class="block border-t px-3 py-2 align-top first:border-t-0 md:table-row md:px-0 md:py-0 md:first:border-t"
+            class="block border-t border-border/70 px-3 py-2 align-top first:border-t-0 md:table-row md:px-0 md:py-0 md:first:border-t"
             data-testid="support-dns-record-row"
             :data-purpose="record.purpose"
           >
@@ -76,7 +76,7 @@
                 {{ purposeLabel(record.purpose) }}
                 <span
                   v-if="record.purpose === 'recommended'"
-                  class="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  class="ml-1 rounded bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground"
                   >recommended</span
                 >
               </span>
@@ -203,7 +203,7 @@ const PURPOSE_LABELS = {
 }
 
 const STATUS_META = {
-  valid: { label: 'Found', icon: 'lucide:check-circle-2', classes: 'text-emerald-700 dark:text-emerald-400' },
+  valid: { label: 'Found', icon: 'lucide:check-circle-2', classes: 'text-success' },
   invalid: { label: 'Not found', icon: 'lucide:x-circle', classes: 'text-destructive' },
   unknown: { label: 'Not checked yet', icon: 'lucide:clock', classes: 'text-muted-foreground' },
 }

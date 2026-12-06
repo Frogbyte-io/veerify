@@ -137,6 +137,8 @@ export default {
 
 ## UI Components (shadcn-vue)
 
+Follow `docs/ui.md`: compact, flat, no nested cards. Settings/forms use `SettingsSection` + `SettingsRow`; status uses `Badge` variants `success`/`warning`/`info`/`danger`/`muted`.
+
 ::callout{type="info"}
 Always use shadcn-vue components when available
 ::

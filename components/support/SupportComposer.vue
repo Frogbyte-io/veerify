@@ -1,8 +1,8 @@
 <template>
   <div class="px-2 pt-1 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
     <div
-      class="relative mx-auto w-full max-w-3xl rounded-xl border transition-colors"
-      :class="isNote ? 'border-amber-400/60 bg-amber-500/[0.07] dark:bg-amber-500/[0.06]' : 'bg-card'"
+      class="relative mx-auto w-full max-w-3xl rounded-lg border transition-colors"
+      :class="isNote ? 'border-warning/50 bg-warning/5' : 'bg-card'"
       :data-testid="`support-composer-${mode}`"
       :data-composer-mode="mode"
     >
@@ -29,14 +29,14 @@
         <span
           v-if="isNote"
           data-testid="support-composer-note-caption"
-          class="ml-auto pr-1 text-xs font-medium text-amber-700 dark:text-amber-400"
+          class="ml-auto pr-1 text-xs font-medium text-warning"
           >Only your project will see this</span
         >
         <template v-else>
           <!-- What this reply is: a plain mail or a tracked support case -->
           <div
             v-if="conversation"
-            class="ml-auto inline-flex gap-0.5 rounded-lg border p-0.5"
+            class="ml-auto inline-flex gap-0.5 rounded-md bg-muted/60 p-0.5"
             role="radiogroup"
             aria-label="Send as"
           >
@@ -167,7 +167,7 @@
             <Icon
               v-else-if="attachment.phase === 'ready'"
               name="lucide:check-circle-2"
-              class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
+              class="w-3.5 h-3.5 text-success"
             />
             <Icon v-else name="lucide:paperclip" class="w-3.5 h-3.5 text-muted-foreground" />
             <span
@@ -305,7 +305,7 @@
             data-testid="support-composer-submit"
             class="h-8"
             :class="[
-              isNote ? 'bg-amber-500 text-white hover:bg-amber-600 dark:text-amber-950' : '',
+              isNote ? 'bg-warning text-warning-foreground hover:bg-warning/90' : '',
               canResolveOnSend ? 'rounded-r-none' : '',
             ]"
             :disabled="!canSubmit"
@@ -515,13 +515,13 @@ export default {
     tabClass(active, note) {
       const base = 'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
       if (!active) return `${base} text-muted-foreground hover:bg-muted hover:text-foreground`
-      return note ? `${base} bg-amber-500/25 text-amber-800 dark:text-amber-200` : `${base} bg-muted text-foreground`
+      return note ? `${base} bg-warning/15 text-warning` : `${base} bg-muted text-foreground`
     },
 
     segmentClass(active) {
       const base = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs transition-colors'
       return active
-        ? `${base} bg-muted font-medium text-foreground`
+        ? `${base} bg-background font-medium text-foreground`
         : `${base} text-muted-foreground hover:text-foreground`
     },
 

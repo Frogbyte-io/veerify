@@ -1,69 +1,61 @@
 <template>
   <div class="space-y-6">
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:shield" class="h-5 w-5" />
-          Who can open this project
-        </CardTitle>
-        <CardDescription>Controls who sees {{ project.name }} in the project switcher.</CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-3">
-        <label
-          v-for="option in accessOptions"
-          :key="option.value"
-          class="flex cursor-pointer items-start gap-3 rounded-lg border p-4"
-          :class="accessMode === option.value ? 'border-primary bg-primary/5' : ''"
-        >
-          <input
-            type="radio"
-            name="project-access-mode"
-            class="mt-1"
-            :value="option.value"
-            :checked="accessMode === option.value"
-            :disabled="savingMode"
-            :data-testid="`project-access-${option.value}`"
-            @change="setAccessMode(option.value)"
-          />
-          <span>
-            <span class="block text-sm font-medium">{{ option.label }}</span>
-            <span class="block text-xs text-muted-foreground">{{ option.description }}</span>
-          </span>
-        </label>
-      </CardContent>
-    </Card>
+    <SettingsSection title="Who can open this project">
+      <template #description>Controls who sees {{ project.name }} in the project switcher.</template>
+      <label
+        v-for="option in accessOptions"
+        :key="option.value"
+        class="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
+        :class="accessMode === option.value ? 'bg-primary/5 hover:bg-primary/5' : ''"
+      >
+        <input
+          type="radio"
+          name="project-access-mode"
+          class="mt-1 accent-primary"
+          :value="option.value"
+          :checked="accessMode === option.value"
+          :disabled="savingMode"
+          :data-testid="`project-access-${option.value}`"
+          @change="setAccessMode(option.value)"
+        />
+        <span>
+          <span class="block text-sm font-medium">{{ option.label }}</span>
+          <span class="block text-[13px] text-muted-foreground">{{ option.description }}</span>
+        </span>
+      </label>
+    </SettingsSection>
 
-    <Card>
-      <CardHeader>
-        <CardTitle class="flex items-center gap-2">
-          <Icon name="lucide:users" class="h-5 w-5" />
-          People
-        </CardTitle>
-        <CardDescription>
-          Workspace owners and admins are always project admins. Everyone else can be added as Admin or Member.
-        </CardDescription>
-      </CardHeader>
-      <CardContent class="space-y-4">
-        <!-- Loading -->
-        <div v-if="isLoading" class="space-y-2">
-          <Skeleton v-for="n in 3" :key="n" class="h-12 w-full rounded-lg" />
+    <SettingsSection
+      title="People"
+      description="Workspace owners and admins are always project admins. Everyone else can be added as Admin or Member."
+    >
+      <!-- Loading -->
+      <div v-if="isLoading" class="divide-y">
+        <div v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
+          <Skeleton class="h-8 w-8 rounded-full" />
+          <div class="flex-1 space-y-1.5">
+            <Skeleton class="h-4 w-40" />
+            <Skeleton class="h-3 w-56" />
+          </div>
         </div>
+      </div>
 
-        <!-- Error -->
-        <div v-else-if="error" class="rounded-lg border p-6 text-center">
-          <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-8 w-8 text-destructive" />
-          <p class="mb-3 text-sm text-muted-foreground">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="loadMembers">
-            <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
-            Retry
-          </Button>
-        </div>
+      <!-- Error -->
+      <div v-else-if="error" class="p-6 text-center">
+        <Icon name="lucide:alert-circle" class="mx-auto mb-2 h-6 w-6 text-destructive" />
+        <p class="mb-3 text-sm text-muted-foreground">{{ error }}</p>
+        <Button variant="outline" size="sm" @click="loadMembers">
+          <Icon name="lucide:refresh-cw" class="h-4 w-4" />
+          Retry
+        </Button>
+      </div>
 
-        <template v-else>
+      <template v-else>
+        <div class="space-y-2 bg-muted/40 px-4 py-3">
           <div class="flex flex-wrap items-center gap-2" data-testid="project-access-add">
             <select
               v-model="addUserId"
-              class="h-9 min-w-48 flex-1 rounded-md border border-input bg-transparent px-3 text-sm"
+              class="h-8 min-w-48 flex-1 rounded-md border border-input bg-background px-3 text-sm"
               aria-label="Person to add"
             >
               <option value="" disabled>Add a person from {{ organization.name }}…</option>
@@ -71,67 +63,67 @@
             </select>
             <select
               v-model="addRole"
-              class="h-9 rounded-md border border-input bg-transparent px-3 text-sm"
+              class="h-8 rounded-md border border-input bg-background px-3 text-sm"
               aria-label="Role"
             >
               <option value="member">Member</option>
               <option value="admin">Admin</option>
             </select>
             <Button size="sm" :disabled="!addUserId || isAdding" @click="addMember">
-              <Icon v-if="isAdding" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+              <Icon v-if="isAdding" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
               Add
             </Button>
           </div>
-          <p v-if="candidates.length === 0" class="text-xs text-muted-foreground">
+          <p v-if="candidates.length === 0" class="text-[13px] text-muted-foreground">
             Everyone in {{ organization.name }} already has an explicit role here. Invite more people from workspace
             settings.
           </p>
+        </div>
 
-          <ul class="divide-y rounded-lg border">
-            <li v-for="m in members" :key="m.userId" class="flex flex-wrap items-center gap-3 p-3">
-              <Avatar class="h-8 w-8">
-                <AvatarImage v-if="m.image" :src="m.image" :alt="m.name" />
-                <AvatarFallback>{{ initials(m.name) }}</AvatarFallback>
-              </Avatar>
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium">{{ m.name }}</p>
-                <p class="truncate text-xs text-muted-foreground">{{ m.email }} · {{ sourceLabel(m.source) }}</p>
-              </div>
-              <span
-                v-if="m.source === 'organization_admin'"
-                class="inline-flex items-center gap-1 text-xs text-muted-foreground"
+        <ul class="divide-y">
+          <li v-for="m in members" :key="m.userId" class="flex flex-wrap items-center gap-3 px-4 py-2.5">
+            <Avatar class="h-8 w-8">
+              <AvatarImage v-if="m.image" :src="m.image" :alt="m.name" />
+              <AvatarFallback>{{ initials(m.name) }}</AvatarFallback>
+            </Avatar>
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-sm font-medium">{{ m.name }}</p>
+              <p class="truncate text-[13px] text-muted-foreground">{{ m.email }} · {{ sourceLabel(m.source) }}</p>
+            </div>
+            <span
+              v-if="m.source === 'organization_admin'"
+              class="inline-flex items-center gap-1 text-xs text-muted-foreground"
+            >
+              <Icon name="lucide:lock" class="h-3 w-3" />
+              Admin
+            </span>
+            <template v-else-if="m.source === 'project_member'">
+              <select
+                :value="m.role"
+                class="h-8 rounded-md border border-input bg-transparent px-2 text-sm"
+                :disabled="busyUserId === m.userId"
+                :aria-label="`Role for ${m.name}`"
+                @change="changeRole(m, $event.target.value)"
               >
-                <Icon name="lucide:lock" class="h-3 w-3" />
-                Admin
-              </span>
-              <template v-else-if="m.source === 'project_member'">
-                <select
-                  :value="m.role"
-                  class="h-8 rounded-md border border-input bg-transparent px-2 text-sm"
-                  :disabled="busyUserId === m.userId"
-                  :aria-label="`Role for ${m.name}`"
-                  @change="changeRole(m, $event.target.value)"
-                >
-                  <option value="member">Member</option>
-                  <option value="admin">Admin</option>
-                </select>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-8 w-8 text-destructive"
-                  :disabled="busyUserId === m.userId"
-                  @click="removeMember(m)"
-                >
-                  <Icon name="lucide:user-minus" class="h-4 w-4" />
-                  <span class="sr-only">Remove {{ m.name }}</span>
-                </Button>
-              </template>
-              <span v-else class="text-xs text-muted-foreground">Member</span>
-            </li>
-          </ul>
-        </template>
-      </CardContent>
-    </Card>
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+              <Button
+                variant="ghost"
+                size="icon"
+                class="text-destructive hover:text-destructive"
+                :disabled="busyUserId === m.userId"
+                @click="removeMember(m)"
+              >
+                <Icon name="lucide:user-minus" class="h-4 w-4" />
+                <span class="sr-only">Remove {{ m.name }}</span>
+              </Button>
+            </template>
+            <span v-else class="text-xs text-muted-foreground">Member</span>
+          </li>
+        </ul>
+      </template>
+    </SettingsSection>
   </div>
 </template>
 

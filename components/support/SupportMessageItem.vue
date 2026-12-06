@@ -18,16 +18,12 @@
   <div
     v-else-if="message.kind === 'note'"
     data-testid="support-message-note"
-    class="my-2 rounded-lg border-2 border-dashed border-amber-400/70 bg-amber-500/10 dark:bg-amber-500/[0.08] p-3"
+    class="my-2 rounded-lg border border-dashed border-warning/60 bg-warning/5 p-3"
   >
     <div class="flex items-center gap-2 mb-1.5">
-      <div class="flex items-center justify-center w-5 h-5 rounded-full bg-amber-500/20 shrink-0">
-        <Icon name="lucide:lock" class="w-3 h-3 text-amber-700 dark:text-amber-400" />
-      </div>
-      <span class="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400"
-        >Internal note</span
-      >
-      <span class="text-xs text-amber-700/70 dark:text-amber-400/70">· only visible to your project</span>
+      <Icon name="lucide:lock" class="w-3.5 h-3.5 shrink-0 text-warning" />
+      <span class="text-xs font-semibold uppercase tracking-wide text-warning">Internal note</span>
+      <span class="text-xs text-warning/75">· only visible to your project</span>
       <span class="ml-auto text-xs text-muted-foreground">{{ formattedTime }}</span>
     </div>
     <SupportMessageHtml v-if="renderableHtml" :html="renderableHtml" />
@@ -48,7 +44,7 @@
     <div class="flex flex-col max-w-[75%]" :class="isOutgoing ? 'items-end' : 'items-start'">
       <span class="text-xs text-muted-foreground mb-1 px-1">{{ senderDisplayName }}</span>
       <div
-        class="rounded-2xl px-3.5 py-2.5"
+        class="rounded-xl px-3 py-2"
         :class="
           isOutgoing ? 'bg-primary text-primary-foreground rounded-br-sm' : 'bg-muted text-foreground rounded-bl-sm'
         "
@@ -137,7 +133,7 @@
           </span>
           <span
             v-else-if="message.deliveryStatus === 'delayed'"
-            class="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400"
+            class="flex items-center gap-1 text-xs text-warning"
             data-testid="support-message-delivery-delayed"
           >
             <Icon name="lucide:hourglass" class="w-3 h-3 shrink-0" aria-hidden="true" />

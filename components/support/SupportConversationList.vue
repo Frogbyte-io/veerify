@@ -116,7 +116,7 @@
         </button>
       </div>
 
-      <div v-if="showFilters" class="space-y-2 rounded-lg border bg-muted/30 p-2.5" data-testid="support-filter-panel">
+      <div v-if="showFilters" class="space-y-2 rounded-md bg-muted/50 p-2.5" data-testid="support-filter-panel">
         <label class="flex items-center gap-2 text-xs text-muted-foreground">
           <span class="w-12 shrink-0">CSAT</span>
           <select
@@ -134,7 +134,7 @@
         <div v-if="csatSummary && csatSummary.responseCount" data-testid="support-csat-summary" class="text-[11px]">
           <div class="flex items-center justify-between gap-2">
             <span class="font-medium text-foreground">CSAT pulse</span>
-            <span class="font-semibold text-cyan-700 dark:text-cyan-300">
+            <span class="font-semibold text-primary dark:text-info">
               {{ formatScore(csatSummary.scorePercent) }}%
             </span>
           </div>
@@ -151,7 +151,7 @@
       <p
         v-if="activeView === 'trash'"
         data-testid="support-trash-note"
-        class="rounded-md border bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground"
+        class="rounded-md bg-muted/50 px-2.5 py-2 text-[11px] text-muted-foreground"
       >
         Conversations in Trash are deleted permanently after 30 days.
       </p>
@@ -183,10 +183,8 @@
       <!-- Empty -->
       <div v-else-if="conversations.length === 0" class="px-6 py-10 text-center" data-testid="support-list-empty">
         <div
-          class="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl"
-          :class="
-            caughtUp ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400' : 'bg-muted text-muted-foreground'
-          "
+          class="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg"
+          :class="caughtUp ? 'bg-success/12 text-success' : 'bg-muted text-muted-foreground'"
         >
           <Icon :name="emptyIcon" class="h-5 w-5" />
         </div>
@@ -220,7 +218,7 @@
           <!-- Revealed when a row is swiped left on a touch screen -->
           <div
             v-if="canResolve(item)"
-            class="absolute inset-0 flex items-center justify-end gap-1.5 bg-emerald-600 px-5 text-sm font-semibold text-white"
+            class="absolute inset-0 flex items-center justify-end gap-1.5 bg-success px-5 text-sm font-semibold text-success-foreground"
             aria-hidden="true"
           >
             {{ item.behaviour === 'mail' ? 'Done' : 'Resolve' }}
@@ -319,7 +317,7 @@
                 <span
                   v-if="item.hasDraft"
                   data-testid="support-conversation-draft-indicator"
-                  class="inline-flex items-center gap-1 rounded bg-amber-500/12 px-1.5 py-px text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                  class="inline-flex items-center gap-1 rounded bg-warning/15 px-1.5 py-px text-[11px] font-medium text-warning"
                   aria-label="Unsaved draft"
                 >
                   <Icon name="lucide:pencil-line" class="h-3 w-3" />
@@ -328,7 +326,7 @@
                 <span
                   v-if="item.csatRating !== null && item.csatRating !== undefined"
                   data-testid="support-conversation-csat"
-                  class="inline-flex items-center gap-1 rounded bg-cyan-500/10 px-1.5 py-px text-[11px] font-medium text-cyan-700 dark:text-cyan-300"
+                  class="inline-flex items-center gap-1 rounded bg-primary/12 px-1.5 py-px text-[11px] font-medium text-primary dark:text-info"
                   :aria-label="`CSAT rating ${item.csatRating}`"
                 >
                   <Icon name="lucide:star" class="h-3 w-3" />
@@ -567,7 +565,7 @@ export default {
     },
 
     priorityBarClass(priority, bar) {
-      if (priority === 'urgent') return 'bg-red-500'
+      if (priority === 'urgent') return 'bg-destructive'
       const filled = { low: 1, high: 3 }[priority] || 2
       return bar <= filled ? 'bg-muted-foreground' : 'bg-muted'
     },

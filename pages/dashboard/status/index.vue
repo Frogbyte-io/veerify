@@ -63,78 +63,75 @@
       <Skeleton v-for="n in 4" :key="n" class="h-[72px] w-full" />
     </div>
 
-    <Card v-else-if="noProject">
-      <CardContent class="py-10 text-center text-sm text-muted-foreground">
-        Status works in a project. Create one under Workspace settings first.
-      </CardContent>
-    </Card>
+    <div v-else-if="noProject" class="rounded-lg border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+      Status works in a project. Create one under Workspace settings first.
+    </div>
 
-    <Card v-else-if="disabledMessage !== null" data-testid="status-disabled">
-      <CardContent class="space-y-4 py-10 text-center">
-        <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-          <Icon name="lucide:activity" class="h-6 w-6 text-muted-foreground" />
-        </div>
-        <div class="space-y-1">
-          <p class="font-medium">{{ isAll ? 'Status is off in every project' : 'Status is switched off' }}</p>
-          <p class="mx-auto max-w-md text-sm text-muted-foreground">
-            <template v-if="isAll"
-              >Pick a project in the switcher and switch it on under Project settings, Tools.</template
-            >
-            <template v-else>
-              {{ isAdmin ? 'Switch it on under Project settings, Tools.' : 'Project admins can switch Status on.' }}
-            </template>
-          </p>
-        </div>
-        <Button v-if="isAdmin && !isAll" as-child variant="outline">
-          <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
-        </Button>
-      </CardContent>
-    </Card>
+    <div
+      v-else-if="disabledMessage !== null"
+      class="space-y-4 rounded-lg border bg-card px-4 py-10 text-center"
+      data-testid="status-disabled"
+    >
+      <div class="mx-auto flex size-10 items-center justify-center rounded-lg bg-muted">
+        <Icon name="lucide:activity" class="h-5 w-5 text-muted-foreground" />
+      </div>
+      <div class="space-y-1">
+        <p class="font-medium">{{ isAll ? 'Status is off in every project' : 'Status is switched off' }}</p>
+        <p class="mx-auto max-w-md text-sm text-muted-foreground">
+          <template v-if="isAll"
+            >Pick a project in the switcher and switch it on under Project settings, Tools.</template
+          >
+          <template v-else>
+            {{ isAdmin ? 'Switch it on under Project settings, Tools.' : 'Project admins can switch Status on.' }}
+          </template>
+        </p>
+      </div>
+      <Button v-if="isAdmin && !isAll" as-child variant="outline">
+        <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
+      </Button>
+    </div>
 
-    <Card v-else-if="error">
-      <CardContent class="py-8 text-center">
-        <p class="mb-3 text-sm text-destructive">{{ error }}</p>
-        <Button variant="outline" size="sm" @click="project ? reload() : bootstrap()">
-          <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
-          Retry
-        </Button>
-      </CardContent>
-    </Card>
+    <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <p class="mb-3 text-sm text-destructive">{{ error }}</p>
+      <Button variant="outline" size="sm" @click="project ? reload() : bootstrap()">
+        <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
+        Retry
+      </Button>
+    </div>
 
-    <Card v-else-if="!isAll && monitors.length === 0" data-testid="status-empty">
-      <CardContent class="space-y-4 py-12 text-center">
-        <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-          <Icon name="lucide:activity" class="h-6 w-6 text-muted-foreground" />
-        </div>
-        <div class="space-y-1">
-          <p class="font-medium">No monitors yet</p>
-          <p class="mx-auto max-w-md text-sm text-muted-foreground">
-            Add a website, a mail server, a provider's status page or a heartbeat for a scheduled job. Alerts go to
-            members who turn on emails and to the project's Discord webhooks.
-          </p>
-        </div>
-        <Button v-if="canManage" @click="openCreate()">Add your first monitor</Button>
-        <p v-else class="text-sm text-muted-foreground">Project admins can add monitors.</p>
-      </CardContent>
-    </Card>
+    <div
+      v-else-if="!isAll && monitors.length === 0"
+      class="space-y-4 rounded-lg border bg-card px-4 py-12 text-center"
+      data-testid="status-empty"
+    >
+      <div class="mx-auto flex size-10 items-center justify-center rounded-lg bg-muted">
+        <Icon name="lucide:activity" class="h-5 w-5 text-muted-foreground" />
+      </div>
+      <div class="space-y-1">
+        <p class="font-medium">No monitors yet</p>
+        <p class="mx-auto max-w-md text-sm text-muted-foreground">
+          Add a website, a mail server, a provider's status page or a heartbeat for a scheduled job. Alerts go to
+          members who turn on emails and to the project's Discord webhooks.
+        </p>
+      </div>
+      <Button v-if="canManage" @click="openCreate()">Add your first monitor</Button>
+      <p v-else class="text-sm text-muted-foreground">Project admins can add monitors.</p>
+    </div>
 
-    <div v-else class="space-y-6">
+    <div v-else class="space-y-5">
       <!-- Summary + open incidents (All projects with no monitor yet shows only the project cards) -->
       <div
         v-if="monitors.length"
         :class="[
           'flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border p-4',
-          downMonitors.length ? 'border-red-500/40 bg-red-500/5' : 'bg-card',
+          downMonitors.length ? 'border-destructive/40 bg-destructive/5' : 'bg-card',
         ]"
         data-testid="status-summary"
       >
         <p class="flex items-center gap-2 font-medium">
           <Icon
             :name="downMonitors.length ? 'lucide:circle-alert' : 'lucide:circle-check'"
-            :class="[
-              'h-5 w-5',
-              downMonitors.length ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400',
-            ]"
+            :class="['h-4 w-4', downMonitors.length ? 'text-destructive' : 'text-success']"
           />
           {{ summaryText }}
         </p>
@@ -150,11 +147,15 @@
         </p>
       </div>
 
-      <div v-if="openIncidents.length" class="space-y-2" data-testid="status-open-incidents">
+      <div
+        v-if="openIncidents.length"
+        class="divide-y overflow-hidden rounded-lg border border-destructive/30 bg-card"
+        data-testid="status-open-incidents"
+      >
         <div
           v-for="item in openIncidents"
           :key="item.incident.id"
-          class="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/30 p-3 text-sm"
+          class="flex flex-wrap items-center gap-3 px-4 py-3 text-sm"
         >
           <StatusBadge status="down" />
           <ProjectTag
@@ -183,11 +184,11 @@
         </div>
       </div>
 
-      <!-- Monitor list: one card per project in All projects -->
-      <Card
+      <!-- Monitor list: one panel per project in All projects -->
+      <div
         v-for="group in groups"
         :key="group.id"
-        :class="isAll ? 'gap-0 overflow-hidden py-0' : undefined"
+        class="overflow-hidden rounded-lg border bg-card"
         :data-testid="isAll ? `status-group-${group.id}` : undefined"
       >
         <div v-if="isAll" class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-3">
@@ -211,17 +212,17 @@
             Add
           </Button>
         </div>
-        <CardContent v-if="group.monitors.length" class="divide-y p-0">
+        <div v-if="group.monitors.length" class="divide-y">
           <div
             v-for="monitor in group.monitors"
             :key="monitor.id"
-            class="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 p-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5rem_2.5rem] lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5rem_9.5rem]"
+            class="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-4 py-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5rem_2.5rem] lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5rem_9.5rem]"
             :data-testid="`status-monitor-${monitor.id}`"
           >
             <div class="flex min-w-0 items-center gap-3">
               <StatusBadge :status="monitor.status" />
               <div class="min-w-0">
-                <NuxtLink :to="monitorLink(monitor)" class="block truncate font-medium hover:underline">
+                <NuxtLink :to="monitorLink(monitor)" class="block truncate text-sm font-medium hover:underline">
                   {{ monitor.name }}
                 </NuxtLink>
                 <p class="truncate text-xs text-muted-foreground">
@@ -273,8 +274,8 @@
               </DropdownMenu>
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
       <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
     </div>
 

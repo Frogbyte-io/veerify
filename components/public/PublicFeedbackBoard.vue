@@ -143,7 +143,7 @@
         <div
           v-for="item in feedbackItems"
           :key="item.id"
-          class="rounded-lg border bg-card hover:shadow-sm transition-shadow cursor-pointer"
+          class="rounded-lg border bg-card transition-colors hover:bg-accent/50 cursor-pointer"
           :class="item.isOwn ? 'ring-2 ring-primary/30' : ''"
           :data-testid="`public-feedback-item-${item.id}`"
           role="button"
@@ -277,7 +277,7 @@
         v-for="product in products"
         :key="product.id"
         :to="paths.product(product.slug)"
-        class="rounded-lg border bg-card p-5 hover:shadow-sm transition-shadow"
+        class="rounded-lg border bg-card p-5 transition-colors hover:bg-accent/50"
       >
         <h2 class="font-semibold">{{ product.name }}</h2>
         <p v-if="product.description" class="text-sm text-muted-foreground mt-1">{{ product.description }}</p>

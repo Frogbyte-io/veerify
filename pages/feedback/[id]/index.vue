@@ -19,227 +19,238 @@
     </PageHeader>
 
     <!-- Same two-column shape as the loaded page -->
-    <div v-if="isLoading" class="grid gap-8 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,0.9fr)]">
-      <div class="space-y-6">
-        <div class="rounded-xl border bg-card p-6 sm:p-8">
-          <Skeleton class="mb-5 h-6 w-40" />
-          <Skeleton class="h-24 w-full" />
-          <Skeleton class="mt-4 h-4 w-[88%]" />
+    <div v-if="isLoading" class="grid gap-6 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,0.9fr)]">
+      <div class="space-y-5">
+        <div class="rounded-lg border bg-card p-4">
+          <Skeleton class="mb-4 h-5 w-40" />
+          <Skeleton class="h-20 w-full" />
+          <Skeleton class="mt-3 h-4 w-[88%]" />
         </div>
-        <div class="rounded-xl border bg-card p-6 sm:p-8">
-          <Skeleton class="mb-6 h-7 w-40" />
-          <div class="space-y-4">
-            <Skeleton class="h-24 w-full" />
-            <Skeleton class="h-24 w-full" />
+        <div class="space-y-3">
+          <Skeleton class="h-5 w-32" />
+          <div class="divide-y rounded-lg border bg-card">
+            <div class="flex gap-3 px-4 py-3">
+              <Skeleton class="h-8 w-8 rounded-full" />
+              <Skeleton class="h-14 flex-1" />
+            </div>
+            <div class="flex gap-3 px-4 py-3">
+              <Skeleton class="h-8 w-8 rounded-full" />
+              <Skeleton class="h-14 flex-1" />
+            </div>
           </div>
         </div>
       </div>
-      <div class="space-y-6">
-        <div class="rounded-xl border bg-card p-6">
-          <Skeleton class="mb-4 h-6 w-28" />
-          <Skeleton class="h-11 w-full" />
-          <Skeleton class="mt-4 h-24 w-full" />
+      <div class="space-y-5">
+        <div class="space-y-3">
+          <Skeleton class="h-5 w-24" />
+          <div class="divide-y rounded-lg border bg-card">
+            <div class="px-4 py-3"><Skeleton class="h-8 w-full" /></div>
+            <div class="px-4 py-3"><Skeleton class="h-4 w-full" /></div>
+            <div class="px-4 py-3"><Skeleton class="h-4 w-full" /></div>
+          </div>
         </div>
-        <div class="rounded-xl border bg-card p-6">
-          <Skeleton class="mb-4 h-6 w-24" />
-          <Skeleton class="h-16 w-full" />
+        <div class="space-y-3">
+          <Skeleton class="h-5 w-20" />
+          <div class="divide-y rounded-lg border bg-card">
+            <div class="px-4 py-3"><Skeleton class="h-4 w-full" /></div>
+            <div class="px-4 py-3"><Skeleton class="h-4 w-full" /></div>
+          </div>
         </div>
       </div>
     </div>
 
-    <div v-else-if="error" class="flex flex-col items-center rounded-xl border bg-card px-6 py-14 text-center">
-      <Icon name="lucide:alert-circle" class="mb-4 h-10 w-10 text-destructive" />
-      <h2 class="text-2xl font-semibold">Failed to load feedback</h2>
-      <p class="mt-3 text-sm text-muted-foreground">{{ error }}</p>
-      <div class="mt-6 flex flex-wrap gap-3">
+    <div v-else-if="error" class="flex flex-col items-center rounded-lg border bg-card px-4 py-10 text-center">
+      <Icon name="lucide:alert-circle" class="mb-3 h-8 w-8 text-destructive" />
+      <h2 class="text-[15px] font-semibold">Failed to load feedback</h2>
+      <p class="mt-1 text-[13px] text-muted-foreground">{{ error }}</p>
+      <div class="mt-4 flex flex-wrap gap-2">
         <Button variant="outline" @click="$router.back()">Back</Button>
         <Button @click="loadFeedback">Retry</Button>
       </div>
     </div>
 
-    <div v-else-if="item" data-testid="feedback-detail-page" class="space-y-8">
-      <div class="grid gap-8 xl:grid-cols-[minmax(0,1.8fr)_minmax(320px,0.9fr)]">
-        <div data-testid="feedback-detail-main" class="space-y-6">
-          <section class="rounded-xl border bg-card p-6 shadow-sm sm:p-8">
-            <div class="mb-5 flex flex-wrap gap-2">
-              <Badge class="border-transparent" :style="statusPillStyle(item.status)">
-                {{ formatStatus(item.status) }}
-              </Badge>
-              <Badge v-if="item.category" variant="outline">{{ item.category.name }}</Badge>
-              <Badge v-if="item.tag" variant="secondary">{{ feedbackTypeLabel(item.tag) || item.tag }}</Badge>
-              <Badge v-if="item.sourceLabel" variant="secondary" class="gap-1">
-                <Icon name="lucide:app-window" class="h-3 w-3" />
-                Added from {{ item.sourceLabel }}
-              </Badge>
-              <Badge v-if="item.isPinned" variant="outline">Pinned</Badge>
-              <Badge v-if="item.isHidden" variant="outline">Hidden</Badge>
-              <Badge v-if="item.isLocked" variant="outline">Comments locked</Badge>
-            </div>
-
-            <div class="flex flex-col gap-6 lg:flex-row lg:items-start">
-              <div class="flex shrink-0 items-center gap-3 lg:w-[88px] lg:flex-col">
-                <button
-                  class="flex h-12 w-12 items-center justify-center rounded-xl border"
-                  :class="
-                    item.voteType === 'upvote'
-                      ? 'border-primary bg-primary/10 text-primary'
-                      : 'border-border text-muted-foreground'
-                  "
-                  :disabled="isVoting"
-                  @click="toggleVote('upvote')"
-                >
-                  <Icon name="lucide:chevron-up" class="h-5 w-5" />
-                </button>
-                <div class="min-w-[3.5rem] text-center">
-                  <div class="text-2xl font-semibold">{{ item.voteCount }}</div>
-                  <div class="text-xs uppercase tracking-[0.2em] text-muted-foreground">Votes</div>
-                </div>
-                <button
-                  class="flex h-12 w-12 items-center justify-center rounded-xl border"
-                  :class="
-                    item.voteType === 'downvote'
-                      ? 'border-destructive bg-destructive/10 text-destructive'
-                      : 'border-border text-muted-foreground'
-                  "
-                  :disabled="isVoting"
-                  @click="toggleVote('downvote')"
-                >
-                  <Icon name="lucide:chevron-down" class="h-5 w-5" />
-                </button>
+    <div v-else-if="item" data-testid="feedback-detail-page" class="space-y-6">
+      <div class="grid gap-6 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,0.9fr)]">
+        <div data-testid="feedback-detail-main" class="min-w-0 space-y-6">
+          <section class="overflow-hidden rounded-lg border bg-card">
+            <div class="p-4">
+              <div class="mb-4 flex flex-wrap gap-1.5">
+                <Badge class="border-transparent" :style="statusPillStyle(item.status)">
+                  {{ formatStatus(item.status) }}
+                </Badge>
+                <Badge v-if="item.category" variant="outline">{{ item.category.name }}</Badge>
+                <Badge v-if="item.tag" variant="muted">{{ feedbackTypeLabel(item.tag) || item.tag }}</Badge>
+                <Badge v-if="item.sourceLabel" variant="muted" class="gap-1">
+                  <Icon name="lucide:app-window" class="h-3 w-3" />
+                  Added from {{ item.sourceLabel }}
+                </Badge>
+                <Badge v-if="item.isPinned" variant="outline">Pinned</Badge>
+                <Badge v-if="item.isHidden" variant="outline">Hidden</Badge>
+                <Badge v-if="item.isLocked" variant="outline">Comments locked</Badge>
               </div>
 
-              <div class="flex-1 space-y-5">
-                <p v-if="item.body" class="whitespace-pre-line text-sm leading-7 text-foreground/85">
-                  {{ item.body }}
-                </p>
-                <p v-else class="italic text-muted-foreground">No description provided.</p>
-
-                <FeedbackAttachmentList :key="item.id" :feedback-id="item.id" />
-
-                <div class="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <div class="rounded-xl bg-background/80 p-4">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Author</div>
-                    <div class="mt-2 flex items-center gap-3">
-                      <Avatar class="h-9 w-9">
-                        <AvatarImage v-if="item.author?.image" :src="item.author.image" />
-                        <AvatarFallback class="text-xs">{{ authorInitials }}</AvatarFallback>
-                      </Avatar>
-                      <div class="min-w-0">
-                        <div class="truncate text-sm font-medium">{{ displayAuthorName }}</div>
-                        <div class="text-xs text-muted-foreground">
-                          {{ item.isOwn ? 'Your submission' : 'Submitted feedback' }}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <div v-if="!hasMultipleProducts" class="rounded-xl bg-background/80 p-4">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Project</div>
-                    <div class="mt-2 text-sm font-medium">{{ item.project?.name || 'Unknown' }}</div>
-                  </div>
-                  <div v-else class="rounded-xl bg-background/80 p-4" data-testid="feedback-detail-product">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Product</div>
-                    <select
-                      v-if="canManageFeedback"
-                      :value="item.productId"
-                      :disabled="isMovingProduct"
-                      data-testid="feedback-detail-product-select"
-                      aria-label="Move to product"
-                      class="mt-2 h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
-                      @change="moveToProduct($event.target.value)"
-                    >
-                      <option v-for="p in projectProducts" :key="p.id" :value="p.id">{{ p.name }}</option>
-                    </select>
-                    <div v-else class="mt-2 text-sm font-medium">{{ item.product?.name || 'Unknown' }}</div>
-                  </div>
-                  <div class="rounded-xl bg-background/80 p-4">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Created</div>
-                    <div class="mt-2 text-sm font-medium">{{ formatDate(item.createdAt) }}</div>
-                  </div>
-                  <div class="rounded-xl bg-background/80 p-4">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Updated</div>
-                    <div class="mt-2 text-sm font-medium">{{ formatDate(item.updatedAt) }}</div>
-                  </div>
-                  <div v-if="appVersionLabel" class="rounded-xl bg-background/80 p-4">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">App version</div>
-                    <div class="mt-2 text-sm font-medium">{{ appVersionLabel }}</div>
-                  </div>
-                  <div v-if="osLabel" class="rounded-xl bg-background/80 p-4">
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">OS</div>
-                    <div class="mt-2 text-sm font-medium">{{ osLabel }}</div>
-                  </div>
-                  <div
-                    v-if="canManageFeedback && item.linkedConversationCount !== null"
-                    class="rounded-xl bg-background/80 p-4"
+              <div class="flex flex-col gap-4 sm:flex-row sm:items-start">
+                <div class="flex shrink-0 items-center gap-2 sm:w-14 sm:flex-col">
+                  <button
+                    class="flex h-8 w-8 items-center justify-center rounded-md border transition-colors hover:bg-accent"
+                    :class="
+                      item.voteType === 'upvote'
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-border text-muted-foreground'
+                    "
+                    :disabled="isVoting"
+                    @click="toggleVote('upvote')"
                   >
-                    <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Inbox conversations</div>
-                    <div class="mt-2 flex items-center gap-2 text-sm font-medium">
-                      <Icon name="lucide:inbox" class="h-4 w-4 text-muted-foreground" />
-                      {{ item.linkedConversationCount }} linked
-                    </div>
+                    <Icon name="lucide:chevron-up" class="h-4 w-4" />
+                  </button>
+                  <div class="min-w-[3rem] text-center">
+                    <div class="text-lg font-semibold tabular-nums">{{ item.voteCount }}</div>
+                    <div class="text-[11px] uppercase tracking-wider text-muted-foreground">Votes</div>
                   </div>
+                  <button
+                    class="flex h-8 w-8 items-center justify-center rounded-md border transition-colors hover:bg-accent"
+                    :class="
+                      item.voteType === 'downvote'
+                        ? 'border-destructive bg-destructive/10 text-destructive'
+                        : 'border-border text-muted-foreground'
+                    "
+                    :disabled="isVoting"
+                    @click="toggleVote('downvote')"
+                  >
+                    <Icon name="lucide:chevron-down" class="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div class="min-w-0 flex-1 space-y-4">
+                  <p v-if="item.body" class="whitespace-pre-line text-sm leading-6 text-foreground/85">
+                    {{ item.body }}
+                  </p>
+                  <p v-else class="text-sm italic text-muted-foreground">No description provided.</p>
+
+                  <FeedbackAttachmentList :key="item.id" :feedback-id="item.id" />
                 </div>
               </div>
             </div>
+
+            <!-- Metadata: hairline-separated strip, no boxes inside the panel -->
+            <dl class="grid gap-x-6 gap-y-3 border-t bg-muted/30 px-4 py-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div class="min-w-0">
+                <dt class="text-xs text-muted-foreground">Author</dt>
+                <dd class="mt-1 flex items-center gap-2">
+                  <Avatar class="h-6 w-6">
+                    <AvatarImage v-if="item.author?.image" :src="item.author.image" />
+                    <AvatarFallback class="text-[10px]">{{ authorInitials }}</AvatarFallback>
+                  </Avatar>
+                  <div class="min-w-0">
+                    <div class="truncate text-sm font-medium">{{ displayAuthorName }}</div>
+                    <div class="text-xs text-muted-foreground">
+                      {{ item.isOwn ? 'Your submission' : 'Submitted feedback' }}
+                    </div>
+                  </div>
+                </dd>
+              </div>
+              <div v-if="!hasMultipleProducts" class="min-w-0">
+                <dt class="text-xs text-muted-foreground">Project</dt>
+                <dd class="mt-1 text-sm font-medium">{{ item.project?.name || 'Unknown' }}</dd>
+              </div>
+              <div v-else class="min-w-0" data-testid="feedback-detail-product">
+                <dt class="text-xs text-muted-foreground">Product</dt>
+                <dd class="mt-1">
+                  <select
+                    v-if="canManageFeedback"
+                    :value="item.productId"
+                    :disabled="isMovingProduct"
+                    data-testid="feedback-detail-product-select"
+                    aria-label="Move to product"
+                    class="h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
+                    @change="moveToProduct($event.target.value)"
+                  >
+                    <option v-for="p in projectProducts" :key="p.id" :value="p.id">{{ p.name }}</option>
+                  </select>
+                  <span v-else class="text-sm font-medium">{{ item.product?.name || 'Unknown' }}</span>
+                </dd>
+              </div>
+              <div class="min-w-0">
+                <dt class="text-xs text-muted-foreground">Created</dt>
+                <dd class="mt-1 text-sm font-medium">{{ formatDate(item.createdAt) }}</dd>
+              </div>
+              <div class="min-w-0">
+                <dt class="text-xs text-muted-foreground">Updated</dt>
+                <dd class="mt-1 text-sm font-medium">{{ formatDate(item.updatedAt) }}</dd>
+              </div>
+              <div v-if="appVersionLabel" class="min-w-0">
+                <dt class="text-xs text-muted-foreground">App version</dt>
+                <dd class="mt-1 text-sm font-medium">{{ appVersionLabel }}</dd>
+              </div>
+              <div v-if="osLabel" class="min-w-0">
+                <dt class="text-xs text-muted-foreground">OS</dt>
+                <dd class="mt-1 text-sm font-medium">{{ osLabel }}</dd>
+              </div>
+              <div v-if="canManageFeedback && item.linkedConversationCount !== null" class="min-w-0">
+                <dt class="text-xs text-muted-foreground">Inbox conversations</dt>
+                <dd class="mt-1 flex items-center gap-2 text-sm font-medium">
+                  <Icon name="lucide:inbox" class="h-4 w-4 text-muted-foreground" />
+                  {{ item.linkedConversationCount }} linked
+                </dd>
+              </div>
+            </dl>
           </section>
 
-          <section class="rounded-xl border bg-card p-6 shadow-sm sm:p-8">
-            <div class="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 class="text-xl font-semibold">Conversation</h2>
-                <p class="mt-1 text-sm text-muted-foreground">Public comments and internal notes live here.</p>
-              </div>
-              <div class="inline-flex items-center gap-2 rounded-full bg-muted px-3 py-1.5 text-sm">
+          <SettingsSection title="Conversation" description="Public comments and internal notes live here.">
+            <template #actions>
+              <span class="inline-flex items-center gap-1.5 text-[13px]">
                 <Icon name="lucide:message-circle" class="h-4 w-4 text-muted-foreground" />
                 <span class="font-medium">{{ comments.length }}</span>
                 <span class="text-muted-foreground">comments</span>
+              </span>
+            </template>
+
+            <div v-if="isCommentsLoading" class="divide-y">
+              <div v-for="n in 2" :key="n" class="flex gap-3 px-4 py-3">
+                <Skeleton class="h-8 w-8 shrink-0 rounded-full" />
+                <div class="flex-1 space-y-2">
+                  <Skeleton class="h-4 w-32" />
+                  <Skeleton class="h-10 w-full" />
+                </div>
               </div>
             </div>
-
-            <div v-if="isCommentsLoading" class="space-y-4">
-              <Skeleton class="h-24 w-full" />
-              <Skeleton class="h-24 w-full" />
-            </div>
-            <div v-else-if="commentsError" class="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
+            <div v-else-if="commentsError" class="bg-destructive/5 px-4 py-3">
               <p class="text-sm text-destructive">{{ commentsError }}</p>
-              <Button class="mt-4" size="sm" variant="outline" @click="loadComments">Retry comments</Button>
+              <Button class="mt-3" size="sm" variant="outline" @click="loadComments">Retry comments</Button>
             </div>
-            <div v-else-if="comments.length === 0" class="rounded-xl border border-dashed p-10 text-center">
+            <div v-else-if="comments.length === 0" class="px-4 py-8 text-center">
               <p class="text-sm text-muted-foreground">No comments yet.</p>
             </div>
-            <div v-else class="space-y-4">
+            <div v-else class="divide-y">
               <article
                 v-for="comment in comments"
                 :key="comment.id"
                 :data-testid="`feedback-detail-comment-${comment.id}`"
-                class="rounded-xl border p-5"
-                :class="
-                  comment.isInternal
-                    ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/20'
-                    : 'bg-background/80'
-                "
+                class="px-4 py-3"
+                :class="comment.isInternal ? 'bg-warning/8' : ''"
               >
-                <div class="flex items-start gap-4">
-                  <Avatar class="mt-0.5 h-10 w-10 shrink-0">
+                <div class="flex items-start gap-3">
+                  <Avatar class="mt-0.5 h-8 w-8 shrink-0">
                     <AvatarImage v-if="comment.author?.image" :src="comment.author.image" />
                     <AvatarFallback class="text-xs">{{ commentAuthorInitials(comment) }}</AvatarFallback>
                   </Avatar>
                   <div class="min-w-0 flex-1">
-                    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div class="flex items-start justify-between gap-3">
                       <div class="min-w-0">
                         <div class="flex flex-wrap items-center gap-2">
                           <span class="truncate text-sm font-medium">{{
                             comment.authorName || comment.author?.name || 'Anonymous'
                           }}</span>
-                          <Badge v-if="comment.isInternal" variant="outline">Internal</Badge>
+                          <Badge v-if="comment.isInternal" variant="warning">Internal</Badge>
                           <span v-if="comment.isEdited" class="text-xs italic text-muted-foreground">(edited)</span>
                         </div>
-                        <div class="mt-1 text-xs text-muted-foreground">{{ formatDate(comment.createdAt) }}</div>
+                        <div class="mt-0.5 text-xs text-muted-foreground">{{ formatDate(comment.createdAt) }}</div>
                       </div>
-                      <div v-if="comment.canEdit || comment.canDelete" class="flex items-center gap-2 self-start">
+                      <div v-if="comment.canEdit || comment.canDelete" class="-mr-2 flex items-center gap-1 self-start">
                         <Button
                           v-if="comment.canEdit"
                           :data-testid="`comment-edit-btn-${comment.id}`"
-                          size="sm"
+                          size="icon-sm"
                           variant="ghost"
                           @click="startEditComment(comment)"
                         >
@@ -248,7 +259,7 @@
                         <Button
                           v-if="comment.canDelete"
                           :data-testid="`comment-delete-btn-${comment.id}`"
-                          size="sm"
+                          size="icon-sm"
                           variant="ghost"
                           class="text-destructive hover:text-destructive"
                           @click="deleteComment(comment)"
@@ -258,25 +269,23 @@
                       </div>
                     </div>
 
-                    <template v-if="editingCommentId === comment.id">
-                      <div class="mt-4 space-y-3">
-                        <Textarea v-model="editingCommentBody" rows="4" :disabled="isSavingComment" />
-                        <div class="flex flex-wrap gap-3">
-                          <Button size="sm" variant="outline" :disabled="isSavingComment" @click="cancelEditComment"
-                            >Cancel</Button
-                          >
-                          <Button
-                            size="sm"
-                            :disabled="!editingCommentBody.trim() || isSavingComment"
-                            @click="saveEditComment(comment)"
-                          >
-                            <Icon v-if="isSavingComment" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-                            Save comment
-                          </Button>
-                        </div>
+                    <div v-if="editingCommentId === comment.id" class="mt-3 space-y-2">
+                      <Textarea v-model="editingCommentBody" rows="4" :disabled="isSavingComment" />
+                      <div class="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" :disabled="isSavingComment" @click="cancelEditComment"
+                          >Cancel</Button
+                        >
+                        <Button
+                          size="sm"
+                          :disabled="!editingCommentBody.trim() || isSavingComment"
+                          @click="saveEditComment(comment)"
+                        >
+                          <Icon v-if="isSavingComment" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+                          Save comment
+                        </Button>
                       </div>
-                    </template>
-                    <p v-else class="mt-4 whitespace-pre-line text-sm leading-7 text-foreground/85">
+                    </div>
+                    <p v-else class="mt-2 whitespace-pre-line text-sm leading-6 text-foreground/85">
                       {{ comment.body }}
                     </p>
                   </div>
@@ -284,11 +293,12 @@
               </article>
             </div>
 
-            <div class="mt-8 rounded-xl border bg-muted/20 p-5 sm:p-6">
-              <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <!-- Composer: last row of the same panel, set apart by a muted background -->
+            <div class="bg-muted/30 p-4">
+              <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div>
-                  <h3 class="text-base font-semibold">Add a comment</h3>
-                  <p class="mt-1 text-sm text-muted-foreground">
+                  <h3 class="text-sm font-medium">Add a comment</h3>
+                  <p class="mt-0.5 text-[13px] text-muted-foreground">
                     {{
                       item.isLocked
                         ? 'Comments are locked for this feedback.'
@@ -298,7 +308,7 @@
                 </div>
                 <label
                   v-if="canManageFeedback"
-                  class="inline-flex items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-sm text-muted-foreground"
+                  class="inline-flex shrink-0 items-center gap-2 text-[13px] text-muted-foreground"
                 >
                   <input v-model="isInternalComment" type="checkbox" class="rounded border-border" />
                   <Icon name="lucide:lock" class="h-4 w-4" />
@@ -309,15 +319,16 @@
                 v-model="newComment"
                 data-testid="feedback-detail-comment-input"
                 rows="4"
+                class="bg-background"
                 placeholder="Write a comment..."
                 :disabled="isSubmittingComment || item.isLocked"
               />
-              <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p v-if="detailCommentError" class="text-sm text-destructive">{{ detailCommentError }}</p>
-                <div v-else-if="item.isLocked" class="text-sm text-muted-foreground">
+              <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p v-if="detailCommentError" class="text-[13px] text-destructive">{{ detailCommentError }}</p>
+                <div v-else-if="item.isLocked" class="text-[13px] text-muted-foreground">
                   Unlock comments from the admin card to continue the thread.
                 </div>
-                <div v-else class="text-sm text-muted-foreground">
+                <div v-else class="text-[13px] text-muted-foreground">
                   {{
                     canManageFeedback
                       ? 'Workspace members can post public comments or internal notes.'
@@ -326,6 +337,7 @@
                 </div>
                 <Button
                   data-testid="feedback-detail-comment-submit"
+                  class="shrink-0"
                   :disabled="!newComment.trim() || isSubmittingComment || item.isLocked"
                   @click="submitComment"
                 >
@@ -334,21 +346,18 @@
                 </Button>
               </div>
             </div>
-          </section>
+          </SettingsSection>
         </div>
 
-        <aside data-testid="feedback-detail-sidebar" class="space-y-6 xl:sticky xl:top-6 xl:self-start">
-          <section class="rounded-xl border bg-card p-6 shadow-sm">
-            <h2 class="text-lg font-semibold">Workflow</h2>
-            <p class="mt-1 text-sm text-muted-foreground">Status, notifications, and public-board behavior.</p>
-            <div class="mt-5 space-y-5">
-              <div class="space-y-2">
-                <div class="text-sm font-medium">Status</div>
+        <aside data-testid="feedback-detail-sidebar" class="min-w-0 space-y-6 xl:sticky xl:top-6 xl:self-start">
+          <SettingsSection title="Workflow" description="Status, notifications, and public-board behavior.">
+            <SettingsRow label="Status">
+              <template #below>
                 <select
                   v-if="canManageFeedback"
                   :value="item.status"
                   data-testid="feedback-detail-status-select"
-                  class="flex h-11 w-full rounded-xl border border-input bg-background px-3 text-sm shadow-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30"
+                  class="mt-2 flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30"
                   :disabled="isUpdatingStatus"
                   @change="updateStatus($event.target.value)"
                 >
@@ -356,27 +365,24 @@
                     {{ status.name || formatStatus(status.value) }}
                   </option>
                 </select>
-                <Badge v-else class="border-transparent" :style="statusPillStyle(item.status)">
-                  {{ formatStatus(item.status) }}
-                </Badge>
-              </div>
-              <div class="rounded-xl border bg-muted/20 p-4">
-                <div class="flex items-center justify-between gap-4">
-                  <span class="text-sm font-medium">Visibility</span>
-                  <Badge variant="outline">{{ item.isHidden ? 'Hidden' : 'Visible' }}</Badge>
-                </div>
-                <div class="mt-3 flex items-center justify-between gap-4">
-                  <span class="text-sm font-medium">Comments</span>
-                  <Badge variant="outline">{{ item.isLocked ? 'Locked' : 'Open' }}</Badge>
-                </div>
-              </div>
-              <div class="rounded-xl border bg-muted/20 p-4">
-                <div class="text-sm font-medium">Subscribe to updates</div>
-                <p class="mt-1 text-sm text-muted-foreground">
-                  Get notified when the status changes or when new comments arrive.
-                </p>
+              </template>
+              <Badge v-if="!canManageFeedback" class="border-transparent" :style="statusPillStyle(item.status)">
+                {{ formatStatus(item.status) }}
+              </Badge>
+            </SettingsRow>
+            <SettingsRow label="Visibility">
+              <Badge variant="outline">{{ item.isHidden ? 'Hidden' : 'Visible' }}</Badge>
+            </SettingsRow>
+            <SettingsRow label="Comments">
+              <Badge variant="outline">{{ item.isLocked ? 'Locked' : 'Open' }}</Badge>
+            </SettingsRow>
+            <SettingsRow
+              label="Subscribe to updates"
+              description="Get notified when the status changes or when new comments arrive."
+            >
+              <template #below>
                 <Button
-                  class="mt-4 w-full"
+                  class="mt-3 w-full"
                   :variant="item.isSubscribed ? 'default' : 'outline'"
                   :disabled="detailSubscribeLoading"
                   @click="toggleSubscription"
@@ -390,117 +396,106 @@
                   />
                   {{ item.isSubscribed ? 'Unsubscribe' : 'Get notified' }}
                 </Button>
-              </div>
-            </div>
-          </section>
+              </template>
+            </SettingsRow>
+          </SettingsSection>
 
-          <section class="rounded-xl border bg-card p-6 shadow-sm">
-            <h2 class="text-lg font-semibold">Details</h2>
-            <p class="mt-1 text-sm text-muted-foreground">Keep useful context visible while you work the item.</p>
-            <div class="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
-              <div class="rounded-xl border bg-muted/20 p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Votes</div>
-                <div class="mt-2 text-2xl font-semibold">{{ item.voteCount }}</div>
-              </div>
-              <div class="rounded-xl border bg-muted/20 p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Comments</div>
-                <div class="mt-2 text-2xl font-semibold">{{ item.commentCount }}</div>
-              </div>
-              <div class="rounded-xl border bg-muted/20 p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Category</div>
-                <div class="mt-2 text-sm font-medium">{{ item.category?.name || 'Uncategorized' }}</div>
-              </div>
-              <div class="rounded-xl border bg-muted/20 p-4">
-                <div class="text-xs uppercase tracking-[0.18em] text-muted-foreground">Type</div>
-                <div class="mt-2 text-sm font-medium">
-                  {{ feedbackTypeLabel(item.tag) || item.tag || 'Unspecified' }}
-                </div>
-              </div>
-            </div>
-          </section>
+          <SettingsSection title="Details" description="Keep useful context visible while you work the item.">
+            <SettingsRow label="Votes">
+              <span class="text-sm font-semibold tabular-nums">{{ item.voteCount }}</span>
+            </SettingsRow>
+            <SettingsRow label="Comments">
+              <span class="text-sm font-semibold tabular-nums">{{ item.commentCount }}</span>
+            </SettingsRow>
+            <SettingsRow label="Category">
+              <span class="block max-w-48 text-right text-sm break-words text-muted-foreground">
+                {{ item.category?.name || 'Uncategorized' }}
+              </span>
+            </SettingsRow>
+            <SettingsRow label="Type">
+              <span class="block max-w-48 text-right text-sm break-words text-muted-foreground">
+                {{ feedbackTypeLabel(item.tag) || item.tag || 'Unspecified' }}
+              </span>
+            </SettingsRow>
+          </SettingsSection>
 
-          <section
+          <SettingsSection
             v-if="canManageFeedback"
             data-testid="feedback-detail-admin-card"
-            class="rounded-xl border bg-card p-6 shadow-sm"
+            title="Admin Controls"
+            description="Same moderation options as the public detail view, plus workspace controls."
           >
-            <h2 class="text-lg font-semibold">Admin Controls</h2>
-            <p class="mt-1 text-sm text-muted-foreground">
-              Same moderation options as the public detail view, plus workspace controls.
-            </p>
-            <div class="mt-5 space-y-3">
-              <button
-                data-testid="feedback-detail-pin"
-                class="flex w-full items-start justify-between rounded-xl border p-4 text-left transition hover:border-primary/40 hover:bg-muted/30"
-                :disabled="adminAction === 'pin'"
-                @click="togglePin"
-              >
-                <div>
-                  <div class="font-medium">{{ item.isPinned ? 'Unpin feedback' : 'Pin feedback' }}</div>
-                  <div class="mt-1 text-sm text-muted-foreground">
-                    {{
-                      item.isPinned
-                        ? 'Remove this item from the top of lists.'
-                        : 'Keep this item at the top of boards and lists.'
-                    }}
-                  </div>
-                </div>
-                <Icon
-                  :name="adminAction === 'pin' ? 'lucide:loader-2' : item.isPinned ? 'lucide:pin-off' : 'lucide:pin'"
-                  class="h-5 w-5 shrink-0"
-                  :class="adminAction === 'pin' ? 'animate-spin' : ''"
-                />
-              </button>
-              <button
-                data-testid="feedback-detail-visibility"
-                class="flex w-full items-start justify-between rounded-xl border p-4 text-left transition hover:border-primary/40 hover:bg-muted/30"
-                :disabled="adminAction === 'visibility'"
-                @click="toggleVisibility"
-              >
-                <div>
-                  <div class="font-medium">
-                    {{ item.isHidden ? 'Make feedback visible' : 'Hide from public board' }}
-                  </div>
-                  <div class="mt-1 text-sm text-muted-foreground">
-                    {{
-                      item.isHidden
-                        ? 'Return this item to the public board.'
-                        : 'Keep handling private while preserving the record.'
-                    }}
-                  </div>
-                </div>
-                <Icon
-                  :name="
-                    adminAction === 'visibility' ? 'lucide:loader-2' : item.isHidden ? 'lucide:eye' : 'lucide:eye-off'
-                  "
-                  class="h-5 w-5 shrink-0"
-                  :class="adminAction === 'visibility' ? 'animate-spin' : ''"
-                />
-              </button>
-              <button
-                data-testid="feedback-detail-lock"
-                class="flex w-full items-start justify-between rounded-xl border p-4 text-left transition hover:border-primary/40 hover:bg-muted/30"
-                :disabled="adminAction === 'lock'"
-                @click="toggleLock"
-              >
-                <div>
-                  <div class="font-medium">{{ item.isLocked ? 'Unlock comments' : 'Lock comments' }}</div>
-                  <div class="mt-1 text-sm text-muted-foreground">
-                    {{
-                      item.isLocked
-                        ? 'Allow the thread to continue.'
-                        : 'Freeze new replies while the item is being resolved.'
-                    }}
-                  </div>
-                </div>
-                <Icon
-                  :name="adminAction === 'lock' ? 'lucide:loader-2' : item.isLocked ? 'lucide:unlock' : 'lucide:lock'"
-                  class="h-5 w-5 shrink-0"
-                  :class="adminAction === 'lock' ? 'animate-spin' : ''"
-                />
-              </button>
-            </div>
-          </section>
+            <button
+              data-testid="feedback-detail-pin"
+              class="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 disabled:opacity-60"
+              :disabled="adminAction === 'pin'"
+              @click="togglePin"
+            >
+              <Icon
+                :name="adminAction === 'pin' ? 'lucide:loader-2' : item.isPinned ? 'lucide:pin-off' : 'lucide:pin'"
+                class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+                :class="adminAction === 'pin' ? 'animate-spin' : ''"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium">{{ item.isPinned ? 'Unpin feedback' : 'Pin feedback' }}</span>
+                <span class="mt-0.5 block text-[13px] leading-snug text-muted-foreground">
+                  {{
+                    item.isPinned
+                      ? 'Remove this item from the top of lists.'
+                      : 'Keep this item at the top of boards and lists.'
+                  }}
+                </span>
+              </span>
+            </button>
+            <button
+              data-testid="feedback-detail-visibility"
+              class="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 disabled:opacity-60"
+              :disabled="adminAction === 'visibility'"
+              @click="toggleVisibility"
+            >
+              <Icon
+                :name="
+                  adminAction === 'visibility' ? 'lucide:loader-2' : item.isHidden ? 'lucide:eye' : 'lucide:eye-off'
+                "
+                class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+                :class="adminAction === 'visibility' ? 'animate-spin' : ''"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium">
+                  {{ item.isHidden ? 'Make feedback visible' : 'Hide from public board' }}
+                </span>
+                <span class="mt-0.5 block text-[13px] leading-snug text-muted-foreground">
+                  {{
+                    item.isHidden
+                      ? 'Return this item to the public board.'
+                      : 'Keep handling private while preserving the record.'
+                  }}
+                </span>
+              </span>
+            </button>
+            <button
+              data-testid="feedback-detail-lock"
+              class="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 disabled:opacity-60"
+              :disabled="adminAction === 'lock'"
+              @click="toggleLock"
+            >
+              <Icon
+                :name="adminAction === 'lock' ? 'lucide:loader-2' : item.isLocked ? 'lucide:unlock' : 'lucide:lock'"
+                class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+                :class="adminAction === 'lock' ? 'animate-spin' : ''"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-medium">{{ item.isLocked ? 'Unlock comments' : 'Lock comments' }}</span>
+                <span class="mt-0.5 block text-[13px] leading-snug text-muted-foreground">
+                  {{
+                    item.isLocked
+                      ? 'Allow the thread to continue.'
+                      : 'Freeze new replies while the item is being resolved.'
+                  }}
+                </span>
+              </span>
+            </button>
+          </SettingsSection>
         </aside>
       </div>
 
@@ -525,7 +520,7 @@
                 <select
                   id="feedback-category"
                   v-model="editForm.categoryId"
-                  class="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30"
+                  class="flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30"
                 >
                   <option value="">Uncategorized</option>
                   <option v-for="category in categories" :key="category.id" :value="category.id">
@@ -538,7 +533,7 @@
                 <select
                   id="feedback-type"
                   v-model="editForm.feedbackType"
-                  class="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30"
+                  class="flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm outline-none transition focus:border-ring focus:ring-2 focus:ring-ring/30"
                 >
                   <option value="">Unspecified</option>
                   <option v-for="option in feedbackTypeOptions" :key="option.value" :value="option.value">

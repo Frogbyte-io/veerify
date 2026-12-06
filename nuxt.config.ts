@@ -132,7 +132,8 @@ export default defineNuxtConfig({
   fonts: {
     families: [
       { name: 'Fraunces', provider: 'google' },
-      { name: 'Figtree', provider: 'google' },
+      { name: 'Geist', provider: 'google' },
+      { name: 'Geist Mono', provider: 'google' },
     ],
   },
   runtimeConfig: {

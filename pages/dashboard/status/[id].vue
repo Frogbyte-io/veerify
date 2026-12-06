@@ -36,50 +36,46 @@
       <Skeleton class="h-64 w-full" />
     </div>
 
-    <Card v-else-if="error">
-      <CardContent class="py-8 text-center">
-        <p class="mb-3 text-sm text-destructive">{{ error }}</p>
-        <div class="flex justify-center gap-2">
-          <Button variant="outline" size="sm" @click="load()">
-            <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
-            Retry
-          </Button>
-          <Button as-child variant="ghost" size="sm">
-            <NuxtLink to="/dashboard/status">Back to Status</NuxtLink>
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+    <div v-else-if="error" class="rounded-lg border bg-card px-4 py-8 text-center">
+      <p class="mb-3 text-sm text-destructive">{{ error }}</p>
+      <div class="flex justify-center gap-2">
+        <Button variant="outline" size="sm" @click="load()">
+          <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
+          Retry
+        </Button>
+        <Button as-child variant="ghost" size="sm">
+          <NuxtLink to="/dashboard/status">Back to Status</NuxtLink>
+        </Button>
+      </div>
+    </div>
 
     <div v-else-if="monitor" class="space-y-6">
       <!-- Current state -->
-      <Card>
-        <CardContent class="grid gap-4 p-4 sm:grid-cols-4">
-          <div class="space-y-1 sm:col-span-2">
-            <StatusBadge :status="monitor.status" />
-            <p class="text-sm">{{ monitor.lastResult?.message || 'Not checked yet' }}</p>
-            <p class="text-xs text-muted-foreground">
-              {{ typeLabel }} · {{ intervalLabel }}
-              <template v-if="monitor.lastCheckedAt">
-                · checked {{ formatRelative(monitor.lastCheckedAt, now) }}</template
-              >
-              <template v-if="!monitor.emailAlerts"> · no alert emails</template>
-            </p>
-          </div>
-          <div v-for="item in uptimeStats" :key="item.label" class="sm:text-right">
-            <p class="text-lg font-semibold tabular-nums">{{ formatUptime(item.value) }}</p>
-            <p class="text-xs text-muted-foreground">Uptime, {{ item.label }}</p>
-          </div>
-        </CardContent>
-      </Card>
+      <div class="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-4">
+        <div class="space-y-1 sm:col-span-2">
+          <StatusBadge :status="monitor.status" />
+          <p class="text-sm">{{ monitor.lastResult?.message || 'Not checked yet' }}</p>
+          <p class="text-xs text-muted-foreground">
+            {{ typeLabel }} · {{ intervalLabel }}
+            <template v-if="monitor.lastCheckedAt">
+              · checked {{ formatRelative(monitor.lastCheckedAt, now) }}</template
+            >
+            <template v-if="!monitor.emailAlerts"> · no alert emails</template>
+          </p>
+        </div>
+        <div v-for="item in uptimeStats" :key="item.label" class="sm:text-right">
+          <p class="text-lg font-semibold tabular-nums">{{ formatUptime(item.value) }}</p>
+          <p class="text-xs text-muted-foreground">Uptime, {{ item.label }}</p>
+        </div>
+      </div>
 
       <!-- Open incident -->
       <div
         v-if="monitor.openIncident"
-        class="flex flex-wrap items-center gap-3 rounded-lg border border-red-500/40 bg-red-500/5 p-4 text-sm"
+        class="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
         data-testid="status-open-incident"
       >
-        <Icon name="lucide:circle-alert" class="h-5 w-5 text-red-600 dark:text-red-400" />
+        <Icon name="lucide:circle-alert" class="h-4 w-4 text-destructive" />
         <div class="min-w-0 flex-1">
           <p class="font-medium">Down for {{ formatMinutes(monitor.openIncident.durationMinutes) }}</p>
           <p class="text-muted-foreground">{{ monitor.openIncident.cause }}</p>
@@ -95,48 +91,44 @@
       </div>
 
       <!-- Heartbeat URL -->
-      <Card v-if="monitor.type === 'heartbeat'" data-testid="status-heartbeat">
-        <CardHeader>
-          <CardTitle class="text-base">Ping URL</CardTitle>
-          <CardDescription>
-            Call this from your job every time it finishes. Expected {{ intervalLabel.toLowerCase() }}, with
-            {{ graceLabel }} of grace: the monitor goes down once that much time passes with no ping.
-            <template v-if="monitor.lastHeartbeatAt">
-              Last ping {{ formatRelative(monitor.lastHeartbeatAt, now) }}.</template
-            >
-            <template v-else> No ping received yet.</template>
-          </CardDescription>
-        </CardHeader>
-        <CardContent class="space-y-3">
-          <template v-if="monitor.heartbeatUrl">
-            <div class="flex gap-2">
-              <Input
-                :model-value="monitor.heartbeatUrl"
-                readonly
-                class="font-mono text-xs"
-                @focus="$event.target.select()"
-              />
-              <Button variant="outline" size="icon" aria-label="Copy ping URL" @click="copy(monitor.heartbeatUrl)">
-                <Icon name="lucide:copy" class="h-4 w-4" />
-              </Button>
-            </div>
-            <pre class="overflow-x-auto rounded-md bg-muted p-3 text-xs"><code>{{ curlExample }}</code></pre>
-            <Button variant="ghost" size="sm" :disabled="busy" @click="showRotate = true">
-              <Icon name="lucide:key-round" class="mr-2 h-4 w-4" />
-              Replace URL
+      <SettingsSection v-if="monitor.type === 'heartbeat'" title="Ping URL" padded data-testid="status-heartbeat">
+        <template #description>
+          Call this from your job every time it finishes. Expected {{ intervalLabel.toLowerCase() }}, with
+          {{ graceLabel }} of grace: the monitor goes down once that much time passes with no ping.
+          <template v-if="monitor.lastHeartbeatAt">
+            Last ping {{ formatRelative(monitor.lastHeartbeatAt, now) }}.</template
+          >
+          <template v-else> No ping received yet.</template>
+        </template>
+        <div v-if="monitor.heartbeatUrl" class="space-y-3">
+          <div class="flex gap-2">
+            <Input
+              :model-value="monitor.heartbeatUrl"
+              readonly
+              class="font-mono text-xs"
+              @focus="$event.target.select()"
+            />
+            <Button variant="outline" size="icon" aria-label="Copy ping URL" @click="copy(monitor.heartbeatUrl)">
+              <Icon name="lucide:copy" class="h-4 w-4" />
             </Button>
-          </template>
-          <p v-else class="text-sm text-muted-foreground">Project admins can see the ping URL.</p>
-        </CardContent>
-      </Card>
+          </div>
+          <pre class="overflow-x-auto rounded-md bg-muted p-3 text-xs"><code>{{ curlExample }}</code></pre>
+          <Button variant="ghost" size="sm" :disabled="busy" @click="showRotate = true">
+            <Icon name="lucide:key-round" class="mr-2 h-4 w-4" />
+            Replace URL
+          </Button>
+        </div>
+        <p v-else class="text-sm text-muted-foreground">Project admins can see the ping URL.</p>
+      </SettingsSection>
 
       <!-- Response time -->
-      <Card v-if="latencyPoints.length > 1">
-        <CardHeader>
-          <CardTitle class="text-base">Response time</CardTitle>
-          <CardDescription>Hourly average, last 7 days</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <SettingsSection
+        v-if="latencyPoints.length > 1"
+        title="Response time"
+        description="Hourly average, last 7 days"
+        padded
+      >
+        <div>
           <svg
             viewBox="0 0 600 160"
             class="h-40 w-full"
@@ -175,88 +167,79 @@
             />
           </svg>
           <p class="text-xs text-muted-foreground">Milliseconds. Gaps are hours without a measured response.</p>
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsSection>
 
       <!-- 90 days -->
-      <Card>
-        <CardHeader>
-          <CardTitle class="text-base">Last 90 days</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <SettingsSection title="Last 90 days" padded>
+        <div>
           <StatusUptimeBars :days="monitor.days" />
           <div class="mt-1 flex justify-between text-xs text-muted-foreground">
             <span>90 days ago</span>
             <span>Today</span>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsSection>
 
       <!-- Incidents -->
-      <Card>
-        <CardHeader>
-          <CardTitle class="text-base">Incidents</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p v-if="monitor.incidents.length === 0" class="text-sm text-muted-foreground">
-            No incidents in the last 90 days.
-          </p>
-          <ul v-else class="divide-y text-sm">
-            <li
-              v-for="incident in monitor.incidents"
-              :key="incident.id"
-              class="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2"
+      <SettingsSection title="Incidents">
+        <p v-if="monitor.incidents.length === 0" class="px-4 py-3 text-sm text-muted-foreground">
+          No incidents in the last 90 days.
+        </p>
+        <div
+          v-for="incident in monitor.incidents"
+          v-else
+          :key="incident.id"
+          class="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5 text-sm"
+        >
+          <span class="tabular-nums text-muted-foreground">{{ formatDate(incident.startedAt) }}</span>
+          <span class="min-w-0 flex-1">{{ incident.cause }}</span>
+          <span class="text-muted-foreground">
+            <template v-if="!incident.resolvedAt">Ongoing, {{ formatMinutes(incident.durationMinutes) }}</template>
+            <template v-else-if="incident.resolution === 'paused'"
+              >Closed by pausing after {{ formatMinutes(incident.durationMinutes) }}</template
             >
-              <span class="tabular-nums text-muted-foreground">{{ formatDate(incident.startedAt) }}</span>
-              <span class="min-w-0 flex-1">{{ incident.cause }}</span>
-              <span class="text-muted-foreground">
-                <template v-if="!incident.resolvedAt">Ongoing, {{ formatMinutes(incident.durationMinutes) }}</template>
-                <template v-else-if="incident.resolution === 'paused'"
-                  >Closed by pausing after {{ formatMinutes(incident.durationMinutes) }}</template
-                >
-                <template v-else>{{ formatMinutes(incident.durationMinutes) }}</template>
-              </span>
-            </li>
-          </ul>
-        </CardContent>
-      </Card>
+            <template v-else>{{ formatMinutes(incident.durationMinutes) }}</template>
+          </span>
+        </div>
+      </SettingsSection>
 
       <!-- Recent checks -->
-      <Card>
-        <CardHeader>
-          <CardTitle class="text-base">Recent checks</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p v-if="monitor.recentChecks.length === 0" class="text-sm text-muted-foreground">No checks yet.</p>
-          <div v-else class="overflow-x-auto">
-            <table class="w-full text-sm">
-              <thead>
-                <tr class="text-left text-xs text-muted-foreground">
-                  <th class="pb-2 pr-3 font-medium">Time</th>
-                  <th class="pb-2 pr-3 font-medium">Result</th>
-                  <th class="pb-2 pr-3 text-right font-medium">Time taken</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y">
-                <tr v-for="check in monitor.recentChecks" :key="check.checkedAt">
-                  <td class="whitespace-nowrap py-1.5 pr-3 tabular-nums text-muted-foreground">
-                    {{ formatDate(check.checkedAt) }}
-                  </td>
-                  <td class="py-1.5 pr-3">
-                    <span
-                      :class="['mr-2 inline-block h-2 w-2 rounded-full', check.ok ? 'bg-emerald-500' : 'bg-red-500']"
-                    />
-                    {{ check.message }}
-                  </td>
-                  <td class="whitespace-nowrap py-1.5 text-right tabular-nums">
-                    {{ check.latencyMs !== null ? `${check.latencyMs} ms` : '–' }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+      <SettingsSection title="Recent checks" bare>
+        <p
+          v-if="monitor.recentChecks.length === 0"
+          class="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground"
+        >
+          No checks yet.
+        </p>
+        <div v-else class="overflow-hidden rounded-lg border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Time</TableHead>
+                <TableHead>Result</TableHead>
+                <TableHead class="text-right">Time taken</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="check in monitor.recentChecks" :key="check.checkedAt">
+                <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">
+                  {{ formatDate(check.checkedAt) }}
+                </TableCell>
+                <TableCell class="whitespace-normal">
+                  <span
+                    :class="['mr-2 inline-block h-2 w-2 rounded-full', check.ok ? 'bg-success' : 'bg-destructive']"
+                  />
+                  {{ check.message }}
+                </TableCell>
+                <TableCell class="whitespace-nowrap text-right tabular-nums">
+                  {{ check.latencyMs !== null ? `${check.latencyMs} ms` : '–' }}
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+      </SettingsSection>
 
       <div v-if="canManage" class="flex justify-end">
         <Button variant="ghost" class="text-destructive hover:text-destructive" @click="showDelete = true">

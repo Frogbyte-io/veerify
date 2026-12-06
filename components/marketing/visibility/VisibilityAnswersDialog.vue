@@ -18,20 +18,15 @@
 
       <p v-else-if="answers.length === 0" class="text-sm text-muted-foreground">No answers stored for this prompt.</p>
 
-      <div v-else class="space-y-4">
-        <article
-          v-for="answer in answers"
-          :key="answer.id"
-          class="rounded-md border p-3"
-          data-testid="visibility-answer"
-        >
+      <div v-else class="divide-y rounded-lg border">
+        <article v-for="answer in answers" :key="answer.id" class="p-3" data-testid="visibility-answer">
           <header class="mb-2 flex flex-wrap items-center gap-2 text-xs">
             <Badge variant="secondary">{{ providerLabel(answer.provider) }}</Badge>
             <span class="text-muted-foreground">Sample {{ answer.sample }}</span>
-            <Badge v-if="answer.status === 'failed'" variant="destructive">Failed</Badge>
-            <Badge v-else-if="answer.status === 'pending'" variant="outline">Pending</Badge>
+            <Badge v-if="answer.status === 'failed'" variant="danger">Failed</Badge>
+            <Badge v-else-if="answer.status === 'pending'" variant="muted">Pending</Badge>
             <template v-else>
-              <Badge :variant="answer.brandMentioned ? 'default' : 'outline'">
+              <Badge :variant="answer.brandMentioned ? 'success' : 'muted'">
                 {{ answer.brandMentioned ? 'Brand mentioned' : 'Brand not mentioned' }}
               </Badge>
               <span v-if="answer.brandRank" class="text-muted-foreground">Rank #{{ answer.brandRank }}</span>

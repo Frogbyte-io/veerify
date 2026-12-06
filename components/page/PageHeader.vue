@@ -1,5 +1,5 @@
 <template>
-  <header class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+  <header class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
     <div class="min-w-0">
       <NuxtLink
         v-if="backTo"
@@ -10,15 +10,15 @@
         {{ backLabel }}
       </NuxtLink>
       <div class="flex min-w-0 flex-wrap items-center gap-2">
-        <h1 class="truncate text-3xl font-bold tracking-tight text-foreground">{{ title }}</h1>
+        <h1 class="truncate text-xl font-semibold tracking-tight text-foreground sm:text-[22px]">{{ title }}</h1>
         <slot name="title-extra" />
       </div>
-      <p v-if="description || $slots.description" class="mt-1 text-sm text-muted-foreground">
+      <p v-if="description || $slots.description" class="mt-0.5 text-sm text-muted-foreground">
         <slot name="description">{{ description }}</slot>
       </p>
     </div>
     <!-- Actions keep a button's height even while hidden or loading, so the header never jumps -->
-    <div v-if="$slots.actions" class="flex min-h-9 shrink-0 flex-wrap items-center gap-2 sm:justify-end">
+    <div v-if="$slots.actions" class="flex min-h-8 shrink-0 flex-wrap items-center gap-2 sm:justify-end">
       <slot name="actions" />
     </div>
   </header>

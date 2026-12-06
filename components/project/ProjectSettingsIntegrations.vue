@@ -1,153 +1,143 @@
 <template>
   <div class="space-y-6">
-    <Card data-testid="discord-webhooks-card">
-      <CardHeader>
-        <div class="flex items-start justify-between gap-4">
-          <div>
-            <CardTitle class="flex items-center gap-2">
-              <Icon name="lucide:message-square-share" class="h-5 w-5" />
-              Discord
-            </CardTitle>
-            <CardDescription>
-              Post feedback, Inbox and Status events into Discord channels. In Discord, open a channel's settings,
-              choose Integrations → Webhooks, create a webhook and copy its URL.
-            </CardDescription>
-          </div>
-          <Button
-            v-if="canAdmin"
-            size="sm"
-            :disabled="isLoading || atLimit"
-            data-testid="discord-webhook-add"
-            @click="openCreateDialog"
-          >
-            <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
-            Add webhook
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <!-- Not an admin: the list itself is admin-only -->
-        <p v-if="!canAdmin" class="text-sm text-muted-foreground">Project admins can manage Discord webhooks.</p>
+    <SettingsSection
+      data-testid="discord-webhooks-card"
+      title="Discord"
+      description="Post feedback, Inbox and Status events into Discord channels. In Discord, open a channel's settings, choose Integrations → Webhooks, create a webhook and copy its URL."
+    >
+      <template v-if="canAdmin" #actions>
+        <Button size="sm" :disabled="isLoading || atLimit" data-testid="discord-webhook-add" @click="openCreateDialog">
+          <Icon name="lucide:plus" class="h-4 w-4" />
+          Add webhook
+        </Button>
+      </template>
 
-        <!-- Loading -->
-        <div v-else-if="isLoading" class="space-y-3">
-          <Skeleton v-for="n in 2" :key="n" class="h-20 w-full" />
-        </div>
+      <!-- Not an admin: the list itself is admin-only -->
+      <p v-if="!canAdmin" class="px-4 py-3 text-sm text-muted-foreground">
+        Project admins can manage Discord webhooks.
+      </p>
 
-        <!-- Error -->
-        <div v-else-if="error" class="text-center py-6">
-          <p class="text-sm text-destructive mb-2">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="loadWebhooks">
-            <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
-            Retry
-          </Button>
+      <!-- Loading -->
+      <div v-else-if="isLoading" class="divide-y">
+        <div v-for="n in 2" :key="n" class="space-y-2 px-4 py-3">
+          <Skeleton class="h-4 w-40" />
+          <Skeleton class="h-3 w-64" />
+          <Skeleton class="h-5 w-48" />
         </div>
+      </div>
 
-        <!-- Empty -->
-        <div v-else-if="webhooks.length === 0" class="text-center py-8">
-          <Icon name="lucide:message-square-share" class="w-10 h-10 mx-auto text-muted-foreground mb-3" />
-          <p class="text-sm text-muted-foreground mb-3">No Discord webhooks yet</p>
-          <Button size="sm" @click="openCreateDialog">Add your first webhook</Button>
-        </div>
+      <!-- Error -->
+      <div v-else-if="error" class="px-4 py-6 text-center">
+        <p class="mb-2 text-sm text-destructive">{{ error }}</p>
+        <Button variant="outline" size="sm" @click="loadWebhooks">
+          <Icon name="lucide:refresh-cw" class="h-4 w-4" />
+          Retry
+        </Button>
+      </div>
 
-        <!-- List -->
-        <div v-else class="space-y-2">
-          <div
-            v-for="hook in webhooks"
-            :key="hook.id"
-            :data-testid="`discord-webhook-${hook.id}`"
-            class="rounded-lg border p-3 space-y-2"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <p class="font-medium text-sm truncate">{{ hook.name }}</p>
-                  <Badge v-if="hook.disabledReason === 'webhook_gone'" variant="destructive" class="text-xs">
-                    Switched off: webhook not found
-                  </Badge>
-                  <Badge v-else-if="!hook.enabled" variant="secondary" class="text-xs">Off</Badge>
-                  <Badge
-                    v-if="hook.mentionOnDown && hook.events.includes('monitor_down')"
-                    variant="outline"
-                    class="text-xs font-normal"
-                  >
-                    @here on down alerts
-                  </Badge>
-                </div>
-                <p
-                  class="text-xs font-mono text-muted-foreground truncate"
-                  :data-testid="`discord-webhook-hint-${hook.id}`"
+      <!-- Empty -->
+      <div v-else-if="webhooks.length === 0" class="p-8 text-center">
+        <Icon name="lucide:message-square-share" class="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+        <p class="mb-3 text-sm text-muted-foreground">No Discord webhooks yet</p>
+        <Button size="sm" @click="openCreateDialog">Add your first webhook</Button>
+      </div>
+
+      <!-- List -->
+      <div v-else class="divide-y">
+        <div
+          v-for="hook in webhooks"
+          :key="hook.id"
+          :data-testid="`discord-webhook-${hook.id}`"
+          class="space-y-2 px-4 py-3"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="truncate text-sm font-medium">{{ hook.name }}</p>
+                <Badge v-if="hook.disabledReason === 'webhook_gone'" variant="danger">
+                  Switched off: webhook not found
+                </Badge>
+                <Badge v-else-if="!hook.enabled" variant="muted">Off</Badge>
+                <Badge
+                  v-if="hook.mentionOnDown && hook.events.includes('monitor_down')"
+                  variant="outline"
+                  class="font-normal"
                 >
-                  {{ hook.urlHint }}
-                </p>
+                  @here on down alerts
+                </Badge>
               </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <Switch
-                  :model-value="hook.enabled"
-                  :disabled="busyId === hook.id"
-                  :aria-label="`${hook.enabled ? 'Switch off' : 'Switch on'} ${hook.name}`"
-                  @update:model-value="(value) => setEnabled(hook, value)"
+              <p
+                class="truncate font-mono text-xs text-muted-foreground"
+                :data-testid="`discord-webhook-hint-${hook.id}`"
+              >
+                {{ hook.urlHint }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              <Switch
+                :model-value="hook.enabled"
+                :disabled="busyId === hook.id"
+                :aria-label="`${hook.enabled ? 'Switch off' : 'Switch on'} ${hook.name}`"
+                @update:model-value="(value) => setEnabled(hook, value)"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                :disabled="testingId === hook.id"
+                :data-testid="`discord-webhook-test-${hook.id}`"
+                @click="sendTest(hook)"
+              >
+                <Icon
+                  :name="testingId === hook.id ? 'lucide:loader-2' : 'lucide:send'"
+                  :class="['h-4 w-4', testingId === hook.id ? 'animate-spin' : '']"
                 />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  :disabled="testingId === hook.id"
-                  :data-testid="`discord-webhook-test-${hook.id}`"
-                  @click="sendTest(hook)"
-                >
-                  <Icon
-                    :name="testingId === hook.id ? 'lucide:loader-2' : 'lucide:send'"
-                    :class="['w-4 h-4 mr-1.5', testingId === hook.id ? 'animate-spin' : '']"
-                  />
-                  Send test
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-8 w-8"
-                  title="Edit"
-                  :aria-label="`Edit ${hook.name}`"
-                  :data-testid="`discord-webhook-edit-${hook.id}`"
-                  @click="openEditDialog(hook)"
-                >
-                  <Icon name="lucide:pencil" class="w-4 h-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-8 w-8 text-destructive hover:text-destructive"
-                  title="Remove"
-                  :aria-label="`Remove ${hook.name}`"
-                  :data-testid="`discord-webhook-remove-${hook.id}`"
-                  @click="openDeleteDialog(hook)"
-                >
-                  <Icon name="lucide:trash-2" class="w-4 h-4" />
-                </Button>
-              </div>
+                Send test
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Edit"
+                :aria-label="`Edit ${hook.name}`"
+                :data-testid="`discord-webhook-edit-${hook.id}`"
+                @click="openEditDialog(hook)"
+              >
+                <Icon name="lucide:pencil" class="h-4 w-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                class="text-destructive hover:text-destructive"
+                title="Remove"
+                :aria-label="`Remove ${hook.name}`"
+                :data-testid="`discord-webhook-remove-${hook.id}`"
+                @click="openDeleteDialog(hook)"
+              >
+                <Icon name="lucide:trash-2" class="h-4 w-4" />
+              </Button>
             </div>
-            <div class="flex flex-wrap gap-1">
-              <Badge v-for="type in hook.events" :key="type" variant="outline" class="text-xs font-normal">
-                {{ eventLabel(type) }}
-              </Badge>
-            </div>
-            <p
-              v-if="showError(hook)"
-              class="flex items-start gap-1.5 text-xs text-destructive"
-              :data-testid="`discord-webhook-error-${hook.id}`"
-            >
-              <Icon name="lucide:alert-circle" class="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              <span>{{ hook.lastError }} ({{ formatDate(hook.lastErrorAt) }})</span>
-            </p>
-            <p v-else-if="hook.lastDeliveredAt" class="text-xs text-muted-foreground">
-              Last delivered {{ formatDate(hook.lastDeliveredAt) }}
-            </p>
           </div>
-          <p v-if="atLimit" class="text-xs text-muted-foreground">
-            A project can have at most {{ maxWebhooks }} webhooks.
+          <div class="flex flex-wrap gap-1">
+            <Badge v-for="type in hook.events" :key="type" variant="muted" class="font-normal">
+              {{ eventLabel(type) }}
+            </Badge>
+          </div>
+          <p
+            v-if="showError(hook)"
+            class="flex items-start gap-1.5 text-xs text-destructive"
+            :data-testid="`discord-webhook-error-${hook.id}`"
+          >
+            <Icon name="lucide:alert-circle" class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{{ hook.lastError }} ({{ formatDate(hook.lastErrorAt) }})</span>
+          </p>
+          <p v-else-if="hook.lastDeliveredAt" class="text-xs text-muted-foreground">
+            Last delivered {{ formatDate(hook.lastDeliveredAt) }}
           </p>
         </div>
-      </CardContent>
-    </Card>
+        <p v-if="atLimit" class="px-4 py-2.5 text-xs text-muted-foreground">
+          A project can have at most {{ maxWebhooks }} webhooks.
+        </p>
+      </div>
+    </SettingsSection>
 
     <!-- Create / edit dialog -->
     <Dialog :open="showFormDialog" @update:open="showFormDialog = $event">
@@ -214,7 +204,7 @@
         <DialogFooter>
           <Button variant="outline" @click="showFormDialog = false">Cancel</Button>
           <Button :disabled="!canSave || isSaving" data-testid="discord-webhook-save" @click="saveWebhook">
-            <Icon v-if="isSaving" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="isSaving" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             {{ editing ? 'Save' : 'Add webhook' }}
           </Button>
         </DialogFooter>
@@ -238,7 +228,7 @@
             data-testid="discord-webhook-remove-confirm"
             @click="deleteWebhook"
           >
-            <Icon v-if="isDeleting" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="isDeleting" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             Remove
           </Button>
         </DialogFooter>

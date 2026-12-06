@@ -1,12 +1,12 @@
 <template>
   <NuxtLayout name="clean">
     <AuthCard title="Connect an agent" description="Approve or deny a device login request">
-      <div class="grid gap-6" data-testid="device-page">
+      <div class="grid gap-5" data-testid="device-page">
         <div v-if="isLoading" class="grid gap-3" data-testid="device-loading">
           <Skeleton class="h-6 w-3/4 mx-auto" />
           <Skeleton class="h-4 w-full" />
           <Skeleton class="h-10 w-1/2 mx-auto" />
-          <Skeleton class="h-9 w-full" />
+          <Skeleton class="h-8 w-full" />
         </div>
 
         <div v-else-if="result" class="text-center grid gap-2" data-testid="device-result">
@@ -20,7 +20,7 @@
         </div>
 
         <div v-else-if="request" class="grid gap-4" data-testid="device-request">
-          <h2 class="text-lg font-semibold text-center" data-testid="device-title">
+          <h2 class="text-base font-semibold text-center" data-testid="device-title">
             <template v-if="request.clientName">
               An agent calling itself "<strong data-testid="device-client-name">{{ request.clientName }}</strong
               >" wants to act as you in Veerify
@@ -61,7 +61,7 @@
 
           <div class="grid grid-cols-2 gap-3">
             <Button data-testid="device-allow" :disabled="isExpired || !!isSubmitting" @click="submit('approve')">
-              <Icon v-if="isSubmitting === 'approve'" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+              <Icon v-if="isSubmitting === 'approve'" name="lucide:loader-2" class="w-4 h-4 animate-spin" />
               Allow
             </Button>
             <Button
@@ -70,7 +70,7 @@
               :disabled="isExpired || !!isSubmitting"
               @click="submit('deny')"
             >
-              <Icon v-if="isSubmitting === 'deny'" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+              <Icon v-if="isSubmitting === 'deny'" name="lucide:loader-2" class="w-4 h-4 animate-spin" />
               Deny
             </Button>
           </div>
@@ -81,7 +81,7 @@
             <p class="text-sm text-destructive">{{ loadError }}</p>
             <Button v-if="canRetry" type="button" variant="outline" size="sm" @click="lookup(code)">Retry</Button>
           </div>
-          <div class="grid gap-3">
+          <div class="grid gap-2">
             <Label for="device-code-input">Code</Label>
             <Input
               id="device-code-input"

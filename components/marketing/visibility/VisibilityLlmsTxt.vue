@@ -1,39 +1,35 @@
 <template>
-  <Card data-testid="visibility-llms-txt">
-    <CardHeader>
-      <CardTitle role="heading" aria-level="2">llms.txt draft</CardTitle>
-      <CardDescription>
-        A starting point for <code>/llms.txt</code> on your site, built from your product details, public pages and the
-        latest site audit. Review it before publishing.
-      </CardDescription>
-    </CardHeader>
-    <CardContent class="space-y-3">
-      <Skeleton v-if="isLoading" class="h-40 w-full" />
+  <SettingsSection title="llms.txt draft" padded data-testid="visibility-llms-txt">
+    <template #description>
+      A starting point for <code>/llms.txt</code> on your site, built from your product details, public pages and the
+      latest site audit. Review it before publishing.
+    </template>
 
-      <div v-else-if="error" class="flex items-center gap-2 text-sm text-destructive">
-        <span>{{ error }}</span>
-        <Button variant="outline" size="sm" @click="load">Retry</Button>
+    <Skeleton v-if="isLoading" class="h-40 w-full" />
+
+    <div v-else-if="error" class="flex items-center gap-2 text-sm text-destructive">
+      <span>{{ error }}</span>
+      <Button variant="outline" size="sm" @click="load">Retry</Button>
+    </div>
+
+    <div v-else class="space-y-3">
+      <pre
+        class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3 text-xs"
+        data-testid="visibility-llms-txt-content"
+        >{{ content }}</pre
+      >
+      <div class="flex gap-2">
+        <Button variant="outline" size="sm" class="gap-2" @click="copy">
+          <Icon :name="copied ? 'lucide:check' : 'lucide:copy'" class="h-4 w-4" />
+          {{ copied ? 'Copied' : 'Copy' }}
+        </Button>
+        <Button variant="outline" size="sm" class="gap-2" @click="download">
+          <Icon name="lucide:download" class="h-4 w-4" />
+          Download
+        </Button>
       </div>
-
-      <template v-else>
-        <pre
-          class="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted/30 p-3 text-xs"
-          data-testid="visibility-llms-txt-content"
-          >{{ content }}</pre
-        >
-        <div class="flex gap-2">
-          <Button variant="outline" size="sm" class="gap-2" @click="copy">
-            <Icon :name="copied ? 'lucide:check' : 'lucide:copy'" class="h-4 w-4" />
-            {{ copied ? 'Copied' : 'Copy' }}
-          </Button>
-          <Button variant="outline" size="sm" class="gap-2" @click="download">
-            <Icon name="lucide:download" class="h-4 w-4" />
-            Download
-          </Button>
-        </div>
-      </template>
-    </CardContent>
-  </Card>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

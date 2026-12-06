@@ -1,9 +1,9 @@
 <template>
-  <Card data-testid="audit-progress">
-    <CardContent class="space-y-3 pt-6">
+  <SettingsSection padded data-testid="audit-progress">
+    <div class="space-y-3">
       <div class="flex items-center justify-between gap-3">
         <div class="flex items-center gap-2 text-sm font-medium">
-          <Icon name="lucide:loader-circle" class="h-4 w-4 animate-spin" />
+          <Icon name="lucide:loader-circle" class="h-4 w-4 animate-spin text-muted-foreground" />
           <span>{{ label }}</span>
         </div>
         <Button variant="outline" size="sm" :disabled="cancelling" data-testid="audit-cancel" @click="$emit('cancel')">
@@ -11,7 +11,7 @@
         </Button>
       </div>
       <div v-if="audit.mode === 'full'" class="space-y-1">
-        <div class="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
           <div class="h-full bg-primary transition-all" :style="{ width: `${percent}%` }" />
         </div>
         <p class="text-xs text-muted-foreground">
@@ -19,8 +19,8 @@
         </p>
       </div>
       <p v-if="cancelError" class="text-sm text-destructive">{{ cancelError }}</p>
-    </CardContent>
-  </Card>
+    </div>
+  </SettingsSection>
 </template>
 
 <script>

@@ -1,5 +1,5 @@
 <template>
-  <div :class="['mx-auto flex w-full min-w-0 flex-col gap-6', widthClass]">
+  <div :class="['mx-auto flex w-full min-w-0 flex-col gap-5', widthClass]">
     <slot />
   </div>
 </template>

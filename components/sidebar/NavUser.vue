@@ -2,11 +2,11 @@
   <SidebarMenu>
     <SidebarMenuItem>
       <!-- Show loading state while checking auth -->
-      <div v-if="isLoading" data-testid="nav-user-loading" class="flex items-center space-x-2 p-2">
-        <div class="h-8 w-8 bg-gray-200 rounded-lg animate-pulse" />
+      <div v-if="isLoading" data-testid="nav-user-loading" class="flex items-center gap-2 p-2">
+        <Skeleton class="h-8 w-8 rounded-md" />
         <div class="space-y-1">
-          <div class="h-4 w-20 bg-gray-200 rounded animate-pulse" />
-          <div class="h-3 w-16 bg-gray-200 rounded animate-pulse" />
+          <Skeleton class="h-3.5 w-20" />
+          <Skeleton class="h-3 w-16" />
         </div>
       </div>
 
@@ -18,17 +18,17 @@
             size="lg"
             class="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
           >
-            <Avatar class="h-8 w-8 rounded-lg">
+            <Avatar class="h-8 w-8 rounded-md">
               <AvatarImage :src="user.avatar" :alt="user.name" />
-              <AvatarFallback class="rounded-lg">
+              <AvatarFallback class="rounded-md">
                 {{ getInitials(user.name) }}
               </AvatarFallback>
             </Avatar>
             <div class="grid flex-1 text-left text-sm leading-tight">
-              <span data-testid="nav-user-name" class="truncate font-semibold">{{ user.name }}</span>
-              <span data-testid="nav-user-email" class="truncate text-xs">{{ user.email }}</span>
+              <span data-testid="nav-user-name" class="truncate font-medium">{{ user.name }}</span>
+              <span data-testid="nav-user-email" class="truncate text-xs text-muted-foreground">{{ user.email }}</span>
             </div>
-            <Icon name="lucide:chevrons-up-down" class="ml-auto size-4" />
+            <Icon name="lucide:chevrons-up-down" class="ml-auto size-4 text-muted-foreground" />
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -39,15 +39,15 @@
         >
           <DropdownMenuLabel class="p-0 font-normal">
             <div class="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-              <Avatar class="h-8 w-8 rounded-lg">
+              <Avatar class="h-8 w-8 rounded-md">
                 <AvatarImage :src="user.avatar" :alt="user.name" />
-                <AvatarFallback class="rounded-lg">
+                <AvatarFallback class="rounded-md">
                   {{ getInitials(user.name) }}
                 </AvatarFallback>
               </Avatar>
               <div class="grid flex-1 text-left text-sm leading-tight">
-                <span class="truncate font-semibold">{{ user.name }}</span>
-                <span class="truncate text-xs">{{ user.email }}</span>
+                <span class="truncate font-medium">{{ user.name }}</span>
+                <span class="truncate text-xs text-muted-foreground">{{ user.email }}</span>
               </div>
             </div>
           </DropdownMenuLabel>
@@ -60,9 +60,9 @@
               class="gap-2 py-1.5"
               @click="switchAccount(account.session.token)"
             >
-              <Avatar class="h-6 w-6 rounded-lg">
+              <Avatar class="h-6 w-6 rounded-md">
                 <AvatarImage :src="account.user.image" :alt="account.user.name" />
-                <AvatarFallback class="rounded-lg text-xs">
+                <AvatarFallback class="rounded-md text-xs">
                   {{ getInitials(account.user.name) }}
                 </AvatarFallback>
               </Avatar>

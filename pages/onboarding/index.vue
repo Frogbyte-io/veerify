@@ -2,10 +2,10 @@
   <NuxtLayout name="clean">
     <AuthCard wide :title="stepTitle" :description="stepDescription">
       <!-- Step Indicator -->
-      <div class="flex items-center justify-center mb-8">
+      <div class="mb-6 flex items-center justify-center">
         <div v-for="(step, index) in steps" :key="step.key" class="flex items-center">
           <div
-            class="flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium transition-colors"
+            class="flex h-7 w-7 items-center justify-center rounded-full text-[13px] font-medium transition-colors"
             :class="{
               'bg-primary text-primary-foreground': currentStep >= index,
               'bg-muted text-muted-foreground': currentStep < index,
@@ -16,7 +16,7 @@
           </div>
           <div
             v-if="index < steps.length - 1"
-            class="w-12 h-0.5 mx-2 transition-colors"
+            class="mx-2 h-px w-10 transition-colors"
             :class="currentStep > index ? 'bg-primary' : 'bg-muted'"
           />
         </div>
@@ -31,8 +31,8 @@
           @submit.prevent="createWorkspace"
         >
           <div v-if="isLoadingContext" class="space-y-2">
-            <Skeleton class="h-10 w-full" />
-            <Skeleton class="h-10 w-full" />
+            <Skeleton class="h-8 w-full" />
+            <Skeleton class="h-8 w-full" />
           </div>
           <div v-if="!projectOnly && !isLoadingContext" class="space-y-2">
             <Label for="org-name">Workspace name</Label>
@@ -44,7 +44,7 @@
               <Input id="org-slug" v-model="orgSlug" placeholder="acme-inc" :disabled="isCreatingOrg" class="flex-1" />
               <span class="text-sm text-muted-foreground whitespace-nowrap">.{{ appDomain }}</span>
             </div>
-            <p class="text-xs text-muted-foreground">
+            <p class="text-[13px] text-muted-foreground">
               This will be your public workspace URL. You can change it later.
             </p>
           </div>
@@ -59,20 +59,17 @@
               :disabled="isCreatingOrg"
               @input="projectNameEdited = true"
             />
-            <p class="text-xs text-muted-foreground">
+            <p class="text-[13px] text-muted-foreground">
               The project is where feedback and your other tools live. You can add more projects later.
             </p>
           </div>
 
-          <div
-            v-if="createOrgError"
-            class="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-md text-sm"
-          >
+          <div v-if="createOrgError" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
             {{ createOrgError }}
           </div>
 
           <Button type="submit" class="w-full" :disabled="isCreatingOrg || isLoadingContext || !canSubmitStepOne">
-            <Icon v-if="isCreatingOrg" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+            <Icon v-if="isCreatingOrg" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             {{ isCreatingOrg ? 'Creating...' : projectOnly ? 'Create project' : 'Create workspace' }}
           </Button>
         </form>
@@ -80,7 +77,7 @@
 
       <!-- Step 2: Invite Members -->
       <div v-if="currentStep === 1">
-        <div class="space-y-4">
+        <div class="space-y-3">
           <div v-for="(invite, index) in inviteEmails" :key="index" class="flex items-center gap-2">
             <Input
               v-model="inviteEmails[index]"
@@ -108,27 +105,21 @@
             :disabled="isInviting"
             @click="addInviteField"
           >
-            <Icon name="lucide:plus" class="w-4 h-4 mr-2" />
+            <Icon name="lucide:plus" class="h-4 w-4" />
             Add another
           </Button>
 
-          <div
-            v-if="inviteError"
-            class="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-md text-sm"
-          >
+          <div v-if="inviteError" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
             {{ inviteError }}
           </div>
 
-          <div
-            v-if="inviteSuccess"
-            class="p-3 bg-green-500/10 border border-green-500/20 text-green-700 dark:text-green-400 rounded-md text-sm"
-          >
+          <div v-if="inviteSuccess" class="rounded-md bg-success/10 px-3 py-2 text-sm text-success">
             {{ inviteSuccess }}
           </div>
 
           <div class="flex flex-col gap-2 pt-2">
             <Button :disabled="isInviting || !hasValidEmails" @click="sendInvitations">
-              <Icon v-if="isInviting" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
+              <Icon v-if="isInviting" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
               {{ isInviting ? 'Sending invitations...' : 'Send invitations' }}
             </Button>
             <Button variant="ghost" :disabled="isInviting" @click="skipInvitations"> Skip for now </Button>
@@ -139,38 +130,32 @@
       <!-- Step 3: How it Works -->
       <div v-if="currentStep === 2">
         <div class="space-y-4">
-          <!-- Quick overview cards -->
-          <div class="grid gap-3">
-            <div class="flex items-start gap-3 rounded-lg border p-3">
-              <div class="flex items-center justify-center w-8 h-8 rounded-md bg-blue-500/10 shrink-0">
-                <Icon name="lucide:message-square" class="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              </div>
+          <!-- Quick overview -->
+          <div class="divide-y">
+            <div class="flex items-start gap-3 py-3 first:pt-0">
+              <Icon name="lucide:message-square" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="font-medium text-sm">Collect feedback</p>
-                <p class="text-xs text-muted-foreground">
+                <p class="text-sm font-medium">Collect feedback</p>
+                <p class="text-[13px] text-muted-foreground">
                   Gather feature requests, bug reports, and ideas from your users.
                 </p>
               </div>
             </div>
-            <div class="flex items-start gap-3 rounded-lg border p-3">
-              <div class="flex items-center justify-center w-8 h-8 rounded-md bg-purple-500/10 shrink-0">
-                <Icon name="lucide:package" class="w-4 h-4 text-purple-600 dark:text-purple-400" />
-              </div>
+            <div class="flex items-start gap-3 py-3 first:pt-0">
+              <Icon name="lucide:package" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="font-medium text-sm">Organize with projects</p>
-                <p class="text-xs text-muted-foreground">
+                <p class="text-sm font-medium">Organize with projects</p>
+                <p class="text-[13px] text-muted-foreground">
                   Add a project per brand. Each one has its own tools, people and public site, and can hold several
                   products.
                 </p>
               </div>
             </div>
-            <div class="flex items-start gap-3 rounded-lg border p-3">
-              <div class="flex items-center justify-center w-8 h-8 rounded-md bg-green-500/10 shrink-0">
-                <Icon name="lucide:users" class="w-4 h-4 text-green-600 dark:text-green-400" />
-              </div>
+            <div class="flex items-start gap-3 py-3 first:pt-0">
+              <Icon name="lucide:users" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
               <div>
-                <p class="font-medium text-sm">Collaborate with others</p>
-                <p class="text-xs text-muted-foreground">
+                <p class="text-sm font-medium">Collaborate with others</p>
+                <p class="text-[13px] text-muted-foreground">
                   New projects are open to everyone in your workspace. Invite more people anytime from Workspace
                   settings.
                 </p>
@@ -180,7 +165,7 @@
 
           <Button class="w-full" @click="goToDashboard">
             Go to dashboard
-            <Icon name="lucide:arrow-right" class="w-4 h-4 ml-2" />
+            <Icon name="lucide:arrow-right" class="h-4 w-4" />
           </Button>
         </div>
       </div>

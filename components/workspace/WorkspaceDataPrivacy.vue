@@ -1,32 +1,24 @@
 <template>
-  <Card data-testid="workspace-settings-privacy">
-    <CardHeader>
-      <CardTitle class="flex items-center gap-2">
-        <Icon name="lucide:shield-check" class="h-5 w-5" />
-        Data &amp; privacy
-      </CardTitle>
-      <CardDescription>
-        Erase a person's data, and export or delete everything Marketing holds for a project. Turning Marketing off
-        hides the data but does not delete it.
-      </CardDescription>
-    </CardHeader>
-
-    <CardContent class="space-y-6">
+  <div class="space-y-6" data-testid="workspace-settings-privacy">
+    <SettingsSection
+      title="Data & privacy"
+      description="Erase a person's data, and export or delete everything Marketing holds for a project. Turning Marketing off hides the data but does not delete it."
+    >
       <p
         v-if="!canManage"
-        class="rounded-md border border-muted bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
+        class="bg-muted/40 px-4 py-2.5 text-[13px] text-muted-foreground"
         data-testid="workspace-privacy-read-only"
       >
         Only workspace owners and admins can change this.
       </p>
 
-      <section class="space-y-2" data-testid="privacy-erase">
+      <section class="space-y-2 p-4" data-testid="privacy-erase">
         <h3 class="text-sm font-medium">Erase a person's data</h3>
-        <p class="text-xs text-muted-foreground">
+        <p class="text-[13px] text-muted-foreground">
           Deletes every review request and testimonial for this email address across all of your workspace's projects,
           and makes sure they are never emailed again. Only the opt-out record is kept.
         </p>
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2 pt-1">
           <Input
             v-model="eraseEmail"
             type="email"
@@ -55,27 +47,28 @@
         </p>
       </section>
 
-      <section class="space-y-2" data-testid="privacy-export">
-        <div v-if="projectsLoading" class="space-y-2">
-          <Skeleton class="h-9 w-64" />
+      <section class="space-y-2 p-4" data-testid="privacy-export">
+        <div v-if="projectsLoading" class="space-y-1.5">
+          <Skeleton class="h-4 w-14" />
+          <Skeleton class="h-8 w-64" />
         </div>
         <div v-else-if="projectsError" class="flex items-center gap-2 text-sm text-destructive" role="alert">
           {{ projectsError }}
           <Button variant="outline" size="sm" @click="loadProjects">Retry</Button>
         </div>
-        <div v-else class="space-y-1.5">
-          <Label for="privacy-project">Project</Label>
+        <Field v-else class="max-w-xs gap-1.5">
+          <FieldLabel for="privacy-project">Project</FieldLabel>
           <select
             id="privacy-project"
             v-model="selectedProjectId"
-            class="flex h-9 w-full max-w-xs rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
+            class="flex h-8 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs"
             data-testid="privacy-project-select"
           >
             <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
           </select>
-        </div>
-        <h3 class="text-sm font-medium">Export a project's Marketing data</h3>
-        <p class="text-xs text-muted-foreground">
+        </Field>
+        <h3 class="pt-2 text-sm font-medium">Export a project's Marketing data</h3>
+        <p class="text-[13px] text-muted-foreground">
           A JSON file with the site, terms, audits, AI visibility answers, mentions, review requests, testimonials,
           competitor changes, launch kit, insights and Search Console metrics. API keys and tokens are never included.
         </p>
@@ -87,17 +80,18 @@
         >
           <Icon
             :name="exporting ? 'lucide:loader-circle' : 'lucide:download'"
-            class="mr-2 h-4 w-4"
+            class="h-4 w-4"
             :class="exporting ? 'animate-spin' : ''"
           />
           {{ exporting ? 'Exporting...' : 'Download export' }}
         </Button>
         <p v-if="exportError" class="text-sm text-destructive" role="alert">{{ exportError }}</p>
       </section>
+    </SettingsSection>
 
-      <section class="space-y-2 rounded-md border border-destructive/40 p-4" data-testid="privacy-danger">
-        <h3 class="text-sm font-medium text-destructive">Delete a project's Marketing data</h3>
-        <p class="text-xs text-muted-foreground">
+    <SettingsSection title="Delete a project's Marketing data" tone="danger" padded data-testid="privacy-danger">
+      <div class="space-y-3">
+        <p class="text-[13px] text-muted-foreground">
           Permanently deletes the site, audits, AI visibility results, mentions, competitor watches, insights, Search
           Console connection and data, review requests, testimonials, launch kit and announcement drafts for the
           selected project. Workspace API keys are kept. This cannot be undone.
@@ -113,8 +107,8 @@
         <p v-if="deleteResult" class="text-sm text-muted-foreground" role="status" data-testid="privacy-delete-result">
           Marketing data deleted.
         </p>
-      </section>
-    </CardContent>
+      </div>
+    </SettingsSection>
 
     <Dialog :open="eraseOpen" @update:open="(open) => (eraseOpen = open)">
       <DialogContent class="sm:max-w-[480px]" data-testid="privacy-erase-dialog">
@@ -163,7 +157,7 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  </Card>
+  </div>
 </template>
 
 <script>

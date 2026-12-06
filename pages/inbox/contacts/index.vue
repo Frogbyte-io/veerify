@@ -13,92 +13,99 @@
     </PageHeader>
 
     <!-- Loading -->
-    <div v-if="isLoading" class="space-y-3">
-      <Skeleton v-for="i in 6" :key="i" class="h-16 w-full" />
+    <div v-if="isLoading" class="divide-y overflow-hidden rounded-lg border bg-card">
+      <div v-for="i in 6" :key="i" class="flex items-center gap-3 px-4 py-3">
+        <Skeleton class="h-8 w-8 shrink-0 rounded-full" />
+        <div class="min-w-0 flex-1 space-y-1.5">
+          <Skeleton class="h-4 w-40" />
+          <Skeleton class="h-3 w-56" />
+        </div>
+        <Skeleton class="h-3 w-16" />
+      </div>
     </div>
 
     <!-- Inbox switched off for this project -->
-    <Card v-else-if="supportDisabled" data-testid="support-disabled">
-      <CardContent class="text-center py-10 space-y-3">
-        <Icon name="lucide:life-buoy" class="w-8 h-8 text-muted-foreground mx-auto" />
-        <p class="font-medium">Inbox is switched off for this project</p>
-        <template v-if="projectRole === 'admin'">
-          <p class="text-sm text-muted-foreground">Switch it on under Project settings, Tools.</p>
-          <Button as-child variant="outline">
-            <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
-          </Button>
-        </template>
-        <p v-else class="text-sm text-muted-foreground flex items-center justify-center gap-1.5">
+    <Empty v-else-if="supportDisabled" class="border" data-testid="support-disabled">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Icon name="lucide:life-buoy" /></EmptyMedia>
+        <EmptyTitle class="text-[15px] font-semibold">Inbox is switched off for this project</EmptyTitle>
+        <EmptyDescription v-if="projectRole === 'admin'">Switch it on under Project settings, Tools.</EmptyDescription>
+        <EmptyDescription v-else class="flex items-center justify-center gap-1.5">
           <Icon name="lucide:lock" class="w-3.5 h-3.5" />
           Project admins can switch Inbox on.
-        </p>
-      </CardContent>
-    </Card>
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent v-if="projectRole === 'admin'">
+        <Button as-child variant="outline">
+          <NuxtLink to="/project/settings?tab=tools">Project settings: Tools</NuxtLink>
+        </Button>
+      </EmptyContent>
+    </Empty>
 
     <!-- Error -->
-    <Card v-else-if="error">
-      <CardContent class="text-center py-8">
-        <Icon name="lucide:alert-circle" class="w-8 h-8 text-destructive mx-auto mb-3" />
-        <p class="font-medium mb-2">Failed to load contacts</p>
-        <p class="text-sm text-muted-foreground mb-4">{{ error }}</p>
+    <Empty v-else-if="error" class="border" role="alert">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Icon name="lucide:alert-circle" class="text-destructive" /></EmptyMedia>
+        <EmptyTitle class="text-[15px] font-semibold">Failed to load contacts</EmptyTitle>
+        <EmptyDescription>{{ error }}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
         <Button variant="outline" @click="initProjectContext">
           <Icon name="lucide:refresh-cw" class="w-4 h-4 mr-2" />
           Try again
         </Button>
-      </CardContent>
-    </Card>
+      </EmptyContent>
+    </Empty>
 
     <!-- Empty state -->
-    <Card v-else-if="contacts.length === 0">
-      <CardContent class="text-center py-12">
-        <div class="flex justify-center mb-4">
-          <div class="flex items-center justify-center w-14 h-14 rounded-full bg-muted">
-            <Icon name="lucide:users" class="w-7 h-7 text-muted-foreground" />
-          </div>
-        </div>
-        <p class="font-medium text-lg mb-1">{{ search ? 'No contacts match your search' : 'No contacts yet' }}</p>
-        <p class="text-sm text-muted-foreground max-w-sm mx-auto">
+    <Empty v-else-if="contacts.length === 0" class="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon"><Icon name="lucide:users" /></EmptyMedia>
+        <EmptyTitle class="text-[15px] font-semibold">
+          {{ search ? 'No contacts match your search' : 'No contacts yet' }}
+        </EmptyTitle>
+        <EmptyDescription>
           Contacts appear here once someone reaches out to your project through your inbox.
-        </p>
-      </CardContent>
-    </Card>
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
 
     <!-- List -->
-    <template v-else>
-      <div class="space-y-2">
+    <div v-else class="space-y-3">
+      <div class="divide-y overflow-hidden rounded-lg border bg-card">
         <NuxtLink
           v-for="item in contacts"
           :key="item.id"
           :to="`/inbox/contacts/${item.id}`"
           prefetch-on="interaction"
-          class="flex items-center justify-between rounded-lg border bg-card p-4 cursor-pointer hover:bg-accent/50 transition-colors"
+          class="flex items-center justify-between gap-3 px-4 py-3 cursor-pointer hover:bg-muted/50 transition-colors"
         >
           <div class="flex items-center gap-3 min-w-0 flex-1">
-            <Avatar class="h-9 w-9 shrink-0">
+            <Avatar class="h-8 w-8 shrink-0">
               <AvatarFallback>{{ initials(item.name || item.email) }}</AvatarFallback>
             </Avatar>
             <div class="min-w-0">
-              <p class="font-medium truncate">{{ item.name || item.email || 'Unnamed contact' }}</p>
-              <p v-if="item.name && item.email" class="text-sm text-muted-foreground truncate">
+              <p class="text-sm font-medium truncate">{{ item.name || item.email || 'Unnamed contact' }}</p>
+              <p v-if="item.name && item.email" class="text-[13px] text-muted-foreground truncate">
                 {{ item.email }}
               </p>
             </div>
           </div>
-          <div class="flex items-center gap-3 shrink-0 ml-4">
-            <Badge v-if="item.blockedAt" variant="outline" class="text-xs">Blocked</Badge>
+          <div class="flex items-center gap-3 shrink-0">
+            <Badge v-if="item.blockedAt" variant="danger">Blocked</Badge>
             <span class="text-xs text-muted-foreground">{{ formatDate(item.createdAt) }}</span>
             <Icon name="lucide:chevron-right" class="w-4 h-4 text-muted-foreground" />
           </div>
         </NuxtLink>
       </div>
 
-      <div v-if="hasMore" class="flex justify-center pt-2">
+      <div v-if="hasMore" class="flex justify-center">
         <Button variant="outline" size="sm" :disabled="isLoadingMore" @click="loadContacts(false)">
           <Icon v-if="isLoadingMore" name="lucide:loader-2" class="w-4 h-4 mr-2 animate-spin" />
           {{ isLoadingMore ? 'Loading...' : 'Load more' }}
         </Button>
       </div>
-    </template>
+    </div>
   </PageContainer>
 </template>
 
