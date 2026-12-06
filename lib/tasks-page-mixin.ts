@@ -25,12 +25,21 @@ const tasksPageMixin = {
       members: [] as { userId: string; name: string; email: string; image: string | null }[],
       // Epic choices for filters and selects: { id, key, title, status }
       epics: [] as { id: string; key: string; title: string; status: string }[],
+      epicsRequest: 0,
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
       unsubscribeTasks: null as null | (() => void),
       unregisterReconnect: null as null | (() => void),
     }
+  },
+
+  watch: {
+    // Epics belong to one project: drop the old choices and any answer still on its way.
+    'project.id'(this: Host) {
+      this.epics = []
+      this.epicsRequest++
+    },
   },
 
   computed: {
@@ -132,10 +141,11 @@ const tasksPageMixin = {
 
     async loadEpics(this: Host) {
       if (!this.project?.id) return
-      const run = this.bootstrapRun
+      const projectId = this.project.id
+      const request = ++this.epicsRequest
       try {
         const response: any = await $fetch(this.tasksApi('/epics'))
-        if (run === this.bootstrapRun) this.epics = response?.data || []
+        if (request === this.epicsRequest && this.project?.id === projectId) this.epics = response?.data || []
       } catch {
         // Tasks still work; a failed refresh keeps the choices already shown.
       }
