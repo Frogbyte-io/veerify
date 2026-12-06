@@ -192,6 +192,15 @@
         </CardContent>
       </Card>
     </div>
+
+    <TaskQuickCreateDialog
+      v-if="project && ready"
+      v-model:open="showCreate"
+      :project-id="project.id"
+      :members="members"
+      :default-status="createStatus"
+      @created="onCreated"
+    />
   </PageContainer>
 </template>
 
@@ -210,6 +219,7 @@ import {
 } from '~/lib/tasks'
 import {
   groupBoardColumns,
+  isQuickCreateKey,
   moveAnchors,
   parseTaskFilters,
   sortTasks,
@@ -232,6 +242,8 @@ export default {
       filters: parseTaskFilters(this.$route.query),
       sort: { key: 'key', direction: 'desc' },
       listRequest: 0,
+      showCreate: false,
+      createStatus: 'backlog',
       refreshError: null,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -269,6 +281,14 @@ export default {
 
   created() {
     useHead({ title: 'Tasks' })
+  },
+
+  mounted() {
+    document.addEventListener('keydown', this.onKeydown)
+  },
+
+  beforeUnmount() {
+    document.removeEventListener('keydown', this.onKeydown)
   },
 
   methods: {
@@ -349,8 +369,21 @@ export default {
     },
 
     openCreate(status) {
-      // Filled in by the quick-create dialog (next task); kept as a hook so the header renders now.
+      if (!this.ready) return
       this.createStatus = status
+      this.showCreate = true
+    },
+
+    onKeydown(event) {
+      if (this.showCreate || !isQuickCreateKey(event)) return
+      // Another dialog or menu is open: N belongs to it.
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return
+      event.preventDefault()
+      this.openCreate('backlog')
+    },
+
+    async onCreated() {
+      await this.fetchTasks()
     },
 
     async onDragEnd(evt) {
