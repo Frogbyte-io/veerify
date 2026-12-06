@@ -20,7 +20,7 @@
             :class="[
               'flex w-full items-center whitespace-nowrap text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               // Small screens: underline tab
-              '-mb-px h-10 border-b-2 lg:mb-0 lg:h-8 lg:rounded-md lg:border-b-0 lg:px-2.5',
+              'h-10 border-b-2 lg:h-8 lg:rounded-md lg:border-b-0 lg:px-2.5',
               activeTab === tab.id
                 ? 'border-primary font-medium text-foreground lg:bg-accent'
                 : 'border-transparent text-muted-foreground hover:text-foreground lg:hover:bg-accent/60',

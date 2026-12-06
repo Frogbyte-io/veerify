@@ -5,15 +5,15 @@ Veerify's dashboard is compact and flat. This page is the reference for building
 
 ## Decisions
 
-| Area      | Choice                                                                             |
-| --------- | ---------------------------------------------------------------------------------- |
-| Neutrals  | Slate: hue 255, faint chroma. `background < card < muted/accent < border < input`  |
-| Primary   | Calm blue `oklch(0.53 0.17 258)` light, `oklch(0.62 0.165 258)` dark               |
-| Status    | `success`, `warning`, `destructive`, `info` tokens (Tailwind `text-success`, etc.) |
-| Density   | 32px controls (`h-8`), 12px row padding, 14px text, 13px secondary text            |
-| Radius    | `--radius: 0.5rem`: controls `rounded-md` (6px), panels `rounded-lg` (8px)         |
-| Elevation | Flat. Borders only; shadows only on popovers, menus, dialogs, sheets and toasts    |
-| Type      | Geist (sans), Geist Mono (code, ids, numbers in tables). Page titles 22px semibold |
+| Area      | Choice                                                                                                               |
+| --------- | -------------------------------------------------------------------------------------------------------------------- |
+| Neutrals  | Slate: hue 255, faint chroma. `background < card < muted/accent < border < input`                                    |
+| Primary   | Calm blue `oklch(0.53 0.17 258)` light, `oklch(0.62 0.165 258)` dark                                                 |
+| Status    | `success`, `warning`, `destructive`, `info` tokens (Tailwind `text-success`, etc.)                                   |
+| Density   | 32px controls (`h-8`), 12px row padding, 14px text, 13px secondary text                                              |
+| Radius    | `--radius: 0.5rem`: controls `rounded-md` (6px), panels `rounded-lg` (8px)                                           |
+| Elevation | Flat. Borders only; shadows on popovers, menus, dialogs, sheets and toasts (form controls keep shadcn's `shadow-xs`) |
+| Type      | Geist (sans), Geist Mono (code, ids, numbers in tables). Page titles 22px semibold                                   |
 
 ## Rules
 

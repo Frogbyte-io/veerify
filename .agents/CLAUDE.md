@@ -43,7 +43,7 @@ Veerify is a feedback management and verification platform built with **Nuxt 3**
 ├── components/
 │   ├── settings/                # Settings tab components (Profile, Security, etc.)
 │   ├── sidebar/                 # AppSidebar, NavUser, ProjectSwitcher
-│   └── ui/                      # shadcn-vue auto-generated components — do NOT edit by hand
+│   └── ui/                      # shadcn-vue components (CLI-generated + density tweaks, see docs/ui.md)
 ├── layouts/
 │   ├── clean.vue                # Minimal layout for auth pages
 │   └── dashboard.vue            # Full layout: sidebar + header + slot
@@ -627,7 +627,7 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
 ## Rules for AI Assistants
 
 1. **Use Options API exclusively.** Never introduce `<script setup>` or Composition API imports.
-2. **Treat `components/ui/` as generated** — add components with `npx shadcn-vue@latest add <component>`, then reapply the local density/import changes listed in `docs/ui.md`. Change the look through tokens in `assets/css/main.css`, not per-component overrides.
+2. **Treat `components/ui/` as generated** — add components with `npx shadcn-vue@latest add <component>`, then reapply the local density/import changes listed in `docs/ui.md`. Beyond those tweaks, change the look through tokens in `assets/css/main.css`.
 3. **Always authenticate** new server API routes with `requireAuth` (or `requireAuthWithResolvedProject` / `requireAuthWithOrganization`) from `server/utils/`, not `auth.api.getSession()` (which rejects personal API keys). Use `requireInteractiveSession` for actions API keys must not perform.
 4. **Use `createError()`** for all server-side errors — never throw plain exceptions.
 5. **Use `import.meta.client` / `import.meta.server`** — never `process.client` or `process.server`.

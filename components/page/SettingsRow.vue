@@ -5,7 +5,7 @@
     :class="[
       'flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left',
       interactive
-        ? 'transition-colors hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50'
+        ? 'transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50'
         : '',
       stack ? 'flex-col items-stretch sm:flex-row sm:items-center' : '',
       muted ? '[&>[data-row-icon]]:opacity-60 [&>[data-row-text]]:opacity-60' : '',
@@ -67,7 +67,8 @@ export default {
   },
   computed: {
     interactive() {
-      return this.tag !== 'div' && this.tag !== 'li'
+      // Only real controls: a button, a link, or a component such as NuxtLink
+      return ['button', 'a', 'NuxtLink'].includes(this.tag) || typeof this.tag === 'object'
     },
   },
 }

@@ -408,10 +408,12 @@
               <span class="text-sm font-semibold tabular-nums">{{ item.commentCount }}</span>
             </SettingsRow>
             <SettingsRow label="Category">
-              <span class="text-sm text-muted-foreground">{{ item.category?.name || 'Uncategorized' }}</span>
+              <span class="block max-w-48 text-right text-sm break-words text-muted-foreground">
+                {{ item.category?.name || 'Uncategorized' }}
+              </span>
             </SettingsRow>
             <SettingsRow label="Type">
-              <span class="text-sm text-muted-foreground">
+              <span class="block max-w-48 text-right text-sm break-words text-muted-foreground">
                 {{ feedbackTypeLabel(item.tag) || item.tag || 'Unspecified' }}
               </span>
             </SettingsRow>

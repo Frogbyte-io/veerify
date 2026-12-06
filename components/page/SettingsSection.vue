@@ -1,13 +1,9 @@
 <template>
-  <section
-    :class="['grid min-w-0 gap-3', layout === 'columns' ? 'lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8' : '']"
-    :aria-labelledby="title ? headingId : undefined"
-  >
+  <section :class="['grid min-w-0 gap-3', layout === 'columns' ? 'lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8' : '']">
     <div v-if="title || $slots.title || $slots.actions" class="flex min-w-0 items-start justify-between gap-3">
       <div class="min-w-0">
         <h2
           v-if="title || $slots.title"
-          :id="headingId"
           class="flex items-center gap-2 text-[15px] leading-6 font-semibold text-foreground"
         >
           <Icon v-if="icon" :name="icon" class="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -70,15 +66,6 @@ export default {
     tone: { type: String, default: 'default', validator: (value) => ['default', 'danger', 'warning'].includes(value) },
     footerAlign: { type: String, default: 'end', validator: (value) => ['end', 'between'].includes(value) },
     layout: { type: String, default: 'stacked', validator: (value) => ['stacked', 'columns'].includes(value) },
-  },
-  computed: {
-    // Derived from the title (not a counter) so SSR and the client agree
-    headingId() {
-      return `section-${(this.title || 'untitled')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')}`
-    },
   },
 }
 </script>

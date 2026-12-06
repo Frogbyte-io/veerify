@@ -9,28 +9,27 @@
       <span v-if="pendingUsageLine" class="whitespace-nowrap" data-testid="support-sending-domains-pending-usage">
         {{ pendingUsageLine }}
       </span>
+      <!-- Below the heading (not beside the button) so it never crowds the header on phones -->
+      <span
+        v-if="canManage && data?.enabled && addDisabledReason"
+        id="support-sending-domain-add-reason"
+        class="mt-1 block text-xs"
+        data-testid="support-sending-domain-add-reason"
+      >
+        {{ addDisabledReason }}
+      </span>
     </template>
     <template v-if="canManage && data?.enabled" #actions>
-      <div class="flex flex-col items-end gap-1">
-        <Button
-          size="sm"
-          :disabled="Boolean(addDisabledReason)"
-          :aria-describedby="addDisabledReason ? 'support-sending-domain-add-reason' : undefined"
-          data-testid="support-sending-domain-add"
-          @click="openAddDialog"
-        >
-          <Icon name="lucide:plus" class="mr-1 h-4 w-4" aria-hidden="true" />
-          Add domain
-        </Button>
-        <p
-          v-if="addDisabledReason"
-          id="support-sending-domain-add-reason"
-          class="max-w-xs text-right text-xs text-muted-foreground"
-          data-testid="support-sending-domain-add-reason"
-        >
-          {{ addDisabledReason }}
-        </p>
-      </div>
+      <Button
+        size="sm"
+        :disabled="Boolean(addDisabledReason)"
+        :aria-describedby="addDisabledReason ? 'support-sending-domain-add-reason' : undefined"
+        data-testid="support-sending-domain-add"
+        @click="openAddDialog"
+      >
+        <Icon name="lucide:plus" class="mr-1 h-4 w-4" aria-hidden="true" />
+        Add domain
+      </Button>
     </template>
 
     <div v-if="isLoading" class="space-y-2 p-4" data-testid="support-sending-domains-loading">
