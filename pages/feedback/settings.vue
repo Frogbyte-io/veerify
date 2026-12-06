@@ -99,6 +99,8 @@ export default {
       const token = ++this.loadToken
       if (!options.silent) this.isLoading = true
       this.error = null
+      // Leaving the no-project view: show the loading state rather than an empty page while it refreshes.
+      if (this.noProject) this.isLoading = true
       this.noProject = false
       try {
         let context = await loadActiveProject({ force: Boolean(options.silent) })
