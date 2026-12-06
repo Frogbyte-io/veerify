@@ -2,7 +2,7 @@ import { createError } from 'h3'
 import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { taskProjectSettings, type TaskProjectSettingsRow } from '~/server/database/schema/tasks'
-import { deriveTaskKey, TASK_KEY_PATTERN } from '~/lib/tasks'
+import { deriveTaskKey, isReservedTaskKey, TASK_KEY_PATTERN } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { isUniqueViolation } from '~/server/utils/support-errors'
 
@@ -60,6 +60,13 @@ export async function updateTaskSettings(
         ErrorCode.VALIDATION_ERROR,
         'Key must be 2-10 uppercase letters or digits, starting with a letter'
       ),
+    })
+  }
+  if (patch.key !== undefined && isReservedTaskKey(patch.key)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'ME is reserved for personal tasks'),
     })
   }
   try {
