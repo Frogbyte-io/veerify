@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
-import { taskCounter } from '~/server/database/schema/tasks'
+import { taskCounter, taskPersonalCounter } from '~/server/database/schema/tasks'
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -39,4 +39,21 @@ export async function allocateTaskNumber(tx: Tx, projectId: string): Promise<num
     .set({ nextNumber: row.nextNumber + 1 })
     .where(eq(taskCounter.projectId, projectId))
   return row.nextNumber
+}
+
+/** Next personal task number (`ME-n`) for a user; same algorithm as `allocateTaskNumber`, never reused. */
+export async function allocatePersonalTaskNumber(tx: Tx, userId: string): Promise<number> {
+  const inserted = await tx
+    .insert(taskPersonalCounter)
+    .values({ userId, nextNumber: 2 })
+    .onConflictDoNothing()
+    .returning({ userId: taskPersonalCounter.userId })
+  if (inserted.length > 0) return 1
+  const [row] = await tx
+    .update(taskPersonalCounter)
+    .set({ nextNumber: sql`${taskPersonalCounter.nextNumber} + 1` })
+    .where(eq(taskPersonalCounter.userId, userId))
+    .returning({ next: taskPersonalCounter.nextNumber })
+  if (!row) throw new Error(`task_personal_counter row for user ${userId} vanished`)
+  return row.next - 1
 }

@@ -7,7 +7,8 @@ import { taskComment, taskMention, type TaskCommentRow } from '~/server/database
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import { syncTaskMentions } from './mentions'
+import { assertNoNewMentions, syncTaskMentions } from './mentions'
+import { toSpace, type SpaceRef } from './space'
 
 export type TaskCommentDto = {
   id: string
@@ -77,13 +78,15 @@ export async function listTaskComments(taskId: string): Promise<TaskCommentDto[]
   }))
 }
 
-/** Adds a comment; `mentionedUserIds` are the people to notify. */
+/** Adds a comment; `mentionedUserIds` are the people to notify (never anyone on a personal task). */
 export async function createTaskComment(
-  projectId: string,
+  spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
   input: CreateTaskCommentInput
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
+  const space = toSpace(spaceRef)
+  if (space.kind === 'personal') assertNoNewMentions('', input.body)
   const { row, mentionedUserIds } = await db.transaction(async (tx) => {
     const [inserted] = await tx
       .insert(taskComment)
@@ -95,7 +98,15 @@ export async function createTaskComment(
         internal: input.internal ?? false,
       })
       .returning()
-    const mentioned = await syncTaskMentions(tx, { projectId, taskId, commentId: inserted!.id, body: input.body })
+    const mentioned =
+      space.kind === 'project'
+        ? await syncTaskMentions(tx, {
+            projectId: space.projectId,
+            taskId,
+            commentId: inserted!.id,
+            body: input.body,
+          })
+        : []
     return { row: inserted!, mentionedUserIds: mentioned }
   })
   return { comment: await toDto(row), mentionedUserIds }
@@ -103,7 +114,7 @@ export async function createTaskComment(
 
 /** Edits the caller's own comment (body and/or internal); only mentions new to it are returned. */
 export async function updateTaskComment(
-  projectId: string,
+  spaceRef: SpaceRef,
   taskId: string,
   commentId: string,
   actorUserId: string,
@@ -111,6 +122,8 @@ export async function updateTaskComment(
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
   const existing = await liveComment(taskId, commentId)
   if (existing.authorUserId !== actorUserId) fail(403, 'You can only edit your own comments')
+  const space = toSpace(spaceRef)
+  if (space.kind === 'personal' && patch.body !== undefined) assertNoNewMentions(existing.body, patch.body)
 
   const { row, mentionedUserIds } = await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -120,7 +133,9 @@ export async function updateTaskComment(
       .returning()
     if (!updated) fail(404, 'Comment not found')
     const mentioned =
-      patch.body === undefined ? [] : await syncTaskMentions(tx, { projectId, taskId, commentId, body: patch.body })
+      patch.body === undefined || space.kind === 'personal'
+        ? []
+        : await syncTaskMentions(tx, { projectId: space.projectId, taskId, commentId, body: patch.body })
     return { row: updated, mentionedUserIds: mentioned }
   })
   return { comment: await toDto(row), mentionedUserIds }
@@ -128,7 +143,7 @@ export async function updateTaskComment(
 
 /** Soft-deletes a comment: the author's own, or any comment for a project admin (`canManage`). */
 export async function deleteTaskComment(
-  _projectId: string,
+  _space: SpaceRef,
   taskId: string,
   commentId: string,
   actor: { id: string; canManage: boolean }
