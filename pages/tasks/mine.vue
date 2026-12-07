@@ -132,6 +132,8 @@ export default {
       loadingMore: false,
       error: null,
       refreshError: null,
+      // A refresh asked for while the first page loads runs once it is in (that answer may predate the change).
+      refreshQueued: false,
       request: 0,
       userId: null,
       showCreate: false,
@@ -230,7 +232,13 @@ export default {
       } catch (err) {
         if (request === this.request) this.error = apiErrorMessage(err, 'Could not load your tasks')
       } finally {
-        if (request === this.request) this.loading = false
+        if (request === this.request) {
+          this.loading = false
+          if (this.refreshQueued) {
+            this.refreshQueued = false
+            if (!this.error) this.refresh()
+          }
+        }
       }
     },
 
@@ -244,6 +252,7 @@ export default {
         if (request !== this.request) return
         this.tasks = appendTasks(this.tasks, response.data.tasks || [])
         this.hasMore = Boolean(response.data.hasMore)
+        this.refreshError = null
       } catch (err) {
         if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not load more tasks')
       } finally {
@@ -253,7 +262,10 @@ export default {
 
     /** Realtime: re-read everything shown so far, quietly; the list stays on errors. */
     async refresh() {
-      if (this.loading) return
+      if (this.loading) {
+        this.refreshQueued = true
+        return
+      }
       const request = ++this.request
       // Load more waits: its rows would be replaced by this refresh's answer.
       this.loadingMore = true
