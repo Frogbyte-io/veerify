@@ -67,12 +67,14 @@ const createTaskObject = z.object({
   recurrence: taskFields.recurrence.optional(),
   // Links the new task to this feedback post of the same project.
   feedbackId: z.string().min(1).optional(),
+  // Links the new task to this Inbox conversation (the route checks access and, for a project task, its project).
+  inboxConversationId: z.string().min(1).optional(),
 })
 
 export const createTaskSchema = createTaskObject.superRefine(datesInOrder)
 
 export const updateTaskSchema = createTaskObject
-  .omit({ feedbackId: true })
+  .omit({ feedbackId: true, inboxConversationId: true })
   .partial()
   // Linking is its own endpoint: refuse instead of silently dropping it.
   .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
@@ -83,7 +85,11 @@ export const updateTaskSchema = createTaskObject
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
  * with 400 instead of the schema dropping them silently.
  */
-export const updatePersonalTaskSchema = createTaskObject.partial().superRefine(notEmpty).superRefine(datesInOrder)
+export const updatePersonalTaskSchema = createTaskObject
+  .omit({ inboxConversationId: true })
+  .partial()
+  .superRefine(notEmpty)
+  .superRefine(datesInOrder)
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),

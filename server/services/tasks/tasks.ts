@@ -21,6 +21,7 @@ import {
 import { db } from '~/server/database/drizzle'
 import { organization, user } from '~/server/database/schema/auth'
 import { project } from '~/server/database/schema/feedback'
+import { conversation } from '~/server/database/schema/support'
 import {
   epic,
   task,
@@ -167,6 +168,23 @@ async function assertAssignable(projectId: string, assigneeIds: string[] | undef
   }
 }
 
+/** A conversation to link must still exist; held (`for share`) until the task is stored. */
+async function assertLiveConversation(tx: Tx, conversationId: string | undefined) {
+  if (!conversationId) return
+  const [row] = await tx
+    .select({ id: conversation.id })
+    .from(conversation)
+    .where(and(eq(conversation.id, conversationId), isNull(conversation.deletedAt)))
+    .for('share')
+  if (!row) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
+    })
+  }
+}
+
 async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | null | undefined) {
   if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
 }
@@ -298,6 +316,7 @@ export async function createTaskDetailed(
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
     await assertProjectEpic(tx, project.id, input.epicId)
+    await assertLiveConversation(tx, input.inboxConversationId)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
     const [inserted] = await tx
@@ -313,6 +332,7 @@ export async function createTaskDetailed(
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
         recurrence: input.recurrence ?? null,
+        inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -350,6 +370,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
   const status = input.status ?? 'backlog'
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
+    await assertLiveConversation(tx, input.inboxConversationId)
     const number = await allocatePersonalTaskNumber(tx, userId)
     const position = positionBetween(await lastPosition(tx, space, status), null)
     const [inserted] = await tx
@@ -364,6 +385,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
         recurrence: input.recurrence ?? null,
+        inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -632,6 +654,8 @@ export type AcrossFilters = {
   /** A due bucket, measured from `today` (the viewer's calendar date). */
   due?: DueFilter
   today?: string
+  /** Tasks created from this Inbox conversation. */
+  inboxConversationId?: string
 }
 
 /**
@@ -665,6 +689,7 @@ export async function listTasksAcross(params: {
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))
   conditions.push(...dueConditions(filters.due, filters.today))
+  if (filters.inboxConversationId) conditions.push(eq(task.inboxConversationId, filters.inboxConversationId))
   if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
   else if (filters.assignee === 'none') {
     conditions.push(

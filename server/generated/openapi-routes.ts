@@ -15529,6 +15529,48 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/support/conversations/{id}/tasks": {
+    "get": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Tasks created from a conversation",
+      "description": "The tasks linked to this Inbox conversation that the caller can open: tasks of projects they can open with Tasks on, and their own personal tasks (never anyone else's). `createIn` is the conversation's project when the caller can create tasks there, else null (a new task then goes to their personal tasks). Requires access to the conversation's inbox. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listConversationTasks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks, createIn }`: tasks (as the task list returns them, newest update first, at most 100) and `createIn` ({ id, name } or null)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this conversation's inbox"
+        },
+        "404": {
+          "description": "Conversation not found"
+        }
+      }
+    }
+  },
   "/api/support/conversations/combined": {
     "get": {
       "tags": [
@@ -18135,7 +18177,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Create a task",
-      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. With `projectId` = `personal` it creates a personal task (`ME-12`) visible only to the caller, without assignees, epic, feedback link or mentions. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. With `projectId` = `personal` it creates a personal task (`ME-12`) visible only to the caller, without assignees, epic, feedback link or mentions. `inboxConversationId` links an Inbox conversation the caller can open (403/404 otherwise); a project task only one of that same project (400 otherwise). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTask",
       "security": [
         {
@@ -18272,6 +18314,10 @@ export const openapiPaths = {
                 "feedbackId": {
                   "type": "string",
                   "description": "Links the new task to this feedback post of the project"
+                },
+                "inboxConversationId": {
+                  "type": "string",
+                  "description": "Links the new task to this Inbox conversation, which the caller must be able to open; a project task only to a conversation of the same project"
                 }
               }
             }
