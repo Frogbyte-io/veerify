@@ -126,7 +126,12 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     const [row] = await db.select().from(account).where(eq(account.userId, existing.id))
     expect(row.accountId).toBe(String(githubId))
     expect(row.accessToken).not.toContain('ghu_')
-    expect(await decryptOAuthToken(row.accessToken!, await auth.$context)).toBe(`ghu_${githubId}`)
+    expect(
+      await decryptOAuthToken(
+        row.accessToken!,
+        (await auth.$context) as unknown as Parameters<typeof decryptOAuthToken>[1]
+      )
+    ).toBe(`ghu_${githubId}`)
     const [owner] = await db.select().from(user).where(eq(user.id, existing.id))
     expect(owner.githubId).toBe(String(githubId))
   })
