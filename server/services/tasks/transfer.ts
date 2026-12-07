@@ -44,7 +44,7 @@ async function mayLinkConversation(tx: Tx, conversationId: string, userId: strin
     return linked.projectId === projectId && !linked.deletedAt
   } catch (err) {
     // Only "cannot open it" clears the link; anything else (a database error) fails the move.
-    const statusCode = (err as { statusCode?: number }).statusCode
+    const statusCode = (err as { statusCode?: number } | null)?.statusCode
     if (statusCode === 403 || statusCode === 404) return false
     throw err
   }
