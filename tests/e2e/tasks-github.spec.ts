@@ -183,7 +183,8 @@ test('a workspace member sees the GitHub status in Tasks settings but cannot man
   try {
     member = await createWorkspaceMember(page.request)
     await login(page, { email: member.email, password: member.password })
-    expect((await page.request.post('/api/workspace/github/install')).status()).toBe(403)
+    const install = await page.request.post('/api/workspace/github/install', { data: { organizationId } })
+    expect(install.status()).toBe(403)
     expect((await page.request.get('/api/workspace/github')).status()).toBe(403)
 
     await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
