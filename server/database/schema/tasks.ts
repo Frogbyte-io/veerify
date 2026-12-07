@@ -309,9 +309,52 @@ export const taskKeyRedirect = pgTable(
   })
 )
 
+/**
+ * A saved view: a scope (one project, All projects or My tasks), layout, grouping, filters and shown properties
+ * (`lib/task-views.ts`), shown as a tab on its page. A query, not a list: viewers only ever see tasks they can open.
+ * `private` views are their owner's alone; `workspace` views show to every member of `organizationId` (who can open
+ * the project, for a project view). Only the owner and workspace owners/admins change a shared view.
+ */
+export const taskView = pgTable(
+  'task_view',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => project.id, { onDelete: 'cascade' }),
+    // 'project' | 'all' | 'mine'
+    scope: text('scope').notNull(),
+    ownerUserId: text('owner_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    // 'private' | 'workspace'
+    visibility: text('visibility').notNull().default('private'),
+    name: text('name').notNull(),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull(),
+    position: doublePrecision('position').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    tabsIdx: index('task_view_tabs_idx').on(table.organizationId, table.scope, table.projectId),
+    scopeCheck: check('task_view_scope_check', sql`${table.scope} in ('project','all','mine')`),
+    visibilityCheck: check('task_view_visibility_check', sql`${table.visibility} in ('private','workspace')`),
+    projectCheck: check(
+      'task_view_project_check',
+      sql`(${table.scope} = 'project') = (${table.projectId} is not null)`
+    ),
+  })
+)
+
 export type TaskRow = typeof task.$inferSelect
 export type EpicRow = typeof epic.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
+export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
