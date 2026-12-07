@@ -1,5 +1,9 @@
 <template>
   <SettingsSection title="Security" description="Manage your account security and authentication settings.">
+    <div class="p-4">
+      <SettingsConnectedAccounts />
+    </div>
+
     <!-- Password Change Section -->
     <div class="p-4">
       <h3 class="mb-3 text-sm font-medium">Change Password</h3>
