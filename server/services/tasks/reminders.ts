@@ -8,7 +8,12 @@ import { isModuleEnabled } from '~/lib/modules'
 import { addDays, todayInZone } from '~/lib/task-timeline'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { createLogger } from '~/server/utils/logger'
-import { createNotification, prefersNotification } from '~/server/utils/notifications'
+import {
+  announceNotification,
+  insertNotification,
+  prefersNotification,
+  type CreateNotificationParams,
+} from '~/server/utils/notifications'
 import { hasProjectAccess } from '~/server/utils/project-access'
 
 const logger = createLogger('tasks')
@@ -52,8 +57,9 @@ export function reminderDueNow(params: { dueDate: string; now: Date; timeZone: s
 /**
  * The `tasks:due-reminders` job: tells each assignee of an open project task (or the owner of a personal task) on
  * its due date, at their reminder hour in their timezone, that it is due today. Recipients must still open the
- * project with Tasks on, and want `task_due` notifications. The `task_reminder` row is claimed first (unique per
- * task, person and due date), so a reminder goes out once, also with several instances running the job.
+ * project with Tasks on, and want `task_due` notifications. The `task_reminder` row (unique per task, person and
+ * due date) and the notification are stored in one transaction, so a reminder goes out once, also with several
+ * instances running the job, and one whose notification failed is tried again on the next run.
  */
 export async function runTaskDueReminders(now: Date = new Date()): Promise<{ sent: number }> {
   // Every timezone's today is within a day of the UTC date.
@@ -120,29 +126,37 @@ export async function runTaskDueReminders(now: Date = new Date()): Promise<{ sen
         if (!access.has(accessKey)) access.set(accessKey, await hasProjectAccess(row.projectId, userId))
         if (!access.get(accessKey)) continue
       }
-      const claimed = await db
-        .insert(taskReminder)
-        .values({
-          id: randomUUID(),
-          taskId: row.id,
-          userId,
-          kind: 'due',
-          dueDate: row.dueDate,
-          remindAt: now,
-          sentAt: now,
-        })
-        .onConflictDoNothing()
-        .returning({ id: taskReminder.id })
-      if (!claimed.length) continue
       const key = formatTaskKey(row.projectId ? (row.key ?? '') : PERSONAL_TASK_KEY, row.number)
-      await createNotification({
+      const params: CreateNotificationParams = {
         userId,
         type: 'task_due',
         title: `${key} is due today`,
         body: row.title,
         link: `/tasks/${key}`,
         projectId: row.projectId ?? undefined,
+      }
+      // The claim and the notification commit together: a failed notification leaves the reminder for next time.
+      const created = await db.transaction(async (tx) => {
+        const claimed = await tx
+          .insert(taskReminder)
+          .values({
+            id: randomUUID(),
+            taskId: row.id,
+            userId,
+            kind: 'due',
+            dueDate: row.dueDate,
+            remindAt: now,
+            sentAt: now,
+          })
+          .onConflictDoNothing()
+          .returning({ id: taskReminder.id })
+        if (!claimed.length) return null
+        const inserted = await insertNotification(params, tx)
+        if (!inserted) throw new Error('The notification was not stored')
+        return inserted
       })
+      if (!created) continue
+      announceNotification(created, params)
       sent++
     } catch (error) {
       logger.error('Failed to send a task due reminder', {

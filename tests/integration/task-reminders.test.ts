@@ -1,11 +1,11 @@
-import { and, eq, inArray, or } from 'drizzle-orm'
+import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { user } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { notification } from '../../server/database/schema/notifications'
-import { task as taskTable } from '../../server/database/schema/tasks'
+import { task as taskTable, taskReminder } from '../../server/database/schema/tasks'
 import { runTaskDueReminders } from '../../server/services/tasks/reminders'
 import { createPersonalTask, createTask, updateTask } from '../../server/services/tasks/tasks'
 import { taskFixture } from './task-fixtures'
@@ -120,6 +120,26 @@ describe('due-date reminders (real Postgres)', () => {
         .set({ settings: { tasksEnabled: true } })
         .where(eq(project.id, f.other.id))
     }
+  })
+
+  it('a notification that fails to store leaves the reminder unclaimed, and the next run sends it', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Retry', dueDate: TODAY, assigneeIds: [f.memberId] })
+    // Make the real notification insert fail for this user only (NOT VALID: existing rows are not checked).
+    await db.execute(
+      sql.raw(
+        `alter table notification add constraint task_reminders_test_fail check (user_id <> '${f.memberId}') not valid`
+      )
+    )
+    try {
+      await runTaskDueReminders(NOW)
+    } finally {
+      await db.execute(sql.raw('alter table notification drop constraint task_reminders_test_fail'))
+    }
+    expect(await db.select().from(taskReminder).where(eq(taskReminder.taskId, t.id))).toEqual([])
+    expect(await dueNotes(f.memberId)).toEqual([])
+
+    await runTaskDueReminders(NOW)
+    expect(await dueNotes(f.memberId)).toEqual([expect.objectContaining({ title: `${t.key} is due today` })])
   })
 
   it('reminds the owner of a personal task', async () => {

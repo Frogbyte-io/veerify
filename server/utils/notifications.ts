@@ -75,7 +75,7 @@ export function prefersNotification(
   return true
 }
 
-interface CreateNotificationParams {
+export interface CreateNotificationParams {
   userId: string
   type: NotificationType
   title: string
@@ -87,51 +87,65 @@ interface CreateNotificationParams {
   actorName?: string
 }
 
+type NotificationExecutor = Pick<typeof db, 'insert'>
+type NotificationRow = typeof notification.$inferSelect
+
+/**
+ * Inserts a notification row, on `executor` (a transaction) when given, so it commits or rolls back with the
+ * caller's write. Throws on failure. Call `announceNotification` once it has committed.
+ */
+export async function insertNotification(
+  params: CreateNotificationParams,
+  executor: NotificationExecutor = db
+): Promise<NotificationRow | undefined> {
+  const [created] = await executor
+    .insert(notification)
+    .values({
+      id: crypto.randomUUID(),
+      userId: params.userId,
+      type: params.type,
+      title: params.title,
+      body: params.body || null,
+      link: params.link || null,
+      feedbackId: params.feedbackId || null,
+      projectId: params.projectId || null,
+      actorUserId: params.actorUserId || null,
+      actorName: params.actorName || null,
+      isRead: false,
+      createdAt: new Date(),
+    })
+    .returning()
+  return created
+}
+
+/**
+ * Tells the user's connected clients and subscribed devices about a committed notification.
+ *
+ * Only the id travels on realtime: the client refetches through the normal authorized endpoint, so a
+ * subscription bug can leak the existence of a notification, never its contents. Push is fire and forget: a slow
+ * push service must never hold up the request that caused the notification.
+ */
+export function announceNotification(created: NotificationRow, params: CreateNotificationParams): void {
+  void publishRealtime(userChannel(params.userId), {
+    type: 'notification.created',
+    userId: params.userId,
+  })
+  void sendPushToUser(params.userId, {
+    title: params.title,
+    body: params.body,
+    link: params.link,
+    tag: created.id,
+    type: params.type,
+  })
+}
+
 /**
  * Creates an in-app notification for a single user.
  */
 export async function createNotification(params: CreateNotificationParams) {
   try {
-    const [created] = await db
-      .insert(notification)
-      .values({
-        id: crypto.randomUUID(),
-        userId: params.userId,
-        type: params.type,
-        title: params.title,
-        body: params.body || null,
-        link: params.link || null,
-        feedbackId: params.feedbackId || null,
-        projectId: params.projectId || null,
-        actorUserId: params.actorUserId || null,
-        actorName: params.actorName || null,
-        isRead: false,
-        createdAt: new Date(),
-      })
-      .returning()
-
-    // Announce to the user's connected clients across every instance.
-    //
-    // Only the id travels — the client refetches through the normal authorized
-    // endpoint. That is what makes this safe to broadcast: a subscription bug
-    // can leak the existence of a notification, never its contents.
-    if (created) {
-      void publishRealtime(userChannel(params.userId), {
-        type: 'notification.created',
-        userId: params.userId,
-      })
-
-      // Mirror to the user's subscribed devices (installed PWA / browser push). Fire and forget:
-      // a slow push service must never hold up the request that caused the notification.
-      void sendPushToUser(params.userId, {
-        title: params.title,
-        body: params.body,
-        link: params.link,
-        tag: created.id,
-        type: params.type,
-      })
-    }
-
+    const created = await insertNotification(params)
+    if (created) announceNotification(created, params)
     return created
   } catch (err) {
     logger.error('Failed to create notification', {

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('~/server/database/drizzle', () => ({ db: {} }))
 vi.mock('~/server/utils/notifications', () => ({
-  createNotification: vi.fn(),
+  insertNotification: vi.fn(),
+  announceNotification: vi.fn(),
   prefersNotification: () => true,
 }))
 vi.mock('~/server/utils/project-access', () => ({ hasProjectAccess: vi.fn() }))
