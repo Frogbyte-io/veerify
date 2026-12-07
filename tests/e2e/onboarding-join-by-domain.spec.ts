@@ -6,6 +6,7 @@ import { db } from './helpers/db'
 import { SEEDED_ORG_ID } from './helpers/workspace-members'
 import {
   account,
+  invitation,
   member,
   organization,
   organizationSignupDomain,
@@ -26,12 +27,19 @@ const PASSWORD = 'password123'
 
 test.setTimeout(90_000)
 
-type Fixture = { suffix: string; email: string; domain: string; userId: string | null; signupDomainId: string | null }
+type Fixture = {
+  suffix: string
+  email: string
+  domain: string
+  userId: string | null
+  signupDomainId: string | null
+  invitationId: string | null
+}
 
 function newFixture(): Fixture {
   const suffix = randomUUID().slice(0, 8)
   const email = `e2e-join-${suffix}@join-${suffix}.e2e-veerify.com`
-  return { suffix, email, domain: emailDomain(email) as string, userId: null, signupDomainId: null }
+  return { suffix, email, domain: emailDomain(email) as string, userId: null, signupDomainId: null, invitationId: null }
 }
 
 async function signUp(request: APIRequestContext, fixture: Fixture) {
@@ -52,6 +60,27 @@ async function claimDomainForSeededWorkspace(fixture: Fixture) {
   fixture.signupDomainId = id
 }
 
+async function inviteToSeededWorkspace(fixture: Fixture) {
+  const [owner] = await db
+    .select({ userId: member.userId })
+    .from(member)
+    .where(and(eq(member.organizationId, SEEDED_ORG_ID), eq(member.role, 'owner')))
+    .limit(1)
+  expect(owner, 'seeded workspace has no owner').toBeTruthy()
+  const id = randomUUID()
+  await db.insert(invitation).values({
+    id,
+    organizationId: SEEDED_ORG_ID,
+    email: fixture.email,
+    role: 'member',
+    status: 'pending',
+    expiresAt: new Date(Date.now() + 86_400_000),
+    inviterId: owner!.userId,
+  })
+  fixture.invitationId = id
+  return id
+}
+
 async function seededWorkspaceName() {
   const [org] = await db
     .select({ name: organization.name })
@@ -64,7 +93,7 @@ async function seededWorkspaceName() {
 
 /** Attempts every step, then reports the first failure, so one broken step never leaves the rest behind. */
 async function cleanup(fixture: Fixture, options: { joined?: boolean } = {}) {
-  const { userId, email, signupDomainId } = fixture
+  const { userId, email, signupDomainId, invitationId } = fixture
   const steps: Array<[string, () => Promise<unknown>]> = []
   if (options.joined && userId) {
     // Admin notifications are sent after the join commits; give them a moment so they can be removed too.
@@ -99,6 +128,9 @@ async function cleanup(fixture: Fixture, options: { joined?: boolean } = {}) {
       'delete membership',
       () => db.delete(member).where(and(eq(member.organizationId, SEEDED_ORG_ID), eq(member.userId, userId))),
     ])
+  }
+  if (invitationId) {
+    steps.push(['delete invitation', () => db.delete(invitation).where(eq(invitation.id, invitationId))])
   }
   if (signupDomainId) {
     steps.push([
@@ -249,6 +281,82 @@ test('a user on an unclaimed domain sees only the create-workspace form', async 
     await expect(page.getByLabel('Workspace name')).toBeVisible({ timeout: 20_000 })
     await expect(page.getByRole('heading', { name: 'Create your workspace' })).toBeVisible()
     await expect(page.getByTestId('onboarding-join-card')).toHaveCount(0)
+  } finally {
+    await cleanup(fixture)
+  }
+})
+
+test('a failed lookup shows a retryable error instead of the create-workspace form', async ({ page }) => {
+  const fixture = newFixture()
+  try {
+    const workspaceName = await seededWorkspaceName()
+    await signUp(page.request, fixture)
+    await db.update(user).set({ emailVerified: true }).where(eq(user.id, fixture.userId!))
+    await claimDomainForSeededWorkspace(fixture)
+    await loginViaProgrammaticPage(page, { email: fixture.email, password: PASSWORD })
+
+    let failures = 0
+    await page.route('**/api/onboarding/joinable-workspace', async (route) => {
+      failures += 1
+      await route.fulfill({ status: 500, contentType: 'application/json', body: '{"statusMessage":"boom"}' })
+    })
+
+    await page.goto('/onboarding')
+    const error = page.getByTestId('onboarding-join-lookup-error')
+    await expect(error).toBeVisible({ timeout: 20_000 })
+    await expect(error).toContainText('Could not check whether your team already uses Veerify.')
+    await expect(page.getByTestId('onboarding-form')).toHaveCount(0)
+    await expect(page.getByTestId('onboarding-join-card')).toHaveCount(0)
+    expect(failures).toBeGreaterThan(0)
+
+    await page.unroute('**/api/onboarding/joinable-workspace')
+    await error.getByRole('button', { name: 'Retry' }).click()
+
+    const card = page.getByTestId('onboarding-join-card')
+    await expect(card).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('onboarding-join-name')).toHaveText(workspaceName)
+    await expect(page.getByTestId('onboarding-join-lookup-error')).toHaveCount(0)
+  } finally {
+    await cleanup(fixture)
+  }
+})
+
+test('an invitation is accepted through the app, not through Better-Auth directly', async ({ page }) => {
+  const fixture = newFixture()
+  try {
+    await signUp(page.request, fixture)
+    await db.update(user).set({ emailVerified: true }).where(eq(user.id, fixture.userId!))
+    const invitationId = await inviteToSeededWorkspace(fixture)
+    await loginViaProgrammaticPage(page, { email: fixture.email, password: PASSWORD })
+
+    // Better-Auth's own accept route is refused: it checks membership outside the app's locks.
+    const direct = await page.request.post('/api/auth/organization/accept-invitation', {
+      headers: withOriginHeaders('/accept-invitation'),
+      data: { invitationId },
+    })
+    expect(direct.status()).toBe(403)
+    expect(await db.select({ id: member.id }).from(member).where(eq(member.userId, fixture.userId!))).toEqual([])
+
+    await page.goto(`/accept-invitation?id=${invitationId}`)
+    const accept = page.getByRole('button', { name: 'Accept invitation' })
+    await expect(accept).toBeEnabled({ timeout: 20_000 })
+    const acceptResponse = page.waitForResponse(
+      (r) => r.url().endsWith(`/api/invitations/${invitationId}/accept`) && r.request().method() === 'POST'
+    )
+    await accept.click()
+    const response = await acceptResponse
+    expect(response.status()).toBe(200)
+
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 30_000 })
+    const currentSession = await (await page.request.get('/api/auth/get-session')).json()
+    expect(currentSession?.session?.activeOrganizationId).toBe(SEEDED_ORG_ID)
+    const memberships = await db
+      .select({ role: member.role, organizationId: member.organizationId })
+      .from(member)
+      .where(eq(member.userId, fixture.userId!))
+    expect(memberships).toEqual([{ role: 'member', organizationId: SEEDED_ORG_ID }])
+    const [row] = await db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, invitationId))
+    expect(row?.status).toBe('accepted')
   } finally {
     await cleanup(fixture)
   }

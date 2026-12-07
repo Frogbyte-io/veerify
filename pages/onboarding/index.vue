@@ -2,7 +2,10 @@
   <NuxtLayout name="clean">
     <AuthCard wide :loading="isLoadingContext" :title="stepTitle" :description="stepDescription">
       <!-- Step Indicator -->
-      <div v-if="!isLoadingContext && !showJoinCard" class="mb-6 flex items-center justify-center">
+      <div
+        v-if="!isLoadingContext && !showJoinCard && !showJoinLookupError"
+        class="mb-6 flex items-center justify-center"
+      >
         <div v-for="(step, index) in steps" :key="step.key" class="flex items-center">
           <div
             class="flex h-7 w-7 items-center justify-center rounded-full text-[13px] font-medium transition-colors"
@@ -32,6 +35,28 @@
           </div>
         </div>
         <Skeleton class="h-8 w-full" />
+      </div>
+
+      <!-- Could not check for a workspace to join: retry, or create one only as an explicit choice -->
+      <div v-else-if="showJoinLookupError" data-testid="onboarding-join-lookup-error" class="space-y-4">
+        <div
+          class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          <span>Could not check whether your team already uses Veerify.</span>
+          <Button variant="outline" size="sm" :disabled="isCheckingJoinable" @click="lookupJoinableWorkspace">
+            <Icon v-if="isCheckingJoinable" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            Retry
+          </Button>
+        </div>
+        <Button
+          variant="link"
+          class="w-full"
+          data-testid="onboarding-create-instead"
+          :disabled="isCheckingJoinable"
+          @click="createInstead = true"
+        >
+          Create a new workspace instead
+        </Button>
       </div>
 
       <!-- Join the workspace that claims the user's email domain -->
@@ -304,6 +329,8 @@ export default {
 
       // Join by email domain: the workspace that claims the user's domain, if any
       joinableWorkspace: null,
+      joinLookupError: false,
+      isCheckingJoinable: false,
       userEmail: '',
       userEmailError: false,
       isLoadingEmail: false,
@@ -325,6 +352,11 @@ export default {
       return this.currentStep === 0 && !this.projectOnly && !this.createInstead && Boolean(this.joinableWorkspace)
     },
 
+    // Whether there is a workspace to join is unknown, so do not fall back to creating one on our own.
+    showJoinLookupError() {
+      return this.currentStep === 0 && !this.projectOnly && !this.createInstead && this.joinLookupError
+    },
+
     workspaceInitial() {
       return (this.joinableWorkspace?.name || '?').trim().charAt(0).toUpperCase()
     },
@@ -341,6 +373,7 @@ export default {
 
     stepTitle() {
       if (this.showJoinCard) return 'Join your team on Veerify'
+      if (this.showJoinLookupError) return 'Welcome to Veerify'
       if (this.currentStep === 0) {
         return this.projectOnly ? 'Create your first project' : 'Create your workspace'
       }
@@ -349,7 +382,7 @@ export default {
     },
 
     stepDescription() {
-      if (this.showJoinCard) return ''
+      if (this.showJoinCard || this.showJoinLookupError) return ''
       if (this.currentStep === 0) {
         return this.projectOnly
           ? `Your workspace ${this.createdOrgName} has no project yet. A project is a brand or product line with its own feedback, tools and public site.`
@@ -415,13 +448,28 @@ export default {
           }
         }
 
-        const joinable = await $fetch('/api/onboarding/joinable-workspace').catch(() => null)
+        await this.lookupJoinableWorkspace()
+      } finally {
+        this.isLoadingContext = false
+      }
+    },
+
+    // A failed lookup (network, 429, 5xx) is not "nothing to join": it shows a retryable error instead.
+    async lookupJoinableWorkspace() {
+      if (this.isCheckingJoinable) return
+      this.isCheckingJoinable = true
+      try {
+        const joinable = await $fetch('/api/onboarding/joinable-workspace')
         const workspace = joinable?.data?.workspace || null
         // The card names the user's address (domain line, verification prompt), so load it before showing the card.
         if (workspace) await this.loadUserEmail()
         this.joinableWorkspace = workspace
+        this.joinLookupError = false
+      } catch (error) {
+        console.error('Error looking up a workspace to join:', error)
+        this.joinLookupError = true
       } finally {
-        this.isLoadingContext = false
+        this.isCheckingJoinable = false
       }
     },
 
@@ -512,7 +560,13 @@ export default {
       this.isJoining = true
       this.joinError = ''
       try {
-        await $fetch('/api/onboarding/join', { method: 'POST', body: { slug: this.joinableWorkspace.slug } })
+        const response = await $fetch('/api/onboarding/join', {
+          method: 'POST',
+          body: { slug: this.joinableWorkspace.slug },
+        })
+        // The join is committed; switching again covers an activation that failed on the server.
+        const organizationId = response?.data?.organization?.id || this.joinableWorkspace.id
+        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } }).catch(() => null)
         clearDashboardBootstrapCache()
         await navigateTo('/dashboard')
       } catch (error) {
