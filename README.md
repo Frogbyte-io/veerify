@@ -186,14 +186,9 @@ APP_DOMAIN=veerify.io
 APP_DEPLOYMENT_MODE=self-hosted
 ```
 
-To enable GitHub repository connection in product settings, set OAuth credentials:
-
-```env
-GITHUB_CLIENT_ID=your-github-oauth-app-client-id
-GITHUB_CLIENT_SECRET=your-github-oauth-app-client-secret
-```
-
-Configure the GitHub OAuth app callback URL as `https://<your-dashboard-host>/api/auth/callback/github`. Veerify uses that Better Auth callback for sign-in and a nested callback below it for product-level GitHub repository authorization.
+"Sign in with GitHub" and the Tasks GitHub integration run on one GitHub App. Register it and set the six
+`GITHUB_APP_*` variables as described in [docs/github-app.md](docs/github-app.md); without them the GitHub sign-in
+button is shown disabled.
 
 To enable product logo/banner uploads, configure storage:
 
