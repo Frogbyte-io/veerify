@@ -117,7 +117,8 @@ export default {
   },
   methods: {
     params(offset, limit = PAGE) {
-      const params = { board: '1', limit: String(limit), offset: String(offset) }
+      // A list of every task, Done included (board retention is for the board).
+      const params = { limit: String(limit), offset: String(offset) }
       for (const name of ['assignee', 'type', 'priority']) if (this.filters[name]) params[name] = this.filters[name]
       return params
     },
@@ -126,6 +127,8 @@ export default {
     async load() {
       const request = ++this.request
       this.loading = true
+      // A Load more of the previous filters is dropped with them.
+      this.loadingMore = false
       this.error = null
       try {
         const response = await $fetch('/api/tasks/all', { query: this.params(0) })

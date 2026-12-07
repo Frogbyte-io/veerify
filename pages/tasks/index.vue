@@ -2,7 +2,7 @@
   <PageContainer width="full" data-testid="tasks-page">
     <PageHeader :title="pageTitle" :description="pageDescription">
       <template #actions>
-        <div class="flex items-center rounded-md border p-0.5">
+        <div v-if="gate !== 'all'" class="flex items-center rounded-md border p-0.5">
           <Button
             data-testid="tasks-view-board"
             size="sm"
