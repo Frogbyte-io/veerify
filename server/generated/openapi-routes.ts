@@ -2937,7 +2937,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App install check (OAuth callback)",
-      "description": "GitHub's OAuth callback for the install flow. Links the pending installation to the workspace only when the `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub lists the installation among the user's, and it belongs to this App. The OAuth token is only used for that check and then revoked. A candidate that came back to the Setup URL without the flow's `state` is only verified here and goes back to the confirmation page for a final confirmation. Otherwise ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested, removed, denied, taken, expired, failed). Not an API for clients.\n",
+      "description": "GitHub's OAuth callback for the install flow. Links the pending installation to the workspace only when the `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub lists the installation among the user's, it belongs to this App, and the user administers its GitHub account (is that personal account, or an active admin of that organization). The OAuth token is only used for that check and then revoked. A candidate that came back to the Setup URL without the flow's `state` is only verified here and goes back to the confirmation page for a final confirmation. Otherwise ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, removed, denied, taken, expired, failed). Not an API for clients.\n",
       "operationId": "githubAppAuthorize",
       "parameters": [
         {
@@ -2964,8 +2964,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "302": {
-          "description": "Back to Workspace settings with the outcome",
-          "or to the confirmation page": null
+          "description": "Back to Workspace settings with the outcome, or to the confirmation page"
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
@@ -3016,8 +3015,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Personal API keys",
-          "or a cross-site request": null
+          "description": "Personal API keys, or a cross-site request"
         },
         "404": {
           "description": "Nothing waits for confirmation"
@@ -3101,9 +3099,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "302": {
-          "description": "To GitHub's OAuth page",
-          "the confirmation page": null,
-          "or Workspace settings with the outcome": null
+          "description": "To GitHub's OAuth page, the confirmation page, or Workspace settings with the outcome"
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
@@ -3117,7 +3113,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App webhook receiver",
-      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation` and `installation_repositories`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused. Called by GitHub, not by clients.\n",
+      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation` and `installation_repositories`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused; 1000 deliveries a minute per client IP. Called by GitHub, not by clients.\n",
       "operationId": "githubAppWebhook",
       "parameters": [
         {
@@ -3165,14 +3161,16 @@ export const openapiPaths = {
           "description": "{ result: ignored }: an event Veerify does not handle yet"
         },
         "400": {
-          "description": "Missing delivery or event header",
-          "or a body that is not JSON": null
+          "description": "Missing delivery or event header, or a body that is not JSON"
         },
         "401": {
           "description": "Missing or invalid signature"
         },
         "413": {
           "description": "Body too large"
+        },
+        "429": {
+          "description": "Too many requests"
         },
         "503": {
           "description": "GitHub is not set up on this server"
@@ -20488,8 +20486,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off": null
+          "description": "No access to this project, or Tasks is off"
         },
         "404": {
           "description": "Project not found"
@@ -21956,9 +21953,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not an owner or admin of that workspace",
-          "an API key": null,
-          "or a cross-site request": null
+          "description": "Not an owner or admin of that workspace, an API key, or a cross-site request"
         },
         "503": {
           "description": "GitHub is not set up on this server"
@@ -22008,8 +22003,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not an owner or admin of that workspace",
-          "or an API key": null
+          "description": "Not an owner or admin of that workspace, an API key, or a cross-site request"
         },
         "404": {
           "description": "Installation not found in this workspace"

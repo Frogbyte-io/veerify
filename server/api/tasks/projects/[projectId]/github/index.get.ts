@@ -20,7 +20,7 @@
  *     responses:
  *       200: { description: "accounts[] ({ login, type, suspended })" }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project not found }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */

@@ -9,7 +9,7 @@
  *       `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check.
  *       Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers
  *       `duplicate`. Handles `ping`, `installation` and `installation_repositories`; other events answer 202 and
- *       are not stored yet. Bodies above 25 MiB are refused. Called by GitHub, not by clients.
+ *       are not stored yet. Bodies above 25 MiB are refused; 1000 deliveries a minute per client IP. Called by GitHub, not by clients.
  *     operationId: githubAppWebhook
  *     parameters:
  *       - in: header
@@ -32,18 +32,20 @@
  *     responses:
  *       200: { description: "{ result: processed | duplicate }" }
  *       202: { description: "{ result: ignored }: an event Veerify does not handle yet" }
- *       400: { description: Missing delivery or event header, or a body that is not JSON }
+ *       400: { description: "Missing delivery or event header, or a body that is not JSON" }
  *       401: { description: Missing or invalid signature }
  *       413: { description: Body too large }
+ *       429: { description: Too many requests }
  *       503: { description: GitHub is not set up on this server }
  */
-import { createConsola } from 'consola'
 import { requireGithubApp } from '~/server/services/github/config'
 import { handleWebhookDelivery, verifyWebhookSignature } from '~/server/services/github/webhooks'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
+import { createLogger } from '~/server/utils/logger'
+import { rateLimits, requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 
-const logger = createConsola().withTag('veerify').withTag('github')
+const logger = createLogger('github')
 
 /** GitHub caps webhook payloads at 25 MB. */
 const MAX_BODY_BYTES = 25 * 1024 * 1024
@@ -65,6 +67,7 @@ function unauthorized(): never {
 }
 
 export default defineEventHandler(async (event) => {
+  await requireRateLimit(event, { ...rateLimits.webhook, identifier: 'github-app-webhook' })
   const config = requireGithubApp()
   const signature = getHeader(event, 'x-hub-signature-256')
   // An unsigned request is refused before its body is read.

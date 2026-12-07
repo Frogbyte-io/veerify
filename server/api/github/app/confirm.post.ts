@@ -25,7 +25,7 @@
  *     responses:
  *       200: { description: "{ url }: GitHub's OAuth page, or Workspace settings with the outcome" }
  *       401: { description: Not authenticated }
- *       403: { description: Personal API keys, or a cross-site request }
+ *       403: { description: "Personal API keys, or a cross-site request" }
  *       400: { description: Missing flowId }
  *       404: { description: Nothing waits for confirmation }
  *       409: { description: "The page showed another candidate or step (a stale tab); the current flow is left as it is" }

@@ -23,7 +23,7 @@
  *         name: state
  *         schema: { type: string }
  *     responses:
- *       302: { description: To GitHub's OAuth page, the confirmation page, or Workspace settings with the outcome }
+ *       302: { description: "To GitHub's OAuth page, the confirmation page, or Workspace settings with the outcome" }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { requireGithubApp } from '~/server/services/github/config'

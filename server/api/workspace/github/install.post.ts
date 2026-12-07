@@ -26,7 +26,7 @@
  *       200: { description: "{ url }: the GitHub install page" }
  *       400: { description: Missing organizationId }
  *       401: { description: Not authenticated }
- *       403: { description: Not an owner or admin of that workspace, an API key, or a cross-site request }
+ *       403: { description: "Not an owner or admin of that workspace, an API key, or a cross-site request" }
  *       503: { description: GitHub is not set up on this server }
  */
 import { z } from 'zod'

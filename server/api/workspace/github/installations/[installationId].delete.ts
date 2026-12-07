@@ -26,18 +26,20 @@
  *       200: { description: Disconnected }
  *       400: { description: Missing organizationId }
  *       401: { description: Not authenticated }
- *       403: { description: Not an owner or admin of that workspace, or an API key }
+ *       403: { description: "Not an owner or admin of that workspace, an API key, or a cross-site request" }
  *       404: { description: Installation not found in this workspace }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { requireGithubApp } from '~/server/services/github/config'
 import { unlinkInstallation } from '~/server/services/github/installations'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
+import { requireSameOrigin } from '~/server/utils/device-http'
 import { requireGithubWorkspace } from '~/server/services/github/workspace-access'
 import { createSuccessResponse } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
   const session = await requireInteractiveSession(event)
+  requireSameOrigin(event)
   const organizationId = await requireGithubWorkspace(event, session)
   requireGithubApp()
   await unlinkInstallation(organizationId, getRouterParam(event, 'installationId') ?? '')
