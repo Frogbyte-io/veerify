@@ -180,6 +180,9 @@ export function groupTimeline<T extends TimelineTask>(
   projects: readonly { id: string; name: string; organizationName?: string | null }[] = []
 ): TimelineLane<T>[] {
   const sorted = [...tasks].sort(byDate)
+  const workspaces = new Set(projects.map((project) => project.organizationName ?? ''))
+  const projectLabel = (project: { name: string; organizationName?: string | null }) =>
+    workspaces.size > 1 && project.organizationName ? `${project.name} · ${project.organizationName}` : project.name
   if (by === 'none') return sorted.length ? [{ id: 'all', label: 'Tasks', tasks: sorted }] : []
   const lanes = new Map<string, TimelineLane<T>>()
   const add = (id: string, label: string, item: T) => {
@@ -197,7 +200,7 @@ export function groupTimeline<T extends TimelineTask>(
     } else if (item.projectId === null) add('project:personal', 'Personal', item)
     else {
       const found = projects.find((project) => project.id === item.projectId)
-      add(`project:${item.projectId}`, found?.name ?? 'Other project', item)
+      add(`project:${item.projectId}`, found ? projectLabel(found) : 'Other project', item)
     }
   }
   const list = [...lanes.values()]

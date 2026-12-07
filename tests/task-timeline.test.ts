@@ -238,6 +238,16 @@ describe('groupTimeline', () => {
     expect(lanes.map((lane) => lane.label)).toEqual(['Personal', 'Veerify', 'Other project'])
   })
 
+  it('names the workspace in project lanes when projects span workspaces', () => {
+    const projects = [
+      { id: 'p1', name: 'Veerify', organizationName: 'Acme' },
+      { id: 'p9', name: 'Veerify', organizationName: 'Globex' },
+    ]
+    const lanes = groupTimeline(tasks, 'project', projects)
+    expect(lanes.map((lane) => lane.label)).toContain('Veerify · Acme')
+    expect(groupTimeline(tasks, 'project', [projects[0]!]).map((lane) => lane.label)).toContain('Veerify')
+  })
+
   it('puts everything in one lane for none, and no lanes without tasks', () => {
     expect(groupTimeline(tasks, 'none')[0]!.tasks).toHaveLength(5)
     expect(groupTimeline([], 'none')).toEqual([])
