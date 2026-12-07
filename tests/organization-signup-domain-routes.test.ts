@@ -120,6 +120,23 @@ describe('validation', () => {
     expect(service.setSignupDomainNotifyAdmins).not.toHaveBeenCalled()
   })
 
+  it('leaves domain validation to the service, which answers INVALID_DOMAIN', async () => {
+    const handler = await load('~/server/api/orgs/[slug]/signup-domains.post')
+    service.addSignupDomain.mockRejectedValueOnce(
+      Object.assign(new Error('Enter a domain such as example.com.'), {
+        statusCode: 400,
+        data: { code: 'INVALID_DOMAIN' },
+      })
+    )
+    state.body = { domain: '   ' }
+    await expect(handler({})).rejects.toMatchObject({ statusCode: 400, data: { code: 'INVALID_DOMAIN' } })
+    expect(service.addSignupDomain).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      actor: { id: 'u1' },
+      domain: '   ',
+    })
+  })
+
   it('rejects a missing domain with 400', async () => {
     const handler = await load('~/server/api/orgs/[slug]/signup-domains.post')
     state.body = {}

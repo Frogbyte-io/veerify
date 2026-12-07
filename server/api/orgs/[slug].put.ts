@@ -43,7 +43,7 @@
  *       409: { description: "Slug already in use" }
  *       429: { description: "Rate limit exceeded" }
  */
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { organization } from '~/server/database/schema/auth'
@@ -127,14 +127,16 @@ export default defineEventHandler(async (event) => {
   const previousManagedLogoKey = isManagedAssetKey(previousSettings.logoAssetKey) ? previousSettings.logoAssetKey : null
   const pendingDeletes = new Set<string>()
   let nextLogo = body.logo === undefined ? org.logo : body.logo
-  const nextSettings = body.settings === undefined ? previousSettings : { ...previousSettings, ...body.settings }
+  // Only the keys this request changes, merged into the current row below so a concurrent write of another key
+  // (e.g. the signup-domain notify switch) is never overwritten with the value read above.
+  const settingsPatch: Record<string, unknown> = { ...body.settings }
 
   if (body.slug && body.slug !== org.slug) {
     await assertOrganizationSlugAvailable(body.slug, org.id)
   }
 
   if (body.settings?.billingCcEmails !== undefined) {
-    nextSettings.billingCcEmails = Array.from(
+    settingsPatch.billingCcEmails = Array.from(
       new Set(body.settings.billingCcEmails.map((email) => email.trim().toLowerCase()))
     )
   }
@@ -176,18 +178,18 @@ export default defineEventHandler(async (event) => {
     })
 
     nextLogo = storage.getPublicUrl(finalAssetKey)
-    nextSettings.logoAssetKey = finalAssetKey
+    settingsPatch.logoAssetKey = finalAssetKey
 
     if (previousManagedLogoKey && previousManagedLogoKey !== finalAssetKey) {
       pendingDeletes.add(previousManagedLogoKey)
     }
   } else if (body.logo === null) {
-    nextSettings.logoAssetKey = null
+    settingsPatch.logoAssetKey = null
     if (previousManagedLogoKey) {
       pendingDeletes.add(previousManagedLogoKey)
     }
   } else if (body.logo !== undefined && previousManagedLogoKey) {
-    nextSettings.logoAssetKey = null
+    settingsPatch.logoAssetKey = null
     pendingDeletes.add(previousManagedLogoKey)
   }
 
@@ -197,7 +199,12 @@ export default defineEventHandler(async (event) => {
       name: body.name?.trim() ?? org.name,
       slug: body.slug ?? org.slug,
       logo: nextLogo,
-      settings: nextSettings,
+      ...(Object.keys(settingsPatch).length > 0
+        ? {
+            // Like normalizeSettings: anything but an object starts over from {}.
+            settings: sql`(case when jsonb_typeof(${organization.settings}) = 'object' then ${organization.settings} else '{}'::jsonb end) || ${JSON.stringify(settingsPatch)}::jsonb`,
+          }
+        : {}),
       updatedAt: new Date(),
     })
     .where(eq(organization.id, org.id))

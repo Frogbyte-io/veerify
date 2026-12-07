@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq, inArray } from 'drizzle-orm'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member, organization, organizationSignupDomain, user } from '../../server/database/schema/auth'
@@ -15,6 +15,36 @@ vi.mock('../../lib/email', () => ({ sendOrganizationInvitationEmail: vi.fn() }))
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
   Object.assign(new Error(input.statusMessage), input)
 )
+
+// Route handlers run for real; only the session lookup and rate limit are faked.
+type FakeEvent = { userId: string; params: Record<string, string>; body?: unknown }
+vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
+vi.stubGlobal('getRouterParam', (event: FakeEvent, name: string) => event.params[name])
+vi.stubGlobal('readBody', async (event: FakeEvent) => event.body)
+vi.stubGlobal('setResponseStatus', () => undefined)
+vi.mock('~/server/utils/auth-middleware', () => ({
+  requireAuth: async (event: FakeEvent) => ({ user: { id: event.userId }, session: { id: `s_${event.userId}` } }),
+}))
+vi.mock('~/server/utils/rate-limit', () => ({ requireRateLimit: async () => undefined, rateLimits: { standard: {} } }))
+
+// Runs after the workspace PUT has read the organization and before it writes, to replay a concurrent write.
+const afterOrgRead = vi.hoisted(() => ({ hook: null as null | (() => Promise<unknown>) }))
+vi.mock('~/server/utils/organization-access', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/server/utils/organization-access')>()
+  return {
+    ...actual,
+    requireOrganizationRoleBySlug: async (...args: Parameters<typeof actual.requireOrganizationRoleBySlug>) => {
+      const result = await actual.requireOrganizationRoleBySlug(...args)
+      await afterOrgRead.hook?.()
+      return result
+    },
+  }
+})
+
+async function callRoute(path: string, event: FakeEvent) {
+  const mod = await import(/* @vite-ignore */ `../../server/api/${path}`)
+  return (mod.default as (e: FakeEvent) => Promise<{ success: boolean; data: any }>)(event)
+}
 
 const { addSignupDomain, listSignupDomains, removeSignupDomain, setSignupDomainNotifyAdmins } =
   await import('../../server/services/organization-signup-domains')
@@ -206,5 +236,63 @@ describe('notify admins setting', () => {
         setSignupDomainNotifyAdmins({ organizationId: orgId, actorId: seats[1]!.userId, notifyAdmins: false })
       )
     ).toEqual({ statusCode: 403, code: 'FORBIDDEN' })
+  })
+})
+
+describe('POST /api/orgs/{slug}/signup-domains', () => {
+  it('lets the service reject a blank domain with INVALID_DOMAIN', async () => {
+    const { orgId, seats } = await newWorkspace([{ role: 'owner' }])
+    const slug = orgId.replace('_', '-')
+    expect(
+      await failure(
+        callRoute('orgs/[slug]/signup-domains.post', {
+          userId: seats[0]!.userId,
+          params: { slug },
+          body: { domain: '   ' },
+        })
+      )
+    ).toEqual({ statusCode: 400, code: 'INVALID_DOMAIN' })
+  })
+})
+
+describe('PUT /api/orgs/{slug} next to the notify switch', () => {
+  afterEach(() => {
+    afterOrgRead.hook = null
+  })
+
+  async function settingsOf(orgId: string) {
+    const [row] = await db
+      .select({ settings: organization.settings })
+      .from(organization)
+      .where(eq(organization.id, orgId))
+    return row?.settings
+  }
+
+  it('keeps a notify switch committed between its read and its write', async () => {
+    const { orgId, seats } = await newWorkspace([{ role: 'owner' }], { unrelated: 'keep me' })
+    const owner = seats[0]!
+    const slug = orgId.replace('_', '-')
+    afterOrgRead.hook = () =>
+      setSignupDomainNotifyAdmins({ organizationId: orgId, actorId: owner.userId, notifyAdmins: false })
+
+    // An edit that changes no settings.
+    await callRoute('orgs/[slug].put', { userId: owner.userId, params: { slug }, body: { name: 'Renamed Co' } })
+    expect(await settingsOf(orgId)).toEqual({ unrelated: 'keep me', signupDomainNotifyAdmins: false })
+
+    // An edit that changes another settings key.
+    await db
+      .update(organization)
+      .set({ settings: { unrelated: 'keep me' } })
+      .where(eq(organization.id, orgId))
+    await callRoute('orgs/[slug].put', {
+      userId: owner.userId,
+      params: { slug },
+      body: { settings: { billingCcEmails: ['Billing@Example.com'] } },
+    })
+    expect(await settingsOf(orgId)).toEqual({
+      unrelated: 'keep me',
+      signupDomainNotifyAdmins: false,
+      billingCcEmails: ['billing@example.com'],
+    })
   })
 })

@@ -44,7 +44,8 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 
 const addSchema = z.object({
-  domain: z.string().trim().min(1, 'Domain is required').max(253, 'Domain is too long'),
+  // Only the shape: the service normalises and validates the domain itself (400 INVALID_DOMAIN).
+  domain: z.string(),
 })
 
 export default defineEventHandler(async (event) => {
