@@ -12,7 +12,12 @@
       </span>
       <span v-else data-testid="task-github-status-text">
         <template v-if="status.accounts.length">
-          GitHub connected: {{ status.accounts.map((account) => account.login).join(', ') }}.
+          GitHub connected:
+          {{
+            status.accounts
+              .map((account) => (account.suspended ? `${account.login} (suspended)` : account.login))
+              .join(', ')
+          }}.
         </template>
         <template v-else>No GitHub account connected to this workspace.</template>
         <NuxtLink to="/workspace?tab=github" class="ml-1 underline underline-offset-2" data-testid="task-github-manage">

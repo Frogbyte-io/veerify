@@ -8,8 +8,8 @@
             GitHub
           </CardTitle>
           <CardDescription>
-            Connect the GitHub accounts or organizations whose repositories this workspace works with. Every project in
-            the workspace can then connect their repositories in its Tasks settings.
+            Connect the GitHub accounts or organizations whose repositories this workspace works with. Each project's
+            Tasks settings show which accounts are connected.
           </CardDescription>
         </div>
         <Button
@@ -184,9 +184,10 @@ export default {
     showOutcome() {
       const outcome = this.$route.query.github
       if (typeof outcome !== 'string') return
-      const message = GITHUB_INSTALL_OUTCOMES[outcome]
+      const message = Object.hasOwn(GITHUB_INSTALL_OUTCOMES, outcome) ? GITHUB_INSTALL_OUTCOMES[outcome] : undefined
       if (message) {
         if (outcome === 'connected') toast.success(message)
+        else if (outcome === 'requested') toast.info(message)
         else toast.error(message)
       }
       const query = { ...this.$route.query }
@@ -222,6 +223,13 @@ export default {
         this.disconnecting = null
         toast.success(`Disconnected ${installation.accountLogin}`)
       } catch (err) {
+        if (err?.statusCode === 404 || err?.response?.status === 404) {
+          // Already gone from this workspace (another tab, or uninstalled on GitHub): show the current list.
+          this.disconnecting = null
+          toast.info(`${installation.accountLogin} is no longer connected`)
+          this.load()
+          return
+        }
         toast.error(apiErrorMessage(err, 'Could not disconnect GitHub'))
       } finally {
         this.removing = false
