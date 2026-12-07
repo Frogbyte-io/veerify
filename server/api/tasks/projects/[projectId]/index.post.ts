@@ -35,10 +35,12 @@
  *               priority: { type: string, enum: [none, low, medium, high, urgent], default: none }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               epicId: { type: string, nullable: true, description: "An epic of this project" }
+ *               startDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or before dueDate; null clears it" }
+ *               dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or after startDate; null clears it" }
  *               feedbackId: { type: string, description: "Links the new task to this feedback post of the project" }
  *     responses:
  *       201: { description: Task created }
- *       400: { description: "Validation failed, an assignee or mentioned person cannot open the project, or the epic is not in it" }
+ *       400: { description: "Validation failed (including a start date after the due date), an assignee or mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Tasks is off }
  *       404: { description: Project or feedback post not found }

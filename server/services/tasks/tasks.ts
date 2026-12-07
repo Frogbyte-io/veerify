@@ -43,7 +43,13 @@ import {
 } from '~/lib/tasks'
 import { hasProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import type { CreateTaskInput, ListTasksQuery, MoveTaskInput, UpdateTaskInput } from '~/server/utils/task-input'
+import {
+  TASK_DATES_ORDER_MESSAGE,
+  type CreateTaskInput,
+  type ListTasksQuery,
+  type MoveTaskInput,
+  type UpdateTaskInput,
+} from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
@@ -74,6 +80,10 @@ export type TaskDto = {
   title: string
   description: string
   position: number
+  /** Calendar date `YYYY-MM-DD`, or null. */
+  startDate: string | null
+  /** Calendar date `YYYY-MM-DD`, on or after `startDate`; or null. */
+  dueDate: string | null
   assignees: { id: string; name: string; image: string | null }[]
   epicId: string | null
   epic: { id: string; key: string; title: string } | null
@@ -122,6 +132,11 @@ function assertPersonalFields(input: { assigneeIds?: string[]; epicId?: string |
   }
 }
 
+/** Start on or before due, checked on the pair as it will be stored (a patch may send one side). */
+function assertDatesInOrder(startDate: string | null, dueDate: string | null) {
+  if (startDate && dueDate && startDate > dueDate) badRequest(TASK_DATES_ORDER_MESSAGE)
+}
+
 async function assertAssignable(projectId: string, assigneeIds: string[] | undefined) {
   for (const id of assigneeIds ?? []) {
     if (!(await hasProjectAccess(projectId, id))) badRequest('Assignee cannot open this project')
@@ -140,6 +155,8 @@ function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
     title: row.title,
     epicId: row.epicId,
     assigneeIds,
+    startDate: row.startDate,
+    dueDate: row.dueDate,
   }
 }
 
@@ -186,6 +203,8 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     title: row.title,
     description: row.description,
     position: row.position,
+    startDate: row.startDate ?? null,
+    dueDate: row.dueDate ?? null,
     assignees: assignees
       .filter((assignee) => assignee.taskId === row.id)
       .map(({ id, name, image }) => ({ id, name, image })),
@@ -263,6 +282,8 @@ export async function createTaskDetailed(
         status,
         priority: input.priority ?? 'none',
         epicId: input.epicId ?? null,
+        startDate: input.startDate ?? null,
+        dueDate: input.dueDate ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -309,6 +330,8 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
         type: input.type ?? 'task',
         status,
         priority: input.priority ?? 'none',
+        startDate: input.startDate ?? null,
+        dueDate: input.dueDate ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -404,6 +427,10 @@ export async function updateTask(
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
+    assertDatesInOrder(
+      fields.startDate !== undefined ? fields.startDate : existing.startDate,
+      fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
+    )
     if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
     else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
     const current = await assigneeIdsOf(tx, taskId)

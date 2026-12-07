@@ -93,6 +93,9 @@ export const task = pgTable(
     description: text('description').notNull().default(''),
     // Order within a status column.
     position: doublePrecision('position').notNull(),
+    // Calendar dates (`YYYY-MM-DD`), each optional; start is never after due.
+    startDate: date('start_date', { mode: 'string' }),
+    dueDate: date('due_date', { mode: 'string' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -116,6 +119,10 @@ export const task = pgTable(
     typeCheck: check('task_type_check', sql`${table.type} in ('bug','story','task')`),
     statusCheck: check('task_status_check', sql`${table.status} in ('backlog','todo','in_progress','review','done')`),
     priorityCheck: check('task_priority_check', sql`${table.priority} in ('none','low','medium','high','urgent')`),
+    datesCheck: check(
+      'task_dates_check',
+      sql`${table.startDate} is null or ${table.dueDate} is null or ${table.startDate} <= ${table.dueDate}`
+    ),
   })
 )
 

@@ -32,6 +32,22 @@ describe('task input', () => {
     expect(updateTaskSchema.safeParse({ assigneeIds: ['u1', 'u1'] }).success).toBe(false)
   })
 
+  it('takes start and due dates as existing calendar dates, start on or before due, null to clear', () => {
+    expect(createTaskSchema.parse({ title: 'x', startDate: '2024-02-29', dueDate: '2024-03-01' })).toMatchObject({
+      startDate: '2024-02-29',
+      dueDate: '2024-03-01',
+    })
+    expect(createTaskSchema.safeParse({ title: 'x', dueDate: '2025-02-29' }).success).toBe(false)
+    expect(createTaskSchema.safeParse({ title: 'x', dueDate: '2025-3-1' }).success).toBe(false)
+    expect(createTaskSchema.safeParse({ title: 'x', startDate: '2025-03-02', dueDate: '2025-03-01' }).success).toBe(
+      false
+    )
+    expect(updateTaskSchema.safeParse({ startDate: '2025-03-02', dueDate: '2025-03-01' }).success).toBe(false)
+    expect(updateTaskSchema.parse({ startDate: null })).toEqual({ startDate: null })
+    // One side alone is checked by the service against the stored other side.
+    expect(updateTaskSchema.safeParse({ startDate: '2025-03-02' }).success).toBe(true)
+  })
+
   it('rejects an empty update object', () => {
     expect(updateTaskSchema.safeParse({}).success).toBe(false)
     expect(updateTaskSettingsSchema.safeParse({}).success).toBe(false)
