@@ -149,5 +149,19 @@ describe('following tasks (real Postgres)', () => {
     expect(ids(await getTaskFollowState(mentioning.id, f.ownerId))).toEqual([f.ownerId])
     await transferToProject(f.ownerId, mentioning.id, f.proj)
     expect(ids(await getTaskFollowState(mentioning.id, f.ownerId))).toEqual([f.memberId, f.ownerId].sort())
+
+    // Only people who can open the project it moves into.
+    const restricted = await createTask(f.proj, f.ownerId, {
+      title: 'Restricted later',
+      description: `${formatMention({ kind: 'user', id: f.memberId, name: 'Member' })} see this`,
+    })
+    await transferToPersonal(f.proj.id, restricted.id, { id: f.ownerId, canManage: true })
+    await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.proj.id))
+    try {
+      await transferToProject(f.ownerId, restricted.id, f.proj)
+      expect(ids(await getTaskFollowState(restricted.id, f.ownerId))).toEqual([f.ownerId])
+    } finally {
+      await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.proj.id))
+    }
   })
 })

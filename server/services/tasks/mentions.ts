@@ -83,9 +83,9 @@ export function assertNoNewMentions(previous: string, next: string): void {
  * Stores mention rows for the mentions already in a task's description and live comments, without access checks
  * or notifications. Used when a personal task moves into a project: its texts may still carry mentions from an
  * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them. The people
- * mentioned follow the task again.
+ * mentioned follow the task again when they can open `projectId`.
  */
-export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void> {
+export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: string): Promise<void> {
   const [row] = await tx.select({ description: task.description }).from(task).where(eq(task.id, taskId))
   const comments = await tx
     .select({ id: taskComment.id, body: taskComment.body })
@@ -117,10 +117,10 @@ export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void>
   const kept = values.filter((value) => existing.has(value.mentionedUserId))
   if (!kept.length) return
   await tx.insert(taskMention).values(kept).onConflictDoNothing()
-  // Mentioned people follow the task in the project again (moving it to personal had removed them).
-  await addTaskFollowers(
-    tx,
-    taskId,
-    kept.map((value) => value.mentionedUserId)
-  )
+  // Mentioned people who can open the project follow the task again (moving it to personal had removed them).
+  const followers: string[] = []
+  for (const userId of new Set(kept.map((value) => value.mentionedUserId))) {
+    if (await hasProjectAccess(projectId, userId, tx)) followers.push(userId)
+  }
+  await addTaskFollowers(tx, taskId, followers)
 }

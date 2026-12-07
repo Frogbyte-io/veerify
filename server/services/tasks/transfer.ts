@@ -53,7 +53,7 @@ export async function transferToProject(
       .where(eq(task.id, taskId))
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
-    await restoreTaskMentions(tx, taskId)
+    await restoreTaskMentions(tx, taskId, target.id)
     // The owner keeps following it in the project (tasks made before following existed have no row yet).
     await addTaskFollowers(tx, taskId, [ownerUserId])
     await recordTaskActivity(tx, taskId, ownerUserId, [
