@@ -1,8 +1,11 @@
 <template>
   <NuxtLayout name="clean">
-    <AuthCard wide :title="stepTitle" :description="stepDescription">
+    <AuthCard wide :loading="isLoadingContext" :title="stepTitle" :description="stepDescription">
       <!-- Step Indicator -->
-      <div class="mb-6 flex items-center justify-center">
+      <div
+        v-if="!isLoadingContext && !showJoinCard && !showJoinLookupError"
+        class="mb-6 flex items-center justify-center"
+      >
         <div v-for="(step, index) in steps" :key="step.key" class="flex items-center">
           <div
             class="flex h-7 w-7 items-center justify-center rounded-full text-[13px] font-medium transition-colors"
@@ -22,23 +25,150 @@
         </div>
       </div>
 
+      <!-- Neutral until we know whether to offer joining or creating a workspace -->
+      <div v-if="currentStep === 0 && isLoadingContext" data-testid="onboarding-loading" class="space-y-4">
+        <div class="flex items-center gap-3 rounded-md border px-3 py-2.5">
+          <Skeleton class="h-9 w-9 rounded-md" />
+          <div class="flex-1 space-y-1.5">
+            <Skeleton class="h-4 w-1/2" />
+            <Skeleton class="h-3 w-1/4" />
+          </div>
+        </div>
+        <Skeleton class="h-8 w-full" />
+      </div>
+
+      <!-- Could not check for a workspace to join: retry, or create one only as an explicit choice -->
+      <div v-else-if="showJoinLookupError" data-testid="onboarding-join-lookup-error" class="space-y-4">
+        <div
+          class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          <span>Could not check whether your team already uses Veerify.</span>
+          <Button variant="outline" size="sm" :disabled="isCheckingJoinable" @click="lookupJoinableWorkspace">
+            <Icon v-if="isCheckingJoinable" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            Retry
+          </Button>
+        </div>
+        <Button
+          variant="link"
+          class="w-full"
+          data-testid="onboarding-create-instead"
+          :disabled="isCheckingJoinable"
+          @click="createInstead = true"
+        >
+          Create a new workspace instead
+        </Button>
+      </div>
+
+      <!-- Join the workspace that claims the user's email domain -->
+      <div
+        v-else-if="showJoinCard"
+        data-testid="onboarding-join-card"
+        :data-hydrated="isHydrated ? 'true' : 'false'"
+        class="space-y-4"
+      >
+        <div class="flex items-center gap-3 rounded-md border px-3 py-2.5">
+          <Avatar class="h-9 w-9 rounded-md">
+            <AvatarImage v-if="joinableWorkspace.logo" :src="joinableWorkspace.logo" :alt="joinableWorkspace.name" />
+            <AvatarFallback class="rounded-md text-sm font-medium">{{ workspaceInitial }}</AvatarFallback>
+          </Avatar>
+          <div class="min-w-0">
+            <p class="truncate text-sm font-medium" data-testid="onboarding-join-name">
+              {{ joinableWorkspace.name }}
+            </p>
+            <p class="text-[13px] text-muted-foreground">{{ memberCountLabel }}</p>
+          </div>
+        </div>
+
+        <p v-if="userEmailDomain" class="text-center text-[13px] text-muted-foreground">
+          You signed up with @{{ userEmailDomain }}
+        </p>
+
+        <p
+          v-if="joinableWorkspace.isFull"
+          class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
+          data-testid="onboarding-join-full"
+        >
+          {{ joinableWorkspace.name }} has reached its member limit. Ask an admin to make room.
+        </p>
+
+        <p
+          v-else-if="joinableWorkspace.requiresVerification"
+          class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
+          data-testid="onboarding-join-verify"
+        >
+          Verify your email to join {{ joinableWorkspace.name }}.
+          <template v-if="userEmail">
+            Open the link we sent to <span class="font-medium text-foreground">{{ userEmail }}</span
+            >.
+          </template>
+        </p>
+
+        <div
+          v-if="userEmailError"
+          class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          data-testid="onboarding-email-error"
+        >
+          <span>Could not load your email address.</span>
+          <Button variant="outline" size="sm" :disabled="isLoadingEmail" @click="loadUserEmail">
+            <Icon v-if="isLoadingEmail" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            Retry
+          </Button>
+        </div>
+
+        <div
+          v-if="joinError"
+          class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          data-testid="onboarding-join-error"
+        >
+          {{ joinError }}
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Button
+            v-if="joinableWorkspace.requiresVerification && !joinableWorkspace.isFull"
+            class="w-full"
+            data-testid="onboarding-join-resend"
+            :disabled="isResending || !userEmail"
+            @click="resendVerification"
+          >
+            <Icon v-if="isResending" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            {{ isResending ? 'Sending...' : 'Resend verification email' }}
+          </Button>
+          <Button
+            v-else
+            class="w-full"
+            data-testid="onboarding-join-button"
+            :disabled="isJoining || joinableWorkspace.isFull"
+            @click="joinWorkspace"
+          >
+            <Icon v-if="isJoining" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            {{ isJoining ? 'Joining...' : `Join ${joinableWorkspace.name}` }}
+          </Button>
+          <Button
+            variant="link"
+            class="w-full"
+            data-testid="onboarding-create-instead"
+            :disabled="isJoining"
+            @click="createInstead = true"
+          >
+            Create a new workspace instead
+          </Button>
+        </div>
+      </div>
+
       <!-- Step 1: Create Workspace -->
-      <div v-if="currentStep === 0">
+      <div v-else-if="currentStep === 0">
         <form
           data-testid="onboarding-form"
           :data-hydrated="isHydrated ? 'true' : 'false'"
           class="space-y-4"
           @submit.prevent="createWorkspace"
         >
-          <div v-if="isLoadingContext" class="space-y-2">
-            <Skeleton class="h-8 w-full" />
-            <Skeleton class="h-8 w-full" />
-          </div>
-          <div v-if="!projectOnly && !isLoadingContext" class="space-y-2">
+          <div v-if="!projectOnly" class="space-y-2">
             <Label for="org-name">Workspace name</Label>
             <Input id="org-name" v-model="orgName" placeholder="Acme Inc." :disabled="isCreatingOrg" />
           </div>
-          <div v-if="!projectOnly && !isLoadingContext" class="space-y-2">
+          <div v-if="!projectOnly" class="space-y-2">
             <Label for="org-slug">URL</Label>
             <div class="flex items-center gap-2">
               <Input id="org-slug" v-model="orgSlug" placeholder="acme-inc" :disabled="isCreatingOrg" class="flex-1" />
@@ -49,7 +179,7 @@
             </p>
           </div>
 
-          <div v-if="!isLoadingContext" class="space-y-2">
+          <div class="space-y-2">
             <Label for="project-name">First project name</Label>
             <Input
               id="project-name"
@@ -68,7 +198,7 @@
             {{ createOrgError }}
           </div>
 
-          <Button type="submit" class="w-full" :disabled="isCreatingOrg || isLoadingContext || !canSubmitStepOne">
+          <Button type="submit" class="w-full" :disabled="isCreatingOrg || !canSubmitStepOne">
             <Icon v-if="isCreatingOrg" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             {{ isCreatingOrg ? 'Creating...' : projectOnly ? 'Create project' : 'Create workspace' }}
           </Button>
@@ -176,6 +306,7 @@
 <script>
 import { authClient } from '~/lib/auth-client'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
+import { toast } from 'vue-sonner'
 
 export default {
   name: 'OnboardingPage',
@@ -204,6 +335,18 @@ export default {
       projectOnly: false,
       isLoadingContext: true,
 
+      // Join by email domain: the workspace that claims the user's domain, if any
+      joinableWorkspace: null,
+      joinLookupError: false,
+      isCheckingJoinable: false,
+      userEmail: '',
+      userEmailError: false,
+      isLoadingEmail: false,
+      createInstead: false,
+      isJoining: false,
+      joinError: '',
+      isResending: false,
+
       // Step 2: Invite members
       inviteEmails: [''],
       isInviting: false,
@@ -213,7 +356,32 @@ export default {
   },
 
   computed: {
+    showJoinCard() {
+      return this.currentStep === 0 && !this.projectOnly && !this.createInstead && Boolean(this.joinableWorkspace)
+    },
+
+    // Whether there is a workspace to join is unknown, so do not fall back to creating one on our own.
+    showJoinLookupError() {
+      return this.currentStep === 0 && !this.projectOnly && !this.createInstead && this.joinLookupError
+    },
+
+    workspaceInitial() {
+      return (this.joinableWorkspace?.name || '?').trim().charAt(0).toUpperCase()
+    },
+
+    memberCountLabel() {
+      const count = Number(this.joinableWorkspace?.memberCount) || 0
+      return `${count} ${count === 1 ? 'member' : 'members'}`
+    },
+
+    userEmailDomain() {
+      const at = this.userEmail.lastIndexOf('@')
+      return at < 0 ? '' : this.userEmail.slice(at + 1).toLowerCase()
+    },
+
     stepTitle() {
+      if (this.showJoinCard) return 'Join your team on Veerify'
+      if (this.showJoinLookupError) return 'Welcome to Veerify'
       if (this.currentStep === 0) {
         return this.projectOnly ? 'Create your first project' : 'Create your workspace'
       }
@@ -222,6 +390,7 @@ export default {
     },
 
     stepDescription() {
+      if (this.showJoinCard || this.showJoinLookupError) return ''
       if (this.currentStep === 0) {
         return this.projectOnly
           ? `Your workspace ${this.createdOrgName} has no project yet. A project is a brand or product line with its own feedback, tools and public site.`
@@ -271,6 +440,7 @@ export default {
     },
 
     // A workspace that exists but has no project (e.g. the switcher sent us here): only ask for the project.
+    // Otherwise a colleague's workspace may claim the user's email domain: offer to join it.
     async detectExistingWorkspace() {
       try {
         const activeOrg = await $fetch('/api/auth/organization/get-full-organization').catch(() => null)
@@ -282,10 +452,48 @@ export default {
             this.createdOrgId = activeOrg.id
             this.createdOrgName = activeOrg.name || ''
             this.projectName = activeOrg.name || ''
+            return
           }
         }
+
+        await this.lookupJoinableWorkspace()
       } finally {
         this.isLoadingContext = false
+      }
+    },
+
+    // A failed lookup (network, 429, 5xx) is not "nothing to join": it shows a retryable error instead.
+    async lookupJoinableWorkspace() {
+      if (this.isCheckingJoinable) return
+      this.isCheckingJoinable = true
+      try {
+        const joinable = await $fetch('/api/onboarding/joinable-workspace')
+        const workspace = joinable?.data?.workspace || null
+        // The card names the user's address (domain line, verification prompt), so load it before showing the card.
+        if (workspace) await this.loadUserEmail()
+        this.joinableWorkspace = workspace
+        this.joinLookupError = false
+      } catch (error) {
+        console.error('Error looking up a workspace to join:', error)
+        this.joinLookupError = true
+      } finally {
+        this.isCheckingJoinable = false
+      }
+    },
+
+    // The signed-in user's current email, fresh from the session: the dashboard bootstrap can be stale after an
+    // email change, while the lookup and the verification email use the server's current address.
+    async loadUserEmail() {
+      this.isLoadingEmail = true
+      try {
+        const result = await authClient.getSession()
+        const email = result?.data?.user?.email || ''
+        this.userEmail = email
+        this.userEmailError = !email
+      } catch {
+        this.userEmailError = true
+      } finally {
+        this.isLoadingEmail = false
       }
     },
 
@@ -347,6 +555,43 @@ export default {
         console.error('Error creating workspace:', error)
       } finally {
         this.isCreatingOrg = false
+      }
+    },
+
+    async joinWorkspace() {
+      if (!this.joinableWorkspace || this.joinableWorkspace.isFull || this.isJoining) return
+      this.isJoining = true
+      this.joinError = ''
+      try {
+        const response = await $fetch('/api/onboarding/join', {
+          method: 'POST',
+          body: { slug: this.joinableWorkspace.slug },
+        })
+        // The join is committed; switching again covers an activation that failed on the server.
+        const organizationId = response?.data?.organization?.id || this.joinableWorkspace.id
+        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } }).catch(() => null)
+        clearDashboardBootstrapCache()
+        await navigateTo('/dashboard')
+      } catch (error) {
+        this.joinError =
+          error?.data?.statusMessage || error?.statusMessage || error?.data?.message || 'Could not join this workspace'
+        console.error('Error joining workspace:', error)
+      } finally {
+        this.isJoining = false
+      }
+    },
+
+    async resendVerification() {
+      if (!this.userEmail || this.isResending) return
+      this.isResending = true
+      try {
+        const result = await authClient.sendVerificationEmail({ email: this.userEmail, callbackURL: '/onboarding' })
+        if (result?.error) throw result.error
+        toast.success('Verification email sent')
+      } catch (error) {
+        toast.error(error?.message || 'Could not send the verification email')
+      } finally {
+        this.isResending = false
       }
     },
 

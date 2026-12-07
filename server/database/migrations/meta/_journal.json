@@ -554,6 +554,20 @@
       "when": 1796581093777,
       "tag": "0078_newsletter",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796668215761,
+      "tag": "0079_curvy_black_tarantula",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796683719356,
+      "tag": "0080_round_the_order",
+      "breakpoints": true
     }
   ]
 }

@@ -160,6 +160,13 @@
       </div>
     </SettingsSection>
 
+    <!-- Join by email domain -->
+    <WorkspaceSignupDomains
+      v-if="canManageMembers && organization?.slug"
+      :organization-slug="organization.slug"
+      :current-user-email="session?.user?.email || ''"
+    />
+
     <!-- Remove Member Dialog -->
     <Dialog :open="showRemoveMemberDialog" @update:open="showRemoveMemberDialog = $event">
       <DialogContent>

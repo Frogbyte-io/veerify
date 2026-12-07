@@ -14,8 +14,14 @@
 
         <Card>
           <CardHeader class="text-center">
-            <CardTitle class="text-lg font-semibold">{{ title }}</CardTitle>
-            <CardDescription v-if="description">{{ description }}</CardDescription>
+            <div v-if="loading" class="grid gap-1">
+              <Skeleton class="mx-auto h-6 w-48" data-testid="auth-card-title-skeleton" />
+              <Skeleton class="mx-auto h-4 w-64" />
+            </div>
+            <div v-else class="grid gap-1">
+              <CardTitle class="text-lg font-semibold">{{ title }}</CardTitle>
+              <CardDescription v-if="description">{{ description }}</CardDescription>
+            </div>
           </CardHeader>
           <CardContent>
             <slot />
@@ -32,7 +38,8 @@
 /**
  * Shared frame for the centred, clean-layout cards: brand header, title and
  * description, a body slot and an optional footer slot below the card.
- * `wide` widens the card for pages with more content.
+ * `wide` widens the card for pages with more content; `loading` shows skeletons in place of the title and
+ * description while the page does not yet know what it will show.
  */
 export default {
   name: 'AuthCard',
@@ -40,6 +47,7 @@ export default {
     title: { type: String, required: true },
     description: { type: String, default: '' },
     wide: { type: Boolean, default: false },
+    loading: { type: Boolean, default: false },
   },
 }
 </script>

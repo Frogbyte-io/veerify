@@ -3350,6 +3350,58 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/invitations/{id}/accept": {
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Accept a workspace invitation",
+      "description": "Accepts a pending invitation sent to the caller's email address: the caller becomes a member of the workspace with the invitation's role, the invitation is marked accepted and a signup-domain removal block for that workspace is lifted. Then the workspace becomes the session's active workspace (and its first project the active project); when that switch fails the accept still succeeds with `project: null`. One workspace per person: the caller must be in no workspace. This replaces Better-Auth's `/api/auth/organization/accept-invitation`, which is refused. Requires a browser session; personal API keys get 403.\n",
+      "operationId": "acceptOrganizationInvitation",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "description": "Invitation id (the `id` in the invitation link)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ organization: { id, slug, name }, member: { id, organizationId, userId, role }, project: project summary | null }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "FORBIDDEN (personal API key) or NOT_INVITATION_RECIPIENT (sent to another address) (see data.code)"
+        },
+        "404": {
+          "description": "INVITATION_NOT_FOUND: unknown, already used or canceled"
+        },
+        "409": {
+          "description": "EMAIL_ALREADY_IN_ORG or MEMBERSHIP_LIMIT_REACHED (see data.code)"
+        },
+        "410": {
+          "description": "INVITATION_EXPIRED"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/marketing/google/callback": {
     "get": {
       "tags": [
@@ -7099,6 +7151,90 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/onboarding/join": {
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Join a workspace by email domain",
+      "description": "Joins the workspace as a member because it claims the domain of the caller's verified email address, then makes it the session's active workspace (and its first project the active project). The membership is committed first: when switching the workspace fails the join still succeeds with `project: null`, and the client switches with POST /api/organizations/active. The caller must be in no workspace and must not have been removed from this one by an owner or admin. Pending invitations to this workspace are marked accepted. Requires a browser session; personal API keys get 403.\n",
+      "operationId": "joinWorkspaceByDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "slug"
+              ],
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Workspace slug from GET /api/onboarding/joinable-workspace"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ organization: { id, slug, name }, project: project summary | null }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "FORBIDDEN (personal API key), EMAIL_NOT_VERIFIED or NOT_JOINABLE (see data.code)"
+        },
+        "409": {
+          "description": "ALREADY_IN_WORKSPACE or MEMBERSHIP_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/onboarding/joinable-workspace": {
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Workspace the caller can join by email domain",
+      "description": "Returns the workspace that claims the domain of the caller's own email address, so onboarding can offer to join it. Null (not an error) when the caller is already in a workspace, their domain is not claimed, or they were removed from that workspace. `requiresVerification` is true while the caller's email is not verified; joining needs a verified address. `isFull` is true when the workspace has reached its member limit; joining then fails until an admin makes room. Requires a browser session; personal API keys get 403.\n",
+      "operationId": "getJoinableWorkspace",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ workspace: { id, slug, name, logo, memberCount, requiresVerification, isFull } | null }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot use this endpoint"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/organizations/active": {
     "post": {
       "tags": [
@@ -8104,6 +8240,243 @@ export const openapiPaths = {
         },
         "409": {
           "description": "LAST_OWNER: the workspace would be left without an owner"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/signup-domains": {
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "List signup domains",
+      "description": "Lists the mail domains this workspace has claimed. People who sign up with a verified address on one of them can join the workspace as members. Also returns `notifyAdmins`, whether owners and admins are notified when someone joins this way (default true). Owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listOrganizationSignupDomains",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ domains: Array of { id, domain, createdAt, createdBy: { id, name } | null }, notifyAdmins }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin"
+        },
+        "404": {
+          "description": "Organization not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Claim a signup domain",
+      "description": "Claims a mail domain for the workspace so people who sign up with a verified address on it can join as members. Owners and admins only, and only for the domain of the caller's own verified email address (with a personal API key, the key owner's). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). The domain is normalised (trimmed, lower-cased, punycode) and matched exactly, without subdomains. Public mail domains such as gmail.com cannot be claimed. A domain belongs to at most one workspace, and a workspace can claim at most 10.\n",
+      "operationId": "createOrganizationSignupDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "domain"
+              ],
+              "properties": {
+                "domain": {
+                  "type": "string",
+                  "example": "example.com"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "{ id, domain, createdAt, createdBy: { id, name } | null }"
+        },
+        "400": {
+          "description": "Validation failed, INVALID_DOMAIN or PUBLIC_EMAIL_DOMAIN (see data.code)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "FORBIDDEN (caller is not an owner or admin) or DOMAIN_NOT_YOURS (not the domain of the caller's verified email)"
+        },
+        "404": {
+          "description": "Organization not found"
+        },
+        "409": {
+          "description": "DOMAIN_ALREADY_CLAIMED or SIGNUP_DOMAIN_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/signup-domains/{domainId}": {
+    "delete": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Remove a signup domain",
+      "description": "Removes a claimed signup domain. This stops future joins through it; people who already joined stay members. Owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteOrganizationSignupDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "domainId",
+          "required": true,
+          "description": "Signup domain id (from GET /api/orgs/{slug}/signup-domains)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ id } of the removed domain"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin"
+        },
+        "404": {
+          "description": "Organization or signup domain not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/signup-domains/settings": {
+    "put": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Update signup domain settings",
+      "description": "Sets whether the workspace's owners and admins get an in-app notification when someone joins through a signup domain (default true). Owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateOrganizationSignupDomainSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "notifyAdmins"
+              ],
+              "properties": {
+                "notifyAdmins": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ notifyAdmins }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin"
+        },
+        "404": {
+          "description": "Organization not found"
         },
         "429": {
           "description": "Rate limit exceeded"

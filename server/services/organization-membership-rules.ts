@@ -17,7 +17,7 @@ export const ORGANIZATION_INVITATION_LIMIT = 100
 export const ORGANIZATION_INVITATION_EXPIRES_IN_MS = 48 * 60 * 60 * 1000
 
 export type MembershipDenial = {
-  statusCode: 400 | 403 | 409
+  statusCode: 400 | 403 | 404 | 409 | 410
   code: string
   message: string
 }

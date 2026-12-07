@@ -17,6 +17,18 @@ import { createConsola } from 'consola'
 
 const logger = createConsola().withTag('veerify').withTag('auth')
 
+// The membership service is loaded lazily so this module's import graph stays small.
+const loadMembership = () => import('../server/services/organization-membership')
+
+async function liftSignupBlock(organizationId: string, userId: string, memberId: string) {
+  try {
+    const { clearSignupBlock } = await loadMembership()
+    await clearSignupBlock({ organizationId, userId, memberId })
+  } catch (error) {
+    logger.error('Failed to clear signup block', { organizationId, userId, memberId, error })
+  }
+}
+
 const appDomain = process.env.APP_DOMAIN || 'localhost'
 const defaultAppBaseUrl = process.env.BETTER_AUTH_URL || 'http://localhost:3000'
 const supportsCrossSubdomainCookies = appDomain !== 'localhost' && appDomain !== '127.0.0.1' && appDomain !== '[::1]'
@@ -223,6 +235,22 @@ export const auth = betterAuth({
           if (org.slug && isReservedSlug(org.slug)) {
             throw new APIError('BAD_REQUEST', { message: 'This workspace URL is reserved. Choose another one.' })
           }
+        },
+        // Someone removed by an admin cannot rejoin through a signup domain; being re-added lifts that block
+        // (server/services/organization-membership.ts). The membership is already written when this runs, so a
+        // failure is logged rather than failing the request.
+        async afterAddMember({ organization: org, user, member }) {
+          await liftSignupBlock(org.id, user.id, member.id)
+        },
+        // Invitations are accepted through POST /api/invitations/{id}/accept (`acceptOrganizationInvitation`), which
+        // checks one workspace per person and the member cap under the same locks as joining by email domain.
+        // Better-Auth's own accept route checks them outside any lock, so it is refused. `beforeAddMember` is not
+        // used: Better-Auth also runs it when someone creates an additional workspace, which stays allowed.
+        async beforeAcceptInvitation() {
+          throw new APIError('FORBIDDEN', {
+            code: 'ACCEPT_THROUGH_APP',
+            message: 'Accept this invitation in Veerify at /accept-invitation.',
+          })
         },
       },
     }),

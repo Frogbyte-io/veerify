@@ -82,6 +82,40 @@ export const organization = pgTable('organization', {
   settings: jsonb('settings').$type<Record<string, any>>(),
 })
 
+export const organizationSignupDomain = pgTable(
+  'organization_signup_domain',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    domain: text('domain').notNull().unique(),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (t) => [index('organization_signup_domain_org_idx').on(t.organizationId)]
+)
+
+export const organizationSignupBlock = pgTable(
+  'organization_signup_block',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (t) => [uniqueIndex('organization_signup_block_org_user_idx').on(t.organizationId, t.userId)]
+)
+
 export const member = pgTable('member', {
   id: text('id').primaryKey(),
   organizationId: text('organization_id')

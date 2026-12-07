@@ -342,6 +342,7 @@ export default {
         new_comment: 'lucide:message-circle',
         new_feedback: 'lucide:message-square-plus',
         feedback_pinned: 'lucide:pin',
+        member_joined: 'lucide:user-plus',
       }
       return icons[type] || 'lucide:bell'
     },
