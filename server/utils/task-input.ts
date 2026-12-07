@@ -42,6 +42,14 @@ export const updateTaskSchema = createTaskSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
+/**
+ * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
+ * with 400 instead of the schema dropping them silently.
+ */
+export const updatePersonalTaskSchema = createTaskSchema
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
   beforeId: z.string().min(1).nullable().optional(),

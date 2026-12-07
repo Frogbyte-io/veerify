@@ -391,14 +391,14 @@ export async function updateTask(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  patch: UpdateTaskInput
+  patch: UpdateTaskInput & { feedbackId?: string }
 ): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null
   if (projectId) await assertAssignable(projectId, patch.assigneeIds)
   else assertPersonalFields(patch)
 
-  const { assigneeIds, ...fields } = patch
+  const { assigneeIds, feedbackId: _feedbackId, ...fields } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {

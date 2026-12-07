@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   createTaskDetailed: vi.fn(),
   getTask: vi.fn(),
   listTasks: vi.fn(),
+  updateTask: vi.fn(),
   listTasksAcross: vi.fn(),
   listTaskProjectRefs: vi.fn(),
   createTaskComment: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock('~/server/services/tasks/tasks', () => ({
   createTaskDetailed: mocks.createTaskDetailed,
   getTask: mocks.getTask,
   listTasks: mocks.listTasks,
+  updateTask: mocks.updateTask,
   listTasksAcross: mocks.listTasksAcross,
   listTaskProjectRefs: mocks.listTaskProjectRefs,
 }))
@@ -102,6 +104,16 @@ describe('personal space routes', () => {
     const handler = await route('projects/[projectId]/[taskRef]/index.get')
     await expect(handler(event)).resolves.toEqual({ success: true, data: personalTask })
     expect(mocks.getTask).toHaveBeenCalledWith(me, 'ME-1')
+  })
+
+  it('a personal PATCH naming a feedback link keeps it for the service to refuse, not silently dropped', async () => {
+    const { validateBody } = await import('~/server/utils/validation')
+    vi.mocked(validateBody).mockImplementationOnce(async (_event, schema) => schema.parse(state.body))
+    state.body = { title: 'Renamed', feedbackId: 'f1' }
+    mocks.updateTask.mockRejectedValue(Object.assign(new Error('Bad Request'), { statusCode: 400 }))
+    const handler = await route('projects/[projectId]/[taskRef]/index.patch')
+    await expect(handler(event)).rejects.toMatchObject({ statusCode: 400 })
+    expect(mocks.updateTask).toHaveBeenCalledWith(me, 't1', 'u1', { title: 'Renamed', feedbackId: 'f1' })
   })
 
   it('an unknown personal task is 404', async () => {
