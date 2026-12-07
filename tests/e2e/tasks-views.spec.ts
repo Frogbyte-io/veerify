@@ -1,0 +1,282 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { inArray } from 'drizzle-orm'
+import { taskView } from '../../server/database/schema/tasks'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import { db } from './helpers/db'
+import { deleteProjectViaApi } from './helpers/projects'
+import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+
+/**
+ * Saved views (Stage 04A): tabs on the project board, All projects and My tasks; private and shared views; who may
+ * change a shared one. Two projects with Tasks on in the seeded workspace; the tests share them and run serially.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+const RUN = Date.now()
+const SLUG_A = `e2e-views-a-${RUN}`
+const SLUG_B = `e2e-views-b-${RUN}`
+
+let projectA = ''
+let projectB = ''
+let privateViewId = ''
+let sharedViewId = ''
+let highKey = ''
+let bugKey = ''
+let lowKey = ''
+// Views outside the two projects (All projects, My tasks) are removed by id; project views go with the projects.
+const workspaceViewIds: string[] = []
+let otherMember: WorkspaceMemberFixture | null = null
+
+test.describe.configure({ mode: 'serial' })
+
+async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
+  await loginViaProgrammaticPage(page, credentials)
+  if (projectA) {
+    const response = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+}
+
+async function createProject(request: APIRequestContext, name: string, slug: string): Promise<string> {
+  const created = await request.post('/api/projects', { data: { name, slug } })
+  expect(created.status(), await created.text()).toBe(201)
+  const on = await request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  return (await created.json()).data.project.id as string
+}
+
+async function createTask(request: APIRequestContext, projectId: string, data: Record<string, unknown>) {
+  const response = await request.post(`/api/tasks/projects/${projectId}`, { data })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()).data as { id: string; key: string }
+}
+
+/** Saves the current setup with "+ View" and returns the new view's id (from the URL). */
+async function saveView(page: Page, name: string, visibility: 'private' | 'workspace') {
+  await page.getByTestId('task-view-add').click()
+  const dialog = page.getByTestId('task-view-dialog')
+  await expect(dialog).toBeVisible()
+  await page.getByTestId('task-view-name').fill(name)
+  await page.getByTestId(`task-view-visibility-${visibility}`).check()
+  await page.getByTestId('task-view-submit').click()
+  await expect(dialog).toBeHidden()
+  await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBeTruthy()
+  return new URL(page.url()).searchParams.get('view') as string
+}
+
+function viewParams(page: Page) {
+  return Object.fromEntries(new URL(page.url()).searchParams.entries())
+}
+
+test.afterAll(async ({ browser }) => {
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    if (projectA) await deleteProjectViaApi(page.request, SLUG_A)
+    if (projectB) await deleteProjectViaApi(page.request, SLUG_B)
+  } finally {
+    await page.close()
+    if (workspaceViewIds.length) await db.delete(taskView).where(inArray(taskView.id, workspaceViewIds))
+    if (otherMember) await cleanupWorkspaceMember(otherMember)
+  }
+})
+
+test('saves a private view and a shared one on the project board', async ({ page }) => {
+  // Often the first test on a cold dev server: it compiles the board on first visit.
+  test.slow()
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  projectA = await createProject(page.request, `E2E Views A ${RUN}`, SLUG_A)
+  projectB = await createProject(page.request, `E2E Views B ${RUN}`, SLUG_B)
+  await login(page)
+  highKey = (await createTask(page.request, projectA, { title: `High ${RUN}`, priority: 'high', type: 'task' })).key
+  bugKey = (await createTask(page.request, projectA, { title: `Bug ${RUN}`, priority: 'low', type: 'bug' })).key
+  lowKey = (await createTask(page.request, projectA, { title: `Low ${RUN}`, priority: 'low', type: 'task' })).key
+
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  // The first page of a fresh dev server can wait for Vite's dependency optimisation.
+  await expect(page.getByTestId('task-view-tabs')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('task-view-tab-default')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toBeVisible({ timeout: 30_000 })
+
+  await page.getByTestId('tasks-filter-priority').selectOption('high')
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0, { timeout: 30_000 })
+  privateViewId = await saveView(page, `High ${RUN}`, 'private')
+  // The saved view is open and unchanged: the URL names only the view.
+  expect(viewParams(page)).toEqual({ view: privateViewId })
+  await expect(page.getByTestId(`task-view-tab-${privateViewId}`)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('task-view-reset')).toHaveCount(0)
+
+  await page.getByTestId('task-view-tab-default').click()
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('tasks-filter-priority')).toHaveValue('')
+  await page.getByTestId('tasks-filter-type').selectOption('bug')
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0, { timeout: 30_000 })
+  sharedViewId = await saveView(page, `Bugs ${RUN}`, 'workspace')
+
+  // Switching tabs applies each view's filters.
+  await page.getByTestId(`task-view-tab-${privateViewId}`).click()
+  await expect(page.getByTestId(`task-card-${highKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`task-card-${bugKey}`)).toHaveCount(0)
+  await page.getByTestId(`task-view-tab-${sharedViewId}`).click()
+  await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`task-card-${highKey}`)).toHaveCount(0)
+  await expect(page.getByTestId('tasks-filter-type')).toHaveValue('bug')
+})
+
+test('Reset brings back the view after a local change', async ({ page }) => {
+  await login(page)
+  await page.goto(`/tasks?view=${sharedViewId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('tasks-filter-type').selectOption('')
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toBeVisible({ timeout: 30_000 })
+  // The change is the viewer's own: the URL keeps the view plus the cleared filter.
+  expect(viewParams(page)).toEqual({ view: sharedViewId, type: '' })
+  await expect(page.getByTestId('task-view-reset')).toBeVisible()
+  await expect(page.getByTestId('task-view-save')).toBeVisible()
+
+  await page.getByTestId('task-view-reset').click()
+  await expect(page.getByTestId('tasks-filter-type')).toHaveValue('bug')
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0, { timeout: 30_000 })
+  expect(viewParams(page)).toEqual({ view: sharedViewId })
+  await expect(page.getByTestId('task-view-reset')).toHaveCount(0)
+})
+
+test('a second member sees only the shared view, cannot save it, and duplicates it', async ({ page, browser }) => {
+  const memberContext = await browser.newContext()
+  const memberPage = await memberContext.newPage()
+  try {
+    // Signing up signs that context in, so it happens in the member's own browser context.
+    otherMember = await createWorkspaceMember(memberPage.request)
+    await login(memberPage, { email: otherMember.email, password: otherMember.password })
+
+    await memberPage.goto('/tasks', { waitUntil: 'domcontentloaded' })
+    await expect(memberPage.getByTestId(`task-view-tab-${sharedViewId}`)).toBeVisible({ timeout: 30_000 })
+    await expect(memberPage.getByTestId(`task-view-tab-${privateViewId}`)).toHaveCount(0)
+    expect((await memberPage.request.get(`/api/tasks/views/${privateViewId}`)).status()).toBe(404)
+    expect(
+      (await memberPage.request.patch(`/api/tasks/views/${sharedViewId}`, { data: { name: 'Taken' } })).status()
+    ).toBe(403)
+    expect((await memberPage.request.delete(`/api/tasks/views/${sharedViewId}`)).status()).toBe(403)
+
+    // A link to someone's private view falls back to the default tab.
+    await memberPage.goto(`/tasks?view=${privateViewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(memberPage.getByText('This view is not available')).toBeVisible({ timeout: 30_000 })
+    await expect(memberPage.getByTestId('task-view-tab-default')).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(() => new URL(memberPage.url()).searchParams.get('view')).toBeNull()
+
+    await memberPage.getByTestId(`task-view-tab-${sharedViewId}`).click()
+    await expect(memberPage.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+    await expect(memberPage.getByTestId('task-view-edit')).toHaveCount(0)
+    await memberPage.getByTestId('tasks-filter-priority').selectOption('low')
+    await expect(memberPage.getByTestId('task-view-readonly')).toHaveText('Duplicate to save your own')
+    await expect(memberPage.getByTestId('task-view-save')).toHaveCount(0)
+
+    await memberPage.getByTestId('task-view-duplicate').click()
+    await expect(memberPage.getByTestId('task-view-name')).toHaveValue(`Copy of Bugs ${RUN}`)
+    await memberPage.getByTestId('task-view-submit').click()
+    await expect(memberPage.getByTestId('task-view-dialog')).toBeHidden()
+    await expect.poll(() => new URL(memberPage.url()).searchParams.get('view')).not.toBe(sharedViewId)
+    const copyId = new URL(memberPage.url()).searchParams.get('view') as string
+    await expect(memberPage.getByTestId(`task-view-tab-${copyId}`)).toHaveAttribute('aria-selected', 'true')
+    // The copy keeps the member's change and is theirs to save.
+    await expect(memberPage.getByTestId('tasks-filter-priority')).toHaveValue('low')
+    await memberPage.getByTestId('tasks-filter-type').selectOption('task')
+    await expect(memberPage.getByTestId('task-view-save')).toBeVisible()
+    await memberPage.getByTestId('task-view-save').click()
+    await expect(memberPage.getByTestId('task-view-reset')).toHaveCount(0)
+    const copy = (await (await memberPage.request.get(`/api/tasks/views/${copyId}`)).json()).data
+    expect(copy).toMatchObject({ visibility: 'private', canEdit: true })
+    expect(copy.config.filters).toMatchObject({ type: 'task', priority: 'low' })
+
+    // The owner never sees the member's private copy.
+    await login(page)
+    expect((await page.request.get(`/api/tasks/views/${copyId}`)).status()).toBe(404)
+  } finally {
+    await memberContext.close()
+  }
+})
+
+test('?view= deep links open the view on the board, All projects and My tasks', async ({ page }) => {
+  await login(page)
+  await page.goto(`/tasks?view=${sharedViewId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveAttribute('aria-selected', 'true', {
+    timeout: 30_000,
+  })
+  await expect(page.getByTestId('tasks-filter-type')).toHaveValue('bug')
+  await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0)
+
+  const mine = await page.request.post('/api/tasks/views', {
+    data: {
+      scope: 'mine',
+      name: `Low anywhere ${RUN}`,
+      config: { filters: { assignee: 'anyone', project: projectA, status: 'backlog' } },
+    },
+  })
+  expect(mine.status(), await mine.text()).toBe(201)
+  const mineId = (await mine.json()).data.id as string
+  workspaceViewIds.push(mineId)
+  await page.goto(`/tasks/mine?view=${mineId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-view-tab-${mineId}`)).toHaveAttribute('aria-selected', 'true', {
+    timeout: 30_000,
+  })
+  await expect(page.getByTestId('my-tasks-filter-assignee')).toHaveValue('anyone')
+  await expect(page.getByTestId(`task-row-${lowKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-view-tab-default')).toHaveText('Assigned to me')
+
+  const all = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
+  expect(all.ok(), await all.text()).toBeTruthy()
+  try {
+    await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('task-view-tab-default')).toHaveText('All projects')
+    await expect(page.getByTestId(`task-row-${lowKey}`)).toBeVisible({ timeout: 30_000 })
+    await page.getByTestId('tasks-all-filter-priority').selectOption('high')
+    await expect(page).toHaveURL(/priority=high/)
+    await expect(page.getByTestId(`task-row-${lowKey}`)).toHaveCount(0, { timeout: 30_000 })
+    const allViewId = await saveView(page, `All high ${RUN}`, 'private')
+    workspaceViewIds.push(allViewId)
+
+    await page.goto(`/tasks?view=${allViewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId(`task-view-tab-${allViewId}`)).toHaveAttribute('aria-selected', 'true', {
+      timeout: 30_000,
+    })
+    await expect(page.getByTestId('tasks-all-filter-priority')).toHaveValue('high')
+    await expect(page.getByTestId(`task-row-${highKey}`)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId(`task-row-${lowKey}`)).toHaveCount(0)
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
+
+test('the creator saves changes, renames, re-shares and deletes a view', async ({ page }) => {
+  await login(page)
+  await page.goto(`/tasks?view=${sharedViewId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('tasks-view-list').click()
+  await expect(page.getByTestId('tasks-list')).toBeVisible()
+  await page.getByTestId('task-view-save').click()
+  await expect(page.getByTestId('task-view-reset')).toHaveCount(0, { timeout: 30_000 })
+  expect(viewParams(page)).toEqual({ view: sharedViewId })
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-list')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`tasks-list-row-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+
+  await page.getByTestId('task-view-edit').click()
+  await expect(page.getByTestId('task-view-visibility-workspace')).toBeChecked()
+  await page.getByTestId('task-view-name').fill(`Renamed bugs ${RUN}`)
+  await page.getByTestId('task-view-visibility-private').check()
+  await page.getByTestId('task-view-submit').click()
+  await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveText(`Renamed bugs ${RUN}`)
+  const renamed = (await (await page.request.get(`/api/tasks/views/${sharedViewId}`)).json()).data
+  expect(renamed).toMatchObject({ name: `Renamed bugs ${RUN}`, visibility: 'private' })
+
+  await page.getByTestId('task-view-edit').click()
+  await page.getByTestId('task-view-delete').click()
+  await page.getByTestId('task-view-delete-confirm').click()
+  await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveCount(0)
+  await expect(page.getByTestId('task-view-tab-default')).toHaveAttribute('aria-selected', 'true')
+  expect((await page.request.get(`/api/tasks/views/${sharedViewId}`)).status()).toBe(404)
+})
