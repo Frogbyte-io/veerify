@@ -100,7 +100,9 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
       suspendedAt: null,
       linkedByUserId: fx.ownerId,
     })
-    expect(calls.find((c) => c.url.pathname === '/login/oauth/access_token')?.body).toMatchObject({
+    const exchange = calls.find((c) => c.url.pathname === '/login/oauth/access_token')
+    expect(exchange?.headers.Accept).toBe('application/json')
+    expect(exchange?.body).toMatchObject({
       client_id: 'Iv23liTEST',
       redirect_uri: REDIRECT,
     })

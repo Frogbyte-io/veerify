@@ -32,6 +32,8 @@ export interface GithubRequest {
   auth: GithubAuth
   query?: Record<string, string | number>
   body?: unknown
+  /** Overrides `Accept` (GitHub's OAuth endpoints on the web host answer form-encoded without `application/json`). */
+  accept?: string
 }
 
 export interface GithubResponse<T> {
@@ -62,7 +64,7 @@ export async function githubRequest<T = unknown>(
   for (const [key, value] of Object.entries(request.query ?? {})) url.searchParams.set(key, String(value))
 
   const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json',
+    Accept: request.accept ?? 'application/vnd.github+json',
     'User-Agent': 'Veerify',
     'X-GitHub-Api-Version': GITHUB_API_VERSION,
   }

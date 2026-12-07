@@ -71,6 +71,7 @@ export async function exchangeOAuthCode(config: GithubAppConfig, code: string, r
     method: 'POST',
     path: `${config.webUrl}/login/oauth/access_token`,
     auth: { kind: 'none' },
+    accept: 'application/json',
     body: { client_id: config.clientId, client_secret: config.clientSecret, code, redirect_uri: redirectUri },
   })
   return data?.access_token || null
