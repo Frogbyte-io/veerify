@@ -25,11 +25,11 @@
         <Icon v-if="view.visibility === 'workspace'" name="lucide:users" class="h-3.5 w-3.5 shrink-0" />
         <span class="max-w-[180px] truncate">{{ view.name }}</span>
       </button>
-      <button type="button" :class="tabClass(false)" data-testid="task-view-add" @click="openDialog('create')">
-        <Icon name="lucide:plus" class="h-3.5 w-3.5" />
-        View
-      </button>
     </div>
+    <button type="button" :class="tabClass(false)" data-testid="task-view-add" @click="openDialog('create')">
+      <Icon name="lucide:plus" class="h-3.5 w-3.5" />
+      View
+    </button>
 
     <div class="ml-auto flex flex-wrap items-center gap-2">
       <span
@@ -84,6 +84,7 @@
           <Input
             v-model="name"
             :maxlength="nameMax"
+            :disabled="busy"
             placeholder="View name"
             aria-label="View name"
             data-testid="task-view-name"
@@ -96,6 +97,7 @@
                 type="radio"
                 name="task-view-visibility"
                 :value="option.value"
+                :disabled="busy"
                 :data-testid="`task-view-visibility-${option.value}`"
               />
               {{ option.label }}
