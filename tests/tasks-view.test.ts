@@ -99,7 +99,7 @@ describe('sortTasks', () => {
 describe('isQuickCreateKey', () => {
   const body = { tagName: 'BODY', isContentEditable: false, closest: () => null } as unknown as EventTarget
 
-  it('opens on n and N', () => {
+  it('opens on n, and on N with Caps Lock', () => {
     expect(isQuickCreateKey({ key: 'n', target: body })).toBe(true)
     expect(isQuickCreateKey({ key: 'N', target: body })).toBe(true)
   })
@@ -108,6 +108,7 @@ describe('isQuickCreateKey', () => {
     expect(isQuickCreateKey({ key: 'n', ctrlKey: true, target: body })).toBe(false)
     expect(isQuickCreateKey({ key: 'n', metaKey: true, target: body })).toBe(false)
     expect(isQuickCreateKey({ key: 'n', altKey: true, target: body })).toBe(false)
+    expect(isQuickCreateKey({ key: 'N', shiftKey: true, target: body })).toBe(false)
     expect(isQuickCreateKey({ key: 'n', defaultPrevented: true, target: body })).toBe(false)
     expect(isQuickCreateKey({ key: 'm', target: body })).toBe(false)
   })

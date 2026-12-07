@@ -144,11 +144,12 @@ export function isQuickCreateKey(event: {
   ctrlKey?: boolean
   metaKey?: boolean
   altKey?: boolean
+  shiftKey?: boolean
   defaultPrevented?: boolean
   target: EventTarget | null
 }): boolean {
   if (event.key !== 'n' && event.key !== 'N') return false
-  if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return false
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented) return false
   return !isTypingTarget(event.target)
 }
 
