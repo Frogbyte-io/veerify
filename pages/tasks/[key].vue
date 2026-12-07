@@ -228,6 +228,7 @@
             <span v-if="!assigneeChoices.length" class="text-xs text-muted-foreground">No members to assign</span>
           </div>
         </div>
+        <TaskInboxConversation v-if="task.inboxConversationId" :conversation-id="task.inboxConversationId" />
         <p v-if="isPersonal" class="text-xs text-muted-foreground" data-testid="task-personal-note">
           Personal: only you can see this task.
         </p>

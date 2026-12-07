@@ -173,6 +173,12 @@
           </button>
         </section>
 
+        <!-- Tasks created from this conversation -->
+        <section class="border-b px-4 py-4">
+          <h3 :class="headingClass">Tasks</h3>
+          <ConversationLinkedTasks :conversation-id="conversation.id" :subject="conversation.subject || ''" />
+        </section>
+
         <!-- Contact, company, timeline -->
         <section class="px-4 py-3">
           <h3 :class="headingClass">Contact</h3>

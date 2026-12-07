@@ -143,6 +143,10 @@ export default {
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
     allowPersonal: { type: Boolean, default: false },
+    /** Title the dialog opens with (e.g. an Inbox conversation's subject). */
+    defaultTitle: { type: String, default: '' },
+    /** Links the new task to this Inbox conversation. */
+    inboxConversationId: { type: String, default: '' },
   },
   emits: ['update:open', 'created'],
   data() {
@@ -173,7 +177,7 @@ export default {
     open(value) {
       if (!value) return
       this.destination = this.projectId
-      this.title = ''
+      this.title = this.defaultTitle.slice(0, 300)
       this.type = 'task'
       this.priority = 'none'
       this.status = this.defaultStatus
@@ -211,6 +215,7 @@ export default {
             status: this.status,
             ...(this.dueDate ? { dueDate: this.dueDate } : {}),
             ...(this.repeat ? { recurrence: { freq: this.repeat, interval: 1 } } : {}),
+            ...(this.inboxConversationId ? { inboxConversationId: this.inboxConversationId } : {}),
             ...(this.isPersonal ? {} : { assigneeIds: this.assigneeIds }),
             ...(this.epicId && !this.isPersonal ? { epicId: this.epicId } : {}),
           },
