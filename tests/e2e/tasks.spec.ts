@@ -214,7 +214,8 @@ test('an admin changes the task key and the board uses it', async ({ page }) => 
   await page.getByTestId('tasks-settings-retention').fill('30')
   await page.getByTestId('tasks-settings-save').click()
   await expect(page.getByTestId('tasks-settings-save')).toBeDisabled({ timeout: 15_000 })
-  expect(await taskKey(page)).toBe(newKey)
+  // Save is disabled while it saves too: wait for the stored key, not the button.
+  await expect.poll(() => taskKey(page), { timeout: 15_000 }).toBe(newKey)
 
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-card-${newKey}-1`)).toBeVisible({ timeout: 30_000 })
