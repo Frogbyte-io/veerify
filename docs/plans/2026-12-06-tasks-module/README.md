@@ -78,8 +78,9 @@ occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and fol
 "Create task" on an Inbox conversation. Ships as 05A (due dates in the UI, following, due-date reminders) and 05B
 (recurrence, custom reminders, task from Inbox).
 
-**06 — GitHub App.** Move GitHub sign-in and the project repo-connect flow (both use `GITHUB_CLIENT_*` today) onto the
-App's OAuth client with encrypted tokens; App env and `docs/github-app.md`;
+**06 — GitHub App.** Sign-in moves off the old OAuth app (which, with `GITHUB_CLIENT_*`, stays through Stage 07 for
+the feedback GitHub integration); App env and
+`docs/github-app.md`; "Sign in with GitHub" on the App's OAuth client with encrypted tokens;
 installation and `githubRepoConnection` settings in `/tasks/settings`. Ships as 06A (config, verified installs,
 webhook receiver), 06B (repo connections, routing) and 06C (login on the App, encrypted tokens).
 

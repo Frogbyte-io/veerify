@@ -416,7 +416,8 @@ test `tests/github-app-config.test.ts`.
 
 - **One App config for login too.** `lib/auth.ts` registers better-auth's GitHub provider with the App's client id
   and secret only when the whole App config is valid (`readGithubAppConfig()`, the same six variables); otherwise no
-  GitHub provider exists. `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` are gone.
+  GitHub provider exists. Sign-in no longer reads `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`; they and the old
+  OAuth app stay through Stage 07 for the feedback GitHub integration.
 - **The pages ask the server.** `GET /api/public/auth/providers` (public, no data beyond `{ github: boolean }`) tells
   login, signup and Settings whether GitHub sign-in works, at runtime (a prebuilt image picks up its env). Without it
   the button stays, disabled, with "GitHub sign-in isn't available on this server" (decided).
