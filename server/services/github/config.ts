@@ -49,15 +49,16 @@ export function parsePrivateKey(raw: string): KeyObject | null {
   }
 }
 
-function trimmedUrl(value: string | undefined, fallback: string): string {
-  return (value?.trim() || fallback).replace(/\/+$/, '')
-}
-
-function isHttpUrl(value: string): boolean {
+/** An absolute http(s) base without query or fragment, normalised (lowercase scheme and host, no trailing slash). */
+function baseUrl(value: string | undefined, fallback: string): string | null {
   try {
-    return ['http:', 'https:'].includes(new URL(value).protocol)
+    const url = new URL(value?.trim() || fallback)
+    if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.username || url.password) {
+      return null
+    }
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
   } catch {
-    return false
+    return null
   }
 }
 
@@ -84,14 +85,14 @@ export function readGithubAppConfig(env: NodeJS.ProcessEnv = process.env): Githu
     problem = 'GITHUB_APP_SLUG must be the slug from github.com/apps/<slug>'
   } else {
     const privateKey = parsePrivateKey(privateKeyRaw)
-    const apiUrl = trimmedUrl(env.GITHUB_API_URL, 'https://api.github.com')
-    const webUrl = trimmedUrl(env.GITHUB_WEB_URL, 'https://github.com')
+    const apiUrl = baseUrl(env.GITHUB_API_URL, 'https://api.github.com')
+    const webUrl = baseUrl(env.GITHUB_WEB_URL, 'https://github.com')
     if (!privateKey) {
       problem = 'GITHUB_APP_PRIVATE_KEY is not an RSA private key (PEM, or base64 of the .pem file)'
-    } else if (!isHttpUrl(apiUrl)) {
-      problem = 'GITHUB_API_URL must be an absolute http(s) URL'
-    } else if (!isHttpUrl(webUrl)) {
-      problem = 'GITHUB_WEB_URL must be an absolute http(s) URL'
+    } else if (!apiUrl) {
+      problem = 'GITHUB_API_URL must be an absolute http(s) URL without query or fragment'
+    } else if (!webUrl) {
+      problem = 'GITHUB_WEB_URL must be an absolute http(s) URL without query or fragment'
     } else {
       config = { appId, slug, clientId, clientSecret, privateKey, webhookSecret, apiUrl, webUrl }
     }
