@@ -19,11 +19,11 @@ function visible(
 
 describe('sidebar nav visibility', () => {
   it('shows only the personal group for an account without a workspace', () => {
-    expect(visible(false)).toEqual({ you: ['My submissions', 'Notifications', 'Settings'] })
+    expect(visible(false)).toEqual({ you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'] })
   })
 
   it('hides workspace groups while the org is loading', () => {
-    expect(visible(null)).toEqual({ you: ['My submissions', 'Notifications', 'Settings'] })
+    expect(visible(null)).toEqual({ you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'] })
   })
 
   it('shows the default project nav (feedback only, no support/marketing)', () => {
@@ -31,7 +31,7 @@ describe('sidebar nav visibility', () => {
       project: ['Overview', 'Feedback'],
       manage: ['Project settings'],
       workspace: ['Workspace settings'],
-      you: ['My submissions', 'Notifications', 'Settings'],
+      you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'],
     })
   })
 
@@ -93,7 +93,7 @@ describe('All projects', () => {
       project: ['Overview', 'Feedback', 'Roadmap', 'Changelog'],
       support: ['Inbox'],
       workspace: ['Workspace settings'],
-      you: ['My submissions', 'Notifications', 'Settings'],
+      you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'],
     })
   })
 

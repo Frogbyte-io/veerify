@@ -181,3 +181,105 @@ describe('epic filter', () => {
     expect(parseTaskFilters({ epic: ['e1'] }).epic).toBe('')
   })
 })
+
+describe('My tasks filters', () => {
+  it('start on assigned to me, grouped by project, and drop unknown values', async () => {
+    const { parseMyTaskFilters, myTaskFiltersToQuery } = await import('~/lib/tasks-view')
+    expect(parseMyTaskFilters({})).toEqual({ assignee: 'me', project: '', status: '', type: '', group: 'project' })
+    const parsed = parseMyTaskFilters({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
+    expect(parsed).toEqual({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
+    expect(parseMyTaskFilters({ assignee: 'u1', status: 'nope', group: 'due' })).toMatchObject({
+      assignee: 'me',
+      status: '',
+      group: 'project',
+    })
+    expect(myTaskFiltersToQuery(parseMyTaskFilters({}))).toEqual({})
+    expect(myTaskFiltersToQuery(parsed)).toEqual({
+      assignee: 'none',
+      project: 'p1',
+      status: 'todo',
+      type: 'bug',
+      group: 'status',
+    })
+  })
+
+  it('build the My tasks query with paging', async () => {
+    const { myTaskListParams, parseMyTaskFilters } = await import('~/lib/tasks-view')
+    expect(myTaskListParams(parseMyTaskFilters({}), 0)).toEqual({ assignee: 'me', limit: '100', offset: '0' })
+    expect(myTaskListParams(parseMyTaskFilters({ project: 'personal', status: 'done', type: 'task' }), 100)).toEqual({
+      assignee: 'me',
+      project: 'personal',
+      status: 'done',
+      type: 'task',
+      limit: '100',
+      offset: '100',
+    })
+  })
+})
+
+describe('grouping tasks across projects', () => {
+  const projects = [
+    { id: 'p1', name: 'Veerify', organizationName: 'Acme' },
+    { id: 'p2', name: 'App', organizationName: 'Beta' },
+  ]
+  const tasks = [
+    { id: 't1', projectId: 'p2', status: 'todo' },
+    { id: 't2', projectId: null, status: 'done' },
+    { id: 't3', projectId: 'p1', status: 'todo' },
+    { id: 't4', projectId: 'p2', status: 'backlog' },
+  ]
+
+  it('groups by project in project order, personal tasks first, empty projects left out', async () => {
+    const { groupTasksByProject } = await import('~/lib/tasks-view')
+    const groups = groupTasksByProject(tasks, projects)
+    expect(groups.map((g) => [g.id, g.label, g.tasks.map((t) => t.id)])).toEqual([
+      ['personal', 'Personal', ['t2']],
+      ['p1', 'Veerify · Acme', ['t3']],
+      ['p2', 'App · Beta', ['t1', 't4']],
+    ])
+    const oneWorkspace = groupTasksByProject(tasks.slice(0, 1), [{ id: 'p2', name: 'App', organizationName: 'Beta' }])
+    expect(oneWorkspace[0]!.label).toBe('App')
+  })
+
+  it('groups by status in board order', async () => {
+    const { groupTasksByStatus } = await import('~/lib/tasks-view')
+    expect(groupTasksByStatus(tasks).map((g) => [g.id, g.label, g.tasks.map((t) => t.id)])).toEqual([
+      ['backlog', 'Backlog', ['t4']],
+      ['todo', 'Todo', ['t1', 't3']],
+      ['done', 'Done', ['t2']],
+    ])
+  })
+
+  it('appends a page without duplicates', async () => {
+    const { appendTasks } = await import('~/lib/tasks-view')
+    expect(appendTasks([{ id: 'a' }, { id: 'b' }], [{ id: 'b' }, { id: 'c' }]).map((t) => t.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+  })
+})
+
+describe('task links', () => {
+  it('names the project of a project task and nothing for a personal one', async () => {
+    const { taskHref } = await import('~/lib/tasks-view')
+    expect(taskHref({ key: 'VEER-3', projectId: 'p1' }, '/tasks/mine')).toEqual({
+      path: '/tasks/VEER-3',
+      query: { project: 'p1', from: '/tasks/mine' },
+    })
+    expect(taskHref({ key: 'ME-2', projectId: null }, '/tasks/mine')).toEqual({
+      path: '/tasks/ME-2',
+      query: { from: '/tasks/mine' },
+    })
+  })
+
+  it('knows which paths are task views to go back to', async () => {
+    const { isTasksViewPath } = await import('~/lib/tasks-view')
+    for (const path of ['/tasks', '/tasks?view=list', '/tasks/personal', '/tasks/mine?assignee=none']) {
+      expect(isTasksViewPath(path), path).toBe(true)
+    }
+    for (const path of ['/tasks/VEER-1', '//evil.com', '/tasks/settings', 'https://x.test/tasks']) {
+      expect(isTasksViewPath(path), path).toBe(false)
+    }
+  })
+})
