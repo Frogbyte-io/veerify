@@ -82,6 +82,7 @@
       </Card>
 
       <TaskGithubStatus :project-id="project.id" />
+      <TaskGithubRepos :project-id="project.id" />
     </div>
   </PageContainer>
 </template>

@@ -1,0 +1,370 @@
+<template>
+  <Card v-if="!notConfigured" data-testid="task-github-repos">
+    <CardHeader>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <CardTitle class="flex items-center gap-2">
+            <Icon name="lucide:git-branch" class="h-5 w-5" />
+            GitHub repositories
+          </CardTitle>
+          <CardDescription>
+            New issues of a repository go to the project whose label filter matches, otherwise to the repository's
+            default project. Issues that match nothing are not imported.
+          </CardDescription>
+        </div>
+        <Button
+          v-if="canManage"
+          size="sm"
+          :disabled="isLoading"
+          data-testid="task-github-repos-connect"
+          @click="openPicker"
+        >
+          <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+          Connect repository
+        </Button>
+      </div>
+    </CardHeader>
+    <CardContent>
+      <div v-if="isLoading" class="space-y-3">
+        <Skeleton v-for="n in 2" :key="n" class="h-14 w-full" />
+      </div>
+
+      <div v-else-if="error" class="py-6 text-center">
+        <p class="mb-2 text-sm text-destructive">{{ error }}</p>
+        <Button variant="outline" size="sm" @click="load">
+          <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
+          Retry
+        </Button>
+      </div>
+
+      <p
+        v-else-if="connections.length === 0"
+        class="py-4 text-center text-sm text-muted-foreground"
+        data-testid="task-github-repos-empty"
+      >
+        No repository connected to this project yet.
+      </p>
+
+      <ul v-else class="divide-y rounded-md border">
+        <li
+          v-for="connection in connections"
+          :key="connection.id"
+          class="space-y-2 px-3 py-3"
+          :data-testid="`task-github-repo-${connection.repoFullName}`"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-2">
+              <span class="truncate font-medium">{{ connection.repoFullName }}</span>
+              <Badge
+                v-if="connection.isDefault"
+                variant="secondary"
+                class="text-xs"
+                data-testid="task-github-repo-default"
+              >
+                Default
+              </Badge>
+              <span v-else-if="connection.defaultElsewhere" class="text-xs text-muted-foreground">
+                Another project is the default for this repository
+              </span>
+              <Badge
+                v-if="connection.accessLost"
+                variant="destructive"
+                class="text-xs"
+                data-testid="task-github-repo-access-lost"
+              >
+                Access lost
+              </Badge>
+            </div>
+            <div v-if="canManage" class="flex shrink-0 items-center gap-1">
+              <Button
+                v-if="!connection.isDefault"
+                variant="ghost"
+                size="sm"
+                :disabled="busy === connection.id"
+                data-testid="task-github-repo-make-default"
+                @click="makeDefault(connection)"
+              >
+                Make default
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                class="text-destructive"
+                data-testid="task-github-repo-disconnect"
+                @click="disconnecting = connection"
+              >
+                Disconnect
+              </Button>
+            </div>
+          </div>
+          <p v-if="connection.accessLost" class="text-xs text-destructive">
+            The repository was removed from the GitHub app's access. Add it back on GitHub to route its issues again.
+          </p>
+          <form v-if="canManage" class="flex items-center gap-2" @submit.prevent="saveLabel(connection)">
+            <Label :for="`label-${connection.id}`" class="shrink-0 text-xs text-muted-foreground">Label filter</Label>
+            <Input
+              :id="`label-${connection.id}`"
+              v-model="labels[connection.id]"
+              class="h-8 max-w-[220px]"
+              maxlength="50"
+              placeholder="No filter"
+              data-testid="task-github-repo-label"
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              :disabled="
+                busy === connection.id || (labels[connection.id] || '').trim() === (connection.labelFilter || '')
+              "
+              data-testid="task-github-repo-label-save"
+            >
+              Save
+            </Button>
+          </form>
+          <p v-else-if="connection.labelFilter" class="text-xs text-muted-foreground">
+            Label filter: <span class="font-mono">{{ connection.labelFilter }}</span>
+          </p>
+        </li>
+      </ul>
+    </CardContent>
+
+    <Dialog :open="pickerOpen" @update:open="pickerOpen = $event">
+      <DialogContent class="sm:max-w-[520px]">
+        <DialogHeader>
+          <DialogTitle>Connect a repository</DialogTitle>
+          <DialogDescription>
+            Repositories the GitHub accounts connected in Workspace settings give the Veerify app access to.
+          </DialogDescription>
+        </DialogHeader>
+        <Input v-model="search" placeholder="Search repositories" data-testid="task-github-picker-search" />
+        <div class="max-h-[320px] overflow-y-auto">
+          <div v-if="pickerLoading" class="space-y-2">
+            <Skeleton v-for="n in 3" :key="n" class="h-9 w-full" />
+          </div>
+          <div v-else-if="pickerError" class="py-4 text-center">
+            <p class="mb-2 text-sm text-destructive">{{ pickerError }}</p>
+            <Button variant="outline" size="sm" @click="loadRepositories">Retry</Button>
+          </div>
+          <p
+            v-else-if="filteredRepositories.length === 0"
+            class="py-4 text-center text-sm text-muted-foreground"
+            data-testid="task-github-picker-empty"
+          >
+            {{
+              repositories.length
+                ? 'No repository matches the search.'
+                : 'No repositories available. Connect a GitHub account in Workspace settings, or give the app access to repositories on GitHub.'
+            }}
+          </p>
+          <ul v-else class="divide-y">
+            <li
+              v-for="repo in filteredRepositories"
+              :key="repo.repoId"
+              class="flex items-center justify-between gap-2 py-2"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <Icon :name="repo.private ? 'lucide:lock' : 'lucide:book-open'" class="h-4 w-4 shrink-0" />
+                <span class="truncate text-sm">{{ repo.fullName }}</span>
+              </div>
+              <span v-if="repo.connected" class="text-xs text-muted-foreground">Connected</span>
+              <Button
+                v-else
+                size="sm"
+                variant="outline"
+                :disabled="connecting !== null"
+                :data-testid="`task-github-picker-${repo.fullName}`"
+                @click="connect(repo)"
+              >
+                <Icon v-if="connecting === repo.repoId" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+                Connect
+              </Button>
+            </li>
+          </ul>
+        </div>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="!!disconnecting" @update:open="disconnecting = $event ? disconnecting : null">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle>Disconnect {{ disconnecting?.repoFullName }}</DialogTitle>
+          <DialogDescription>
+            New issues of this repository stop coming to this project.
+            {{ disconnecting?.isDefault ? 'Another connected project, if any, becomes its default.' : '' }}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="disconnecting = null">Cancel</Button>
+          <Button
+            variant="destructive"
+            :disabled="busy !== null"
+            data-testid="task-github-repo-disconnect-confirm"
+            @click="disconnect"
+          >
+            Disconnect
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </Card>
+</template>
+
+<script>
+import { toast } from 'vue-sonner'
+import { apiErrorMessage } from '~/lib/api-error'
+import { isGithubNotConfigured } from '~/lib/github-install'
+
+/** Tasks settings: the project's GitHub repositories, their label filters and default, and the repository picker. */
+export default {
+  name: 'TaskGithubRepos',
+
+  props: {
+    projectId: { type: String, required: true },
+  },
+
+  data() {
+    return {
+      isLoading: true,
+      error: null,
+      notConfigured: false,
+      canManage: false,
+      connections: [],
+      labels: {},
+      busy: null,
+      disconnecting: null,
+      pickerOpen: false,
+      pickerLoading: false,
+      pickerError: null,
+      repositories: [],
+      search: '',
+      connecting: null,
+    }
+  },
+
+  computed: {
+    api() {
+      return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
+    },
+    filteredRepositories() {
+      const query = this.search.trim().toLowerCase()
+      return query ? this.repositories.filter((repo) => repo.fullName.toLowerCase().includes(query)) : this.repositories
+    },
+  },
+
+  watch: {
+    projectId() {
+      this.load()
+    },
+  },
+
+  mounted() {
+    this.load()
+  },
+
+  methods: {
+    apply(connections) {
+      this.connections = connections
+      this.labels = Object.fromEntries(connections.map((item) => [item.id, item.labelFilter || '']))
+    },
+
+    async load() {
+      const projectId = this.projectId
+      this.isLoading = true
+      this.error = null
+      this.notConfigured = false
+      try {
+        const response = await $fetch(`${this.api}/connections`)
+        if (projectId !== this.projectId) return
+        this.canManage = response.data.canManage
+        this.apply(response.data.connections)
+      } catch (err) {
+        if (projectId !== this.projectId) return
+        if (isGithubNotConfigured(err)) this.notConfigured = true
+        else this.error = apiErrorMessage(err, 'Could not load the GitHub repositories')
+      } finally {
+        if (projectId === this.projectId) this.isLoading = false
+      }
+    },
+
+    openPicker() {
+      this.pickerOpen = true
+      this.search = ''
+      this.loadRepositories()
+    },
+
+    async loadRepositories() {
+      this.pickerLoading = true
+      this.pickerError = null
+      try {
+        const response = await $fetch(`${this.api}/repositories`)
+        this.repositories = response.data.repositories
+      } catch (err) {
+        this.pickerError = apiErrorMessage(err, 'Could not load the repositories')
+      } finally {
+        this.pickerLoading = false
+      }
+    },
+
+    async connect(repo) {
+      this.connecting = repo.repoId
+      try {
+        await $fetch(`${this.api}/connections`, { method: 'POST', body: { repoId: repo.repoId } })
+        toast.success(`Connected ${repo.fullName}`)
+        this.pickerOpen = false
+        await this.load()
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not connect the repository'))
+      } finally {
+        this.connecting = null
+      }
+    },
+
+    async patch(connection, body, success) {
+      this.busy = connection.id
+      try {
+        await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'PATCH', body })
+        toast.success(success)
+        await this.load()
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not change the repository'))
+      } finally {
+        this.busy = null
+      }
+    },
+
+    saveLabel(connection) {
+      const label = (this.labels[connection.id] || '').trim()
+      return this.patch(
+        connection,
+        { labelFilter: label || null },
+        label ? 'Label filter saved' : 'Label filter removed'
+      )
+    },
+
+    makeDefault(connection) {
+      return this.patch(
+        connection,
+        { isDefault: true },
+        `This project is now the default for ${connection.repoFullName}`
+      )
+    },
+
+    async disconnect() {
+      const connection = this.disconnecting
+      if (!connection) return
+      this.busy = connection.id
+      try {
+        await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' })
+        this.disconnecting = null
+        toast.success(`Disconnected ${connection.repoFullName}`)
+        await this.load()
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not disconnect the repository'))
+      } finally {
+        this.busy = null
+      }
+    },
+  },
+}
+</script>
