@@ -67,6 +67,8 @@ test.afterAll(async ({ browser }) => {
 })
 
 test('create an epic, assign a task to it and filter the board by it', async ({ page }) => {
+  // Often the first test on a cold dev server: it compiles four pages (epics, task, board, epic) on first visit.
+  test.slow()
   await login(page)
   const inside = await createTask(page, { title: 'Belongs to the epic' })
   const outside = await createTask(page, { title: 'No epic here' })
