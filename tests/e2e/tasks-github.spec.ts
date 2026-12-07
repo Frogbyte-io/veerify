@@ -2,6 +2,7 @@ import { createHmac, randomInt, randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { eq, inArray } from 'drizzle-orm'
 import { githubInstallation, githubWebhookDelivery } from '../../server/database/schema/github'
+import { organization } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { db } from './helpers/db'
 import { loginViaProgrammaticPage } from './helpers/auth'
@@ -26,7 +27,7 @@ const ACCOUNT = `e2e-acme-${RUN}`
 let projectId = ''
 let organizationId = ''
 let member: WorkspaceMemberFixture | null = null
-const installationIds = [randomInt(1e12, 2 ** 47), randomInt(1e12, 2 ** 47)]
+const installationIds = [randomInt(1e12, 2 ** 47), randomInt(1e12, 2 ** 47), randomInt(1e12, 2 ** 47)]
 const deliveryIds: string[] = []
 
 test.describe.configure({ mode: 'serial' })
@@ -98,8 +99,11 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   await expect(page.getByTestId('task-github-status-text')).toContainText(`GitHub connected: ${ACCOUNT}`, {
     timeout: 90_000,
   })
+  // The card lists the workspace it shows (by id), not whatever the session's active workspace is.
+  const listRequest = page.waitForRequest((request) => request.url().includes('/api/workspace/github?'))
   await page.getByTestId('task-github-manage').click()
   await expect(page).toHaveURL(/\/workspace\?tab=github/)
+  expect(new URL((await listRequest).url()).searchParams.get('organizationId')).toBe(organizationId)
 
   const card = page.getByTestId('workspace-github-card')
   const item = card.getByTestId(`workspace-github-installation-${ACCOUNT}`)
@@ -111,8 +115,38 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   )
   await expect(card.getByTestId('workspace-github-connect')).toBeEnabled()
 
+  // Disconnect only removes a row of the named workspace: another workspace's installation is 404 and stays.
+  const foreignOrgId = `e2e-gh-foreign-${RUN}`
+  const foreignRowId = randomUUID()
+  await db.insert(organization).values({ id: foreignOrgId, name: 'E2E foreign', slug: foreignOrgId })
+  try {
+    await db.insert(githubInstallation).values({
+      id: foreignRowId,
+      organizationId: foreignOrgId,
+      installationId: installationIds[2],
+      accountId: 1,
+      accountLogin: `${ACCOUNT}-foreign`,
+      accountType: 'User',
+      repositorySelection: 'all',
+    })
+    const foreign = await page.request.delete(
+      `/api/workspace/github/installations/${foreignRowId}?organizationId=${encodeURIComponent(organizationId)}`
+    )
+    expect(foreign.status()).toBe(404)
+    expect(await db.select().from(githubInstallation).where(eq(githubInstallation.id, foreignRowId))).toHaveLength(1)
+    // Naming the other workspace instead: the caller does not administer it.
+    const notAdmin = await page.request.delete(
+      `/api/workspace/github/installations/${foreignRowId}?organizationId=${encodeURIComponent(foreignOrgId)}`
+    )
+    expect(notAdmin.status()).toBe(403)
+  } finally {
+    await db.delete(organization).where(eq(organization.id, foreignOrgId))
+  }
+
+  const disconnectRequest = page.waitForRequest((request) => request.method() === 'DELETE')
   await card.getByTestId(`workspace-github-disconnect-${ACCOUNT}`).click()
   await page.getByTestId('workspace-github-disconnect-confirm').click()
+  expect(new URL((await disconnectRequest).url()).searchParams.get('organizationId')).toBe(organizationId)
   await expect(item).toHaveCount(0)
   await expect(card.getByTestId('workspace-github-empty')).toBeVisible()
   expect(
@@ -192,7 +226,8 @@ test('a workspace member sees the GitHub status in Tasks settings but cannot man
     await login(page, { email: member.email, password: member.password })
     const install = await page.request.post('/api/workspace/github/install', { data: { organizationId } })
     expect(install.status()).toBe(403)
-    expect((await page.request.get('/api/workspace/github')).status()).toBe(403)
+    const list = await page.request.get(`/api/workspace/github?organizationId=${encodeURIComponent(organizationId)}`)
+    expect(list.status()).toBe(403)
 
     await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('task-github-status-text')).toContainText(`${ACCOUNT}-two`, { timeout: 90_000 })

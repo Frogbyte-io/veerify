@@ -168,7 +168,8 @@ export default {
       this.error = null
       this.notConfigured = false
       try {
-        const response = await $fetch('/api/workspace/github')
+        // The workspace this page shows, never the session's active one (another tab may have switched it).
+        const response = await $fetch('/api/workspace/github', { query: { organizationId: this.organizationId } })
         this.setup = response.data
       } catch (err) {
         // 503 GITHUB_NOT_CONFIGURED: the server has no GitHub App; show that instead of an error.
@@ -215,6 +216,7 @@ export default {
       try {
         await $fetch(`/api/workspace/github/installations/${encodeURIComponent(installation.id)}`, {
           method: 'DELETE',
+          query: { organizationId: this.organizationId },
         })
         this.setup.installations = this.setup.installations.filter((item) => item.id !== installation.id)
         this.disconnecting = null

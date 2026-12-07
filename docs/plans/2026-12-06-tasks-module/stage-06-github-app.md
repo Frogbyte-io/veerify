@@ -129,7 +129,9 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     concurrent copy waits on the key and then finds it) and applies the event. A delivery already processed answers 200 `{ duplicate: true }`; a
     failure rolls everything back and answers 500, so a GitHub redelivery (same delivery id) is processed again.
   - Every other event (issues, comments) answers 202 `{ ignored: true }` without storing anything until Stage 07.
-- **Routes:** `/api/workspace/github` (+ `/install`, `/installations/{id}`) work in the active workspace;
+- **Routes:** `/api/workspace/github` (+ `/install`, `/installations/{id}`) take the workspace the page shows
+  (`organizationId`, never the session's active workspace) and check the caller administers it; disconnect only
+  removes a row of that workspace;
   `/api/tasks/projects/{projectId}/github` reads the project's workspace status; the three App endpoints under
   `/api/github/app/…` are called or redirected to by GitHub.
 - **Repo connections (06B):** `github_repo_connection` (`id`, `project_id`, `installation_row_id`, `repo_id`,
