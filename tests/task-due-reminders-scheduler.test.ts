@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { taskDueRemindersTask } from '~/server/services/scheduler/tasks/task-due-reminders'
+
 const runs = vi.hoisted(() => ({ due: vi.fn(), custom: vi.fn() }))
 vi.mock('~/server/services/tasks/reminders', () => ({ runTaskDueReminders: runs.due }))
 vi.mock('~/server/services/tasks/custom-reminders', () => ({ runCustomTaskReminders: runs.custom }))
-
-import { taskDueRemindersTask } from '~/server/services/scheduler/tasks/task-due-reminders'
 
 describe('tasks:due-reminders job', () => {
   beforeEach(() => {
