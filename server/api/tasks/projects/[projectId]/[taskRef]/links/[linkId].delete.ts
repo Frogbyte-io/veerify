@@ -15,7 +15,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -33,12 +33,12 @@
 import { removeTaskLink } from '~/server/services/tasks/links'
 import { createSuccessResponse } from '~/server/utils/response'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 
 export default defineEventHandler(async (event) => {
-  const { project, task } = await loadRouteTask(event)
+  const { space, task } = await loadSpaceRouteTask(event)
   const linkId = getRouterParam(event, 'linkId') ?? ''
   await removeTaskLink(task.id, linkId)
-  await publishTasksChanged(project.id)
+  await publishTasksChanged(space)
   return createSuccessResponse({ id: linkId })
 })

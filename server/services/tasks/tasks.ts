@@ -157,7 +157,7 @@ function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | nu
 }
 
 /** DTOs for rows of one or many spaces; `keyOf` gives each row's key prefix (VEER, ME). */
-export async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise<TaskDto[]> {
+async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise<TaskDto[]> {
   const ids = rows.map((row) => row.id)
   const assignees = ids.length
     ? await db

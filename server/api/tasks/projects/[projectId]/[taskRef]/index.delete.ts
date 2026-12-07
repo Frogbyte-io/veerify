@@ -16,7 +16,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -29,12 +29,12 @@
  */
 import { getTask, softDeleteTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
 
 export default defineEventHandler(async (event) => {
-  const { project } = await requireTasksAccess(event)
-  const task = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
+  const { space } = await requireTaskSpace(event)
+  const task = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!task) {
     throw createError({
       statusCode: 404,
@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  await softDeleteTask(project.id, task.id)
-  await publishTasksChanged(project.id)
+  await softDeleteTask(space, task.id)
+  await publishTasksChanged(space)
   return createSuccessResponse({ id: task.id })
 })

@@ -16,7 +16,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -42,15 +42,15 @@ import { createTaskComment } from '~/server/services/tasks/comments'
 import { createSuccessResponse } from '~/server/utils/response'
 import { createTaskCommentSchema } from '~/server/utils/task-input'
 import { notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project, task } = await loadRouteTask(event)
+  const { session, project, space, task } = await loadSpaceRouteTask(event)
   const body = await validateBody(event, createTaskCommentSchema)
-  const { comment, mentionedUserIds } = await createTaskComment(project.id, task.id, session.user.id, body)
-  await publishTasksChanged(project.id)
-  if (mentionedUserIds.length) {
+  const { comment, mentionedUserIds } = await createTaskComment(space, task.id, session.user.id, body)
+  await publishTasksChanged(space)
+  if (project && mentionedUserIds.length) {
     await notifyTaskMentioned({
       task,
       projectId: project.id,
