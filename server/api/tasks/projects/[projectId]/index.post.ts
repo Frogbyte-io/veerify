@@ -40,7 +40,7 @@
  *               recurrence:
  *                 type: object
  *                 nullable: true
- *                 description: "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. null stops repeating."
+ *                 description: "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules keep the due date's day of month (returned as monthDay, clamped in short months; set from the due date, not sent). null stops repeating."
  *                 required: [freq]
  *                 properties:
  *                   freq: { type: string, enum: [daily, weekly, monthly] }

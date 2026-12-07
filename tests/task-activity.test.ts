@@ -132,7 +132,7 @@ describe('repeat rules in the activity log', () => {
 
   it('records a changed rule, and not an unchanged one', async () => {
     const { diffTaskActivity, describeTaskActivity } = await import('~/lib/task-activity')
-    const rule = { freq: 'weekly', interval: 2, weekdays: [1], fromCompletion: false }
+    const rule = { freq: 'weekly', interval: 2, weekdays: [1], fromCompletion: false, monthDay: null }
     const entries = diffTaskActivity({ ...base, recurrence: null }, { ...base, recurrence: rule })
     expect(entries).toEqual([{ kind: 'recurrence_changed', data: { from: null, to: rule } }])
     expect(diffTaskActivity({ ...base, recurrence: rule }, { ...base, recurrence: { ...rule } })).toEqual([])

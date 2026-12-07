@@ -170,7 +170,7 @@ test('quick-create can make a repeating task', async ({ page }) => {
   )
   await page.getByTestId('task-create-submit').click()
   const created = (await (await posted).json()).data as { key: string; recurrence: unknown }
-  expect(created.recurrence).toEqual({ freq: 'daily', interval: 1, weekdays: [], fromCompletion: false })
+  expect(created.recurrence).toEqual({ freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null })
   await expect(page.getByTestId(`task-card-${created.key}`).getByTestId('task-card-repeat')).toBeVisible()
 })
 

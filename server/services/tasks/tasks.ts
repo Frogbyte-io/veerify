@@ -32,7 +32,7 @@ import {
 } from '~/server/database/schema/tasks'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
-import { parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
+import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import {
   formatEpicKey,
@@ -331,7 +331,7 @@ export async function createTaskDetailed(
         epicId: input.epicId ?? null,
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
-        recurrence: input.recurrence ?? null,
+        recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
         inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
@@ -384,7 +384,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
         priority: input.priority ?? 'none',
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
-        recurrence: input.recurrence ?? null,
+        recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
         inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
@@ -502,6 +502,7 @@ export async function updateTask(
       .update(task)
       .set({
         ...fields,
+        ...recurrenceUpdate(existing, fields),
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
         // A card patched into another column goes to its end; reordering is the move endpoint's job.
         ...(fields.status && fields.status !== existing.status
@@ -621,6 +622,23 @@ export async function moveTaskDetailed(
   })
 
   return { task: await taskToDto(space, row), statusChanged }
+}
+
+/**
+ * The stored rule after a patch: a new rule, or a due date the user changed, sets a monthly rule's anchor day from
+ * the due date (`anchorRecurrence`); a patch touching neither leaves the rule alone.
+ */
+function recurrenceUpdate(
+  existing: TaskRow,
+  fields: { recurrence?: TaskRecurrence | null; dueDate?: string | null }
+): { recurrence?: TaskRecurrence | null } {
+  const dueDate = fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
+  if (fields.recurrence !== undefined) {
+    return { recurrence: fields.recurrence ? anchorRecurrence(fields.recurrence, dueDate) : null }
+  }
+  const rule = parseRecurrence(existing.recurrence)
+  if (fields.dueDate && rule?.freq === 'monthly') return { recurrence: anchorRecurrence(rule, fields.dueDate) }
+  return {}
 }
 
 /** A recurring task just moved into Done: its next occurrence goes to the end of Todo in the same space. */

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { describeRecurrence, nextOccurrenceDates, nextDueDate, parseRecurrence } from '~/lib/task-recurrence'
+import {
+  anchorRecurrence,
+  describeRecurrence,
+  nextDueDate,
+  nextOccurrenceDates,
+  parseRecurrence,
+  sameRecurrence,
+} from '~/lib/task-recurrence'
 
 describe('parseRecurrence', () => {
   it('keeps a valid rule and normalises weekdays', () => {
@@ -8,12 +15,14 @@ describe('parseRecurrence', () => {
       interval: 2,
       weekdays: [1, 3],
       fromCompletion: false,
+      monthDay: null,
     })
     expect(parseRecurrence({ freq: 'daily' })).toEqual({
       freq: 'daily',
       interval: 1,
       weekdays: [],
       fromCompletion: false,
+      monthDay: null,
     })
   })
 
@@ -51,6 +60,49 @@ describe('nextDueDate', () => {
   })
 })
 
+describe('monthly rules keep their day of month', () => {
+  const monthly = (dueDate: string, extra: Record<string, unknown> = {}) =>
+    anchorRecurrence(parseRecurrence({ freq: 'monthly', interval: 1, ...extra })!, dueDate)
+  const chain = (rule: ReturnType<typeof monthly>, from: string, steps: number) => {
+    const dates: string[] = []
+    let due = from
+    for (let i = 0; i < steps; i++) dates.push((due = nextDueDate(rule, due)))
+    return dates
+  }
+
+  it('31 Jan → 28 Feb → 31 Mar, and 29 Feb in a leap year', () => {
+    expect(monthly('2027-01-31').monthDay).toBe(31)
+    expect(chain(monthly('2027-01-31'), '2027-01-31', 3)).toEqual(['2027-02-28', '2027-03-31', '2027-04-30'])
+    expect(chain(monthly('2028-01-31'), '2028-01-31', 2)).toEqual(['2028-02-29', '2028-03-31'])
+  })
+
+  it('the 30th → the end of February → 30 Mar', () => {
+    expect(chain(monthly('2027-01-30'), '2027-01-30', 2)).toEqual(['2027-02-28', '2027-03-30'])
+    expect(chain(monthly('2026-12-30', { interval: 2 }), '2026-12-30', 2)).toEqual(['2027-02-28', '2027-04-30'])
+  })
+
+  it('after-done rules count from the completion day instead of the anchor', () => {
+    const rule = monthly('2027-01-31', { fromCompletion: true })
+    expect(nextOccurrenceDates(rule, { startDate: null, dueDate: '2027-01-31' }, '2027-01-31').dueDate).toBe(
+      '2027-02-28'
+    )
+    expect(nextOccurrenceDates(rule, { startDate: null, dueDate: '2027-01-31' }, '2027-03-15').dueDate).toBe(
+      '2027-04-15'
+    )
+  })
+
+  it('the anchor comes from the due date, and is not a change of the rule', () => {
+    const rule = parseRecurrence({ freq: 'monthly', monthDay: 31 })!
+    expect(rule.monthDay).toBe(31)
+    expect(anchorRecurrence(rule, '2027-02-15').monthDay).toBe(15)
+    expect(anchorRecurrence(rule, null).monthDay).toBe(31)
+    expect(anchorRecurrence(parseRecurrence({ freq: 'weekly', monthDay: 3 })!, '2027-02-15').monthDay).toBeNull()
+    expect(sameRecurrence(rule, { ...rule, monthDay: 2 })).toBe(true)
+    expect(sameRecurrence(rule, { ...rule, interval: 2 })).toBe(false)
+    expect(describeRecurrence(rule)).toBe('Every month on day 31')
+  })
+})
+
 describe('nextOccurrenceDates', () => {
   const weekly = parseRecurrence({ freq: 'weekly', interval: 1 })!
 
@@ -80,9 +132,9 @@ describe('describeRecurrence', () => {
     expect(describeRecurrence(parseRecurrence({ freq: 'weekly', interval: 2, weekdays: [1, 3] }))).toBe(
       'Every 2 weeks on Mon, Wed'
     )
-    expect(describeRecurrence(parseRecurrence({ freq: 'monthly', interval: 3, fromCompletion: true }))).toBe(
-      'Every 3 months after done'
-    )
+    expect(
+      describeRecurrence(parseRecurrence({ freq: 'monthly', interval: 3, fromCompletion: true, monthDay: null }))
+    ).toBe('Every 3 months after done')
     expect(describeRecurrence(null)).toBe('Does not repeat')
   })
 })

@@ -19,6 +19,12 @@ export type TaskRecurrence = {
   weekdays: number[]
   /** Count from the completion date instead of the due date. */
   fromCompletion: boolean
+  /**
+   * Monthly rules only: the day of month the task is due on (1-31), from its due date. Each next due date takes it,
+   * clamped to the month's last day, so 31 Jan → 28 Feb → 31 Mar. Null until the task has a due date. Set by the
+   * server (`anchorRecurrence`), never by the client.
+   */
+  monthDay: number | null
 }
 
 export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -42,12 +48,40 @@ export function parseRecurrence(raw: unknown): TaskRecurrence | null {
   const days = Array.isArray(value.weekdays) ? value.weekdays : []
   if (days.some((day) => typeof day !== 'number' || !Number.isInteger(day) || day < 0 || day > 6)) return null
   const freq = value.freq as RecurrenceFreq
+  const monthDay = value.monthDay
   return {
     freq,
     interval,
     weekdays: freq === 'weekly' ? [...new Set(days as number[])].sort((a, b) => a - b) : [],
     fromCompletion: value.fromCompletion === true,
+    monthDay:
+      freq === 'monthly' &&
+      typeof monthDay === 'number' &&
+      Number.isInteger(monthDay) &&
+      monthDay >= 1 &&
+      monthDay <= 31
+        ? monthDay
+        : null,
   }
+}
+
+/** The rule with its anchor day taken from `dueDate` (monthly rules; kept as it was without a due date). */
+export function anchorRecurrence(rule: TaskRecurrence, dueDate: string | null): TaskRecurrence {
+  if (rule.freq !== 'monthly') return { ...rule, monthDay: null }
+  return { ...rule, monthDay: dueDate ? Number(dueDate.slice(8, 10)) : rule.monthDay }
+}
+
+/** Whether two rules repeat the same way (the anchor day follows the due date and is not a change of the rule). */
+export function sameRecurrence(a: TaskRecurrence | null, b: TaskRecurrence | null): boolean {
+  if (!a || !b) return a === b
+  return JSON.stringify({ ...a, monthDay: null }) === JSON.stringify({ ...b, monthDay: null })
+}
+
+/** `months` calendar months after `date`, on `day` (clamped to that month's last day). */
+function addMonthsOnDay(date: string, months: number, day: number): string {
+  const target = addMonths(`${date.slice(0, 8)}01`, months)
+  const last = Number(addDays(addMonths(target, 1), -1).slice(8, 10))
+  return `${target.slice(0, 8)}${String(Math.min(day, last)).padStart(2, '0')}`
 }
 
 function weekday(date: string): number {
@@ -57,7 +91,11 @@ function weekday(date: string): number {
 /** The first date after `base` the rule falls on. */
 export function nextDueDate(rule: TaskRecurrence, base: string): string {
   if (rule.freq === 'daily') return addDays(base, rule.interval)
-  if (rule.freq === 'monthly') return addMonths(base, rule.interval)
+  if (rule.freq === 'monthly') {
+    // From the due date: the anchor day; "after done": the completion day (clamped).
+    const day = (!rule.fromCompletion && rule.monthDay) || Number(base.slice(8, 10))
+    return addMonthsOnDay(base, rule.interval, day)
+  }
   if (!rule.weekdays.length) return addDays(base, 7 * rule.interval)
   // Chosen weekdays in every `interval`-th Monday-based week, counted from the week of `base`.
   const firstMonday = mondayOf(base)
@@ -100,6 +138,7 @@ export function describeRecurrence(rule: TaskRecurrence | null): string {
       .map((day) => WEEKDAY_LABELS[day])
       .join(', ')}`
   }
+  if (rule.freq === 'monthly' && rule.monthDay && !rule.fromCompletion) text += ` on day ${rule.monthDay}`
   if (rule.fromCompletion) text += ' after done'
   return text
 }

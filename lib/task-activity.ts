@@ -1,4 +1,4 @@
-import { describeRecurrence, parseRecurrence } from '~/lib/task-recurrence'
+import { describeRecurrence, parseRecurrence, sameRecurrence } from '~/lib/task-recurrence'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from '~/lib/tasks'
 
 /** What the task activity log records (`task_activity.kind`). */
@@ -68,7 +68,7 @@ export function diffTaskActivity(before: TaskSnapshot, after: TaskSnapshot): Tas
   }
   const ruleBefore = parseRecurrence(before.recurrence)
   const ruleAfter = parseRecurrence(after.recurrence)
-  if (JSON.stringify(ruleBefore) !== JSON.stringify(ruleAfter)) {
+  if (!sameRecurrence(ruleBefore, ruleAfter)) {
     entries.push({ kind: 'recurrence_changed', data: { from: ruleBefore, to: ruleAfter } })
   }
   return entries

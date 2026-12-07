@@ -49,7 +49,13 @@ describe('recurring tasks (real Postgres)', () => {
       assigneeIds: [f.memberId],
       recurrence: createTaskSchema.shape.recurrence.parse(weekly),
     })
-    expect(created.recurrence).toEqual({ freq: 'weekly', interval: 1, weekdays: [], fromCompletion: false })
+    expect(created.recurrence).toEqual({
+      freq: 'weekly',
+      interval: 1,
+      weekdays: [],
+      fromCompletion: false,
+      monthDay: null,
+    })
 
     await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
     const [next] = await nextOf(created.id)
@@ -81,7 +87,7 @@ describe('recurring tasks (real Postgres)', () => {
       title: 'Hand over',
       dueDate: '2026-12-07',
       assigneeIds: [f.ownerId],
-      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
     })
     await updateTask(f.proj.id, created.id, f.ownerId, {
       status: 'done',
@@ -100,7 +106,7 @@ describe('recurring tasks (real Postgres)', () => {
     const created = await createTask(f.proj, f.ownerId, {
       title: 'Daily',
       dueDate: '2026-12-07',
-      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
     })
     await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
     await updateTask(f.proj.id, created.id, f.ownerId, { status: 'todo' })
@@ -114,7 +120,7 @@ describe('recurring tasks (real Postgres)', () => {
       const created = await createTask(f.proj, f.ownerId, {
         title: `Race ${round}`,
         dueDate: '2026-12-07',
-        recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+        recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
       })
       await Promise.all([
         updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' }),
@@ -129,7 +135,7 @@ describe('recurring tasks (real Postgres)', () => {
     const created = await createTask(f.proj, f.ownerId, {
       title: 'Guarded',
       dueDate: '2026-12-07',
-      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
     })
     const [row] = await db.select().from(taskTable).where(eq(taskTable.id, created.id))
     // Two transactions that skip the space lock both find no next occurrence; the unique index lets one insert win.
@@ -143,7 +149,7 @@ describe('recurring tasks (real Postgres)', () => {
   it('a deleted next occurrence is not re-created, and tasks without a rule never repeat', async () => {
     const created = await createTask(f.proj, f.ownerId, {
       title: 'Deleted next',
-      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
     })
     await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
     const [next] = await nextOf(created.id)
@@ -161,7 +167,7 @@ describe('recurring tasks (real Postgres)', () => {
     const personal = await createPersonalTask(f.ownerId, {
       title: 'Water plants',
       dueDate: '2026-01-01',
-      recurrence: { freq: 'daily', interval: 3, weekdays: [], fromCompletion: true },
+      recurrence: { freq: 'daily', interval: 3, weekdays: [], fromCompletion: true, monthDay: null },
     })
     await updateTask(personalSpace(f.ownerId), personal.id, f.ownerId, { status: 'done' })
     const [next] = await nextOf(personal.id)
@@ -170,15 +176,39 @@ describe('recurring tasks (real Postgres)', () => {
     expect(next).toMatchObject({ ownerUserId: f.ownerId, projectId: null, dueDate: expected, status: 'todo' })
   })
 
+  it('monthly tasks keep their day of month across occurrences; a due date the user moves sets a new day', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Month end',
+      dueDate: '2027-01-31',
+      recurrence: createTaskSchema.shape.recurrence.parse({ freq: 'monthly' }),
+    })
+    expect(created.recurrence?.monthDay).toBe(31)
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
+    const [february] = await nextOf(created.id)
+    expect(february).toMatchObject({ dueDate: '2027-02-28', recurrence: expect.objectContaining({ monthDay: 31 }) })
+    await updateTask(f.proj.id, february!.id, f.ownerId, { status: 'done' })
+    const [march] = await nextOf(february!.id)
+    expect(march!.dueDate).toBe('2027-03-31')
+
+    // The user moves the due date: the rule follows it, and that is not logged as a rule change.
+    const { task: moved } = await updateTask(f.proj.id, march!.id, f.ownerId, { dueDate: '2027-03-15' })
+    expect(moved.recurrence?.monthDay).toBe(15)
+    const kinds = (await listTaskActivity(f.proj.id, march!.id)).map((entry) => entry.kind)
+    expect(kinds).toContain('dates_changed')
+    expect(kinds).not.toContain('recurrence_changed')
+    // A client cannot set the anchor itself.
+    expect(createTaskSchema.shape.recurrence.parse({ freq: 'monthly', monthDay: 3 } as never)?.monthDay).toBeNull()
+  })
+
   it('records changes of the rule in the activity log', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Rule changes' })
     await updateTask(f.proj.id, created.id, f.ownerId, {
-      recurrence: { freq: 'weekly', interval: 2, weekdays: [1, 3], fromCompletion: false },
+      recurrence: { freq: 'weekly', interval: 2, weekdays: [1, 3], fromCompletion: false, monthDay: null },
     })
     await updateTask(f.proj.id, created.id, f.ownerId, { recurrence: null })
     const kinds = (await listTaskActivity(f.proj.id, created.id)).filter((entry) => entry.kind === 'recurrence_changed')
     expect(kinds.map((entry) => entry.data.to)).toEqual([
-      { freq: 'weekly', interval: 2, weekdays: [1, 3], fromCompletion: false },
+      { freq: 'weekly', interval: 2, weekdays: [1, 3], fromCompletion: false, monthDay: null },
       null,
     ])
     const live = await db

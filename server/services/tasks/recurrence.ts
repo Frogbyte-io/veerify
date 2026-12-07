@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { user } from '~/server/database/schema/auth'
 import { task, taskAssignee, taskFollower, taskProjectSettings, type TaskRow } from '~/server/database/schema/tasks'
-import { nextOccurrenceDates, parseRecurrence } from '~/lib/task-recurrence'
+import { anchorRecurrence, nextOccurrenceDates, parseRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { recordTaskActivity } from './activity'
@@ -55,7 +55,8 @@ export async function createNextOccurrence(
       position: options.position,
       startDate: dates.startDate,
       dueDate: dates.dueDate,
-      recurrence: rule,
+      // The anchor day carries over; a monthly rule made before the task had a due date takes it now.
+      recurrence: rule.monthDay ? rule : anchorRecurrence(rule, dates.dueDate),
       previousTaskId: completed.id,
       createdByUserId: options.actorUserId,
     })
