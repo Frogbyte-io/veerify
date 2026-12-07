@@ -68,7 +68,7 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
   - A due reminder goes to each assignee of a project task (who can still open the project, with Tasks on) and to
     the owner of a personal task, on the due date in their timezone, at their reminder hour (default 09:00). Done or
     deleted tasks never remind. Unassigned project tasks remind nobody (**open question 1**).
-  - The job `tasks:due-reminders` runs every 15 minutes (`*/15 * * * *`, plus `/api/cron/tasks-due-reminders` for
+  - The job `tasks:due-reminders` runs every 15 minutes (05B: every 5, for custom reminders) (`*/15 * * * *`, plus `/api/cron/tasks-due-reminders` for
     external schedulers, like the other jobs). It reads open tasks due within a day of the UTC date, and for each
     recipient whose local date is the due date and whose local hour has reached their reminder hour, opens one
     transaction that takes the task's space lock, re-reads the task (same space, not Done or deleted, same due
@@ -226,12 +226,15 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
 - **Custom reminders:** "Remind me" on the task page takes a local date and time (sent as an ISO instant). Only for
   yourself, in the future, at most 20 pending per person and task; listed with delete. Notification type
   `task_reminder` ("Reminder: VEER-3"), not gated by the due-date toggle (you asked for it), still off with
-  "in-app notifications" off. The 15-minute job also sends due custom reminders, oldest first (the pending index),
+  "in-app notifications" off. The reminder job, now every 5 minutes so custom reminders arrive close to their time, also sends
+  due custom reminders, oldest first (the pending index),
   each in one transaction that locks the task's space, re-reads the reminder (`for update`, still unsent) and the
   live task, re-checks Tasks on and the recipient's access, then marks it sent and inserts the notification
   together; realtime and push after the commit. A reminder whose task is Done or deleted, or whose recipient lost
   access, is marked sent without a notification (it never fires later). Moving a task to personal deletes other
   people's pending reminders.
+- **Personal task patches** never take `inboxConversationId` (create-only, like project tasks), so a link always
+  went through the conversation access check.
 - **Task from Inbox:**
   - `inboxConversationId` on task create (like `feedbackId`): the caller must open the conversation
     (`requireConversationAccess`). A project task may link only a conversation of that same project (the task route
