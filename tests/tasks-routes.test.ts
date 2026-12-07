@@ -209,10 +209,11 @@ describe('task routes', () => {
 
     it('passes a null organization when the session has none (personal keys still resolve)', async () => {
       mocks.requireAuth.mockResolvedValue({ ...session, session: {} })
+      state.params.ref = 'ME-3'
       mocks.resolveTaskKey.mockResolvedValue({ projectId: 'personal', taskId: 't3', key: 'ME-3' })
       const handler = await route('resolve/[ref].get')
-      await expect(handler(event)).resolves.toMatchObject({ data: { projectId: 'personal' } })
-      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', null, 'VEER-1')
+      await expect(handler(event)).resolves.toMatchObject({ data: { projectId: 'personal', key: 'ME-3' } })
+      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', null, 'ME-3')
     })
 
     it('returns 404 when nothing the caller can open matches', async () => {
