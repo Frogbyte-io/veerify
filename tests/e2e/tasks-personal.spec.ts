@@ -4,6 +4,7 @@ import { member } from '../../server/database/schema/auth'
 import { taskCounter } from '../../server/database/schema/tasks'
 import { getPlaywrightBaseURL, loginViaProgrammaticPage } from './helpers/auth'
 import { db } from './helpers/db'
+import { deleteProjectViaApi } from './helpers/projects'
 import { createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
 import {
   cleanupTasksTestUsers,
