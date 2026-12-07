@@ -32,7 +32,8 @@ export interface RecordedCall {
   body: any
 }
 
-type Handler = (call: RecordedCall) => { status?: number; body?: unknown } | undefined
+type Answer = { status?: number; body?: unknown } | undefined
+type Handler = (call: RecordedCall) => Answer | Promise<Answer>
 
 /**
  * Stubs global `fetch`. `routes` maps `"METHOD /path"` (path without query) to a handler or a fixed answer;
@@ -47,7 +48,7 @@ export function mockGithubFetch(routes: Record<string, Handler | { status?: numb
     const call: RecordedCall = { method, url, headers, body: init.body ? JSON.parse(String(init.body)) : undefined }
     calls.push(call)
     const route = routes[`${method} ${url.pathname}`]
-    const answer = typeof route === 'function' ? route(call) : route
+    const answer = typeof route === 'function' ? await route(call) : route
     const status = answer?.status ?? (answer ? 200 : 404)
     const body = answer?.body ?? (answer ? null : { message: 'Not Found' })
     return new Response(status === 204 ? null : JSON.stringify(body), {

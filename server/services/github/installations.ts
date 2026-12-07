@@ -3,7 +3,7 @@ import { createError } from 'h3'
 import { and, asc, eq } from 'drizzle-orm'
 import { createConsola } from 'consola'
 import { db } from '~/server/database/drizzle'
-import { organization } from '~/server/database/schema/auth'
+import { member, organization } from '~/server/database/schema/auth'
 import { githubInstallation, type GithubInstallationRow } from '~/server/database/schema/github'
 import { getOrganizationRole, isOrganizationAdminRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -191,13 +191,27 @@ function detailsOf(installation: AppInstallation) {
   }
 }
 
-/** Links a verified installation; `taken` when another workspace already has it. */
+/**
+ * Links a verified installation; `taken` when another workspace already has it, `denied` when the user is no
+ * longer a workspace owner/admin. The membership row is re-read and locked in the transaction that writes the
+ * link, so a demotion during the GitHub calls (or concurrently with this write) never links.
+ */
 export async function linkInstallation(
   organizationId: string,
   userId: string,
   installation: AppInstallation
 ): Promise<InstallOutcome> {
   return db.transaction(async (tx) => {
+    const [membership] = await tx
+      .select({ role: member.role })
+      .from(member)
+      .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+      .for('update')
+    if (!isOrganizationAdminRole(membership?.role)) {
+      logger.warn('GitHub install refused: the user is no longer a workspace admin', { userId, organizationId })
+      return 'denied'
+    }
+
     const [inserted] = await tx
       .insert(githubInstallation)
       .values({

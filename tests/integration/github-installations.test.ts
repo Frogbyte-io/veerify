@@ -1,8 +1,9 @@
 import { randomInt } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { member } from '../../server/database/schema/auth'
 import { githubInstallation } from '../../server/database/schema/github'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { newInstallState, type InstallState } from '../../server/services/github/install-state'
@@ -31,6 +32,8 @@ function fakeGithub(options: {
   code?: string
   githubUserId?: number
   membership?: { status?: number; state?: string; role?: string }
+  /** Runs while GitHub answers the membership check (between the first admin check and the link). */
+  duringGithubCheck?: () => Promise<void>
 }) {
   const raw = (id: number) => ({
     id,
@@ -53,9 +56,12 @@ function fakeGithub(options: {
   const membership = { state: 'active', role: 'admin', ...options.membership }
   for (const id of options.userInstallations) {
     routes[`GET /app/installations/${id}`] = { body: { ...raw(id), ...(options.appInstallations?.[id] ?? {}) } }
-    routes[`GET /user/memberships/orgs/acct-${id}`] = membership.status
-      ? { status: membership.status }
-      : { body: { state: membership.state, role: membership.role, organization: { id: id + 1 } } }
+    routes[`GET /user/memberships/orgs/acct-${id}`] = async () => {
+      await options.duringGithubCheck?.()
+      return membership.status
+        ? { status: membership.status }
+        : { body: { state: membership.state, role: membership.role, organization: { id: id + 1 } } }
+    }
   }
   return mockGithubFetch(routes)
 }
@@ -213,6 +219,25 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     await expect(
       completeInstall(config, foreign, fx.outsiderId, { code: 'good-code', state: foreign.nonce }, REDIRECT)
     ).resolves.toBe('denied')
+  })
+
+  it('refuses a user demoted from workspace admin while GitHub is being checked', async () => {
+    const setRole = (role: string) =>
+      db
+        .update(member)
+        .set({ role })
+        .where(and(eq(member.organizationId, fx.orgId), eq(member.userId, fx.memberId)))
+    await setRole('admin')
+    try {
+      fakeGithub({ userInstallations: [ids[5]], duringGithubCheck: () => setRole('member').then(() => undefined) })
+      const state = pending(fx.memberId, ids[5])
+      await expect(
+        completeInstall(config, state, fx.memberId, { code: 'good-code', state: state.nonce }, REDIRECT)
+      ).resolves.toBe('denied')
+      expect(await rows(ids[5])).toHaveLength(0)
+    } finally {
+      await setRole('member')
+    }
   })
 
   it('reports an installation of another workspace as taken, and relinking updates details', async () => {

@@ -85,7 +85,9 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
      also lists installations of collaborators and ordinary members). The account and
      repository selection come from GitHub's answer, never from query parameters. The user token is used only for
      this check, revoked right after (best effort) and never stored. The cookie is cleared on every outcome.
-  4. The caller is re-checked as a workspace admin in step 3 (roles can change in 15 minutes). The browser returns
+  4. The caller is re-checked as a workspace admin in step 3 (roles can change in 15 minutes), and again in the
+     transaction that writes the link, with the `member` row locked (`for update`), so a demotion during the GitHub
+     calls never links. The browser returns
      to `/workspace?tab=github&github=<outcome>` (`connected`, `denied`, `taken`, `expired`, `failed`); the page shows a
      toast and removes the parameter.
   - An installation already linked to another workspace is refused (`taken`); linking it again to the same
