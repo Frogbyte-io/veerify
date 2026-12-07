@@ -29,6 +29,8 @@ const e2eGithubApp: Record<string, string> = process.env.GITHUB_APP_ID
         .privateKey.export({ type: 'pkcs1', format: 'pem' })
         .toString(),
       GITHUB_APP_WEBHOOK_SECRET: 'e2e-webhook-secret',
+      // Server-side GitHub API calls go nowhere: an e2e run never reaches GitHub.
+      GITHUB_API_URL: 'http://127.0.0.1:9',
     }
 
 export default defineConfig({
