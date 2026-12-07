@@ -24,15 +24,18 @@ describe('switchToAllProjects', () => {
   it('announces a workspace switch even when All projects then fails', async () => {
     const dispatched: unknown[] = []
     vi.stubGlobal('window', { dispatchEvent: (event: CustomEvent) => dispatched.push(event.detail) })
-    vi.stubGlobal('CustomEvent', class {
-      constructor(
-        public type: string,
-        public init: { detail: unknown }
-      ) {}
-      get detail() {
-        return this.init.detail
+    vi.stubGlobal(
+      'CustomEvent',
+      class {
+        constructor(
+          public type: string,
+          public init: { detail: unknown }
+        ) {}
+        get detail() {
+          return this.init.detail
+        }
       }
-    })
+    )
     const failure = Object.assign(new Error('boom'), { statusCode: 500 })
     vi.stubGlobal(
       '$fetch',
