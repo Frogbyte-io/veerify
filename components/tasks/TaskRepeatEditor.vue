@@ -81,6 +81,8 @@ export default {
   name: 'TaskRepeatEditor',
   props: {
     value: { type: Object, default: null },
+    /** Whether the task has a due date (a monthly rule's anchor day only applies then). */
+    dated: { type: Boolean, default: true },
     disabled: { type: Boolean, default: false },
     selectClass: { type: String, default: '' },
   },
@@ -99,7 +101,7 @@ export default {
       return this.rule ? UNITS[this.rule.freq] : ''
     },
     summary() {
-      return describeRecurrence(this.rule)
+      return describeRecurrence(this.rule, { dated: this.dated })
     },
   },
   methods: {

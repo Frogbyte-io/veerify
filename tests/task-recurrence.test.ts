@@ -100,6 +100,8 @@ describe('monthly rules keep their day of month', () => {
     expect(sameRecurrence(rule, { ...rule, monthDay: 2 })).toBe(true)
     expect(sameRecurrence(rule, { ...rule, interval: 2 })).toBe(false)
     expect(describeRecurrence(rule)).toBe('Every month on day 31')
+    // Without a due date the anchor is stale and not shown.
+    expect(describeRecurrence(rule, { dated: false })).toBe('Every month')
   })
 })
 

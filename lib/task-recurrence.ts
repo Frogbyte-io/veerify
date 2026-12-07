@@ -129,8 +129,11 @@ const UNITS: Record<RecurrenceFreq, [string, string]> = {
   monthly: ['month', 'months'],
 }
 
-/** "Every 2 weeks on Mon, Wed", "Every day", "Does not repeat". */
-export function describeRecurrence(rule: TaskRecurrence | null): string {
+/**
+ * "Every 2 weeks on Mon, Wed", "Every day", "Does not repeat". `dated: false` (a task without a due date) leaves out
+ * a monthly anchor day, which is stale then: the next one counts from the completion day.
+ */
+export function describeRecurrence(rule: TaskRecurrence | null, { dated = true }: { dated?: boolean } = {}): string {
   if (!rule) return 'Does not repeat'
   const [one, many] = UNITS[rule.freq]
   let text = rule.interval === 1 ? `Every ${one}` : `Every ${rule.interval} ${many}`
@@ -139,7 +142,7 @@ export function describeRecurrence(rule: TaskRecurrence | null): string {
       .map((day) => WEEKDAY_LABELS[day])
       .join(', ')}`
   }
-  if (rule.freq === 'monthly' && rule.monthDay && !rule.fromCompletion) text += ` on day ${rule.monthDay}`
+  if (rule.freq === 'monthly' && rule.monthDay && !rule.fromCompletion && dated) text += ` on day ${rule.monthDay}`
   if (rule.fromCompletion) text += ' after done'
   return text
 }

@@ -59,7 +59,7 @@ export default {
   emits: ['open'],
   computed: {
     repeatLabel() {
-      return describeRecurrence(parseRecurrence(this.task.recurrence))
+      return describeRecurrence(parseRecurrence(this.task.recurrence), { dated: Boolean(this.task.dueDate) })
     },
   },
 }

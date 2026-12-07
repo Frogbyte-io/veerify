@@ -200,6 +200,7 @@
         </div>
         <TaskRepeatEditor
           :value="task.recurrence"
+          :dated="Boolean(task.dueDate)"
           :select-class="selectClass"
           :disabled="busy"
           @change="save({ recurrence: $event })"
