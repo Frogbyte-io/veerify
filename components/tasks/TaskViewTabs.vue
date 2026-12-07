@@ -273,13 +273,15 @@ export default {
     /** Sends a create or change; the answer is dropped when the page moved to another tab set meanwhile. */
     async request(url, method, body, savedOptions = {}) {
       const projectId = this.projectId
+      // The tab and changes in the URL when this was sent: the page only follows the save if they are unchanged.
+      const sentQuery = JSON.stringify(this.$route.query)
       this.busy = true
       this.error = null
       try {
         const response = await $fetch(url, { method, body })
         if (projectId !== this.projectId) return
         this.dialog = null
-        this.$emit('saved', response.data, savedOptions)
+        this.$emit('saved', response.data, { ...savedOptions, sentQuery })
         toast.success(method === 'POST' ? 'View saved' : 'View updated')
       } catch (err) {
         this.fail(err, 'Could not save the view')

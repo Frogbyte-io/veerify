@@ -119,8 +119,11 @@ const taskViewsMixin = {
       this.selectTaskView(this.activeViewId)
     },
 
-    /** `keepQuery`: only the name or visibility changed, so unsaved changes in the URL still apply. */
-    onTaskViewSaved(this: Host, view: Record<string, any>, options: { keepQuery?: boolean } = {}) {
+    /**
+     * `keepQuery`: only the name or visibility changed, so unsaved changes in the URL still apply. `sentQuery`: the
+     * URL query when the save was sent; the page opens the saved view only if the user has not moved on since.
+     */
+    onTaskViewSaved(this: Host, view: Record<string, any>, options: { keepQuery?: boolean; sentQuery?: string } = {}) {
       // An admin made someone else's view private: it is theirs alone now.
       if (view.visibility === 'private' && !view.canEdit) {
         this.onTaskViewDeleted(view.id)
@@ -129,7 +132,8 @@ const taskViewsMixin = {
       const index = this.taskViews.findIndex((item: { id: string }) => item.id === view.id)
       if (index === -1) this.taskViews = [...this.taskViews, view]
       else this.taskViews = this.taskViews.map((item: { id: string }) => (item.id === view.id ? view : item))
-      if (!options.keepQuery || this.activeViewId !== view.id) this.selectTaskView(view.id)
+      const unchanged = options.sentQuery === undefined || options.sentQuery === JSON.stringify(this.$route.query)
+      if (!options.keepQuery && unchanged) this.selectTaskView(view.id)
     },
 
     onTaskViewDeleted(this: Host, id: string) {
