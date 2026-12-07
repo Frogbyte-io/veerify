@@ -16,13 +16,13 @@ export type WorkspaceMemberFixture = LoginCredentials & {
 }
 
 /**
- * Signs up a brand new user and adds it to the seeded workspace as a plain `member`.
+ * Signs up a brand new user and adds it to the seeded workspace (or `organizationId`) as a plain `member`.
  * Pass `projectId` + `projectRole` to also give an explicit project role; without it the user only
  * has the implicit access every workspace member has to a workspace-wide project (project role `member`).
  */
 export async function createWorkspaceMember(
   request: APIRequestContext,
-  options: { projectId?: string; projectRole?: 'admin' | 'member' } = {}
+  options: { projectId?: string; projectRole?: 'admin' | 'member'; organizationId?: string } = {}
 ): Promise<WorkspaceMemberFixture> {
   const suffix = randomUUID().slice(0, 8)
   const credentials: LoginCredentials = { email: `e2e-member-${suffix}@example.com`, password: PASSWORD }
@@ -46,7 +46,7 @@ export async function createWorkspaceMember(
   const memberId = randomUUID()
   await db.insert(member).values({
     id: memberId,
-    organizationId: SEEDED_ORG_ID,
+    organizationId: options.organizationId ?? SEEDED_ORG_ID,
     userId,
     role: 'member',
     createdAt: now,

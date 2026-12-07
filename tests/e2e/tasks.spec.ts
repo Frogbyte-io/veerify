@@ -1,26 +1,47 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
-import { deleteProjectViaApi, getActiveProjectViaApi, switchProjectFromSidebar } from './helpers/projects'
+import { getActiveProjectViaApi, switchProjectFromSidebar } from './helpers/projects'
+import {
+  cleanupTasksTestUsers,
+  createTasksTestUser,
+  testUserOrganizationIds,
+  type TasksTestUser,
+} from './helpers/tasks-user'
 
 /**
  * Tasks tool (Stage 01B): gating, board, drag and drop, quick-create, the task page and settings.
- * The tests share one project and run serially.
+ * The tests share one project and run serially, as this file's own user in its own workspace.
  */
-const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
-const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 
 const RUN = Date.now()
 const PROJECT_SLUG = `e2e-tasks-${RUN}`
 const OTHER_SLUG = `e2e-tasks-b-${RUN}`
 const OTHER_NAME = `E2E Tasks B ${RUN}`
+// A second project without Tasks, to switch to.
+const PLAIN_NAME = `E2E Tasks Plain ${RUN}`
+
+let owner: TasksTestUser
 
 let projectId = ''
-let otherProjectCreated = false
 
 test.describe.configure({ mode: 'serial' })
 
+test.beforeAll(async ({ browser }) => {
+  owner = await createTasksTestUser(browser, 'board')
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, owner)
+    const plain = await page.request.post('/api/projects', {
+      data: { name: PLAIN_NAME, slug: `e2e-tasks-plain-${RUN}` },
+    })
+    expect(plain.status(), await plain.text()).toBe(201)
+  } finally {
+    await page.close()
+  }
+})
+
 async function login(page: Page) {
-  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await loginViaProgrammaticPage(page, owner)
   if (projectId) {
     const response = await page.request.post('/api/projects/active', { data: { projectId } })
     expect(response.ok(), await response.text()).toBeTruthy()
@@ -56,16 +77,12 @@ async function dragCard(page: Page, card: Locator, target: Locator) {
   await page.mouse.up()
 }
 
-test.afterAll(async ({ browser }) => {
-  if (!projectId) return
-  const page = await browser.newPage()
-  try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    await deleteProjectViaApi(page.request, PROJECT_SLUG)
-    if (otherProjectCreated) await deleteProjectViaApi(page.request, OTHER_SLUG)
-  } finally {
-    await page.close()
-  }
+test.afterAll(async () => {
+  if (!owner) return
+  await cleanupTasksTestUsers({
+    organizationIds: await testUserOrganizationIds(owner.userId),
+    userIds: [owner.userId],
+  })
 })
 
 test('tasks is gated by the project tool switch', async ({ page }) => {
@@ -228,11 +245,11 @@ test('switching project on a task page keeps the newly picked project', async ({
   const task = await createTask(page, { title: 'Stay or go' })
   await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('task-title')).toHaveValue('Stay or go', { timeout: 30_000 })
-  await switchProjectFromSidebar(page, { projectName: 'Demo Project' })
+  await switchProjectFromSidebar(page, { projectName: PLAIN_NAME })
   // The switcher leaves project pages; the task page must not switch back to the task's project on the way.
   await expect(page).not.toHaveURL(new RegExp(`/tasks/${task.key}`), { timeout: 15_000 })
   await page.waitForTimeout(2_000)
-  expect((await getActiveProjectViaApi(page.request)).name).toBe('Demo Project')
+  expect((await getActiveProjectViaApi(page.request)).name).toBe(PLAIN_NAME)
 })
 
 test('an unknown task key shows not found', async ({ page }) => {
@@ -273,7 +290,6 @@ test('moves still pending when the project switches never show on the new board'
   // Project B, with Tasks on and one task of its own.
   const created = await page.request.post('/api/projects', { data: { name: OTHER_NAME, slug: OTHER_SLUG } })
   expect(created.status()).toBe(201)
-  otherProjectCreated = true
   const otherId = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${OTHER_SLUG}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()
