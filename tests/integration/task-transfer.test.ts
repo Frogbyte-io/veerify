@@ -43,6 +43,7 @@ async function projectLockWaiters(projectId: string): Promise<number> {
     select count(*)::int as n
     from pg_locks
     where locktype = 'advisory'
+      and database = (select oid from pg_database where datname = current_database())
       and not granted
       and objsubid = 1
       and classid = ((hashtext(${key})::bigint >> 32) & 4294967295)::oid
