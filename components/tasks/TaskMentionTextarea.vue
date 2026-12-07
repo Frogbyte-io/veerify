@@ -14,8 +14,15 @@
       @click="updatePicker"
       @blur="onBlur"
     />
+    <p
+      v-if="picker && mentionNote"
+      class="absolute left-0 top-full z-20 mt-1 w-72 rounded-md border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-md"
+      data-testid="mention-note"
+    >
+      {{ mentionNote }}
+    </p>
     <div
-      v-if="picker && matches.length"
+      v-else-if="picker && matches.length"
       class="absolute left-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-md border bg-popover shadow-md"
       role="listbox"
       data-testid="mention-picker"
@@ -54,6 +61,8 @@ export default {
     disabled: { type: Boolean, default: false },
     testid: { type: String, default: undefined },
     textareaClass: { type: String, default: '' },
+    /** Shown instead of the picker when typing `@` cannot mention anyone (personal tasks). */
+    mentionNote: { type: String, default: '' },
   },
   emits: ['update:modelValue', 'blur'],
   data() {
@@ -83,7 +92,7 @@ export default {
       this.picker = found
     },
     onKeydown(event) {
-      if (event.isComposing || !this.picker || !this.matches.length) return
+      if (event.isComposing || !this.picker || this.mentionNote || !this.matches.length) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
