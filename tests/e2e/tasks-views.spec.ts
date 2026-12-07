@@ -172,6 +172,8 @@ test('a second member sees only the shared view, cannot save it, and duplicates 
     await expect.poll(() => new URL(memberPage.url()).searchParams.get('view')).toBeNull()
 
     await memberPage.getByTestId(`task-view-tab-${sharedViewId}`).click()
+    await expect(memberPage.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveAttribute('aria-selected', 'true')
+    await expect(memberPage.getByTestId('tasks-filter-type')).toHaveValue('bug')
     await expect(memberPage.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
     await expect(memberPage.getByTestId('task-view-edit')).toHaveCount(0)
     await memberPage.getByTestId('tasks-filter-priority').selectOption('low')
