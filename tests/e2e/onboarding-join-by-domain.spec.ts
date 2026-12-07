@@ -199,9 +199,31 @@ test('"Create a new workspace instead" shows the create-workspace form', async (
     await claimDomainForSeededWorkspace(fixture)
     await loginViaProgrammaticPage(page, { email: fixture.email, password: PASSWORD })
 
+    // Hold the joinable-workspace answer: until it arrives the page must not offer creating a workspace.
+    let release!: () => void
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let held = false
+    await page.route('**/api/onboarding/joinable-workspace', async (route) => {
+      held = true
+      await released
+      await route.continue()
+    })
+
     await page.goto('/onboarding')
+    await expect.poll(() => held, { timeout: 20_000 }).toBe(true)
+    await expect(page.getByTestId('onboarding-loading')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Create your workspace' })).toHaveCount(0)
+    await expect(page.getByTestId('onboarding-form')).toHaveCount(0)
+    await expect(page.getByTestId('onboarding-join-card')).toHaveCount(0)
+    release()
+
     const card = page.getByTestId('onboarding-join-card')
     await expect(card).toHaveAttribute('data-hydrated', 'true', { timeout: 20_000 })
+    await expect(page.getByTestId('onboarding-loading')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Join your team on Veerify' })).toBeVisible()
+    await page.unroute('**/api/onboarding/joinable-workspace')
     await card.getByRole('button', { name: 'Create a new workspace instead' }).click()
 
     await expect(page.getByTestId('onboarding-join-card')).toHaveCount(0)

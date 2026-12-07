@@ -1,8 +1,8 @@
 <template>
   <NuxtLayout name="clean">
-    <AuthCard wide :title="stepTitle" :description="stepDescription">
+    <AuthCard wide :loading="isLoadingContext" :title="stepTitle" :description="stepDescription">
       <!-- Step Indicator -->
-      <div v-if="!showJoinCard" class="mb-6 flex items-center justify-center">
+      <div v-if="!isLoadingContext && !showJoinCard" class="mb-6 flex items-center justify-center">
         <div v-for="(step, index) in steps" :key="step.key" class="flex items-center">
           <div
             class="flex h-7 w-7 items-center justify-center rounded-full text-[13px] font-medium transition-colors"
@@ -22,9 +22,21 @@
         </div>
       </div>
 
+      <!-- Neutral until we know whether to offer joining or creating a workspace -->
+      <div v-if="currentStep === 0 && isLoadingContext" data-testid="onboarding-loading" class="space-y-4">
+        <div class="flex items-center gap-3 rounded-md border px-3 py-2.5">
+          <Skeleton class="h-9 w-9 rounded-md" />
+          <div class="flex-1 space-y-1.5">
+            <Skeleton class="h-4 w-1/2" />
+            <Skeleton class="h-3 w-1/4" />
+          </div>
+        </div>
+        <Skeleton class="h-8 w-full" />
+      </div>
+
       <!-- Join the workspace that claims the user's email domain -->
       <div
-        v-if="showJoinCard"
+        v-else-if="showJoinCard"
         data-testid="onboarding-join-card"
         :data-hydrated="isHydrated ? 'true' : 'false'"
         class="space-y-4"
@@ -51,10 +63,24 @@
           class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
           data-testid="onboarding-join-verify"
         >
-          Verify your email to join {{ joinableWorkspace.name }}. Open the link we sent to
-          <span class="font-medium text-foreground">{{ userEmail }}</span
-          >.
+          Verify your email to join {{ joinableWorkspace.name }}.
+          <template v-if="userEmail">
+            Open the link we sent to <span class="font-medium text-foreground">{{ userEmail }}</span
+            >.
+          </template>
         </p>
+
+        <div
+          v-if="userEmailError"
+          class="flex items-center justify-between gap-3 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          data-testid="onboarding-email-error"
+        >
+          <span>Could not load your email address.</span>
+          <Button variant="outline" size="sm" :disabled="isLoadingEmail" @click="loadUserEmail">
+            <Icon v-if="isLoadingEmail" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            Retry
+          </Button>
+        </div>
 
         <div
           v-if="joinError"
@@ -105,15 +131,11 @@
           class="space-y-4"
           @submit.prevent="createWorkspace"
         >
-          <div v-if="isLoadingContext" class="space-y-2">
-            <Skeleton class="h-8 w-full" />
-            <Skeleton class="h-8 w-full" />
-          </div>
-          <div v-if="!projectOnly && !isLoadingContext" class="space-y-2">
+          <div v-if="!projectOnly" class="space-y-2">
             <Label for="org-name">Workspace name</Label>
             <Input id="org-name" v-model="orgName" placeholder="Acme Inc." :disabled="isCreatingOrg" />
           </div>
-          <div v-if="!projectOnly && !isLoadingContext" class="space-y-2">
+          <div v-if="!projectOnly" class="space-y-2">
             <Label for="org-slug">URL</Label>
             <div class="flex items-center gap-2">
               <Input id="org-slug" v-model="orgSlug" placeholder="acme-inc" :disabled="isCreatingOrg" class="flex-1" />
@@ -124,7 +146,7 @@
             </p>
           </div>
 
-          <div v-if="!isLoadingContext" class="space-y-2">
+          <div class="space-y-2">
             <Label for="project-name">First project name</Label>
             <Input
               id="project-name"
@@ -143,7 +165,7 @@
             {{ createOrgError }}
           </div>
 
-          <Button type="submit" class="w-full" :disabled="isCreatingOrg || isLoadingContext || !canSubmitStepOne">
+          <Button type="submit" class="w-full" :disabled="isCreatingOrg || !canSubmitStepOne">
             <Icon v-if="isCreatingOrg" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
             {{ isCreatingOrg ? 'Creating...' : projectOnly ? 'Create project' : 'Create workspace' }}
           </Button>
@@ -250,7 +272,7 @@
 
 <script>
 import { authClient } from '~/lib/auth-client'
-import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
+import { clearDashboardBootstrapCache, getCachedDashboardBootstrap } from '~/lib/dashboard-bootstrap-client'
 import { toast } from 'vue-sonner'
 
 export default {
@@ -283,6 +305,8 @@ export default {
       // Join by email domain: the workspace that claims the user's domain, if any
       joinableWorkspace: null,
       userEmail: '',
+      userEmailError: false,
+      isLoadingEmail: false,
       createInstead: false,
       isJoining: false,
       joinError: '',
@@ -378,8 +402,6 @@ export default {
     // Otherwise a colleague's workspace may claim the user's email domain: offer to join it.
     async detectExistingWorkspace() {
       try {
-        const joinableRequest = $fetch('/api/onboarding/joinable-workspace').catch(() => null)
-        const sessionRequest = $fetch('/api/auth/get-session').catch(() => null)
         const activeOrg = await $fetch('/api/auth/organization/get-full-organization').catch(() => null)
         if (activeOrg?.id) {
           const projectsResponse = await $fetch('/api/projects').catch(() => null)
@@ -389,15 +411,38 @@ export default {
             this.createdOrgId = activeOrg.id
             this.createdOrgName = activeOrg.name || ''
             this.projectName = activeOrg.name || ''
+            return
           }
         }
-        const [joinable, currentSession] = await Promise.all([joinableRequest, sessionRequest])
-        if (!this.projectOnly) {
-          this.joinableWorkspace = joinable?.data?.workspace || null
-          this.userEmail = currentSession?.user?.email || ''
-        }
+
+        const joinable = await $fetch('/api/onboarding/joinable-workspace').catch(() => null)
+        const workspace = joinable?.data?.workspace || null
+        // The card names the user's address (domain line, verification prompt), so load it before showing the card.
+        if (workspace) await this.loadUserEmail()
+        this.joinableWorkspace = workspace
       } finally {
         this.isLoadingContext = false
+      }
+    },
+
+    // The signed-in user's email: from the dashboard bootstrap when cached, otherwise from the session.
+    async loadUserEmail() {
+      const cached = getCachedDashboardBootstrap()?.session?.user?.email
+      if (cached) {
+        this.userEmail = cached
+        this.userEmailError = false
+        return
+      }
+      this.isLoadingEmail = true
+      try {
+        const result = await authClient.getSession()
+        const email = result?.data?.user?.email || ''
+        this.userEmail = email
+        this.userEmailError = !email
+      } catch {
+        this.userEmailError = true
+      } finally {
+        this.isLoadingEmail = false
       }
     },
 
