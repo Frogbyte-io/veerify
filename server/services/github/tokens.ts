@@ -13,8 +13,11 @@ import { GithubApiError, githubRequest } from './http'
 
 const REFRESH_BEFORE_MS = 5 * 60_000
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
-/** Bumped by `forgetInstallationTokens`: a token minted across a bump is never cached. */
-const generations = new Map<string, number>()
+/**
+ * Rows with a mint in flight, and how often their tokens were forgotten meanwhile: a token minted across a forget is
+ * never cached. An entry lives only while a mint of its row is in flight.
+ */
+const inflight = new Map<string, { mints: number; forgets: number }>()
 
 function cacheKey(rowId: string, repositoryIds?: number[]) {
   const repos = repositoryIds?.length ? [...new Set(repositoryIds)].sort((a, b) => a - b).join(',') : '*'
@@ -51,31 +54,39 @@ export async function installationToken(
   const key = cacheKey(row.id, options.repositoryIds)
   const cached = tokenCache.get(key)
   if (cached && cached.expiresAt - REFRESH_BEFORE_MS > now) return cached.token
-  const generation = generations.get(rowId) ?? 0
 
-  const { data } = await githubRequest<{ token: string; expires_at: string }>(config, {
-    method: 'POST',
-    path: `/app/installations/${row.installationId}/access_tokens`,
-    auth: { kind: 'app', jwt: createAppJwt(config, now) },
-    body: options.repositoryIds?.length ? { repository_ids: [...new Set(options.repositoryIds)] } : undefined,
-  })
-  const expiresAt = Date.parse(data?.expires_at ?? '')
-  if (!data?.token || !Number.isFinite(expiresAt)) throw new GithubApiError(502, 'GitHub sent no installation token')
+  const state = inflight.get(rowId) ?? { mints: 0, forgets: 0 }
+  state.mints++
+  inflight.set(rowId, state)
+  const forgetsBefore = state.forgets
+  try {
+    const { data } = await githubRequest<{ token: string; expires_at: string }>(config, {
+      method: 'POST',
+      path: `/app/installations/${row.installationId}/access_tokens`,
+      auth: { kind: 'app', jwt: createAppJwt(config, now) },
+      body: options.repositoryIds?.length ? { repository_ids: [...new Set(options.repositoryIds)] } : undefined,
+    })
+    const expiresAt = Date.parse(data?.expires_at ?? '')
+    if (!data?.token || !Number.isFinite(expiresAt)) throw new GithubApiError(502, 'GitHub sent no installation token')
 
-  // Disconnected, uninstalled or suspended while the token was minted: drop it. A forget that ran during the re-read
-  // (before its commit was visible) bumped the generation; one that runs after this point deletes the cached entry.
-  const still = await activeRow(rowId)
-  if (still.installationId !== row.installationId || (generations.get(rowId) ?? 0) !== generation) {
-    throw new GithubApiError(404, 'The GitHub installation changed')
+    // Disconnected, uninstalled or suspended while the token was minted: drop it. A forget that ran during the
+    // re-read (before its commit was visible) is counted; one that runs after this point deletes the cached entry.
+    const still = await activeRow(rowId)
+    if (still.installationId !== row.installationId || state.forgets !== forgetsBefore) {
+      throw new GithubApiError(404, 'The GitHub installation changed')
+    }
+    pruneExpired(now)
+    tokenCache.set(key, { token: data.token, expiresAt })
+    return data.token
+  } finally {
+    if (--state.mints === 0) inflight.delete(rowId)
   }
-  pruneExpired(now)
-  tokenCache.set(key, { token: data.token, expiresAt })
-  return data.token
 }
 
 /** Drops every cached token of a row (unlinked, deleted or suspended). */
 export function forgetInstallationTokens(rowId: string) {
-  generations.set(rowId, (generations.get(rowId) ?? 0) + 1)
+  const state = inflight.get(rowId)
+  if (state) state.forgets++
   const prefix = `${rowId}:`
   for (const key of tokenCache.keys()) if (key.startsWith(prefix)) tokenCache.delete(key)
 }
