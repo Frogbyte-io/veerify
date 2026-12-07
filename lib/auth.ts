@@ -7,6 +7,7 @@ import * as schema from '../server/database/schema/index'
 import { isReservedSlug } from '../server/utils/reserved-slugs'
 import { claimImportedActivityInBackground, isVerificationPath } from '../server/services/imports/claim'
 import { restoreLastContext } from '../server/utils/last-context'
+import { clearSignupBlock } from '../server/services/organization-membership'
 import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
@@ -16,6 +17,14 @@ import {
 import { createConsola } from 'consola'
 
 const logger = createConsola().withTag('veerify').withTag('auth')
+
+async function liftSignupBlock(organizationId: string, userId: string) {
+  try {
+    await clearSignupBlock(organizationId, userId)
+  } catch (error) {
+    logger.error('Failed to clear signup block', { organizationId, userId, error })
+  }
+}
 
 const appDomain = process.env.APP_DOMAIN || 'localhost'
 const defaultAppBaseUrl = process.env.BETTER_AUTH_URL || 'http://localhost:3000'
@@ -223,6 +232,15 @@ export const auth = betterAuth({
           if (org.slug && isReservedSlug(org.slug)) {
             throw new APIError('BAD_REQUEST', { message: 'This workspace URL is reserved. Choose another one.' })
           }
+        },
+        // Someone removed by an admin cannot rejoin through a signup domain; being invited back (or re-added)
+        // lifts that block (server/services/organization-membership.ts). The membership is already written when these
+        // run, so a failure is logged rather than failing the request.
+        async afterAcceptInvitation({ organization: org, user }) {
+          await liftSignupBlock(org.id, user.id)
+        },
+        async afterAddMember({ organization: org, user }) {
+          await liftSignupBlock(org.id, user.id)
         },
       },
     }),

@@ -7099,6 +7099,90 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/onboarding/join": {
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Join a workspace by email domain",
+      "description": "Joins the workspace as a member because it claims the domain of the caller's verified email address, then makes it the session's active workspace (and its first project the active project). The caller must be in no workspace and must not have been removed from this one by an owner or admin. Pending invitations to this workspace are marked accepted. Requires a browser session; personal API keys get 403.\n",
+      "operationId": "joinWorkspaceByDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "slug"
+              ],
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Workspace slug from GET /api/onboarding/joinable-workspace"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ organization: { id, slug, name }, project: project summary | null }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "FORBIDDEN (personal API key), EMAIL_NOT_VERIFIED or NOT_JOINABLE (see data.code)"
+        },
+        "409": {
+          "description": "ALREADY_IN_WORKSPACE or MEMBERSHIP_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/onboarding/joinable-workspace": {
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Workspace the caller can join by email domain",
+      "description": "Returns the workspace that claims the domain of the caller's own email address, so onboarding can offer to join it. Null (not an error) when the caller is already in a workspace, their domain is not claimed, or they were removed from that workspace. `requiresVerification` is true while the caller's email is not verified; joining needs a verified address. Requires a browser session; personal API keys get 403.\n",
+      "operationId": "getJoinableWorkspace",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ workspace: { id, slug, name, logo, memberCount, requiresVerification } | null }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys cannot use this endpoint"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/organizations/active": {
     "post": {
       "tags": [

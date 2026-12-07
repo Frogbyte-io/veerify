@@ -20,6 +20,8 @@ export type NotificationType =
   | 'conversation_mention'
   /** A support reply the user wrote finally failed or bounced (`reply-failure-notifications.ts`). */
   | 'reply_failed'
+  /** Someone joined the workspace through a signup domain; sent to its owners and admins. Ungated. */
+  | 'member_joined'
 
 /**
  * Which user preference key gates each notification type.

@@ -1,18 +1,27 @@
 /**
- * Workspace membership changes (invite, cancel invitation, change role, remove member) for browser sessions and
- * personal API keys alike. Better-Auth's organization endpoints only accept a session cookie, so this applies the
- * same rules directly (`server/services/organization-membership-rules.ts`). Every change takes the workspace row
+ * Workspace membership changes (invite, cancel invitation, change role, remove member, join by email domain) for
+ * browser sessions and personal API keys alike. Better-Auth's organization endpoints only accept a session cookie,
+ * so this applies the same rules directly (`server/services/organization-membership-rules.ts`). Every change takes the workspace row
  * `FOR UPDATE` first, so two concurrent requests can never remove or demote the last owner between them.
  */
 import { randomUUID } from 'node:crypto'
-import { and, count, eq, gt, lte } from 'drizzle-orm'
+import { and, count, eq, gt, lte, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { invitation, member, organization, session as sessionTable, user } from '~/server/database/schema/auth'
+import {
+  invitation,
+  member,
+  organization,
+  organizationSignupBlock,
+  organizationSignupDomain,
+  session as sessionTable,
+  user,
+} from '~/server/database/schema/auth'
 import { userApiKey } from '~/server/database/schema/credentials'
 import { sendOrganizationInvitationEmail } from '~/lib/email'
 import { createErrorResponse } from '~/server/utils/response'
 import { createLogger } from '~/server/utils/logger'
 import { getPublicBaseUrl } from '~/server/utils/device-http'
+import { notifyUser } from '~/server/utils/notifications'
 import {
   ORGANIZATION_INVITATION_EXPIRES_IN_MS,
   checkCancelInvitation,
@@ -24,6 +33,7 @@ import {
   type MembershipDenial,
   type OrganizationRole,
 } from '~/server/services/organization-membership-rules'
+import { checkJoinCapacity, emailDomain, readNotifyAdmins } from '~/server/services/organization-signup-domain-rules'
 
 const log = createLogger('organization-membership')
 
@@ -322,6 +332,15 @@ export async function removeOrganizationMember(params: { organizationId: string;
 
     await tx.delete(member).where(eq(member.id, target.id))
 
+    // Removed by someone else: they may not come back through a signup domain until invited back or re-added
+    // (`clearSignupBlock`). Removing yourself is leaving and does not block.
+    if (target.userId !== params.actorId) {
+      await tx
+        .insert(organizationSignupBlock)
+        .values({ id: randomUUID(), organizationId: org.id, userId: target.userId, createdBy: params.actorId })
+        .onConflictDoNothing({ target: [organizationSignupBlock.organizationId, organizationSignupBlock.userId] })
+    }
+
     // Their sessions and keys must not keep this workspace as the active one.
     const clearedContext = { activeOrganizationId: null, activeProjectId: null, activeProjectScope: null }
     await tx
@@ -335,4 +354,194 @@ export async function removeOrganizationMember(params: { organizationId: string;
 
     return target
   })
+}
+
+export type JoinableWorkspace = {
+  id: string
+  slug: string
+  name: string
+  logo: string | null
+  memberCount: number
+  requiresVerification: boolean
+}
+
+const NOT_JOINABLE: MembershipDenial = {
+  statusCode: 403,
+  code: 'NOT_JOINABLE',
+  message: 'You cannot join this workspace with your email address.',
+}
+
+/**
+ * Locks a workspace row for a domain join. Unlike `lockWorkspace` there is no actor check: the joiner is not a member
+ * yet. Removing a signup domain or a member takes the same row lock, so a join never races either.
+ */
+export async function lockWorkspaceForJoin(tx: Tx, slug: string) {
+  const [org] = await tx
+    .select({ id: organization.id, name: organization.name, slug: organization.slug, settings: organization.settings })
+    .from(organization)
+    .where(eq(organization.slug, slug))
+    .for('update')
+    .limit(1)
+  return org ?? null
+}
+
+type Reader = Tx | typeof db
+
+async function isBlocked(reader: Reader, organizationId: string, userId: string): Promise<boolean> {
+  const [row] = await reader
+    .select({ id: organizationSignupBlock.id })
+    .from(organizationSignupBlock)
+    .where(and(eq(organizationSignupBlock.organizationId, organizationId), eq(organizationSignupBlock.userId, userId)))
+    .limit(1)
+  return Boolean(row)
+}
+
+async function hasAnyMembership(reader: Reader, userId: string): Promise<boolean> {
+  const [row] = await reader.select({ id: member.id }).from(member).where(eq(member.userId, userId)).limit(1)
+  return Boolean(row)
+}
+
+/**
+ * The workspace this user could join through their email domain, or null: when they are in a workspace already,
+ * their domain is not claimed, or they were removed from the claiming workspace. Only ever looks at the user's own
+ * address, so it cannot be used to enumerate claimed domains.
+ */
+export async function findJoinableWorkspace(userId: string): Promise<JoinableWorkspace | null> {
+  const [joiner] = await db
+    .select({ email: user.email, emailVerified: user.emailVerified })
+    .from(user)
+    .where(eq(user.id, userId))
+    .limit(1)
+  if (!joiner) return null
+  if (await hasAnyMembership(db, userId)) return null
+
+  const domain = emailDomain(joiner.email)
+  if (!domain) return null
+
+  const [org] = await db
+    .select({ id: organization.id, slug: organization.slug, name: organization.name, logo: organization.logo })
+    .from(organizationSignupDomain)
+    .innerJoin(organization, eq(organizationSignupDomain.organizationId, organization.id))
+    .where(eq(organizationSignupDomain.domain, domain))
+    .limit(1)
+  if (!org?.slug) return null
+  if (await isBlocked(db, org.id, userId)) return null
+
+  const [members] = await db.select({ value: count() }).from(member).where(eq(member.organizationId, org.id))
+  return {
+    id: org.id,
+    slug: org.slug,
+    name: org.name,
+    logo: org.logo ?? null,
+    memberCount: Number(members?.value ?? 0),
+    requiresVerification: joiner.emailVerified !== true,
+  }
+}
+
+/**
+ * Joins a workspace as a `member` through a claimed email domain. Everything is re-checked under the workspace lock:
+ * verified email, no membership anywhere, the domain still claimed by this workspace, no removal block and the member
+ * cap (pending invitations do not count). Owners and admins are notified after the commit when the workspace wants it.
+ */
+export async function joinWorkspaceByDomain(p: {
+  userId: string
+  slug: string
+}): Promise<{ organization: { id: string; slug: string; name: string }; memberId: string }> {
+  const joined = await db.transaction(async (tx) => {
+    const org = await lockWorkspaceForJoin(tx, p.slug)
+    if (!org?.slug) deny(NOT_JOINABLE)
+
+    // Locking the user row serialises joins by the same person.
+    const [joiner] = await tx
+      .select({ id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified })
+      .from(user)
+      .where(eq(user.id, p.userId))
+      .for('update')
+      .limit(1)
+    if (!joiner) deny(NOT_JOINABLE)
+    if (joiner.emailVerified !== true) {
+      deny({
+        statusCode: 403,
+        code: 'EMAIL_NOT_VERIFIED',
+        message: 'Verify your email address to join this workspace.',
+      })
+    }
+    if (await hasAnyMembership(tx, joiner.id)) {
+      deny({ statusCode: 409, code: 'ALREADY_IN_WORKSPACE', message: 'You are already a member of a workspace.' })
+    }
+
+    const domain = emailDomain(joiner.email)
+    const [claim] = domain
+      ? await tx
+          .select({ id: organizationSignupDomain.id })
+          .from(organizationSignupDomain)
+          .where(and(eq(organizationSignupDomain.domain, domain), eq(organizationSignupDomain.organizationId, org.id)))
+          .limit(1)
+      : []
+    if (!claim || (await isBlocked(tx, org.id, joiner.id))) deny(NOT_JOINABLE)
+
+    const [members] = await tx.select({ value: count() }).from(member).where(eq(member.organizationId, org.id))
+    const capacityDenial = checkJoinCapacity(Number(members?.value ?? 0))
+    if (capacityDenial) deny(capacityDenial)
+
+    const now = new Date()
+    const memberId = randomUUID()
+    await tx.insert(member).values({
+      id: memberId,
+      organizationId: org.id,
+      userId: joiner.id,
+      role: 'member',
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    // Their pending invitations to this workspace are fulfilled; ones to other workspaces are left alone.
+    await tx
+      .update(invitation)
+      .set({ status: 'accepted', updatedAt: now })
+      .where(
+        and(
+          eq(invitation.organizationId, org.id),
+          eq(invitation.status, 'pending'),
+          sql`lower(${invitation.email}) = ${joiner.email.toLowerCase()}`
+        )
+      )
+
+    // The setting is read under the lock, so a switch committed before this join is honoured.
+    const adminIds = readNotifyAdmins(org.settings)
+      ? (
+          await tx
+            .select({ userId: member.userId, role: member.role })
+            .from(member)
+            .where(eq(member.organizationId, org.id))
+        )
+          .filter((row) => row.userId !== joiner.id && (hasRole(row.role, 'owner') || hasRole(row.role, 'admin')))
+          .map((row) => row.userId)
+      : []
+
+    return { org: { id: org.id, slug: org.slug, name: org.name }, joiner, memberId, adminIds }
+  })
+
+  // Only after the commit, fire-and-forget. `notifyUser` honours each admin's global in-app switch; `member_joined`
+  // has no preference key of its own.
+  const who = joined.joiner.name || joined.joiner.email
+  for (const adminId of joined.adminIds) {
+    void notifyUser(adminId, {
+      type: 'member_joined',
+      title: `${who} joined ${joined.org.name}`,
+      body: `Signed up with ${joined.joiner.email}`,
+      link: '/workspace?tab=members',
+      actorUserId: joined.joiner.id,
+      actorName: who,
+    })
+  }
+
+  return { organization: joined.org, memberId: joined.memberId }
+}
+
+/** Lets a removed member join through a signup domain again; runs when they are invited back or re-added. */
+export async function clearSignupBlock(organizationId: string, userId: string): Promise<void> {
+  await db
+    .delete(organizationSignupBlock)
+    .where(and(eq(organizationSignupBlock.organizationId, organizationId), eq(organizationSignupBlock.userId, userId)))
 }

@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { eq, inArray } from 'drizzle-orm'
+import { count, eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { member, organization, organizationSignupDomain, user } from '../../server/database/schema/auth'
+import {
+  invitation,
+  member,
+  organization,
+  organizationSignupBlock,
+  organizationSignupDomain,
+  user,
+} from '../../server/database/schema/auth'
 
 /**
  * Claiming signup domains against a real Postgres: only owners/admins with a verified address on the domain may
@@ -11,6 +18,13 @@ import { member, organization, organizationSignupDomain, user } from '../../serv
  */
 
 vi.mock('../../lib/email', () => ({ sendOrganizationInvitationEmail: vi.fn() }))
+
+// Join notifications are fire-and-forget; record them instead of writing rows and pushes.
+const notifyUser = vi.hoisted(() => vi.fn(async (_userId: string, _params: Record<string, unknown>) => null))
+vi.mock('~/server/utils/notifications', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('~/server/utils/notifications')>()),
+  notifyUser,
+}))
 
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
   Object.assign(new Error(input.statusMessage), input)
@@ -48,6 +62,8 @@ async function callRoute(path: string, event: FakeEvent) {
 
 const { addSignupDomain, listSignupDomains, removeSignupDomain, setSignupDomainNotifyAdmins } =
   await import('../../server/services/organization-signup-domains')
+const { clearSignupBlock, findJoinableWorkspace, joinWorkspaceByDomain, removeOrganizationMember } =
+  await import('../../server/services/organization-membership')
 
 // The domain column is unique across all workspaces, so every run claims its own domains.
 const suffix = randomUUID().slice(0, 8)
@@ -294,5 +310,296 @@ describe('PUT /api/orgs/{slug} next to the notify switch', () => {
       signupDomainNotifyAdmins: false,
       billingCcEmails: ['billing@example.com'],
     })
+  })
+})
+
+describe('joining by email domain', () => {
+  afterEach(() => {
+    notifyUser.mockClear()
+  })
+
+  let joinCounter = 0
+
+  /** A workspace that claims its own fresh domain. */
+  async function claimedWorkspace(specs: SeatSpec[], settings: Record<string, unknown> | null = null) {
+    const domain = `join-${++joinCounter}-${suffix}.io`
+    const workspace = await newWorkspace(specs, settings)
+    await db.insert(organizationSignupDomain).values({ id: randomUUID(), organizationId: workspace.orgId, domain })
+    return { ...workspace, domain, slug: workspace.orgId.replace('_', '-') }
+  }
+
+  /** Someone who signed up and is in no workspace. */
+  async function newSignup(email: string, verified = true, name = 'Jane Doe') {
+    const userId = `orgsd_j_${randomUUID().slice(0, 8)}`
+    await db.insert(user).values({ id: userId, name, email, emailVerified: verified })
+    userIds.push(userId)
+    return userId
+  }
+
+  async function membershipsOf(userId: string) {
+    return db
+      .select({ organizationId: member.organizationId, role: member.role })
+      .from(member)
+      .where(eq(member.userId, userId))
+  }
+
+  it('offers the workspace to a verified signup on its domain and lets her join as a member', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }, { role: 'member' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+
+    expect(await findJoinableWorkspace(jane)).toEqual({
+      id: ws.orgId,
+      slug: ws.slug,
+      name: 'Signup Co',
+      logo: null,
+      memberCount: 2,
+      requiresVerification: false,
+    })
+
+    const joined = await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    expect(joined.organization).toEqual({ id: ws.orgId, slug: ws.slug, name: 'Signup Co' })
+    expect(await membershipsOf(jane)).toEqual([{ organizationId: ws.orgId, role: 'member' }])
+
+    // Once in, there is nothing left to join.
+    expect(await findJoinableWorkspace(jane)).toBeNull()
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
+      statusCode: 409,
+      code: 'ALREADY_IN_WORKSPACE',
+    })
+  })
+
+  it('asks an unverified signup to verify and refuses the join', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`, false)
+
+    expect(await findJoinableWorkspace(jane)).toMatchObject({ id: ws.orgId, requiresVerification: true })
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
+      statusCode: 403,
+      code: 'EMAIL_NOT_VERIFIED',
+    })
+    expect(await membershipsOf(jane)).toEqual([])
+  })
+
+  it('refuses someone who is already a member of another workspace', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const elsewhere = await newWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+    await db.insert(member).values({ id: randomUUID(), organizationId: elsewhere.orgId, userId: jane, role: 'member' })
+
+    expect(await findJoinableWorkspace(jane)).toBeNull()
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
+      statusCode: 409,
+      code: 'ALREADY_IN_WORKSPACE',
+    })
+  })
+
+  it('refuses a workspace that does not claim her domain, an unknown slug and a removed domain', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const other = await claimedWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+    const stranger = await newSignup(`someone@unclaimed-${suffix}.io`)
+
+    expect(await findJoinableWorkspace(stranger)).toBeNull()
+    expect(await failure(joinWorkspaceByDomain({ userId: stranger, slug: ws.slug }))).toEqual({
+      statusCode: 403,
+      code: 'NOT_JOINABLE',
+    })
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: other.slug }))).toEqual({
+      statusCode: 403,
+      code: 'NOT_JOINABLE',
+    })
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: `missing-${suffix}` }))).toEqual({
+      statusCode: 403,
+      code: 'NOT_JOINABLE',
+    })
+
+    await db.delete(organizationSignupDomain).where(eq(organizationSignupDomain.organizationId, ws.orgId))
+    expect(await findJoinableWorkspace(jane)).toBeNull()
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
+      statusCode: 403,
+      code: 'NOT_JOINABLE',
+    })
+  })
+
+  it('accepts her pending invitation to this workspace only', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const other = await newWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+    const expiresAt = new Date(Date.now() + 86_400_000)
+    const here = randomUUID()
+    const there = randomUUID()
+    const canceled = randomUUID()
+    await db.insert(invitation).values([
+      // Stored with different casing: matched case-insensitively.
+      {
+        id: here,
+        organizationId: ws.orgId,
+        email: `Jane@${ws.domain.toUpperCase()}`,
+        status: 'pending',
+        expiresAt,
+        inviterId: ws.seats[0]!.userId,
+      },
+      {
+        id: canceled,
+        organizationId: ws.orgId,
+        email: `jane@${ws.domain}`,
+        status: 'canceled',
+        expiresAt,
+        inviterId: ws.seats[0]!.userId,
+      },
+      {
+        id: there,
+        organizationId: other.orgId,
+        email: `jane@${ws.domain}`,
+        status: 'pending',
+        expiresAt,
+        inviterId: other.seats[0]!.userId,
+      },
+    ])
+
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+
+    const rows = await db
+      .select({ id: invitation.id, status: invitation.status })
+      .from(invitation)
+      .where(inArray(invitation.id, [here, there, canceled]))
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.status]))).toEqual({
+      [here]: 'accepted',
+      [there]: 'pending',
+      [canceled]: 'canceled',
+    })
+  })
+
+  it('lets exactly one of two concurrent joins take the last seat', async () => {
+    const ws = await claimedWorkspace([
+      { role: 'owner' },
+      ...Array.from({ length: 48 }, () => ({ role: 'member' as const })),
+    ])
+    const first = await newSignup(`first@${ws.domain}`)
+    const second = await newSignup(`second@${ws.domain}`)
+
+    const results = await Promise.allSettled([
+      joinWorkspaceByDomain({ userId: first, slug: ws.slug }),
+      joinWorkspaceByDomain({ userId: second, slug: ws.slug }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0]!.reason).toMatchObject({ statusCode: 409, data: { code: 'MEMBERSHIP_LIMIT_REACHED' } })
+
+    const [seats] = await db.select({ value: count() }).from(member).where(eq(member.organizationId, ws.orgId))
+    expect(Number(seats?.value)).toBe(50)
+  })
+
+  it('is not blocked by 100 pending invitations', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const expiresAt = new Date(Date.now() + 86_400_000)
+    await db.insert(invitation).values(
+      Array.from({ length: 100 }, (_, index) => ({
+        id: randomUUID(),
+        organizationId: ws.orgId,
+        email: `invitee-${index}-${suffix}@example.com`,
+        status: 'pending',
+        expiresAt,
+        inviterId: ws.seats[0]!.userId,
+      }))
+    )
+    const jane = await newSignup(`jane@${ws.domain}`)
+
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    expect(await membershipsOf(jane)).toEqual([{ organizationId: ws.orgId, role: 'member' }])
+  })
+
+  it('blocks a member removed by an admin until the block is cleared', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }, { role: 'admin' }])
+    const admin = ws.seats[1]!
+    const jane = await newSignup(`jane@${ws.domain}`)
+    const { memberId } = await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+
+    await removeOrganizationMember({ organizationId: ws.orgId, actorId: admin.userId, memberId })
+
+    const blocks = await db
+      .select({ userId: organizationSignupBlock.userId, createdBy: organizationSignupBlock.createdBy })
+      .from(organizationSignupBlock)
+      .where(eq(organizationSignupBlock.organizationId, ws.orgId))
+    expect(blocks).toEqual([{ userId: jane, createdBy: admin.userId }])
+    expect(await findJoinableWorkspace(jane)).toBeNull()
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
+      statusCode: 403,
+      code: 'NOT_JOINABLE',
+    })
+
+    // Accepting an invitation (or a direct re-add) clears it through the Better-Auth hooks.
+    await clearSignupBlock(ws.orgId, jane)
+    expect(await findJoinableWorkspace(jane)).toMatchObject({ id: ws.orgId })
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    expect(await membershipsOf(jane)).toEqual([{ organizationId: ws.orgId, role: 'member' }])
+  })
+
+  it('does not block someone who removes themselves', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+    const { memberId } = await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    // Only managers can use the removal route; as a second owner she may remove herself.
+    await db.update(member).set({ role: 'owner' }).where(eq(member.id, memberId))
+
+    await removeOrganizationMember({ organizationId: ws.orgId, actorId: jane, memberId })
+
+    const blocks = await db
+      .select()
+      .from(organizationSignupBlock)
+      .where(eq(organizationSignupBlock.organizationId, ws.orgId))
+    expect(blocks).toEqual([])
+    expect(await findJoinableWorkspace(jane)).toMatchObject({ id: ws.orgId })
+  })
+
+  it('notifies the owners and admins after the join, by default', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }, { role: 'admin' }, { role: 'member' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+    notifyUser.mockClear()
+
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+
+    expect(notifyUser).toHaveBeenCalledTimes(2)
+    expect(notifyUser.mock.calls.map(([userId]) => userId).sort()).toEqual(
+      [ws.seats[0]!.userId, ws.seats[1]!.userId].sort()
+    )
+    for (const [, params] of notifyUser.mock.calls) {
+      expect(params).toEqual({
+        type: 'member_joined',
+        title: 'Jane Doe joined Signup Co',
+        body: `Signed up with jane@${ws.domain}`,
+        link: '/workspace?tab=members',
+        actorUserId: jane,
+        actorName: 'Jane Doe',
+      })
+    }
+  })
+
+  it('names someone without a name by their email', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`, true, '')
+    notifyUser.mockClear()
+
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    expect(notifyUser.mock.calls[0]?.[1]).toMatchObject({ title: `jane@${ws.domain} joined Signup Co` })
+  })
+
+  it('does not notify when the workspace switched it off', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }, { role: 'admin' }], { signupDomainNotifyAdmins: false })
+    const jane = await newSignup(`jane@${ws.domain}`)
+    notifyUser.mockClear()
+
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    expect(notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('does not notify when the join is refused', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`, false)
+    notifyUser.mockClear()
+
+    await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))
+    expect(notifyUser).not.toHaveBeenCalled()
   })
 })
