@@ -284,3 +284,38 @@ describe('task links', () => {
     }
   })
 })
+
+describe('resolvedTaskLocation', () => {
+  it('stays put when the URL already names the current key and project', async () => {
+    const { resolvedTaskLocation } = await import('~/lib/tasks-view')
+    const found = { key: 'VEER-1', projectId: 'pB' }
+    expect(resolvedTaskLocation({ key: 'VEER-1', query: { project: 'pB' } }, found)).toBeNull()
+    // An unqualified key the server found in the active workspace needs no project.
+    expect(resolvedTaskLocation({ key: 'VEER-1', query: {} }, found)).toBeNull()
+    expect(resolvedTaskLocation({ key: 'ME-2', query: {} }, { key: 'ME-2', projectId: 'personal' })).toBeNull()
+  })
+
+  it('replaces the project when only the project changed (same key in another workspace)', async () => {
+    const { resolvedTaskLocation } = await import('~/lib/tasks-view')
+    expect(
+      resolvedTaskLocation(
+        { key: 'VEER-1', query: { project: 'pA', from: '/tasks/mine' } },
+        { key: 'VEER-1', projectId: 'pB' }
+      )
+    ).toEqual({ path: '/tasks/VEER-1', query: { project: 'pB', from: '/tasks/mine' } })
+  })
+
+  it('goes to the new key, naming its project, or none for a personal task', async () => {
+    const { resolvedTaskLocation } = await import('~/lib/tasks-view')
+    expect(resolvedTaskLocation({ key: 'ME-3', query: {} }, { key: 'VEER-9', projectId: 'pA' })).toEqual({
+      path: '/tasks/VEER-9',
+      query: { project: 'pA' },
+    })
+    expect(
+      resolvedTaskLocation(
+        { key: 'VEER-9', query: { project: 'pA', from: '/tasks' } },
+        { key: 'ME-4', projectId: 'personal' }
+      )
+    ).toEqual({ path: '/tasks/ME-4', query: { from: '/tasks' } })
+  })
+})
