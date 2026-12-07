@@ -445,6 +445,7 @@ export async function updateTask(
         taskId,
         commentId: null,
         body: fields.description,
+        previousBody: existing.description,
       })
     }
     return updated!

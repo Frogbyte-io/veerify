@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
@@ -15,17 +15,55 @@ import {
   taskMention,
 } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
-import { createTaskComment, listTaskComments, updateTaskComment } from '../../server/services/tasks/comments'
+import {
+  createTaskComment,
+  deleteTaskComment,
+  listTaskComments,
+  updateTaskComment,
+} from '../../server/services/tasks/comments'
 import { addTaskLink, listTaskLinks, removeTaskLink } from '../../server/services/tasks/links'
 import { linkTaskFeedback, listTaskFeedback, unlinkTaskFeedback } from '../../server/services/tasks/feedback-links'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
-import { personalSpace } from '../../server/services/tasks/space'
+import { lockTaskSpaces, personalSpace, projectSpace } from '../../server/services/tasks/space'
 import { createPersonalTask, createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal, transferToProject } from '../../server/services/tasks/transfer'
 import { formatMention } from '../../lib/task-mentions'
 import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_transfer')
+
+/** Advisory-lock waiters right now (other than granted holders). */
+async function advisoryWaiters(): Promise<number> {
+  const result = await db.execute(
+    sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`
+  )
+  return Number((result.rows[0] as { n: number }).n)
+}
+
+/**
+ * Holds the project's task lock, starts each job only once the previous one is queued behind it, then releases
+ * it. Postgres grants queued advisory locks in arrival order, so the jobs run in the order given.
+ */
+async function raceBehindLock<T>(projectId: string, jobs: (() => Promise<T>)[]): Promise<PromiseSettledResult<T>[]> {
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let locked!: () => void
+  const isLocked = new Promise<void>((resolve) => (locked = resolve))
+  const holder = db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [projectSpace(projectId)])
+    locked()
+    await released
+  })
+  await isLocked
+  const running: Promise<T>[] = []
+  for (const [index, job] of jobs.entries()) {
+    running.push(job())
+    while ((await advisoryWaiters()) < index + 1) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  release()
+  await holder
+  return Promise.allSettled(running)
+}
 const mention = (id: string) => formatMention({ kind: 'user', id, name: id })
 
 describe('moving tasks between personal and projects (real Postgres)', () => {
@@ -191,15 +229,39 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, t.id))).toEqual([])
   })
 
-  it('a comment racing a transfer either lands before it or is refused', async () => {
-    const t = await createTask(f.proj, f.ownerId, { title: 'Race' })
-    const [comment] = await Promise.allSettled([
-      createTaskComment(f.proj.id, t.id, f.memberId, { body: 'racing' }),
-      transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true }),
+  it('a comment queued behind a transfer is refused with 404 and stores nothing', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Transfer first' })
+    const [transfer, comment] = await raceBehindLock(f.proj.id, [
+      () => transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true }),
+      () => createTaskComment(f.proj.id, t.id, f.memberId, { body: 'too late' }),
     ])
+    expect(transfer.status).toBe('fulfilled')
+    expect(comment).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
+    expect(await db.select().from(taskComment).where(eq(taskComment.taskId, t.id))).toEqual([])
+  })
+
+  it('a comment queued before a transfer lands, and the transfer still moves the task', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Comment first' })
+    const [comment, transfer] = await raceBehindLock(f.proj.id, [
+      () => createTaskComment(f.proj.id, t.id, f.memberId, { body: 'just in time' }),
+      () => transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true }),
+    ])
+    expect(comment.status).toBe('fulfilled')
+    expect(transfer).toMatchObject({ status: 'fulfilled', value: { ownerUserId: f.ownerId } })
     const stored = await db.select().from(taskComment).where(eq(taskComment.taskId, t.id))
-    if (comment.status === 'rejected') expect(stored).toEqual([])
-    else expect(stored).toHaveLength(1)
+    expect(stored.map((row) => row.body)).toEqual(['just in time'])
+  })
+
+  it('editing or deleting a comment through the old project after a transfer is 404, not 403', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Stale' })
+    const { comment } = await createTaskComment(f.proj.id, t.id, f.memberId, { body: 'mine' })
+    await transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true })
+    await expect(
+      updateTaskComment(f.proj.id, t.id, comment.id, f.ownerId, { body: 'not mine anyway' })
+    ).rejects.toMatchObject({ statusCode: 404 })
+    await expect(
+      deleteTaskComment(f.proj.id, t.id, comment.id, { id: f.ownerId, canManage: false })
+    ).rejects.toMatchObject({ statusCode: 404 })
   })
 
   it('reads through the old project space return nothing once the task moved to personal', async () => {
@@ -226,6 +288,9 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     await db.delete(user).where(eq(user.id, goneId))
     const moved = await transferToProject(f.ownerId, t.id, f.proj)
     expect(moved.description).toBe(`${mention(goneId)} said so`)
+    // The mention was already in the text, so an edit that keeps it is not refused.
+    const edited = await updateTask(f.proj.id, t.id, f.ownerId, { description: `${mention(goneId)} said so, really` })
+    expect(edited.mentionedUserIds).toEqual([])
   })
 
   it('two opposite transfers by one user at once both finish with unique numbers', async () => {

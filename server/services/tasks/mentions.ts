@@ -26,7 +26,7 @@ function badRequest(message: string): never {
  */
 export async function syncTaskMentions(
   tx: Tx,
-  params: { projectId: string; taskId: string; commentId: string | null; body: string }
+  params: { projectId: string; taskId: string; commentId: string | null; body: string; previousBody?: string }
 ): Promise<string[]> {
   const { projectId, taskId, commentId } = params
   const wanted = [...new Set(parseMentions(params.body).map((mention) => mention.id))]
@@ -44,7 +44,10 @@ export async function syncTaskMentions(
   const removed = stored.filter((id) => !wanted.includes(id))
   if (removed.length) await tx.delete(taskMention).where(and(scope, inArray(taskMention.mentionedUserId, removed)))
 
-  const added = wanted.filter((id) => !stored.includes(id))
+  // New means neither stored nor already in the text before this edit (a mention of someone since deleted, or
+  // one carried over from another project, has no row but is not new).
+  const before = new Set(parseMentions(params.previousBody ?? '').map((mention) => mention.id))
+  const added = wanted.filter((id) => !stored.includes(id) && !before.has(id))
   if (!added.length) return []
   if ((await filterProjectAccess(projectId, added, tx)).length !== added.length) {
     badRequest('Mentioned person cannot open this project')
