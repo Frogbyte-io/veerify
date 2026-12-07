@@ -158,12 +158,14 @@ export default {
         // The composer is locked while sending, so what it holds is what was sent.
         this.draft = ''
         this.internal = false
-        await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the comment'))
+        return
       } finally {
+        // Unlock once the comment is saved; the refresh below runs on its own.
         this.posting = false
       }
+      await this.load()
     },
     startEdit(comment) {
       this.editing = { id: comment.id, body: comment.body, internal: comment.internal }
