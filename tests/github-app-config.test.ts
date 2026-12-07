@@ -81,6 +81,8 @@ describe('GitHub App config', () => {
     expect(readGithubAppConfig(env({ GITHUB_API_URL: 'ghe.example/api/v3' }))).toBeNull()
     expect(readGithubAppConfig(env({ GITHUB_WEB_URL: 'ftp://ghe.example' }))).toBeNull()
     expect(readGithubAppConfig(env({ GITHUB_API_URL: 'https://ghe.example/api/v3?x=1' }))).toBeNull()
+    expect(readGithubAppConfig(env({ GITHUB_API_URL: 'https://ghe.example/api/v3?' }))).toBeNull()
+    expect(readGithubAppConfig(env({ GITHUB_WEB_URL: 'https://ghe.example#' }))).toBeNull()
     expect(readGithubAppConfig(env({ GITHUB_WEB_URL: 'HTTPS://GHE.example/' }))).toMatchObject({
       webUrl: 'https://ghe.example',
     })

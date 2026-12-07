@@ -52,7 +52,9 @@ export function parsePrivateKey(raw: string): KeyObject | null {
 /** An absolute http(s) base without query or fragment, normalised (lowercase scheme and host, no trailing slash). */
 function baseUrl(value: string | undefined, fallback: string): string | null {
   try {
-    const url = new URL(value?.trim() || fallback)
+    const raw = value?.trim() || fallback
+    if (/[?#]/.test(raw)) return null
+    const url = new URL(raw)
     if (!['http:', 'https:'].includes(url.protocol) || url.search || url.hash || url.username || url.password) {
       return null
     }
