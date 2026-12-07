@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth'
+import { decryptOAuthToken } from 'better-auth/oauth2'
 import { APIError } from 'better-auth/api'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { magicLink, multiSession, organization, testUtils, twoFactor } from 'better-auth/plugins'
@@ -68,6 +69,13 @@ if (!betterAuthSecret) {
 // App config is valid. Existing GitHub users keep their Veerify user: better-auth finds their account row by the
 // numeric GitHub user id (`account.accountId`), which is the same for the App as it was for the old OAuth app.
 const githubApp = readGithubAppConfig()
+
+/** Decrypts a stored OAuth token inside a better-auth hook (the endpoint context carries the auth context). */
+function storedTokenReader(context: unknown) {
+  const authContext = (context as { context?: unknown } | null)?.context
+  if (!authContext) return undefined
+  return (stored: string) => decryptOAuthToken(stored, authContext as Parameters<typeof decryptOAuthToken>[1])
+}
 
 function resolveInvitationBaseUrl(request?: Request) {
   if (request?.url) {
@@ -168,10 +176,12 @@ export const auth = betterAuth({
     // used last. server/utils/project-context.ts validates and repairs it on first use.
     // `user.githubId` follows the user's GitHub account row (server/services/auth/github-identity.ts).
     account: {
-      create: { after: async (account) => recordGithubIdentity(account) },
+      create: { after: async (account, context) => recordGithubIdentity(account, storedTokenReader(context)) },
       update: {
-        after: async (account) => {
-          if (account.providerId && account.accountId && account.userId) await recordGithubIdentity(account)
+        after: async (account, context) => {
+          if (account.providerId && account.accountId && account.userId) {
+            await recordGithubIdentity(account, storedTokenReader(context))
+          }
         },
       },
       delete: { after: async (account) => forgetGithubIdentity(account) },

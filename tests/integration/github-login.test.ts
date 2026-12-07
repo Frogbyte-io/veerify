@@ -162,6 +162,50 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     expect(token.accessToken).toBe(`ghu_${githubId}`)
   })
 
+  it('connecting GitHub from Settings links the account and stores the verified GitHub login', async () => {
+    // A password user signs up and is signed in.
+    const email = `gh-login-linker-${randomUUID()}@example.com`
+    const signUp = await auth.handler(
+      new Request(`${baseURL}/api/auth/sign-up/email`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: baseURL },
+        body: JSON.stringify({ name: 'Linker', email, password: 'a-long-password-123' }),
+      })
+    )
+    expect(signUp.status, await signUp.clone().text()).toBe(200)
+    const [linker] = await db.select().from(user).where(eq(user.email, email))
+    users.push(linker.id)
+    const sessionCookie = cookiesOf(signUp)
+
+    // Connect GitHub (better-auth linkSocial), then GitHub comes back to the real callback.
+    const linkedId = githubId + 4
+    fakeGithubLogin({ id: linkedId, login: 'linked-octo', email: `other-${email}` })
+    const start = await auth.handler(
+      new Request(`${baseURL}/api/auth/link-social`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: baseURL, cookie: sessionCookie },
+        body: JSON.stringify({ provider: 'github', callbackURL: '/settings?tab=security' }),
+      })
+    )
+    expect(start.status, await start.clone().text()).toBe(200)
+    const state = new URL(((await start.json()) as { url: string }).url).searchParams.get('state') ?? ''
+    const callback = await auth.handler(
+      new Request(`${baseURL}/api/auth/callback/github?code=from-github&state=${encodeURIComponent(state)}`, {
+        headers: { cookie: [sessionCookie, cookiesOf(start)].filter(Boolean).join('; ') },
+      })
+    )
+    expect(callback.status).toBe(302)
+    expect(callback.headers.get('location')).not.toMatch(/error=/)
+
+    const [row] = await db
+      .select()
+      .from(account)
+      .where(eq(account.accountId, String(linkedId)))
+    expect(row.userId).toBe(linker.id)
+    const [after] = await db.select().from(user).where(eq(user.id, linker.id))
+    expect(after).toMatchObject({ githubId: String(linkedId), githubLogin: 'linked-octo' })
+  })
+
   it('a matching verified email alone neither links a GitHub identity nor signs in', async () => {
     // Someone registered an account under the victim's email before the victim ever used GitHub sign-in.
     const victimEmail = `gh-login-victim-${randomUUID()}@example.com`
