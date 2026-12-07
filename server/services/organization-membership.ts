@@ -27,13 +27,13 @@ import {
 
 const log = createLogger('organization-membership')
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 export type MembershipActor = { id: string; name: string | null; email: string }
 
 export type InvitationRecord = typeof invitation.$inferSelect & { emailSent: boolean }
 
-function deny(denial: MembershipDenial, extra: Record<string, unknown> = {}): never {
+export function deny(denial: MembershipDenial, extra: Record<string, unknown> = {}): never {
   throw createError({
     statusCode: denial.statusCode,
     statusMessage: denial.message,
@@ -42,7 +42,7 @@ function deny(denial: MembershipDenial, extra: Record<string, unknown> = {}): ne
 }
 
 /** Locks the workspace row and returns it with the actor's membership. Non-members get 403. */
-async function lockWorkspace(tx: Tx, organizationId: string, actorId: string) {
+export async function lockWorkspace(tx: Tx, organizationId: string, actorId: string) {
   const [org] = await tx
     .select({ id: organization.id, name: organization.name })
     .from(organization)

@@ -8111,6 +8111,243 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/orgs/{slug}/signup-domains": {
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "List signup domains",
+      "description": "Lists the mail domains this workspace has claimed. People who sign up with a verified address on one of them can join the workspace as members. Also returns `notifyAdmins`, whether owners and admins are notified when someone joins this way (default true). Owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listOrganizationSignupDomains",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ domains: Array of { id, domain, createdAt, createdBy: { id, name } | null }, notifyAdmins }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin"
+        },
+        "404": {
+          "description": "Organization not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Claim a signup domain",
+      "description": "Claims a mail domain for the workspace so people who sign up with a verified address on it can join as members. Owners and admins only, and only for the domain of the caller's own verified email address (with a personal API key, the key owner's). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). The domain is normalised (trimmed, lower-cased, punycode) and matched exactly, without subdomains. Public mail domains such as gmail.com cannot be claimed. A domain belongs to at most one workspace, and a workspace can claim at most 10.\n",
+      "operationId": "createOrganizationSignupDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "domain"
+              ],
+              "properties": {
+                "domain": {
+                  "type": "string",
+                  "example": "example.com"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "{ id, domain, createdAt, createdBy: { id, name } | null }"
+        },
+        "400": {
+          "description": "Validation failed, INVALID_DOMAIN or PUBLIC_EMAIL_DOMAIN (see data.code)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "FORBIDDEN (caller is not an owner or admin) or DOMAIN_NOT_YOURS (not the domain of the caller's verified email)"
+        },
+        "404": {
+          "description": "Organization not found"
+        },
+        "409": {
+          "description": "DOMAIN_ALREADY_CLAIMED or SIGNUP_DOMAIN_LIMIT_REACHED (see data.code)"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/signup-domains/{domainId}": {
+    "delete": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Remove a signup domain",
+      "description": "Removes a claimed signup domain. This stops future joins through it; people who already joined stay members. Owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteOrganizationSignupDomain",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "domainId",
+          "required": true,
+          "description": "Signup domain id (from GET /api/orgs/{slug}/signup-domains)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ id } of the removed domain"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin"
+        },
+        "404": {
+          "description": "Organization or signup domain not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/signup-domains/settings": {
+    "put": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Update signup domain settings",
+      "description": "Sets whether the workspace's owners and admins get an in-app notification when someone joins through a signup domain (default true). Owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateOrganizationSignupDomainSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "description": "Organization (workspace) slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "notifyAdmins"
+              ],
+              "properties": {
+                "notifyAdmins": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ notifyAdmins }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Caller is not an owner or admin"
+        },
+        "404": {
+          "description": "Organization not found"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/projects": {
     "get": {
       "tags": [
