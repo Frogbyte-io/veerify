@@ -228,6 +228,10 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
   expect(mine.status(), await mine.text()).toBe(201)
   const mineId = (await mine.json()).data.id as string
   workspaceViewIds.push(mineId)
+  // My tasks views belong to the active workspace; the page lists that workspace's views.
+  const listed = await page.request.get('/api/tasks/views?scope=mine')
+  const listedIds = ((await listed.json()).data as { id: string }[]).map((view) => view.id)
+  expect(listedIds, `created in ${(await mine.json()).data.organizationId}`).toContain(mineId)
   await page.goto(`/tasks/mine?view=${mineId}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-view-tab-${mineId}`)).toHaveAttribute('aria-selected', 'true', {
     timeout: 30_000,
