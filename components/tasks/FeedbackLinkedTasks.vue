@@ -26,7 +26,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { TASK_STATUS_LABELS } from '~/lib/tasks'
 
 /**
@@ -63,9 +63,9 @@ export default {
         if (request !== this.request) return
         this.tasks = response.data || []
         this.enabled = true
-      } catch {
-        // Tasks off, no access or a failed read: nothing to offer here.
-        if (request === this.request) this.enabled = false
+      } catch (err) {
+        // Tasks off or no access: nothing to offer here. Any other failure keeps what is shown.
+        if (request === this.request && [403, 404].includes(apiErrorStatus(err))) this.enabled = false
       }
     },
     statusLabel(status) {
