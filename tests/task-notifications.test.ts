@@ -169,6 +169,17 @@ describe('notifyTaskFollowers', () => {
     expect(calls[1]![1]).toMatchObject({ title: 'Mara changed the assignees of VEER-3', body: 'Fix the login page' })
   })
 
+  it('still tells the next followers when telling one of them fails', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1', 'u2'])
+    mocks.mayNotifyAboutTask.mockImplementation(async (_taskId: string, _projectId: string, userId: string) => {
+      if (userId === 'u1') throw new Error('db down')
+      return true
+    })
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ type: 'task_activity' }))
+  })
+
   it('does not reject when looking up followers fails', async () => {
     mocks.followersToNotify.mockRejectedValue(new Error('db down'))
     await expect(
