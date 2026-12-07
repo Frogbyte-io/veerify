@@ -115,7 +115,7 @@ describe('following tasks (real Postgres)', () => {
         .where(eq(project.id, f.proj.id))
     }
 
-    // A task that left the project is not the project's any more.
+    // Asked about under a project it is not in (as after a move away), the task is not notified about.
     expect(await mayNotifyAboutTask(created.id, f.other.id, f.memberId)).toBe(false)
     await notify()
     expect(await notes()).toBe(2)
@@ -128,10 +128,26 @@ describe('following tasks (real Postgres)', () => {
     await transferToPersonal(f.proj.id, created.id, { id: f.ownerId, canManage: true })
     expect(ids(await getTaskFollowState(created.id, f.ownerId))).toEqual([f.ownerId])
 
+    // The mover follows it even when they had unfollowed it in the project.
+    const unfollowed = await createTask(f.proj, f.ownerId, { title: 'Not followed' })
+    await setTaskFollowing(f.proj.id, unfollowed.id, f.ownerId, false)
+    await transferToPersonal(f.proj.id, unfollowed.id, { id: f.ownerId, canManage: true })
+    expect(ids(await getTaskFollowState(unfollowed.id, f.ownerId))).toEqual([f.ownerId])
+
     const personal = await createPersonalTask(f.memberId, { title: 'Mine' })
     expect(ids(await getTaskFollowState(personal.id, f.memberId))).toEqual([f.memberId])
     await setTaskFollowing(personalSpace(f.memberId), personal.id, f.memberId, false)
     await transferToProject(f.memberId, personal.id, f.proj)
     expect(ids(await getTaskFollowState(personal.id, f.memberId))).toEqual([f.memberId])
+
+    // Moved back into a project, the people its texts mention follow it again.
+    const mentioning = await createTask(f.proj, f.ownerId, {
+      title: 'Mentions',
+      description: `${formatMention({ kind: 'user', id: f.memberId, name: 'Member' })} see this`,
+    })
+    await transferToPersonal(f.proj.id, mentioning.id, { id: f.ownerId, canManage: true })
+    expect(ids(await getTaskFollowState(mentioning.id, f.ownerId))).toEqual([f.ownerId])
+    await transferToProject(f.ownerId, mentioning.id, f.proj)
+    expect(ids(await getTaskFollowState(mentioning.id, f.ownerId))).toEqual([f.memberId, f.ownerId].sort())
   })
 })

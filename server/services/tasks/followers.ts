@@ -23,9 +23,10 @@ export async function addTaskFollowers(tx: Tx, taskId: string, userIds: (string 
     .onConflictDoNothing()
 }
 
-/** Everyone but `keepUserId` stops following: a task moved to personal is its owner's alone. */
+/** Only `keepUserId` follows from now on (also when they did not before): a task moved to personal is theirs alone. */
 export async function keepOnlyFollower(tx: Tx, taskId: string, keepUserId: string): Promise<void> {
   await tx.delete(taskFollower).where(and(eq(taskFollower.taskId, taskId), ne(taskFollower.userId, keepUserId)))
+  await addTaskFollowers(tx, taskId, [keepUserId])
 }
 
 /** Who follows the task, by name, and whether `userId` is one of them. */
