@@ -7,6 +7,7 @@ import * as schema from '../server/database/schema/index'
 import { isReservedSlug } from '../server/utils/reserved-slugs'
 import { claimImportedActivityInBackground, isVerificationPath } from '../server/services/imports/claim'
 import { restoreLastContext } from '../server/utils/last-context'
+import { betterAuthSecrets } from '../server/utils/auth-secrets'
 import { readGithubAppConfig } from '../server/services/github/config'
 import { forgetGithubIdentity, recordGithubIdentity } from '../server/services/auth/github-identity'
 import {
@@ -116,15 +117,9 @@ export const auth = betterAuth({
   // `secret` is kept as legacy fallback for decrypting bare-hex payloads created before 1.5.
   // New data is encrypted using the envelope format defined by `secrets` below.
   secret: betterAuthSecret,
-  // Versioned secrets for non-destructive rotation.
-  // First entry = current key (encrypts all new data).
-  // Remaining entries = decryption-only (previous key versions).
-  // To rotate: generate a new secret, set it as BETTER_AUTH_SECRET, move the old one to
-  // BETTER_AUTH_SECRET_PREV, then bump the version numbers here.
-  secrets: [
-    { version: 1, value: betterAuthSecret },
-    ...(process.env.BETTER_AUTH_SECRET_PREV ? [{ version: 0, value: process.env.BETTER_AUTH_SECRET_PREV }] : []),
-  ],
+  // Versioned secrets for non-destructive rotation: each key keeps its version for as long as data encrypted with it
+  // exists (OAuth tokens, two-factor secrets). Versions come from env; rotation steps in server/utils/auth-secrets.ts.
+  secrets: betterAuthSecrets(betterAuthSecret),
   database: drizzleAdapter(db, {
     provider: 'pg',
     schema: {

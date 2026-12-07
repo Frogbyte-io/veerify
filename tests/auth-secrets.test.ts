@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from 'better-auth/crypto'
+
+import { betterAuthSecrets } from '../server/utils/auth-secrets'
+
+const OLD = 'old-secret-0123456789abcdefghijklmnopqrstuvwxyz'
+const NEW = 'new-secret-abcdefghijklmnopqrstuvwxyz0123456789'
+
+/** The SecretConfig better-auth builds from `secrets` (better-auth/dist/context/secret-utils buildSecretConfig). */
+function secretConfig(secrets: { version: number; value: string }[]): SecretConfig {
+  return {
+    keys: new Map(secrets.map((item) => [item.version, item.value])),
+    currentVersion: secrets[0].version,
+    legacySecret: undefined,
+  } as SecretConfig
+}
+
+describe('betterAuthSecrets', () => {
+  it('is version 1 before any rotation', () => {
+    expect(betterAuthSecrets(OLD, {})).toEqual([{ version: 1, value: OLD }])
+  })
+
+  it('keeps the previous key at its version after an env-only rotation', () => {
+    const rotated = betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_VERSION: '2', BETTER_AUTH_SECRET_PREV: OLD })
+    expect(rotated).toEqual([
+      { version: 2, value: NEW },
+      { version: 1, value: OLD },
+    ])
+    expect(
+      betterAuthSecrets(NEW, {
+        BETTER_AUTH_SECRET_VERSION: '7',
+        BETTER_AUTH_SECRET_PREV: OLD,
+        BETTER_AUTH_SECRET_PREV_VERSION: '3',
+      })
+    ).toEqual([
+      { version: 7, value: NEW },
+      { version: 3, value: OLD },
+    ])
+  })
+
+  it('refuses a previous secret without a current version, and clashing or invalid versions', () => {
+    expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_PREV: OLD })).toThrow(/BETTER_AUTH_SECRET_VERSION/)
+    expect(() =>
+      betterAuthSecrets(NEW, {
+        BETTER_AUTH_SECRET_VERSION: '2',
+        BETTER_AUTH_SECRET_PREV: OLD,
+        BETTER_AUTH_SECRET_PREV_VERSION: '2',
+      })
+    ).toThrow()
+    expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_VERSION: 'two' })).toThrow()
+  })
+
+  it('a token encrypted before a rotation still decrypts after it', async () => {
+    const before = secretConfig(betterAuthSecrets(OLD, {}))
+    const stored = await symmetricEncrypt({ key: before, data: 'gho_token_from_before' })
+
+    const after = secretConfig(
+      betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_VERSION: '2', BETTER_AUTH_SECRET_PREV: OLD })
+    )
+    await expect(symmetricDecrypt({ key: after, data: stored })).resolves.toBe('gho_token_from_before')
+    // New data uses the new key.
+    const fresh = await symmetricEncrypt({ key: after, data: 'gho_new' })
+    await expect(symmetricDecrypt({ key: after, data: fresh })).resolves.toBe('gho_new')
+  })
+})
