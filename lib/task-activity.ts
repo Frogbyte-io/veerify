@@ -150,7 +150,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
     case 'moved_to_personal':
       return `moved it to personal tasks as ${String(to)}`
     case 'inbox_unlinked':
-      return 'unlinked its Inbox conversation, which belongs to another project'
+      return 'unlinked its Inbox conversation when it moved into this project'
     default:
       return 'changed the task'
   }
