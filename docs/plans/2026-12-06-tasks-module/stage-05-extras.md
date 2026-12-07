@@ -200,21 +200,49 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
 
 ---
 
-# Part 05B — recurrence, custom reminders, task from Inbox (next PR, stacked on 05A)
+# Part 05B — recurrence, custom reminders, task from Inbox (`agent/TASKS-05B-recurrence-inbox`, stacked on 05A)
 
-Written against the 05A code; refine file details when 05B starts.
+## 05B decisions (builder's call, recorded here)
 
-- **Recurrence.** `task.recurrence` jsonb `{ freq: 'daily' | 'weekly' | 'monthly', interval: 1..99, weekdays?: 0..6[],
-fromCompletion?: boolean }` and `task.previous_task_id`. Needs a due date (or uses today). When a task moves into
-  Done (PATCH or board move), inside the same transaction, the next occurrence is created in Todo with the next due
-  date (from the due date, or from the completion date for `fromCompletion`), the start date shifted by the same
-  amount, the same type, priority, epic, assignees, followers and recurrence, and `previous_task_id` set; the old
-  task keeps its rule but no longer repeats (moving it out of Done and back never creates a second occurrence — the
-  next occurrence is found by `previous_task_id`). GitHub links are never copied. Activity `recurrence_changed` and
-  "Created from VEER-12". Repeat selects in quick-create and on the task page.
-- **Custom reminders.** `task_reminder` rows with `kind = 'custom'` and a `remind_at` the user picks on the task
-  page ("Remind me" with date and time, listed with delete); only for themselves; the 05A job sends due ones once.
-- **Task from Inbox.** `task.inbox_conversation_id` (FK, set null). "Create task" on a conversation opens quick-create
-  with the subject as title, the conversation's project (or Personal when the conversation has none or Tasks is
-  off), and links it. The conversation shows its linked tasks; the task page shows the conversation (for people who
-  can open it).
+- **One migration `0084`:** `task.recurrence` (jsonb, null = does not repeat), `task.previous_task_id` (FK to `task`,
+  set null) with a **unique** index, `task.inbox_conversation_id` (FK to `conversation`, set null) with an index, and
+  the pending-reminder index on `task_reminder (remind_at) where sent_at is null` for the custom-reminder query.
+- **Repeat rules** (`lib/task-recurrence.ts`): `{ freq: daily | weekly | monthly, interval: 1..99, weekdays: 0..6[]
+(weekly only, Monday-based weeks), fromCompletion: boolean }`. Monthly adds calendar months and clamps to the
+  month's last day (31 Jan → 28 Feb → 28 Mar: the day drifts after a short month; no anchor day stored).
+- **Next occurrence** (`server/services/tasks/recurrence.ts`), in the transaction that moves a task into Done (PATCH or
+  board move), under the space lock the write already holds:
+  - The due date moves on from the due date, or from the completion date for "after done" rules and tasks without
+    a due date. The completion date is the completing user's calendar date in their reminder timezone (UTC when
+    none is recorded). A start date keeps its distance to the due date.
+  - It copies the space, type, priority, title, description, epic, assignees, followers and the rule, starts in Todo
+    at the end of the column, gets the next key and records `created` with `fromKey`. Mentions in the copied
+    description are restored without notifications; nobody is notified about the new occurrence (it shows through
+    `tasks.changed`).
+  - **At most one next occurrence per task:** the unique index on `previous_task_id` plus an existence check under the
+    lock. Moving a task out of Done and back, two completions racing, or a completion racing a board move never
+    create a second one (`on conflict do nothing`). A deleted next occurrence is not re-created.
+  - Changing the rule records `recurrence_changed`. Personal tasks repeat too. No GitHub fields exist yet to skip.
+- **Custom reminders:** "Remind me" on the task page takes a local date and time (sent as an ISO instant). Only for
+  yourself, in the future, at most 20 pending per person and task; listed with delete. Notification type
+  `task_reminder` ("Reminder: VEER-3"), not gated by the due-date toggle (you asked for it), still off with
+  "in-app notifications" off. The 15-minute job also sends due custom reminders, oldest first (the pending index),
+  each in one transaction that locks the task's space, re-reads the reminder (`for update`, still unsent) and the
+  live task, re-checks Tasks on and the recipient's access, then marks it sent and inserts the notification
+  together; realtime and push after the commit. A reminder whose task is Done or deleted, or whose recipient lost
+  access, is marked sent without a notification (it never fires later). Moving a task to personal deletes other
+  people's pending reminders.
+- **Task from Inbox:**
+  - `inboxConversationId` on task create (like `feedbackId`): the caller must open the conversation
+    (`requireConversationAccess`). A project task may link only a conversation of that same project (the task route
+    already requires opening the project with Tasks on), so its content only lands where Tasks is on and the creator
+    has access; a personal task may link any conversation the caller can open. Create-only (not patchable).
+  - The conversation's Details panel gets a Tasks section: its linked tasks the viewer can open (tasks of projects
+    they open with Tasks on, and their own personal ones) and "Create task", which opens quick-create titled from
+    the subject, defaulting to the conversation's project when the viewer can create tasks there, else Personal.
+  - The task page shows the linked conversation (subject, link to the Inbox) only when the viewer can open it.
+
+## Open questions (05B)
+
+3. **Monthly drift** after short months (picked: clamp and drift). Alternative: store the anchor day.
+4. **Who is told about a new occurrence** (picked: nobody; it appears on boards). Alternative: tell the assignees.

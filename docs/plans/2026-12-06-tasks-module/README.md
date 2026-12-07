@@ -33,8 +33,8 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A        | [stage-03-personal.md](stage-03-personal.md)   | PR #138 |
 | 04A   | Saved views: table, access, routes, tabs on three pages                     | 03B        | [stage-04-views.md](stage-04-views.md)         | PR #139 |
 | 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A        | [stage-04-views.md](stage-04-views.md)         | PR #140 |
-| 05A   | Due dates in the UI and due grouping, following, due-date reminders         | 04B        | [stage-05-extras.md](stage-05-extras.md)       | Active  |
-| 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)       | Planned |
+| 05A   | Due dates in the UI and due grouping, following, due-date reminders         | 04B        | [stage-05-extras.md](stage-05-extras.md)       | PR #142 |
+| 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)       | Active  |
 | 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked |
 | 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                        | Blocked |
 
