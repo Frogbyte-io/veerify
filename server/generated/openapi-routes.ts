@@ -16056,6 +16056,216 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/all": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Tasks of all projects",
+      "description": "The tasks of every project in the caller's current scope with Tasks on (All projects: every project they can open in the active workspace; otherwise the active project), newest update first, for showing them together grouped by project. Personal tasks are never included. Narrow with `projects` (comma-separated ids within the scope; 403 otherwise) and the filters of the project task list; `board=1` hides Done tasks completed longer ago than each project's Done retention. Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listAllProjectsTasks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "projects",
+          "schema": {
+            "type": "string",
+            "description": "Comma-separated project ids within the current scope"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "description": "backlog, todo, in_progress, review or done; comma separated"
+          }
+        },
+        {
+          "in": "query",
+          "name": "assignee",
+          "schema": {
+            "type": "string",
+            "description": "A user id, me or none"
+          }
+        },
+        {
+          "in": "query",
+          "name": "type",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "story",
+              "task"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "priority",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "urgent"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "board",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 200
+          }
+        },
+        {
+          "in": "query",
+          "name": "offset",
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks, projects, hasMore }`; `projects` are the projects in view (name, key, workspace)"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "A requested project is outside the current scope"
+        },
+        "409": {
+          "description": "No project yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/mine": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "My tasks",
+      "description": "Every task the caller can open across all their workspaces (projects with Tasks on, restricted ones only when they have access) plus their personal tasks, newest update first. `assignee`: `me` (default; personal tasks count as the caller's), `anyone`, or `none` (unassigned project tasks; personal tasks left out). `project` narrows to one project id or `personal`. `projects` lists every project in view (name, key, workspace) for filters and grouping. Pages with `limit` (1-500, default 200) and `offset`; `hasMore` says whether another page exists. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listMyTasks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "assignee",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "me",
+              "anyone",
+              "none"
+            ],
+            "default": "me"
+          }
+        },
+        {
+          "in": "query",
+          "name": "project",
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "description": "backlog, todo, in_progress, review or done; comma separated"
+          }
+        },
+        {
+          "in": "query",
+          "name": "type",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "story",
+              "task"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 200
+          }
+        },
+        {
+          "in": "query",
+          "name": "offset",
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks, projects, hasMore }`; tasks as in the project task list, personal ones with projectId null and ownerUserId set"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "`project` is not a project the caller can open with Tasks on"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}": {
     "get": {
       "tags": [
@@ -16078,7 +16288,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16174,7 +16385,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Create a task",
-      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. With `projectId` = `personal` it creates a personal task (`ME-12`) visible only to the caller, without assignees, epic, feedback link or mentions. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTask",
       "security": [
         {
@@ -16190,7 +16401,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         }
       ],
@@ -16309,7 +16521,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16359,7 +16572,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16409,7 +16623,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16528,7 +16743,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16579,7 +16795,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16628,7 +16845,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16708,7 +16926,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -16766,7 +16985,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -17089,7 +17309,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -17138,7 +17359,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -17223,7 +17445,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -17283,7 +17506,8 @@ export const openapiPaths = {
           "name": "projectId",
           "required": true,
           "schema": {
-            "type": "string"
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
           }
         },
         {
@@ -17346,6 +17570,83 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/transfer": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Move a task between personal tasks and a project",
+      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, or a project task into the caller's personal tasks (`to: personal`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). Both moves are recorded in the activity log. Moving between two projects is not supported. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "transferTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31 or ME-12"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "to"
+              ],
+              "properties": {
+                "to": {
+                  "type": "string",
+                  "description": "personal, or the id of the project to move a personal task into"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The moved task, with its new key"
+        },
+        "400": {
+          "description": "Validation failed, or a move between two projects"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, Tasks is off there, or the caller may not move this task to personal tasks"
+        },
+        "404": {
+          "description": "Project or task not found"
+        },
+        "409": {
+          "description": "The task is linked to a GitHub issue"
         }
       }
     }
@@ -17790,7 +18091,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Resolve a task key",
-      "description": "Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace. 404 when the key is unknown, the task is deleted, there is no active workspace, the caller cannot open its project or Tasks is off there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace, or `ME-12` among the caller's own personal tasks (then `projectId` is `personal`). A key a task left behind when it moved between personal tasks and a project resolves to its current `key`, but only for someone who can open it now. 404 when the key is unknown, the task is deleted, there is no active workspace (for project keys), the caller cannot open its project or Tasks is off there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "resolveTaskKey",
       "security": [
         {
@@ -17813,7 +18114,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ projectId, taskId, key }`"
+          "description": "`{ projectId, taskId, key }`; `projectId` is personal for a personal task, `key` is the current key"
         },
         "401": {
           "description": "Not authenticated"

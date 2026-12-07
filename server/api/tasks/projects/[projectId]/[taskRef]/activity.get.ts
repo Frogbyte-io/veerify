@@ -17,7 +17,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -30,9 +30,9 @@
  */
 import { listTaskActivity } from '~/server/services/tasks/activity'
 import { createSuccessResponse } from '~/server/utils/response'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 
 export default defineEventHandler(async (event) => {
-  const { task } = await loadRouteTask(event)
+  const { task } = await loadSpaceRouteTask(event)
   return createSuccessResponse(await listTaskActivity(task.id))
 })

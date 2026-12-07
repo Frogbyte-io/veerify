@@ -1,7 +1,8 @@
 import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
-import { projectChannel, publishRealtime } from '~/server/services/realtime'
+import { projectChannel, publishRealtime, userChannel } from '~/server/services/realtime'
+import { toSpace, type SpaceRef } from '~/server/services/tasks/space'
 import type { TaskDto } from '~/server/services/tasks/tasks'
 
 const logger = createLogger('tasks')
@@ -69,7 +70,12 @@ export async function notifyTaskMentioned(params: {
   }
 }
 
-/** Tells open boards of the project to refetch. */
-export async function publishTasksChanged(projectId: string): Promise<void> {
-  await publishRealtime(projectChannel(projectId), { type: 'tasks.changed', projectId })
+/** Tells open boards of the space to refetch: the project's channel, or the owner's own channel for personal tasks. */
+export async function publishTasksChanged(ref: SpaceRef): Promise<void> {
+  const space = toSpace(ref)
+  if (space.kind === 'project') {
+    await publishRealtime(projectChannel(space.projectId), { type: 'tasks.changed', projectId: space.projectId })
+  } else {
+    await publishRealtime(userChannel(space.userId), { type: 'tasks.changed', userId: space.userId })
+  }
 }

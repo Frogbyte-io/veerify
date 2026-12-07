@@ -48,6 +48,11 @@ export const moveTaskSchema = z.object({
   afterId: z.string().min(1).nullable().optional(),
 })
 
+/** Where a task moves: `personal` (the caller's personal tasks) or a project id. */
+export const transferTaskSchema = z.object({
+  to: z.string().trim().min(1, 'Choose where to move the task'),
+})
+
 export const listTasksQuerySchema = z.object({
   status: z
     .string()

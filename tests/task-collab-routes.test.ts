@@ -47,7 +47,13 @@ vi.mock('h3', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getRouterParam: (_event: unknown, name: string) => state.params[name],
 }))
-vi.mock('~/server/utils/task-access', () => ({ requireTasksAccess: mocks.requireTasksAccess }))
+vi.mock('~/server/utils/task-access', () => ({
+  requireTasksAccess: mocks.requireTasksAccess,
+  requireTaskSpace: async (e: never) => {
+    const access = await mocks.requireTasksAccess(e)
+    return { ...access, space: access.project.id }
+  },
+}))
 vi.mock('~/server/services/tasks/tasks', () => ({
   getTask: mocks.getTask,
   createTaskDetailed: mocks.createTaskDetailed,

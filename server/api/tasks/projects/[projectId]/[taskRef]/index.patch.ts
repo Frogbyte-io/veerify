@@ -18,7 +18,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -47,15 +47,15 @@
  */
 import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { updateTaskSchema } from '~/server/utils/task-input'
 import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project } = await requireTasksAccess(event)
+  const { session, project, space } = await requireTaskSpace(event)
   const body = await validateBody(event, updateTaskSchema)
-  const existing = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
+  const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!existing) {
     throw createError({
       statusCode: 404,
@@ -63,13 +63,13 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const { task, addedAssigneeIds, mentionedUserIds } = await updateTask(project.id, existing.id, session.user.id, body)
-  await publishTasksChanged(project.id)
+  const { task, addedAssigneeIds, mentionedUserIds } = await updateTask(space, existing.id, session.user.id, body)
+  await publishTasksChanged(space)
   const actor = { id: session.user.id, name: session.user.name }
-  if (addedAssigneeIds.length) {
+  if (project && addedAssigneeIds.length) {
     await notifyTaskAssigned({ task, projectId: project.id, assigneeIds: addedAssigneeIds, actor })
   }
-  if (mentionedUserIds.length) {
+  if (project && mentionedUserIds.length) {
     await notifyTaskMentioned({
       task,
       projectId: project.id,

@@ -7,7 +7,9 @@
  *     description: >
  *       Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must
  *       be able to open the project and are notified, as are people mentioned in the description as
- *       `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. Requires
+ *       `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. With `projectId` = `personal` it
+ *       creates a personal task (`ME-12`) visible only to the caller, without assignees, epic, feedback link or
+ *       mentions. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: createTask
  *     security:
@@ -17,7 +19,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *     requestBody:
  *       required: true
  *       content:
@@ -41,16 +43,22 @@
  *       403: { description: No access to this project, or Tasks is off }
  *       404: { description: Project or feedback post not found }
  */
-import { createTaskDetailed } from '~/server/services/tasks/tasks'
+import { createPersonalTask, createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createSuccessResponse } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { createTaskSchema } from '~/server/utils/task-input'
 import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project } = await requireTasksAccess(event)
+  const { session, project, space } = await requireTaskSpace(event)
   const body = await validateBody(event, createTaskSchema)
+  if (!project) {
+    const task = await createPersonalTask(session.user.id, body)
+    await publishTasksChanged(space)
+    setResponseStatus(event, 201)
+    return createSuccessResponse(task)
+  }
   const { task, mentionedUserIds } = await createTaskDetailed(project, session.user.id, body)
   await publishTasksChanged(project.id)
   const actor = { id: session.user.id, name: session.user.name }

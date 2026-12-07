@@ -18,7 +18,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: query
  *         name: status
  *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
@@ -49,12 +49,12 @@
  */
 import { listTasks } from '~/server/services/tasks/tasks'
 import { createSuccessResponse } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { listTasksQuerySchema } from '~/server/utils/task-input'
 import { validateQuery } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project } = await requireTasksAccess(event)
+  const { session, space } = await requireTaskSpace(event)
   const query = validateQuery(event, listTasksQuerySchema)
-  return createSuccessResponse(await listTasks(project.id, session.user.id, query))
+  return createSuccessResponse(await listTasks(space, session.user.id, query))
 })

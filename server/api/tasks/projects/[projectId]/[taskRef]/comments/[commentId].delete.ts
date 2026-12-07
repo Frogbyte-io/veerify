@@ -16,7 +16,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -34,12 +34,12 @@
 import { deleteTaskComment } from '~/server/services/tasks/comments'
 import { createSuccessResponse } from '~/server/utils/response'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 
 export default defineEventHandler(async (event) => {
-  const { session, project, task, canManage } = await loadRouteTask(event)
+  const { session, space, task, canManage } = await loadSpaceRouteTask(event)
   const commentId = getRouterParam(event, 'commentId') ?? ''
-  await deleteTaskComment(project.id, task.id, commentId, { id: session.user.id, canManage })
-  await publishTasksChanged(project.id)
+  await deleteTaskComment(space, task.id, commentId, { id: session.user.id, canManage })
+  await publishTasksChanged(space)
   return createSuccessResponse({ id: commentId })
 })

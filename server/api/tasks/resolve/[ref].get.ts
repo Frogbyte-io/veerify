@@ -5,10 +5,12 @@
  *     tags: [Tasks]
  *     summary: Resolve a task key
  *     description: >
- *       Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace. 404 when
- *       the key is unknown, the task is deleted, there is no active workspace, the caller cannot open its project or
- *       Tasks is off there. Requires authentication: a session cookie or a personal API key
- *       (`Authorization: Bearer vfy_usr_...`).
+ *       Finds the task named by a key such as `VEER-31` among the projects of the caller's active workspace, or
+ *       `ME-12` among the caller's own personal tasks (then `projectId` is `personal`). A key a task left behind when
+ *       it moved between personal tasks and a project resolves to its current `key`, but only for someone who can
+ *       open it now. 404 when the key is unknown, the task is deleted, there is no active workspace (for project
+ *       keys), the caller cannot open its project or Tasks is off there. Requires authentication: a session cookie
+ *       or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: resolveTaskKey
  *     security:
  *       - cookieAuth: []
@@ -19,26 +21,22 @@
  *         required: true
  *         schema: { type: string, description: "Task key, e.g. VEER-31" }
  *     responses:
- *       200: { description: "`{ projectId, taskId, key }`" }
+ *       200: { description: "`{ projectId, taskId, key }`; `projectId` is personal for a personal task, `key` is the current key" }
  *       401: { description: Not authenticated }
  *       404: { description: Task not found }
  */
-import { isModuleEnabled } from '~/lib/modules'
-import { findTaskByKey } from '~/server/services/tasks/tasks'
-import { getProjectById, resolveProjectRole } from '~/server/utils/project-access'
+import { resolveTaskKey } from '~/server/services/tasks/resolve'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
-  const organizationId = session.session.activeOrganizationId
-  const found = organizationId ? await findTaskByKey(organizationId, getRouterParam(event, 'ref') ?? '') : null
-  const owner = found ? await getProjectById(found.projectId) : null
-  const visible =
-    owner &&
-    (await resolveProjectRole(owner, session.user.id)) !== null &&
-    isModuleEnabled(owner.settings as Record<string, unknown> | null, 'tasksEnabled')
-  if (!found || !visible) {
+  const found = await resolveTaskKey(
+    session.user.id,
+    session.session.activeOrganizationId ?? null,
+    getRouterParam(event, 'ref') ?? ''
+  )
+  if (!found) {
     throw createError({
       statusCode: 404,
       statusMessage: 'Not Found',

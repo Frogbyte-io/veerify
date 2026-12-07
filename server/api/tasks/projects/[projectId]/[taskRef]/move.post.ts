@@ -19,7 +19,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -44,15 +44,15 @@
  */
 import { getTask, moveTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { moveTaskSchema } from '~/server/utils/task-input'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project } = await requireTasksAccess(event)
+  const { session, space } = await requireTaskSpace(event)
   const body = await validateBody(event, moveTaskSchema)
-  const existing = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
+  const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!existing) {
     throw createError({
       statusCode: 404,
@@ -60,7 +60,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const task = await moveTask(project.id, existing.id, body, session.user.id)
-  await publishTasksChanged(project.id)
+  const task = await moveTask(space, existing.id, body, session.user.id)
+  await publishTasksChanged(space)
   return createSuccessResponse(task)
 })

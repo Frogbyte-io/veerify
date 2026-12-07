@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   updateTask: vi.fn(),
   moveTask: vi.fn(),
   softDeleteTask: vi.fn(),
-  findTaskByKey: vi.fn(),
+  resolveTaskKey: vi.fn(),
   ensureTaskSettings: vi.fn(),
   updateTaskSettings: vi.fn(),
   notifyTaskAssigned: vi.fn(),
@@ -35,7 +35,14 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
   Object.assign(new Error(input.statusMessage), input)
 )
 
-vi.mock('~/server/utils/task-access', () => ({ requireTasksAccess: mocks.requireTasksAccess }))
+vi.mock('~/server/utils/task-access', () => ({
+  requireTasksAccess: mocks.requireTasksAccess,
+  requireTaskSpace: async (e: never) => {
+    const access = await mocks.requireTasksAccess(e)
+    return { ...access, space: access.project.id }
+  },
+}))
+vi.mock('~/server/services/tasks/resolve', () => ({ resolveTaskKey: mocks.resolveTaskKey }))
 vi.mock('~/server/services/tasks/tasks', () => ({
   createTask: mocks.createTask,
   createTaskDetailed: async (...args: unknown[]) => ({
@@ -47,7 +54,6 @@ vi.mock('~/server/services/tasks/tasks', () => ({
   updateTask: mocks.updateTask,
   moveTask: mocks.moveTask,
   softDeleteTask: mocks.softDeleteTask,
-  findTaskByKey: mocks.findTaskByKey,
 }))
 vi.mock('~/server/services/tasks/settings', () => ({
   ensureTaskSettings: mocks.ensureTaskSettings,
@@ -189,49 +195,33 @@ describe('task routes', () => {
   describe('resolve', () => {
     beforeEach(() => {
       mocks.requireAuth.mockResolvedValue({ ...session, session: { activeOrganizationId: 'o1' } })
-      mocks.findTaskByKey.mockResolvedValue({ projectId: 'p2', taskId: 't9', key: 'APP-3' })
-      mocks.getProjectById.mockResolvedValue({ id: 'p2', organizationId: 'o1', settings: { tasksEnabled: true } })
-      mocks.resolveProjectRole.mockResolvedValue('member')
     })
 
-    it('returns the task within the active organization', async () => {
+    it('returns where the key leads for the caller in the active organization', async () => {
+      mocks.resolveTaskKey.mockResolvedValue({ projectId: 'p2', taskId: 't9', key: 'APP-3' })
       const handler = await route('resolve/[ref].get')
       await expect(handler(event)).resolves.toEqual({
         success: true,
         data: { projectId: 'p2', taskId: 't9', key: 'APP-3' },
       })
-      expect(mocks.findTaskByKey).toHaveBeenCalledWith('o1', 'VEER-1')
+      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', 'o1', 'VEER-1')
     })
 
-    it('returns 404 when the user has no access to the project that owns the key', async () => {
-      mocks.resolveProjectRole.mockResolvedValue(null)
-      const handler = await route('resolve/[ref].get')
-      await expect(handler(event)).rejects.toMatchObject({
-        statusCode: 404,
-        data: { error: { message: 'Task not found' } },
-      })
-    })
-
-    it('returns 404 when the session has no active workspace', async () => {
+    it('passes a null organization when the session has none (personal keys still resolve)', async () => {
       mocks.requireAuth.mockResolvedValue({ ...session, session: {} })
+      mocks.resolveTaskKey.mockResolvedValue({ projectId: 'personal', taskId: 't3', key: 'ME-3' })
+      const handler = await route('resolve/[ref].get')
+      await expect(handler(event)).resolves.toMatchObject({ data: { projectId: 'personal' } })
+      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', null, 'VEER-1')
+    })
+
+    it('returns 404 when nothing the caller can open matches', async () => {
+      mocks.resolveTaskKey.mockResolvedValue(null)
       const handler = await route('resolve/[ref].get')
       await expect(handler(event)).rejects.toMatchObject({
         statusCode: 404,
         data: { error: { message: 'Task not found' } },
       })
-      expect(mocks.findTaskByKey).not.toHaveBeenCalled()
-    })
-
-    it('returns 404 when the tool is off', async () => {
-      mocks.getProjectById.mockResolvedValue({ id: 'p2', organizationId: 'o1', settings: {} })
-      const handler = await route('resolve/[ref].get')
-      await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
-    })
-
-    it('returns 404 for an unknown key', async () => {
-      mocks.findTaskByKey.mockResolvedValue(null)
-      const handler = await route('resolve/[ref].get')
-      await expect(handler(event)).rejects.toMatchObject({ statusCode: 404 })
     })
   })
 })

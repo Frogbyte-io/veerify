@@ -15,7 +15,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -42,14 +42,14 @@ import { addTaskLink } from '~/server/services/tasks/links'
 import { createSuccessResponse } from '~/server/utils/response'
 import { addTaskLinkSchema } from '~/server/utils/task-input'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project, task } = await loadRouteTask(event)
+  const { session, space, task } = await loadSpaceRouteTask(event)
   const body = await validateBody(event, addTaskLinkSchema)
   const link = await addTaskLink(task.id, session.user.id, body)
-  await publishTasksChanged(project.id)
+  await publishTasksChanged(space)
   setResponseStatus(event, 201)
   return createSuccessResponse(link)
 })
