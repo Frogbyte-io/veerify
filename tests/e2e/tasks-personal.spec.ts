@@ -41,6 +41,8 @@ async function createProject(request: APIRequestContext, name: string, slug: str
   const created = await request.post('/api/projects', { data: { name, slug } })
   expect(created.status(), await created.text()).toBe(201)
   const on = await request.put(`/api/projects/${slug}`, { data: { settings: { tasksEnabled: true } } })
+  // Not recorded by the caller yet: a failed setup removes the project itself.
+  if (!on.ok()) await deleteProjectViaApi(request, slug)
   expect(on.ok(), await on.text()).toBeTruthy()
   return (await created.json()).data.project.id as string
 }

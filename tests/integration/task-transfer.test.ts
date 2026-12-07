@@ -400,9 +400,25 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
       settings: { tasksEnabled: true },
     })
     const twin = { id: twinId, organizationId: f.otherOrgId, name: 'Veerify' }
-    await createTask(twin, f.outsiderId, { title: 'Twin task' })
+    const twinTask = await createTask(twin, f.outsiderId, { title: 'Twin task' })
+    expect(twinTask.key.split('-')[0]).toBe(t.key.split('-')[0])
+    expect(twinTask.number).not.toBe(t.number)
     expect(await resolveTaskKey(f.outsiderId, f.otherOrgId, t.key, { projectId: twinId })).toBeNull()
     expect(await resolveTaskKey(f.memberId, f.orgId, t.key, { projectId: twinId })).toBeNull()
+    // Even for someone who can open the twin and the task's new project, the twin keeps to its own keys.
+    const membershipId = randomUUID()
+    await db
+      .insert(member)
+      .values({ id: membershipId, organizationId: f.otherOrgId, userId: f.memberId, role: 'member' })
+    try {
+      expect(await resolveTaskKey(f.memberId, null, twinTask.key, { projectId: twinId })).toMatchObject({
+        taskId: twinTask.id,
+      })
+      expect(await resolveTaskKey(f.memberId, null, t.key, { projectId: twinId })).toBeNull()
+      expect(await resolveTaskKey(f.memberId, null, t.key, scoped)).toMatchObject({ key: there.key })
+    } finally {
+      await db.delete(member).where(eq(member.id, membershipId))
+    }
   })
 
   it('resolveTaskKey hides a project task when the project is restricted or Tasks is off', async () => {
