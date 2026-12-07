@@ -3,12 +3,12 @@ import { createError } from 'h3'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { taskComment, taskMention, type TaskCommentRow } from '~/server/database/schema/tasks'
+import { task, taskComment, taskMention, type TaskCommentRow } from '~/server/database/schema/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
-import { toSpace, type SpaceRef } from './space'
+import { liveTaskIn, lockLiveTask, toSpace, type SpaceRef } from './space'
 
 export type TaskCommentDto = {
   id: string
@@ -58,11 +58,15 @@ async function liveComment(taskId: string, commentId: string): Promise<TaskComme
   return row
 }
 
-/** A task's comments (internal ones included), oldest first; deleted comments are left out. */
-export async function listTaskComments(taskId: string): Promise<TaskCommentDto[]> {
+/**
+ * A task's comments (internal ones included), oldest first; deleted comments are left out. Empty unless the task
+ * is live in the space.
+ */
+export async function listTaskComments(spaceRef: SpaceRef, taskId: string): Promise<TaskCommentDto[]> {
   const rows = await db
     .select({ comment: taskComment, authorId: user.id, authorName: user.name, authorImage: user.image })
     .from(taskComment)
+    .innerJoin(task, liveTaskIn(spaceRef, taskComment.taskId))
     .leftJoin(user, eq(user.id, taskComment.authorUserId))
     .where(and(eq(taskComment.taskId, taskId), isNull(taskComment.deletedAt)))
     .orderBy(asc(taskComment.createdAt), asc(taskComment.id))
@@ -88,6 +92,7 @@ export async function createTaskComment(
   const space = toSpace(spaceRef)
   if (space.kind === 'personal') assertNoNewMentions('', input.body)
   const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+    await lockLiveTask(tx, space, taskId)
     const [inserted] = await tx
       .insert(taskComment)
       .values({
@@ -126,6 +131,7 @@ export async function updateTaskComment(
   if (space.kind === 'personal' && patch.body !== undefined) assertNoNewMentions(existing.body, patch.body)
 
   const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+    await lockLiveTask(tx, space, taskId)
     const [updated] = await tx
       .update(taskComment)
       .set({ ...patch, updatedAt: new Date() })
@@ -143,7 +149,7 @@ export async function updateTaskComment(
 
 /** Soft-deletes a comment: the author's own, or any comment for a project admin (`canManage`). */
 export async function deleteTaskComment(
-  _space: SpaceRef,
+  space: SpaceRef,
   taskId: string,
   commentId: string,
   actor: { id: string; canManage: boolean }
@@ -152,6 +158,7 @@ export async function deleteTaskComment(
   if (existing.authorUserId !== actor.id && !actor.canManage) fail(403, 'You can only delete your own comments')
 
   await db.transaction(async (tx) => {
+    await lockLiveTask(tx, space, taskId)
     const deleted = await tx
       .update(taskComment)
       .set({ deletedAt: new Date() })

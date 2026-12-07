@@ -38,7 +38,7 @@ import { loadSpaceRouteTask } from '~/server/utils/task-route'
 export default defineEventHandler(async (event) => {
   const { space, task } = await loadSpaceRouteTask(event)
   const linkId = getRouterParam(event, 'linkId') ?? ''
-  await removeTaskLink(task.id, linkId)
+  await removeTaskLink(space, task.id, linkId)
   await publishTasksChanged(space)
   return createSuccessResponse({ id: linkId })
 })

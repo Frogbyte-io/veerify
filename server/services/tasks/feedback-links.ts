@@ -2,11 +2,12 @@ import { createError } from 'h3'
 import { and, asc, eq, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
-import { taskFeedbackLink } from '~/server/database/schema/tasks'
+import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
 import { allowedFeedbackStatuses, changeFeedbackStatus } from '~/server/utils/feedback-status'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
+import { liveTaskIn, lockLiveTask } from './space'
 
 export type LinkedFeedbackDto = {
   id: string
@@ -34,11 +35,12 @@ function fail(statusCode: 400 | 404, message: string): never {
   })
 }
 
-/** Feedback posts linked to a task, oldest link first. */
-export async function listTaskFeedback(taskId: string): Promise<LinkedFeedbackDto[]> {
+/** Feedback posts linked to a task, oldest link first; empty unless the task is live in the project. */
+export async function listTaskFeedback(projectId: string, taskId: string): Promise<LinkedFeedbackDto[]> {
   return db
     .select(linkedColumns)
     .from(taskFeedbackLink)
+    .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
     .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
     .where(eq(taskFeedbackLink.taskId, taskId))
     .orderBy(asc(taskFeedbackLink.createdAt), asc(feedback.id))
@@ -57,6 +59,7 @@ export async function linkTaskFeedback(
   tx?: Tx
 ): Promise<boolean> {
   const run = async (t: Tx) => {
+    await lockLiveTask(t, projectId, taskId)
     const [post] = await t
       .select({ id: feedback.id, title: feedback.title })
       .from(feedback)
@@ -76,8 +79,14 @@ export async function linkTaskFeedback(
   return tx ? run(tx) : db.transaction(run)
 }
 
-export async function unlinkTaskFeedback(taskId: string, feedbackId: string, actorUserId: string): Promise<void> {
+export async function unlinkTaskFeedback(
+  projectId: string,
+  taskId: string,
+  feedbackId: string,
+  actorUserId: string
+): Promise<void> {
   await db.transaction(async (tx) => {
+    await lockLiveTask(tx, projectId, taskId)
     const removed = await tx
       .delete(taskFeedbackLink)
       .where(and(eq(taskFeedbackLink.taskId, taskId), eq(taskFeedbackLink.feedbackId, feedbackId)))
@@ -106,6 +115,7 @@ export async function completeLinkedFeedback(
   const pending = await db
     .select({ post: feedback })
     .from(taskFeedbackLink)
+    .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
     .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
     .where(and(eq(taskFeedbackLink.taskId, taskId), eq(feedback.projectId, projectId), ne(feedback.status, COMPLETED)))
     .orderBy(asc(taskFeedbackLink.createdAt))

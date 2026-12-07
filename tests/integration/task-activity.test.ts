@@ -7,7 +7,7 @@ import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_activity')
 
-const kinds = async (taskId: string) => (await listTaskActivity(taskId)).map((entry) => entry.kind)
+const kinds = async (taskId: string) => (await listTaskActivity(f.proj.id, taskId)).map((entry) => entry.kind)
 
 describe('task activity (real Postgres)', () => {
   beforeAll(f.setup)
@@ -15,14 +15,14 @@ describe('task activity (real Postgres)', () => {
 
   it('createTask writes created with the actor', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'New' })
-    const [entry] = await listTaskActivity(created.id)
+    const [entry] = await listTaskActivity(f.proj.id, created.id)
     expect(entry).toMatchObject({ kind: 'created', actor: { id: f.ownerId, name: f.ownerId } })
   })
 
   it('updateTask status and assignees writes status_changed and assignees_changed', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Busy' })
     await updateTask(f.proj.id, created.id, f.memberId, { status: 'todo', assigneeIds: [f.memberId] })
-    const entries = await listTaskActivity(created.id)
+    const entries = await listTaskActivity(f.proj.id, created.id)
     expect(entries.map((e) => e.kind)).toEqual(['created', 'status_changed', 'assignees_changed'])
     expect(entries[1]).toMatchObject({ data: { from: 'backlog', to: 'todo' }, actor: { id: f.memberId } })
     expect(entries[2]!.data).toEqual({ added: [f.memberId], removed: [] })

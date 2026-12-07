@@ -52,5 +52,5 @@ export default defineEventHandler(async (event) => {
   await linkTaskFeedback(project.id, task.id, feedbackId, session.user.id)
   await publishTasksChanged(project.id)
   setResponseStatus(event, 201)
-  return createSuccessResponse(await listTaskFeedback(task.id))
+  return createSuccessResponse(await listTaskFeedback(project.id, task.id))
 })

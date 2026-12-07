@@ -7,7 +7,9 @@ import { feedback, project } from '../../server/database/schema/feedback'
 import { epic, task, taskAssignee, taskFeedbackLink, taskMention } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import { createTaskComment, listTaskComments, updateTaskComment } from '../../server/services/tasks/comments'
-import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
+import { addTaskLink, listTaskLinks, removeTaskLink } from '../../server/services/tasks/links'
+import { linkTaskFeedback, listTaskFeedback, unlinkTaskFeedback } from '../../server/services/tasks/feedback-links'
+import { taskComment, taskLink } from '../../server/database/schema/tasks'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
 import { personalSpace } from '../../server/services/tasks/space'
 import { createPersonalTask, createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
@@ -26,7 +28,7 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     await createTask(f.proj, f.ownerId, { title: 'Takes VEER-1' })
     const personal = await createPersonalTask(f.ownerId, { title: 'Fix the server', priority: 'high', status: 'todo' })
     await createTaskComment(personalSpace(f.ownerId), personal.id, f.ownerId, { body: 'note' })
-    await addTaskLink(personal.id, f.ownerId, { url: 'https://example.com' })
+    await addTaskLink(personalSpace(f.ownerId), personal.id, f.ownerId, { url: 'https://example.com' })
 
     const moved = await transferToProject(f.ownerId, personal.id, f.proj)
     expect(moved).toMatchObject({
@@ -37,9 +39,9 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
       priority: 'high',
       status: 'todo',
     })
-    expect((await listTaskComments(personal.id)).map((c) => c.body)).toEqual(['note'])
-    expect(await listTaskLinks(personal.id)).toHaveLength(1)
-    const activity = await listTaskActivity(personal.id)
+    expect((await listTaskComments(f.proj.id, personal.id)).map((c) => c.body)).toEqual(['note'])
+    expect(await listTaskLinks(f.proj.id, personal.id)).toHaveLength(1)
+    const activity = await listTaskActivity(f.proj.id, personal.id)
     expect(activity.at(-1)).toMatchObject({
       kind: 'moved_to_project',
       data: { from: personal.key, to: 'VEER-2', projectId: f.proj.id },
@@ -90,10 +92,10 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     expect(await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, t.id))).toEqual([])
     expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, t.id))).toEqual([])
     expect(await db.select().from(taskMention).where(eq(taskMention.taskId, t.id))).toEqual([])
-    const comments = await listTaskComments(t.id)
+    const comments = await listTaskComments(personalSpace(f.memberId), t.id)
     expect(comments).toHaveLength(1)
     expect(comments[0]!.author?.id).toBe(f.ownerId)
-    expect((await listTaskActivity(t.id)).at(-1)).toMatchObject({
+    expect((await listTaskActivity(personalSpace(f.memberId), t.id)).at(-1)).toMatchObject({
       kind: 'moved_to_personal',
       data: { from: t.key, to: moved.key },
     })
@@ -151,6 +153,60 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     } finally {
       await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.other.id))
     }
+  })
+
+  it('writes authorized for the old project are refused after the task moved to personal, and attach nothing', async () => {
+    const feedbackId = randomUUID()
+    await db
+      .insert(feedback)
+      .values({ id: feedbackId, projectId: f.proj.id, productId: f.productIds.proj, title: 'Late', status: 'open' })
+    const t = await createTask(f.proj, f.ownerId, { title: 'Moving away', feedbackId })
+    const link = await addTaskLink(f.proj.id, t.id, f.ownerId, { url: 'https://example.com/a' })
+    const { comment } = await createTaskComment(f.proj.id, t.id, f.memberId, { body: 'before' })
+    // The route authorized these against the project; then the transfer commits.
+    await transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true })
+    const refused = { statusCode: 404 }
+    await expect(createTaskComment(f.proj.id, t.id, f.memberId, { body: 'late' })).rejects.toMatchObject(refused)
+    await expect(
+      updateTaskComment(f.proj.id, t.id, comment.id, f.memberId, { body: 'late edit' })
+    ).rejects.toMatchObject(refused)
+    await expect(addTaskLink(f.proj.id, t.id, f.memberId, { url: 'https://example.com/b' })).rejects.toMatchObject(
+      refused
+    )
+    await expect(removeTaskLink(f.proj.id, t.id, link.id)).rejects.toMatchObject(refused)
+    await expect(linkTaskFeedback(f.proj.id, t.id, feedbackId, f.memberId)).rejects.toMatchObject(refused)
+    await expect(unlinkTaskFeedback(f.proj.id, t.id, feedbackId, f.memberId)).rejects.toMatchObject(refused)
+    expect((await db.select().from(taskComment).where(eq(taskComment.taskId, t.id))).map((c) => c.body)).toEqual([
+      'before',
+    ])
+    expect(await db.select().from(taskLink).where(eq(taskLink.taskId, t.id))).toHaveLength(1)
+    expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, t.id))).toEqual([])
+  })
+
+  it('a comment racing a transfer either lands before it or is refused', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Race' })
+    const [comment] = await Promise.allSettled([
+      createTaskComment(f.proj.id, t.id, f.memberId, { body: 'racing' }),
+      transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true }),
+    ])
+    const stored = await db.select().from(taskComment).where(eq(taskComment.taskId, t.id))
+    if (comment.status === 'rejected') expect(stored).toEqual([])
+    else expect(stored).toHaveLength(1)
+  })
+
+  it('reads through the old project space return nothing once the task moved to personal', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Read after move' })
+    await createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'kept' })
+    await addTaskLink(f.proj.id, t.id, f.ownerId, { url: 'https://example.com/c' })
+    await transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true })
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
+    expect(await listTaskLinks(f.proj.id, t.id)).toEqual([])
+    expect(await listTaskActivity(f.proj.id, t.id)).toEqual([])
+    expect(await listTaskFeedback(f.proj.id, t.id)).toEqual([])
+    const mine = personalSpace(f.ownerId)
+    expect((await listTaskComments(mine, t.id)).map((c) => c.body)).toEqual(['kept'])
+    expect(await listTaskLinks(mine, t.id)).toHaveLength(1)
+    expect((await listTaskActivity(mine, t.id)).length).toBeGreaterThan(0)
   })
 
   it('two opposite transfers by one user at once both finish with unique numbers', async () => {

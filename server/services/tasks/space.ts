@@ -1,5 +1,7 @@
-import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
-import { task } from '~/server/database/schema/tasks'
+import { createError } from 'h3'
+import { and, eq, isNull, sql, type AnyColumn, type SQL } from 'drizzle-orm'
+import { task, type TaskRow } from '~/server/database/schema/tasks'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
 
 /**
@@ -48,4 +50,32 @@ export function spaceLockKey(space: TaskSpace): string {
 export async function lockTaskSpaces(tx: Tx, spaces: TaskSpace[]): Promise<void> {
   const keys = [...new Set(spaces.map(spaceLockKey))].sort()
   for (const key of keys) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)
+}
+
+/**
+ * Locks the task's space and re-reads the task there. A route authorizes a task before it writes, and a transfer
+ * can commit in between; taking the same lock as the transfer and checking again means a comment, link or
+ * feedback link never lands on a task that has left the space (404 "Task not found"). Call it first in the
+ * write's transaction.
+ */
+export async function lockLiveTask(tx: Tx, ref: SpaceRef, taskId: string): Promise<TaskRow> {
+  const space = toSpace(ref)
+  await lockTaskSpaces(tx, [space])
+  const [row] = await tx
+    .select()
+    .from(task)
+    .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
+  if (!row) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
+    })
+  }
+  return row
+}
+
+/** Join condition for a task's child rows: `taskId` belongs to a live task that is still in the space. */
+export function liveTaskIn(ref: SpaceRef, taskId: AnyColumn): SQL {
+  return and(eq(task.id, taskId), spaceWhere(toSpace(ref)), isNull(task.deletedAt))!
 }
