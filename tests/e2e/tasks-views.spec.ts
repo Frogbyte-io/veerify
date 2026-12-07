@@ -198,6 +198,8 @@ test('a second member sees only the shared view, cannot save it, and duplicates 
 })
 
 test('?view= deep links open the view on the board, All projects and My tasks', async ({ page }) => {
+  // Visits three pages and switches project and scope twice: more than one test's usual time.
+  test.slow()
   await login(page)
   await page.goto(`/tasks?view=${sharedViewId}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveAttribute('aria-selected', 'true', {
