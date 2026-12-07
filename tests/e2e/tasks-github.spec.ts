@@ -5,7 +5,7 @@ import { githubInstallation, githubWebhookDelivery } from '../../server/database
 import { organization } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { db } from './helpers/db'
-import { assertFakeGithubApp, E2E_GITHUB } from './helpers/github-app'
+import { requireFakeGithubApp, E2E_GITHUB } from './helpers/github-app'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
@@ -31,6 +31,8 @@ const installationIds = [randomInt(1e12, 2 ** 47), randomInt(1e12, 2 ** 47), ran
 const deliveryIds: string[] = []
 
 test.describe.configure({ mode: 'serial' })
+// Before anything else, and for filtered runs too: the server must be this run's, with the fake App.
+requireFakeGithubApp()
 
 async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
   await loginViaProgrammaticPage(page, credentials)
@@ -90,8 +92,6 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
     .from(project)
     .where(eq(project.id, projectId))
   organizationId = row.organizationId
-  // Before anything touches GitHub: the server must run the fake App (never a real one from .env).
-  await assertFakeGithubApp(page.request, organizationId)
   await seedInstallation(installationIds[0], ACCOUNT)
   await login(page)
 

@@ -105,4 +105,5 @@ http://localhost:3000/api/github/app/webhook`). Tests never call GitHub: they us
 
 The GitHub Playwright specs need a server started by Playwright: only that server gets the fake App (whatever
 `GITHUB_APP_*` your `.env` holds). With `PLAYWRIGHT_BASE_URL`, or another server already listening on
-`PLAYWRIGHT_PORT`, they stop before any GitHub action with an explanation.
+`PLAYWRIGHT_PORT`, they stop before any GitHub action with an explanation: each spec first sends a ping signed with
+the fake App's per-run webhook secret, which only the server Playwright started in that run accepts.

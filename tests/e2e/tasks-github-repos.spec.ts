@@ -1,11 +1,11 @@
-import { createHmac, randomInt, randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
 import { expect, test, type Page } from '@playwright/test'
 import { and, eq, inArray } from 'drizzle-orm'
 import { project } from '../../server/database/schema/feedback'
 import { githubInstallation, githubRepoConnection, githubWebhookDelivery } from '../../server/database/schema/github'
 import { db } from './helpers/db'
-import { assertFakeGithubApp, E2E_GITHUB, startFakeGithubApi, stopFakeGithubApi } from './helpers/github-app'
+import { requireFakeGithubApp, signGithubWebhook, startFakeGithubApi, stopFakeGithubApi } from './helpers/github-app'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
@@ -31,6 +31,8 @@ let member: WorkspaceMemberFixture | null = null
 const deliveryIds: string[] = []
 
 test.describe.configure({ mode: 'serial' })
+// Before anything else, and for filtered runs too: the server must be this run's, with the fake App.
+requireFakeGithubApp()
 
 async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
   await loginViaProgrammaticPage(page, credentials)
@@ -89,8 +91,6 @@ test('an admin connects repositories from the picker, sets a label filter, moves
     .from(project)
     .where(eq(project.id, projectId))
   organizationId = row.organizationId
-  // Before anything touches GitHub: the server must run the fake App (never a real one from .env).
-  await assertFakeGithubApp(page.request, organizationId)
   await db.insert(githubInstallation).values({
     id: randomUUID(),
     organizationId,
@@ -170,7 +170,7 @@ test('a repository removed from the app on GitHub shows Access lost', async ({ p
       'content-type': 'application/json',
       'x-github-event': 'installation_repositories',
       'x-github-delivery': deliveryId,
-      'x-hub-signature-256': `sha256=${createHmac('sha256', E2E_GITHUB.webhookSecret).update(body).digest('hex')}`,
+      'x-hub-signature-256': signGithubWebhook(body),
     },
     data: body,
   })

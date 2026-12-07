@@ -19,8 +19,9 @@ function localRunFolder() {
 
 // The e2e server always runs a throwaway GitHub App (tests/e2e/helpers/github-app.ts), overriding any GITHUB_APP_*
 // or GitHub URL a local .env holds, so tests never use a real App or reach GitHub. A key is generated per run.
-// This env only reaches a server Playwright starts: with PLAYWRIGHT_BASE_URL or a server already listening on the
-// port (reuseExistingServer, local runs), the GitHub specs check the server first and stop (assertFakeGithubApp).
+// This env only reaches a server Playwright starts in this run (its webhook secret and slug carry a per-run marker):
+// with PLAYWRIGHT_BASE_URL or a server already listening on the port (reuseExistingServer, local runs), every GitHub
+// spec stops in its first beforeAll (requireFakeGithubApp).
 const e2eGithubApp: Record<string, string> = {
   GITHUB_APP_ID: E2E_GITHUB.appId,
   GITHUB_APP_SLUG: E2E_GITHUB.slug,
