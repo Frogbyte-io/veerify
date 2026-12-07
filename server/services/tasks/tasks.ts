@@ -355,6 +355,10 @@ export async function createTaskDetailed(
         body: inserted!.description,
       })
     }
+    // Created in Done counts as completed: a recurring task starts its next occurrence.
+    if (inserted!.status === 'done') {
+      await startNextOccurrence(tx, { kind: 'project', projectId: project.id }, inserted!, actorUserId)
+    }
     return inserted!
   })
 
@@ -396,6 +400,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
     await recordTaskActivity(tx, inserted!.id, userId, [{ kind: 'created', data: {} }])
     // The owner follows, so the task keeps them informed once it moves into a project.
     await addTaskFollowers(tx, inserted!.id, [userId])
+    if (inserted!.status === 'done') await startNextOccurrence(tx, space, inserted!, userId)
     return inserted!
   })
   return taskToDto(space, row)
