@@ -1,12 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * A member removed by an admin is blocked from rejoining through a signup domain until they are invited back or
- * re-added. Better-Auth's organization hooks lift the block (`lib/auth.ts`).
+ * Better-Auth's organization hooks (`lib/auth.ts`): being invited back or re-added lifts a signup-domain block for
+ * that exact membership, and someone already in a workspace cannot accept an invitation to another.
  */
 
-const clearSignupBlock = vi.hoisted(() => vi.fn(async (_organizationId: string, _userId: string) => undefined))
-vi.mock('../server/services/organization-membership', () => ({ clearSignupBlock }))
+const membership = vi.hoisted(() => ({
+  clearSignupBlock: vi.fn(async (_p: { organizationId: string; userId: string; memberId: string }) => undefined),
+  isInAnyWorkspace: vi.fn(async (_userId: string) => false),
+}))
+vi.mock('../server/services/organization-membership', () => membership)
 
 type Hooks = Record<string, (data: unknown) => Promise<void>>
 
@@ -24,20 +27,41 @@ beforeAll(async () => {
 const data = { organization: { id: 'org-1' }, user: { id: 'u1' }, member: { id: 'm1' }, invitation: { id: 'i1' } }
 
 beforeEach(() => {
-  clearSignupBlock.mockReset()
+  membership.clearSignupBlock.mockReset()
+  membership.isInAnyWorkspace.mockReset()
+  membership.isInAnyWorkspace.mockResolvedValue(false)
 })
 
 describe('signup block hooks', () => {
   it.each(['afterAcceptInvitation', 'afterAddMember'])(
-    '%s clears the block for that workspace and user',
+    '%s clears the block for that exact membership',
     async (name) => {
       await hooks[name]!(data)
-      expect(clearSignupBlock).toHaveBeenCalledWith('org-1', 'u1')
+      expect(membership.clearSignupBlock).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        userId: 'u1',
+        memberId: 'm1',
+      })
     }
   )
 
   it('does not fail the request when clearing fails', async () => {
-    clearSignupBlock.mockRejectedValueOnce(new Error('db down'))
+    membership.clearSignupBlock.mockRejectedValueOnce(new Error('db down'))
     await expect(hooks.afterAcceptInvitation!(data)).resolves.toBeUndefined()
+  })
+})
+
+describe('beforeAcceptInvitation', () => {
+  it('lets someone in no workspace accept', async () => {
+    await expect(hooks.beforeAcceptInvitation!(data)).resolves.toBeUndefined()
+    expect(membership.isInAnyWorkspace).toHaveBeenCalledWith('u1')
+  })
+
+  it('refuses someone who is already in a workspace', async () => {
+    membership.isInAnyWorkspace.mockResolvedValueOnce(true)
+    await expect(hooks.beforeAcceptInvitation!(data)).rejects.toMatchObject({
+      statusCode: 409,
+      body: { code: 'EMAIL_ALREADY_IN_ORG', message: expect.stringContaining('already a member of another workspace') },
+    })
   })
 })

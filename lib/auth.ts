@@ -7,7 +7,6 @@ import * as schema from '../server/database/schema/index'
 import { isReservedSlug } from '../server/utils/reserved-slugs'
 import { claimImportedActivityInBackground, isVerificationPath } from '../server/services/imports/claim'
 import { restoreLastContext } from '../server/utils/last-context'
-import { clearSignupBlock } from '../server/services/organization-membership'
 import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
@@ -18,11 +17,15 @@ import { createConsola } from 'consola'
 
 const logger = createConsola().withTag('veerify').withTag('auth')
 
-async function liftSignupBlock(organizationId: string, userId: string) {
+// The membership service is loaded lazily so this module's import graph stays small.
+const loadMembership = () => import('../server/services/organization-membership')
+
+async function liftSignupBlock(organizationId: string, userId: string, memberId: string) {
   try {
-    await clearSignupBlock(organizationId, userId)
+    const { clearSignupBlock } = await loadMembership()
+    await clearSignupBlock({ organizationId, userId, memberId })
   } catch (error) {
-    logger.error('Failed to clear signup block', { organizationId, userId, error })
+    logger.error('Failed to clear signup block', { organizationId, userId, memberId, error })
   }
 }
 
@@ -236,11 +239,23 @@ export const auth = betterAuth({
         // Someone removed by an admin cannot rejoin through a signup domain; being invited back (or re-added)
         // lifts that block (server/services/organization-membership.ts). The membership is already written when these
         // run, so a failure is logged rather than failing the request.
-        async afterAcceptInvitation({ organization: org, user }) {
-          await liftSignupBlock(org.id, user.id)
+        async afterAcceptInvitation({ organization: org, user, member }) {
+          await liftSignupBlock(org.id, user.id, member.id)
         },
-        async afterAddMember({ organization: org, user }) {
-          await liftSignupBlock(org.id, user.id)
+        async afterAddMember({ organization: org, user, member }) {
+          await liftSignupBlock(org.id, user.id, member.id)
+        },
+        // One workspace per person, as for invitations (EMAIL_ALREADY_IN_ORG): someone who is already in a workspace
+        // (for example after joining by email domain) cannot accept an invitation to another. `beforeAddMember` is
+        // not used: Better-Auth also runs it when someone creates an additional workspace, which stays allowed.
+        async beforeAcceptInvitation({ user }) {
+          const { isInAnyWorkspace } = await loadMembership()
+          if (await isInAnyWorkspace(user.id)) {
+            throw new APIError('CONFLICT', {
+              code: 'EMAIL_ALREADY_IN_ORG',
+              message: 'You are already a member of another workspace. Leave it before accepting this invitation.',
+            })
+          }
         },
       },
     }),

@@ -62,7 +62,7 @@ async function callRoute(path: string, event: FakeEvent) {
 
 const { addSignupDomain, listSignupDomains, removeSignupDomain, setSignupDomainNotifyAdmins } =
   await import('../../server/services/organization-signup-domains')
-const { clearSignupBlock, findJoinableWorkspace, joinWorkspaceByDomain, removeOrganizationMember } =
+const { clearSignupBlock, findJoinableWorkspace, isInAnyWorkspace, joinWorkspaceByDomain, removeOrganizationMember } =
   await import('../../server/services/organization-membership')
 
 // The domain column is unique across all workspaces, so every run claims its own domains.
@@ -336,6 +336,13 @@ describe('joining by email domain', () => {
     return userId
   }
 
+  async function blocksOf(organizationId: string) {
+    return db
+      .select({ userId: organizationSignupBlock.userId, createdBy: organizationSignupBlock.createdBy })
+      .from(organizationSignupBlock)
+      .where(eq(organizationSignupBlock.organizationId, organizationId))
+  }
+
   async function membershipsOf(userId: string) {
     return db
       .select({ organizationId: member.organizationId, role: member.role })
@@ -518,22 +525,59 @@ describe('joining by email domain', () => {
 
     await removeOrganizationMember({ organizationId: ws.orgId, actorId: admin.userId, memberId })
 
-    const blocks = await db
-      .select({ userId: organizationSignupBlock.userId, createdBy: organizationSignupBlock.createdBy })
-      .from(organizationSignupBlock)
-      .where(eq(organizationSignupBlock.organizationId, ws.orgId))
-    expect(blocks).toEqual([{ userId: jane, createdBy: admin.userId }])
+    expect(await blocksOf(ws.orgId)).toEqual([{ userId: jane, createdBy: admin.userId }])
     expect(await findJoinableWorkspace(jane)).toBeNull()
     expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
       statusCode: 403,
       code: 'NOT_JOINABLE',
     })
 
-    // Accepting an invitation (or a direct re-add) clears it through the Better-Auth hooks.
-    await clearSignupBlock(ws.orgId, jane)
+    // Accepting an invitation (or a direct re-add) writes a membership, then the Better-Auth hook clears the block.
+    const readded = randomUUID()
+    await db.insert(member).values({ id: readded, organizationId: ws.orgId, userId: jane, role: 'member' })
+    await clearSignupBlock({ organizationId: ws.orgId, userId: jane, memberId: readded })
+    expect(await blocksOf(ws.orgId)).toEqual([])
+
+    // Leaving on her own later does not block, so she can join by domain again.
+    await db.delete(member).where(eq(member.id, readded))
     expect(await findJoinableWorkspace(jane)).toMatchObject({ id: ws.orgId })
     await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
     expect(await membershipsOf(jane)).toEqual([{ organizationId: ws.orgId, role: 'member' }])
+  })
+
+  it('keeps the block when the re-added membership was removed before the hook cleared it', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }, { role: 'admin' }])
+    const admin = ws.seats[1]!
+    const jane = await newSignup(`jane@${ws.domain}`)
+    const { memberId } = await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    await removeOrganizationMember({ organizationId: ws.orgId, actorId: admin.userId, memberId })
+
+    // An invitation accept writes a membership; before its after-hook runs, the admin removes her again.
+    const readded = randomUUID()
+    await db.insert(member).values({ id: readded, organizationId: ws.orgId, userId: jane, role: 'member' })
+    await removeOrganizationMember({ organizationId: ws.orgId, actorId: admin.userId, memberId: readded })
+
+    // The delayed hook must not undo that removal.
+    await clearSignupBlock({ organizationId: ws.orgId, userId: jane, memberId: readded })
+    expect(await blocksOf(ws.orgId)).toEqual([{ userId: jane, createdBy: admin.userId }])
+    expect(await findJoinableWorkspace(jane)).toBeNull()
+    expect(await failure(joinWorkspaceByDomain({ userId: jane, slug: ws.slug }))).toEqual({
+      statusCode: 403,
+      code: 'NOT_JOINABLE',
+    })
+
+    // A membership id from another user or workspace does not clear it either.
+    const other = await newWorkspace([{ role: 'owner' }])
+    await clearSignupBlock({ organizationId: ws.orgId, userId: jane, memberId: other.seats[0]!.memberId })
+    expect(await blocksOf(ws.orgId)).toHaveLength(1)
+  })
+
+  it('reports whether someone is in any workspace', async () => {
+    const ws = await claimedWorkspace([{ role: 'owner' }])
+    const jane = await newSignup(`jane@${ws.domain}`)
+    expect(await isInAnyWorkspace(jane)).toBe(false)
+    await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
+    expect(await isInAnyWorkspace(jane)).toBe(true)
   })
 
   it('does not block someone who removes themselves', async () => {

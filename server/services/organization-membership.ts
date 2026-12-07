@@ -539,9 +539,36 @@ export async function joinWorkspaceByDomain(p: {
   return { organization: joined.org, memberId: joined.memberId }
 }
 
-/** Lets a removed member join through a signup domain again; runs when they are invited back or re-added. */
-export async function clearSignupBlock(organizationId: string, userId: string): Promise<void> {
-  await db
-    .delete(organizationSignupBlock)
-    .where(and(eq(organizationSignupBlock.organizationId, organizationId), eq(organizationSignupBlock.userId, userId)))
+/**
+ * Lets a removed member join through a signup domain again, after they were invited back or re-added (Better-Auth
+ * hooks in `lib/auth.ts`). Those hooks run after the membership is written and outside our lock, so an admin may
+ * already have removed that membership again (writing a fresh block). Under the workspace lock, the block is only
+ * cleared while the exact membership created by that operation still exists.
+ */
+export async function clearSignupBlock(p: { organizationId: string; userId: string; memberId: string }): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [org] = await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, p.organizationId))
+      .for('update')
+      .limit(1)
+    if (!org) return
+
+    const [current] = await tx
+      .select({ id: member.id })
+      .from(member)
+      .where(and(eq(member.id, p.memberId), eq(member.organizationId, org.id), eq(member.userId, p.userId)))
+      .limit(1)
+    if (!current) return
+
+    await tx
+      .delete(organizationSignupBlock)
+      .where(and(eq(organizationSignupBlock.organizationId, org.id), eq(organizationSignupBlock.userId, p.userId)))
+  })
+}
+
+/** One workspace per person: true when the user is a member of any workspace. */
+export async function isInAnyWorkspace(userId: string): Promise<boolean> {
+  return hasAnyMembership(db, userId)
 }
