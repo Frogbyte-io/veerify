@@ -120,6 +120,42 @@ export async function hasProjectAccess(
   return (await getProjectRole(projectId, userId, executor)) !== null
 }
 
+/**
+ * The ids among `userIds` that can open the project (same rules as `resolveProjectRole`), in their order,
+ * with a fixed number of queries however many ids are passed. Empty when the project is missing.
+ */
+export async function filterProjectAccess(
+  projectId: string,
+  userIds: string[],
+  executor: AccessExecutor = db
+): Promise<string[]> {
+  if (!userIds.length) return []
+  const proj = await getProjectById(projectId, executor)
+  if (!proj) return []
+  const orgRoles = new Map(
+    (
+      await executor
+        .select({ userId: member.userId, role: member.role })
+        .from(member)
+        .where(and(eq(member.organizationId, proj.organizationId), inArray(member.userId, userIds)))
+    ).map((row) => [row.userId, row.role])
+  )
+  const explicit = new Set(
+    proj.accessMode === 'restricted'
+      ? (
+          await executor
+            .select({ userId: projectMember.userId })
+            .from(projectMember)
+            .where(and(eq(projectMember.projectId, proj.id), inArray(projectMember.userId, userIds)))
+        ).map((row) => row.userId)
+      : []
+  )
+  return userIds.filter((id) => {
+    if (!orgRoles.has(id)) return false
+    return proj.accessMode !== 'restricted' || isOrganizationAdminRole(orgRoles.get(id)) || explicit.has(id)
+  })
+}
+
 export async function isProjectAdmin(projectId: string, userId: string): Promise<boolean> {
   return (await getProjectRole(projectId, userId)) === 'admin'
 }

@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   notifyUser: vi.fn(async () => null as unknown),
   publishRealtime: vi.fn(async () => {}),
+  filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
 }))
+
+vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('~/server/services/realtime', () => ({
@@ -20,6 +23,8 @@ beforeEach(() => {
   mocks.notifyUser.mockReset()
   mocks.notifyUser.mockResolvedValue(null)
   mocks.publishRealtime.mockReset()
+  mocks.filterProjectAccess.mockReset()
+  mocks.filterProjectAccess.mockImplementation(async (_projectId: string, userIds: string[]) => userIds)
 })
 
 describe('notifyTaskAssigned', () => {
@@ -84,6 +89,22 @@ describe('notifyTaskMentioned', () => {
     await notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'x'.repeat(500) })
     const body = (mocks.notifyUser.mock.calls[0] as unknown as [string, { body: string }])[1].body
     expect(body).toHaveLength(200)
+  })
+
+  it('checks access again and skips people who can no longer open the project', async () => {
+    mocks.filterProjectAccess.mockResolvedValue(['u2'])
+    await notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1', 'u2', 'u-actor'], actor, excerpt: 'hi' })
+    expect(mocks.filterProjectAccess).toHaveBeenCalledWith('p1', ['u1', 'u2'])
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ type: 'task_mention' }))
+  })
+
+  it('sends nothing and does not reject when the access check fails', async () => {
+    mocks.filterProjectAccess.mockRejectedValue(new Error('db down'))
+    await expect(
+      notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'hi' })
+    ).resolves.toBeUndefined()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
   })
 
   it('does not reject when notifying throws', async () => {

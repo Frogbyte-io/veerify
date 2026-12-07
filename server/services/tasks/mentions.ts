@@ -3,7 +3,7 @@ import { createError } from 'h3'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { taskMention } from '~/server/database/schema/tasks'
 import { parseMentions } from '~/lib/task-mentions'
-import { hasProjectAccess } from '~/server/utils/project-access'
+import { filterProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
 
@@ -44,10 +44,10 @@ export async function syncTaskMentions(
   if (removed.length) await tx.delete(taskMention).where(and(scope, inArray(taskMention.mentionedUserId, removed)))
 
   const added = wanted.filter((id) => !stored.includes(id))
-  for (const userId of added) {
-    if (!(await hasProjectAccess(projectId, userId, tx))) badRequest('Mentioned person cannot open this project')
-  }
   if (!added.length) return []
+  if ((await filterProjectAccess(projectId, added, tx)).length !== added.length) {
+    badRequest('Mentioned person cannot open this project')
+  }
 
   const inserted = await tx
     .insert(taskMention)
