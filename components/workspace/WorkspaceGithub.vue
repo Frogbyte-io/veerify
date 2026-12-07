@@ -1,22 +1,22 @@
 <template>
-  <Card data-testid="task-github-card">
+  <Card data-testid="workspace-github-card">
     <CardHeader>
       <div class="flex items-start justify-between gap-4">
         <div>
-          <CardTitle class="flex items-center gap-2">
+          <CardTitle role="heading" aria-level="2" class="flex items-center gap-2">
             <Icon name="lucide:github" class="h-5 w-5" />
             GitHub
           </CardTitle>
           <CardDescription>
-            Connect the GitHub accounts or organizations whose repositories this workspace works with. Connections are
-            shared by every project in the workspace.
+            Connect the GitHub accounts or organizations whose repositories this workspace works with. Every project in
+            the workspace can then connect their repositories in its Tasks settings.
           </CardDescription>
         </div>
         <Button
           v-if="canConnect"
           size="sm"
-          :disabled="isLoading || connecting"
-          data-testid="task-github-connect"
+          :disabled="connecting"
+          data-testid="workspace-github-connect"
           @click="connect"
         >
           <Icon v-if="connecting" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
@@ -32,7 +32,7 @@
 
       <div v-else-if="error" class="py-6 text-center">
         <p class="mb-2 text-sm text-destructive">{{ error }}</p>
-        <Button variant="outline" size="sm" data-testid="task-github-retry" @click="load">
+        <Button variant="outline" size="sm" data-testid="workspace-github-retry" @click="load">
           <Icon name="lucide:refresh-cw" class="mr-2 h-4 w-4" />
           Retry
         </Button>
@@ -42,34 +42,30 @@
         <p
           v-if="!setup.configured"
           class="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
-          data-testid="task-github-not-configured"
+          data-testid="workspace-github-not-configured"
         >
           GitHub is not set up on this server. A server admin sets up the Veerify GitHub App first (see
           docs/github-app.md).
         </p>
 
-        <p
-          v-else-if="!setup.canManageInstallations"
-          class="text-sm text-muted-foreground"
-          data-testid="task-github-readonly"
-        >
-          Workspace owners and admins connect GitHub accounts.
+        <p v-else-if="!setup.canManage" class="text-sm text-muted-foreground" data-testid="workspace-github-readonly">
+          Connecting and disconnecting GitHub needs a browser sign-in.
         </p>
 
         <p
           v-if="setup.installations.length === 0"
           class="py-4 text-center text-sm text-muted-foreground"
-          data-testid="task-github-empty"
+          data-testid="workspace-github-empty"
         >
           No GitHub account connected yet.
         </p>
 
-        <ul v-else class="divide-y rounded-md border" data-testid="task-github-installations">
+        <ul v-else class="divide-y rounded-md border" data-testid="workspace-github-installations">
           <li
             v-for="installation in setup.installations"
             :key="installation.id"
             class="flex items-center justify-between gap-3 px-3 py-2"
-            :data-testid="`task-github-installation-${installation.accountLogin}`"
+            :data-testid="`workspace-github-installation-${installation.accountLogin}`"
           >
             <div class="flex min-w-0 items-center gap-2">
               <Icon
@@ -88,11 +84,11 @@
                 On GitHub
               </Button>
               <Button
-                v-if="setup.canManageInstallations"
+                v-if="setup.canManage"
                 variant="ghost"
                 size="sm"
                 class="text-destructive"
-                :data-testid="`task-github-disconnect-${installation.accountLogin}`"
+                :data-testid="`workspace-github-disconnect-${installation.accountLogin}`"
                 @click="disconnecting = installation"
               >
                 Disconnect
@@ -117,7 +113,7 @@
           <Button
             variant="destructive"
             :disabled="removing"
-            data-testid="task-github-disconnect-confirm"
+            data-testid="workspace-github-disconnect-confirm"
             @click="disconnect"
           >
             <Icon v-if="removing" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
@@ -134,18 +130,15 @@ import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { GITHUB_INSTALL_OUTCOMES } from '~/lib/github-install'
 
+/** Workspace settings → GitHub (workspace owners and admins): the workspace's GitHub App installations. */
 export default {
-  name: 'TaskGithubSettings',
-
-  props: {
-    projectId: { type: String, required: true },
-  },
+  name: 'WorkspaceGithub',
 
   data() {
     return {
       isLoading: true,
       error: null,
-      setup: { configured: false, canManageInstallations: false, installations: [] },
+      setup: { configured: false, canManage: false, installations: [] },
       connecting: false,
       disconnecting: null,
       removing: false,
@@ -154,16 +147,7 @@ export default {
 
   computed: {
     canConnect() {
-      return !this.isLoading && !this.error && this.setup.configured && this.setup.canManageInstallations
-    },
-    api() {
-      return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
-    },
-  },
-
-  watch: {
-    projectId() {
-      this.load()
+      return !this.isLoading && !this.error && this.setup.configured && this.setup.canManage
     },
   },
 
@@ -174,18 +158,15 @@ export default {
 
   methods: {
     async load() {
-      const projectId = this.projectId
       this.isLoading = true
       this.error = null
       try {
-        const response = await $fetch(this.api)
-        if (projectId !== this.projectId) return
+        const response = await $fetch('/api/workspace/github')
         this.setup = response.data
       } catch (err) {
-        if (projectId !== this.projectId) return
         this.error = apiErrorMessage(err, 'Could not load the GitHub settings')
       } finally {
-        if (projectId === this.projectId) this.isLoading = false
+        this.isLoading = false
       }
     },
 
@@ -206,7 +187,7 @@ export default {
     async connect() {
       this.connecting = true
       try {
-        const response = await $fetch(`${this.api}/install`, { method: 'POST' })
+        const response = await $fetch('/api/workspace/github/install', { method: 'POST' })
         window.location.assign(response.data.url)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not start connecting GitHub'))
@@ -219,7 +200,9 @@ export default {
       if (!installation) return
       this.removing = true
       try {
-        await $fetch(`${this.api}/installations/${encodeURIComponent(installation.id)}`, { method: 'DELETE' })
+        await $fetch(`/api/workspace/github/installations/${encodeURIComponent(installation.id)}`, {
+          method: 'DELETE',
+        })
         this.setup.installations = this.setup.installations.filter((item) => item.id !== installation.id)
         this.disconnecting = null
         toast.success(`Disconnected ${installation.accountLogin}`)

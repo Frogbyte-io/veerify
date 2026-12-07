@@ -26,8 +26,12 @@ const logger = createConsola().withTag('veerify').withTag('github')
  * only when GitHub confirms the signed-in user can access it and that it belongs to this App.
  */
 
-/** Where the browser lands after the flow: `/tasks/settings?github=<outcome>`. */
 export type InstallOutcome = 'connected' | 'cancelled' | 'requested' | 'denied' | 'taken' | 'expired' | 'failed'
+
+/** Where the browser lands after the flow: Workspace settings → GitHub, with the outcome. */
+export function installResultPath(outcome: InstallOutcome): string {
+  return `/workspace?tab=github&github=${outcome}`
+}
 
 export const SETUP_PATH = '/api/github/app/setup'
 export const AUTHORIZE_PATH = '/api/github/app/authorize'

@@ -9,8 +9,8 @@ import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
 
 /**
- * Stage 06A: the GitHub card in Tasks settings (installations, Connect, Disconnect, the install outcome) and the App
- * endpoints. GitHub itself is never reached: the server runs a throwaway App from playwright.config.ts, github.com is
+ * Stage 06A: Workspace settings → GitHub (installations, Connect, Disconnect, the install outcome), the status line in
+ * Tasks settings, and the App endpoints. GitHub itself is never reached: the server runs a throwaway App from playwright.config.ts, github.com is
  * intercepted, and installations are seeded in the database.
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
@@ -93,21 +93,28 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   await seedInstallation(installationIds[0], ACCOUNT)
   await login(page)
 
+  // Tasks settings only shows the status and links to Workspace settings → GitHub.
   await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
-  const card = page.getByTestId('task-github-card')
-  const item = card.getByTestId(`task-github-installation-${ACCOUNT}`)
+  await expect(page.getByTestId('task-github-status-text')).toContainText(`GitHub connected: ${ACCOUNT}`, {
+    timeout: 90_000,
+  })
+  await page.getByTestId('task-github-manage').click()
+  await expect(page).toHaveURL(/\/workspace\?tab=github/)
+
+  const card = page.getByTestId('workspace-github-card')
+  const item = card.getByTestId(`workspace-github-installation-${ACCOUNT}`)
   await expect(item).toBeVisible({ timeout: 90_000 })
   await expect(item).toContainText('Selected repositories')
   await expect(item.getByRole('link', { name: 'On GitHub' })).toHaveAttribute(
     'href',
     `https://github.com/organizations/${ACCOUNT}/settings/installations/${installationIds[0]}`
   )
-  await expect(card.getByTestId('task-github-connect')).toBeEnabled()
+  await expect(card.getByTestId('workspace-github-connect')).toBeEnabled()
 
-  await card.getByTestId(`task-github-disconnect-${ACCOUNT}`).click()
-  await page.getByTestId('task-github-disconnect-confirm').click()
+  await card.getByTestId(`workspace-github-disconnect-${ACCOUNT}`).click()
+  await page.getByTestId('workspace-github-disconnect-confirm').click()
   await expect(item).toHaveCount(0)
-  await expect(card.getByTestId('task-github-empty')).toBeVisible()
+  await expect(card.getByTestId('workspace-github-empty')).toBeVisible()
   expect(
     await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationIds[0]))
   ).toHaveLength(0)
@@ -119,8 +126,8 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   test.skip(!OWN_APP || !projectId, 'Needs the project from the first test')
   await login(page)
   const github = await stubGithub(page)
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
-  await page.getByTestId('task-github-connect').click()
+  await page.goto('/workspace?tab=github', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('workspace-github-connect').click({ timeout: 90_000 })
   await expect(page).toHaveURL(/github\.com\/apps\/veerify-e2e\/installations\/new\?state=/)
   const nonce = github[0].searchParams.get('state')
   expect(nonce).toBeTruthy()
@@ -145,9 +152,9 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
     maxRedirects: 0,
   })
   expect(callback.status()).toBe(302)
-  expect(callback.headers().location).toBe('/tasks/settings?github=expired')
+  expect(callback.headers().location).toBe('/workspace?tab=github&github=expired')
   await page.goto(callback.headers().location, { waitUntil: 'domcontentloaded' })
-  await expect(page).toHaveURL(/\/tasks\/settings$/)
+  await expect(page).toHaveURL(/\/workspace\?tab=github$/)
   await expect(page.getByText('Connecting GitHub took too long or was started in another browser')).toBeVisible()
   expect(
     await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationIds[1]))
@@ -155,7 +162,9 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   expect((await page.context().cookies()).find((c) => c.name === 'veerify_github_install')).toBeUndefined()
 })
 
-test('a workspace member sees the installations but cannot connect or disconnect', async ({ browser }) => {
+test('a workspace member sees the GitHub status in Tasks settings but cannot manage installations', async ({
+  browser,
+}) => {
   test.skip(!OWN_APP || !projectId, 'Needs the project from the first test')
   await seedInstallation(installationIds[1], `${ACCOUNT}-two`)
   const context = await browser.newContext()
@@ -163,15 +172,15 @@ test('a workspace member sees the installations but cannot connect or disconnect
   try {
     member = await createWorkspaceMember(page.request)
     await login(page, { email: member.email, password: member.password })
-    const install = await page.request.post(`/api/tasks/projects/${projectId}/github/install`)
-    expect(install.status()).toBe(403)
+    expect((await page.request.post('/api/workspace/github/install')).status()).toBe(403)
+    expect((await page.request.get('/api/workspace/github')).status()).toBe(403)
 
     await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
-    const card = page.getByTestId('task-github-card')
-    await expect(card.getByTestId(`task-github-installation-${ACCOUNT}-two`)).toBeVisible({ timeout: 90_000 })
-    await expect(card.getByTestId('task-github-readonly')).toBeVisible()
-    await expect(card.getByTestId('task-github-connect')).toHaveCount(0)
-    await expect(card.getByTestId(`task-github-disconnect-${ACCOUNT}-two`)).toHaveCount(0)
+    await expect(page.getByTestId('task-github-status-text')).toContainText(`${ACCOUNT}-two`, { timeout: 90_000 })
+
+    await page.goto('/workspace', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('workspace-tab-general')).toBeVisible({ timeout: 90_000 })
+    await expect(page.getByTestId('workspace-tab-github')).toHaveCount(0)
   } finally {
     await context.close()
   }

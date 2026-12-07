@@ -1,7 +1,7 @@
 # GitHub App
 
 Veerify talks to GitHub through one GitHub App. A workspace admin installs it on a GitHub account or organization from
-**Tasks settings → GitHub**; project admins then connect repositories to projects (Stage 06B), and tasks sync with
+**Workspace settings → GitHub**; project admins then connect repositories to projects (Stage 06B), and tasks sync with
 issues (Stage 07). From Stage 06C, "Sign in with GitHub" also runs on this App.
 
 Plan and decisions: `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`. Code: `server/services/github/`.
@@ -42,7 +42,7 @@ dashboard URL (`BETTER_AUTH_URL`).
 
 ## Environment
 
-Set all six, or GitHub stays off (Tasks settings then says GitHub is not set up, and the App routes answer 503):
+Set all six, or GitHub stays off (Workspace settings → GitHub then says GitHub is not set up, and the App routes answer 503):
 
 | Variable                    | Value                                                                     |
 | --------------------------- | ------------------------------------------------------------------------- |

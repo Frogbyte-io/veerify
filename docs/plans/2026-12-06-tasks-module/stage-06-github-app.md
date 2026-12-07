@@ -14,7 +14,8 @@ feature:
   - `github_installation` and `github_webhook_delivery`;
   - the verified install flow (Setup URL → OAuth round trip → ownership check) and unlinking;
   - the App webhook route: signature check, idempotency by delivery id, installation lifecycle events;
-  - a GitHub card in Tasks settings (status, installations, Connect, Disconnect), `docs/github-app.md`,
+  - a GitHub tab in Workspace settings (installations, Connect, Disconnect; workspace admins), a one-line GitHub
+    status in Tasks settings linking to it, `docs/github-app.md`,
     `.env.example`.
 - **06B — repo connections and routing** (`agent/TASKS-06B-repo-connections`, stacked on 06A):
   - `github_repo_connection`, listing an installation's repositories with its token, connect / edit / disconnect
@@ -41,7 +42,7 @@ Configuration and hosting; Decisions). Base: the stage 01–05 plans.
 - **Env (all six, or GitHub is off):** `GITHUB_APP_ID` (numeric), `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`,
   `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` (the PEM; `\n` escapes or base64 of the file are accepted),
   `GITHUB_APP_WEBHOOK_SECRET`. A partial set logs one warning and counts as not configured: every GitHub route
-  answers 503 `GITHUB_NOT_CONFIGURED`, the webhook route too, and the Tasks settings card says GitHub is not set up on
+  answers 503 `GITHUB_NOT_CONFIGURED`, the webhook route too, and Workspace settings → GitHub says GitHub is not set up on
   this server. Optional `GITHUB_API_URL` / `GITHUB_WEB_URL` (defaults `https://api.github.com`,
   `https://github.com`) exist only for tests and GitHub Enterprise; nothing else reads them.
 - **No new dependency.** The App JWT is RS256 signed with `node:crypto` (`iat` 60 s in the past, `exp` 9 minutes
@@ -63,7 +64,7 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
   - The old `github_integration` / `github_issue_link` stay until 06C drops them in one migration (the new
     `github_issue_link` shape is Stage 07's, so the name is free by then).
 - **Install flow (interactive session, workspace owner/admin only):**
-  1. `POST /api/tasks/projects/{projectId}/github/install` checks the caller administers the project's workspace,
+  1. `POST /api/workspace/github/install` checks the caller administers the active workspace,
      sets a short-lived signed cookie (`veerify_github_install`: user, workspace, nonce, 15 minutes,
      httpOnly, SameSite=Lax) and returns `https://github.com/apps/<slug>/installations/new?state=<nonce>`.
   2. GitHub sends the browser to the **Setup URL** `GET /api/github/app/setup?installation_id&setup_action&state`.
@@ -77,7 +78,7 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
      repository selection come from GitHub's answer, never from query parameters. The user token is used only for
      this check, revoked right after (best effort) and never stored. The cookie is cleared on every outcome.
   4. The caller is re-checked as a workspace admin in step 3 (roles can change in 15 minutes). The browser returns
-     to `/tasks/settings?github=<outcome>` (`connected`, `denied`, `taken`, `expired`, `failed`); the page shows a
+     to `/workspace?tab=github&github=<outcome>` (`connected`, `denied`, `taken`, `expired`, `failed`); the page shows a
      toast and removes the parameter.
   - An installation already linked to another workspace is refused (`taken`); linking it again to the same
     workspace updates its account details. Installing from GitHub without starting in Veerify does nothing until an
@@ -85,9 +86,11 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
 - **Disconnect** (`DELETE …/github/installations/{installationId}`, workspace owner/admin, interactive session)
   removes the row (06B: its connections go with it) and the cached tokens. It does **not** uninstall the App on
   GitHub; the card links to the installation's GitHub settings page for that.
-- **Who sees what:** anyone who can open the project's Tasks settings sees whether GitHub is configured and the
-  workspace's installations (account login and type, suspended). Only workspace owners/admins see Connect and
-  Disconnect. API keys can read; installing and disconnecting need a browser session (`requireInteractiveSession`).
+- **Who sees what (decided 2026-12-07):** Workspace settings → GitHub is a tab for workspace owners and admins only
+  (`/api/workspace/github`, 403 for members); there they see the installations, Connect and Disconnect. API keys can
+  read; installing and disconnecting need a browser session (`requireInteractiveSession`). Tasks settings shows
+  every project member one line (`/api/tasks/projects/{projectId}/github`): the connected account logins, or that
+  GitHub is not set up, with a link to Workspace settings → GitHub.
 - **Webhook route `POST /api/github/app/webhook`** (public, signature is the authentication):
   - 503 when not configured; body capped at 25 MiB (GitHub's limit, 413 above it); the raw body is checked
     against `X-Hub-Signature-256` with HMAC-SHA256 and `timingSafeEqual` before it is parsed (401 otherwise);
@@ -101,9 +104,9 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
     concurrent copy waits on the key and then finds it) and applies the event. A delivery already processed answers 200 `{ duplicate: true }`; a
     failure rolls everything back and answers 500, so a GitHub redelivery (same delivery id) is processed again.
   - Every other event (issues, comments) answers 202 `{ ignored: true }` without storing anything until Stage 07.
-- **Routes** live under `/api/tasks/projects/{projectId}/github/…` (the Tasks settings page works per project, and
-  the workspace is the project's, never the session's active one) plus the three App endpoints under
-  `/api/github/app/…`, which GitHub calls or redirects to.
+- **Routes:** `/api/workspace/github` (+ `/install`, `/installations/{id}`) work in the active workspace;
+  `/api/tasks/projects/{projectId}/github` reads the project's workspace status; the three App endpoints under
+  `/api/github/app/…` are called or redirected to by GitHub.
 - **Repo connections (06B):** `github_repo_connection` (`id`, `project_id`, `installation_row_id`, `repo_id`,
   `repo_full_name`, `label_filter`, `is_default`, `auto_import` (stored now, used in 07), `position`,
   `access_lost_at`, timestamps; unique `(project_id, repo_id)`; partial unique `(repo_id) where is_default`).
@@ -142,9 +145,8 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
 
 ## Open questions (picked the simplest option; please confirm)
 
-1. **Where installations are managed.** Picked: the GitHub card in each project's Tasks settings shows the
-   workspace's installations, and workspace admins connect and disconnect them there (design.md puts GitHub in
-   Tasks settings). Alternative: a workspace settings section.
+1. **Where installations are managed — decided 2026-12-07:** Workspace settings → GitHub, one section for the
+   workspace, workspace admins only. Project Tasks settings shows a one-line status linking there.
 2. **Disconnect does not uninstall the App on GitHub.** Picked: Veerify only forgets the installation; the card links
    to GitHub to uninstall. Alternative: also uninstall through the App API (affects the GitHub account for good).
 3. **One workspace per installation.** Picked: an installation linked to one workspace cannot be linked to a second;
@@ -249,8 +251,8 @@ test `tests/github-app-config.test.ts`.
 
 **Files:** `server/services/github/install-state.ts` (signed cookie), `server/services/github/installations.ts`
 (`startInstall`, `acceptSetup`, `completeInstall`, `listInstallations`, `unlinkInstallation`), routes
-`server/api/tasks/projects/[projectId]/github/index.get.ts`, `install.post.ts`,
-`installations/[installationId].delete.ts`, `server/api/github/app/setup.get.ts`, `authorize.get.ts`; tests
+`server/api/workspace/github/index.get.ts`, `install.post.ts`, `installations/[installationId].delete.ts`,
+`server/api/tasks/projects/[projectId]/github/index.get.ts`, `server/api/github/app/setup.get.ts`, `authorize.get.ts`; tests
 `tests/github-install-state.test.ts`, `tests/integration/github-installations.test.ts`.
 
 - [ ] Integration tests (mocked GitHub): a workspace admin links an installation listed by `/user/installations`;
@@ -270,16 +272,18 @@ test `tests/github-app-config.test.ts`.
       a duplicate; a failing handler leaves no delivery row; issue events are ignored and not stored.
 - [ ] Implement; `yarn openapi:generate`; commit `feat(github): verified, idempotent App webhook deliveries`.
 
-### Task 5: Tasks settings card and docs
+### Task 5: Workspace settings → GitHub, Tasks settings status, docs
 
-**Files:** `components/tasks/TaskGithubSettings.vue`, `pages/tasks/settings.vue`, `docs/github-app.md`,
+**Files:** `components/workspace/WorkspaceGithub.vue`, `pages/workspace/index.vue`, `components/tasks/TaskGithubStatus.vue`,
+`pages/tasks/settings.vue`, `docs/github-app.md`,
 `playwright.config.ts` (test-only App env), `tests/e2e/tasks-github.spec.ts`.
 
 - [ ] Card: loading skeleton, error with retry, "not set up on this server", installations with account, type and
-      Suspended badge, Connect (redirects to GitHub) and Disconnect with a confirmation for workspace admins, a
-      read-only note for others, the `?github=` outcome toast.
-- [ ] Playwright: an admin sees a seeded installation and disconnects it; Connect leads to the GitHub install URL
-      (intercepted); a member sees no buttons; `?github=connected` shows a toast.
+      Suspended badge, Connect (redirects to GitHub) and Disconnect with a confirmation, the `?github=` outcome toast;
+      the tab only for workspace admins; the Tasks settings status line with its link.
+- [ ] Playwright: an admin follows the status line to Workspace settings, sees a seeded installation and
+      disconnects it; Connect leads to the GitHub install URL (intercepted); a member sees the status line but no
+      GitHub tab and gets 403 from the workspace routes; an outcome shows a toast.
 - [ ] Gates: `yarn typecheck`, `yarn lint`, `yarn format:check`, `yarn openapi:check`, `yarn harness:docs`, unit,
       GitHub integration tests, `tests/e2e/tasks-github.spec.ts` and `tests/e2e/tasks.spec.ts` with `--workers=2`.
 

@@ -1,6 +1,6 @@
 /**
- * What the GitHub App install flow reports back (`/tasks/settings?github=<outcome>`, set by
- * `server/api/github/app/*`), as the message Tasks settings shows.
+ * What the GitHub App install flow reports back (`/workspace?tab=github&github=<outcome>`, set by
+ * `server/api/github/app/*`), as the message Workspace settings → GitHub shows.
  */
 export const GITHUB_INSTALL_OUTCOMES: Record<string, string> = {
   connected: 'GitHub connected',

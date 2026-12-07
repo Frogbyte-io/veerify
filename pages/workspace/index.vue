@@ -43,6 +43,7 @@ import WorkspaceMembers from '~/components/workspace/WorkspaceMembers.vue'
 import WorkspaceProjects from '~/components/workspace/WorkspaceProjects.vue'
 import WorkspaceApiKeys from '~/components/workspace/WorkspaceApiKeys.vue'
 import WorkspaceIntegrations from '~/components/workspace/WorkspaceIntegrations.vue'
+import WorkspaceGithub from '~/components/workspace/WorkspaceGithub.vue'
 import WorkspaceDataPrivacy from '~/components/workspace/WorkspaceDataPrivacy.vue'
 import WorkspaceBilling from '~/components/workspace/WorkspaceBilling.vue'
 import WorkspaceStatus from '~/components/workspace/WorkspaceStatus.vue'
@@ -61,6 +62,7 @@ const TAB_COMPONENTS = {
   projects: 'WorkspaceProjects',
   keys: 'WorkspaceApiKeys',
   integrations: 'WorkspaceIntegrations',
+  github: 'WorkspaceGithub',
   privacy: 'WorkspaceDataPrivacy',
   billing: 'WorkspaceBilling',
   status: 'WorkspaceStatus',
@@ -76,6 +78,7 @@ export default {
     WorkspaceProjects,
     WorkspaceApiKeys,
     WorkspaceIntegrations,
+    WorkspaceGithub,
     WorkspaceDataPrivacy,
     WorkspaceBilling,
     WorkspaceStatus,
@@ -111,6 +114,14 @@ export default {
 
     availableTabs() {
       const tabs = [...baseTabs]
+      // GitHub App installations: workspace owners and admins only.
+      if (this.canManage) {
+        tabs.splice(tabs.findIndex((tab) => tab.id === 'integrations') + 1, 0, {
+          id: 'github',
+          label: 'GitHub',
+          icon: 'lucide:github',
+        })
+      }
       // Billing is hidden during the beta period; self-hosted installs get the owner-only Status tab instead.
       if (this.isSelfHosted && this.currentOrgRole === 'owner') {
         tabs.push({ id: 'status', label: 'Status', icon: 'lucide:activity' })
@@ -148,6 +159,7 @@ export default {
         case 'privacy':
           return { canManage: this.canManage }
         case 'keys':
+        case 'github':
         case 'billing':
         case 'status':
           return {}
