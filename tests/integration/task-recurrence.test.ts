@@ -190,6 +190,10 @@ describe('recurring tasks (real Postgres)', () => {
     const [march] = await nextOf(february!.id)
     expect(march!.dueDate).toBe('2027-03-31')
 
+    // Resending February's unchanged due date keeps the series on the 31st.
+    const { task: resent } = await updateTask(f.proj.id, february!.id, f.ownerId, { dueDate: '2027-02-28' })
+    expect(resent.recurrence?.monthDay).toBe(31)
+
     // The user moves the due date: the rule follows it, and that is not logged as a rule change.
     const { task: moved } = await updateTask(f.proj.id, march!.id, f.ownerId, { dueDate: '2027-03-15' })
     expect(moved.recurrence?.monthDay).toBe(15)

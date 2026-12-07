@@ -106,6 +106,11 @@ describe('monthly rules keep their day of month', () => {
 describe('nextOccurrenceDates', () => {
   const weekly = parseRecurrence({ freq: 'weekly', interval: 1 })!
 
+  it('ignores a monthly anchor once the due date is cleared', () => {
+    const anchored = { ...parseRecurrence({ freq: 'monthly', interval: 1 })!, monthDay: 31 }
+    expect(nextOccurrenceDates(anchored, { startDate: null, dueDate: null }, '2027-02-15').dueDate).toBe('2027-03-15')
+  })
+
   it('moves the due date on from the due date and keeps the start gap', () => {
     expect(nextOccurrenceDates(weekly, { startDate: '2026-12-05', dueDate: '2026-12-07' }, '2026-12-20')).toEqual({
       startDate: '2026-12-12',

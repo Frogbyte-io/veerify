@@ -117,7 +117,8 @@ export function nextOccurrenceDates(
   completedOn: string
 ): { startDate: string | null; dueDate: string } {
   const base = rule.fromCompletion || !task.dueDate ? completedOn : task.dueDate
-  const dueDate = nextDueDate(rule, base)
+  // Without a due date the stored anchor is stale: count from the completion day.
+  const dueDate = nextDueDate(task.dueDate ? rule : { ...rule, monthDay: null }, base)
   const startDate = task.startDate && task.dueDate ? addDays(dueDate, -diffDays(task.startDate, task.dueDate)) : null
   return { startDate, dueDate }
 }

@@ -637,7 +637,10 @@ function recurrenceUpdate(
     return { recurrence: fields.recurrence ? anchorRecurrence(fields.recurrence, dueDate) : null }
   }
   const rule = parseRecurrence(existing.recurrence)
-  if (fields.dueDate && rule?.freq === 'monthly') return { recurrence: anchorRecurrence(rule, fields.dueDate) }
+  // Only a due date that actually changes moves the anchor: resending 28 Feb keeps a 31st series on the 31st.
+  if (fields.dueDate && fields.dueDate !== existing.dueDate && rule?.freq === 'monthly') {
+    return { recurrence: anchorRecurrence(rule, fields.dueDate) }
+  }
   return {}
 }
 
