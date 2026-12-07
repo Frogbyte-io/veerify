@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   publishRealtime: vi.fn(async () => {}),
   filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
   followersToNotify: vi.fn(async () => [] as string[]),
-  mayNotifyAboutTask: vi.fn(async (_taskId: string, _projectId: string, _userId: string) => true),
+  mayNotifyAboutTask: vi.fn<typeof import('~/server/services/tasks/followers').mayNotifyAboutTask>(async () => true),
 }))
 
 vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
