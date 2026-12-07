@@ -511,13 +511,16 @@ export default {
     async sendField(field, value) {
       const epoch = this.taskEpoch
       const url = this.tasksApi(`/${this.task.id}`)
+      const key = this.task.key
       await this.patch({ [field]: value }, { [field]: value })
       if (epoch !== this.taskEpoch) {
-        // The page moved on while this was saving: still send the newer edit to the same task, quietly.
+        // The page moved on while this was saving: still send the newer edit to the same task; say if it fails.
         const queued = this.detachedQueues[epoch]?.[field]
         if (queued === undefined) return
         this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
-        await $fetch(url, { method: 'PATCH', body: { [field]: queued } }).catch(() => {})
+        await $fetch(url, { method: 'PATCH', body: { [field]: queued } }).catch((err) => {
+          toast.error(apiErrorMessage(err, `Could not save ${key}`))
+        })
         return
       }
       const next = finishFieldSave(this.fieldSaves[field])
