@@ -99,10 +99,6 @@ export function readGithubAppConfig(env: NodeJS.ProcessEnv = process.env): Githu
   return config
 }
 
-export function isGithubAppConfigured(): boolean {
-  return readGithubAppConfig() !== null
-}
-
 /** The App config, or 503 `GITHUB_NOT_CONFIGURED`. */
 export function requireGithubApp(): GithubAppConfig {
   const config = readGithubAppConfig()

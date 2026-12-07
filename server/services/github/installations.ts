@@ -35,7 +35,6 @@ export function installResultPath(outcome: InstallOutcome): string {
   return `/workspace?tab=github&github=${outcome}`
 }
 
-export const SETUP_PATH = '/api/github/app/setup'
 export const AUTHORIZE_PATH = '/api/github/app/authorize'
 
 export function installPageUrl(config: GithubAppConfig, nonce: string): string {
@@ -196,7 +195,7 @@ function detailsOf(installation: AppInstallation) {
  * longer a workspace owner/admin. The membership row is re-read and locked in the transaction that writes the
  * link, so a demotion during the GitHub calls (or concurrently with this write) never links.
  */
-export async function linkInstallation(
+async function linkInstallation(
   organizationId: string,
   userId: string,
   installation: AppInstallation
