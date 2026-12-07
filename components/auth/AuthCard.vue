@@ -14,14 +14,14 @@
 
         <Card>
           <CardHeader class="text-center">
-            <template v-if="loading">
+            <div v-if="loading" class="grid gap-1">
               <Skeleton class="mx-auto h-6 w-48" data-testid="auth-card-title-skeleton" />
               <Skeleton class="mx-auto h-4 w-64" />
-            </template>
-            <template v-else>
+            </div>
+            <div v-else class="grid gap-1">
               <CardTitle class="text-lg font-semibold">{{ title }}</CardTitle>
               <CardDescription v-if="description">{{ description }}</CardDescription>
-            </template>
+            </div>
           </CardHeader>
           <CardContent>
             <slot />
