@@ -56,6 +56,8 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
   'aol.com',
   'proton.me',
   'protonmail.com',
+  'protonmail.ch',
+  'pm.me',
   'mail.com',
   'zoho.com',
   'hey.com',

@@ -58,6 +58,21 @@ describe('isPublicEmailDomain', () => {
     expect(isPublicEmailDomain('yandex.ru')).toBe(true)
     expect(isPublicEmailDomain('frogbyte.io')).toBe(false)
   })
+
+  it.each(['proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me'])('knows Proton domain %s', (domain) => {
+    expect(isPublicEmailDomain(domain)).toBe(true)
+    expect(
+      code(
+        checkClaimDomain({
+          actorRole: 'owner',
+          actorEmail: `a@${domain}`,
+          actorEmailVerified: true,
+          domain,
+          existingCount: 0,
+        })
+      )
+    ).toBe('PUBLIC_EMAIL_DOMAIN')
+  })
 })
 
 describe('checkClaimDomain', () => {
