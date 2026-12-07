@@ -7,6 +7,7 @@
  * a URL that differs from the view, and `''` in the URL clears a value the view set. Shared by the server (which
  * canonicalises configs on write) and the pages.
  */
+import { TIMELINE_SCALES } from '~/lib/task-timeline'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
 export const TASK_VIEW_SCOPES = ['project', 'all', 'mine'] as const
@@ -15,7 +16,7 @@ export type TaskViewScope = (typeof TASK_VIEW_SCOPES)[number]
 export const TASK_VIEW_VISIBILITIES = ['private', 'workspace'] as const
 export type TaskViewVisibility = (typeof TASK_VIEW_VISIBILITIES)[number]
 
-export const TASK_VIEW_LAYOUTS = ['board', 'list'] as const
+export const TASK_VIEW_LAYOUTS = ['board', 'list', 'timeline'] as const
 export type TaskViewLayout = (typeof TASK_VIEW_LAYOUTS)[number]
 
 export const TASK_VIEW_GROUPINGS = ['none', 'project', 'status'] as const
@@ -45,11 +46,13 @@ export type TaskViewConfig = {
   grouping: TaskViewGrouping
   filters: Record<string, string>
   properties: string[]
+  /** The timeline's scale and lanes (URL keys `scale` and `lanes`); kept whatever the layout. */
+  timeline: { scale: string; lanes: string }
 }
 
 type Field = {
   key: string
-  kind: 'layout' | 'grouping' | 'filter'
+  kind: 'layout' | 'grouping' | 'filter' | 'timeline'
   default: string
   /** Allowed values; absent means any text up to 200 characters (an id, `me`, `none`). */
   values?: readonly string[]
@@ -61,37 +64,48 @@ type ScopeSpec = { layout: TaskViewLayout; grouping: TaskViewGrouping; fields: F
 
 const typeField: Field = { key: 'type', kind: 'filter', default: '', values: TASK_TYPES, empty: true }
 const freeAssignee: Field = { key: 'assignee', kind: 'filter', default: '', empty: true }
+const scaleField: Field = { key: 'scale', kind: 'timeline', default: 'week', values: TIMELINE_SCALES }
+const crossLayout: Field = { key: 'layout', kind: 'layout', default: 'list', values: ['list', 'timeline'] }
+const crossLanes: Field = { key: 'lanes', kind: 'timeline', default: 'project', values: ['project', 'assignee'] }
 
 const SCOPES: Record<TaskViewScope, ScopeSpec> = {
   project: {
     layout: 'board',
     grouping: 'none',
     fields: [
-      { key: 'layout', kind: 'layout', default: 'board', values: ['board', 'list'] },
+      { key: 'layout', kind: 'layout', default: 'board', values: TASK_VIEW_LAYOUTS },
       freeAssignee,
       typeField,
       { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
       { key: 'epic', kind: 'filter', default: '', empty: true },
+      scaleField,
+      { key: 'lanes', kind: 'timeline', default: 'epic', values: ['epic', 'assignee'] },
     ],
   },
   all: {
     layout: 'list',
     grouping: 'project',
     fields: [
+      crossLayout,
       freeAssignee,
       typeField,
       { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
+      scaleField,
+      crossLanes,
     ],
   },
   mine: {
     layout: 'list',
     grouping: 'project',
     fields: [
+      crossLayout,
       { key: 'assignee', kind: 'filter', default: 'me', values: ['me', 'anyone', 'none'] },
       { key: 'project', kind: 'filter', default: '', empty: true },
       { key: 'status', kind: 'filter', default: '', values: TASK_STATUSES, empty: true },
       typeField,
       { key: 'group', kind: 'grouping', default: 'project', values: ['project', 'status'] },
+      scaleField,
+      crossLanes,
     ],
   },
 }
@@ -119,10 +133,20 @@ export function viewStateFromConfig(scope: TaskViewScope, config: unknown): View
     string,
     unknown
   >
+  const timeline = (source.timeline && typeof source.timeline === 'object' ? source.timeline : {}) as Record<
+    string,
+    unknown
+  >
   const state: ViewState = {}
   for (const field of SCOPES[scope].fields) {
     const raw =
-      field.kind === 'layout' ? source.layout : field.kind === 'grouping' ? source.grouping : filters[field.key]
+      field.kind === 'layout'
+        ? source.layout
+        : field.kind === 'grouping'
+          ? source.grouping
+          : field.kind === 'timeline'
+            ? timeline[field.key]
+            : filters[field.key]
     state[field.key] = normalize(field, raw) ?? field.default
   }
   return state
@@ -139,6 +163,7 @@ export function viewConfigFromState(
     layout: state.layout,
     grouping: state.group,
     filters: state,
+    timeline: { scale: state.scale, lanes: state.lanes },
   })
   const filters: Record<string, string> = {}
   for (const field of spec.fields) if (field.kind === 'filter') filters[field.key] = canonical[field.key] ?? ''
@@ -148,6 +173,7 @@ export function viewConfigFromState(
     grouping: (canonical.group as TaskViewGrouping) || spec.grouping,
     filters,
     properties: [...new Set(properties.filter((name) => known.has(name)))],
+    timeline: { scale: canonical.scale ?? 'week', lanes: canonical.lanes ?? '' },
   }
 }
 

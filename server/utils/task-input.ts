@@ -195,6 +195,7 @@ const viewConfig = z.object({
     .refine((filters) => Object.keys(filters).length <= 20, 'Too many filters')
     .optional(),
   properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),
+  timeline: z.object({ scale: z.string().max(20).optional(), lanes: z.string().max(20).optional() }).optional(),
 })
 
 const viewFields = {

@@ -11,9 +11,33 @@ import {
 
 describe('defaultViewState', () => {
   it('has the page defaults of each scope', () => {
-    expect(defaultViewState('project')).toEqual({ layout: 'board', assignee: '', type: '', priority: '', epic: '' })
-    expect(defaultViewState('all')).toEqual({ assignee: '', type: '', priority: '' })
-    expect(defaultViewState('mine')).toEqual({ assignee: 'me', project: '', status: '', type: '', group: 'project' })
+    expect(defaultViewState('project')).toEqual({
+      layout: 'board',
+      assignee: '',
+      type: '',
+      priority: '',
+      epic: '',
+      scale: 'week',
+      lanes: 'epic',
+    })
+    expect(defaultViewState('all')).toEqual({
+      layout: 'list',
+      assignee: '',
+      type: '',
+      priority: '',
+      scale: 'week',
+      lanes: 'project',
+    })
+    expect(defaultViewState('mine')).toEqual({
+      layout: 'list',
+      assignee: 'me',
+      project: '',
+      status: '',
+      type: '',
+      group: 'project',
+      scale: 'week',
+      lanes: 'project',
+    })
   })
 })
 
@@ -21,31 +45,45 @@ describe('parseViewConfig', () => {
   it('keeps known values, drops unknown keys and defaults bad values', () => {
     expect(
       parseViewConfig('project', {
-        layout: 'timeline',
+        layout: 'gantt',
         grouping: 'status',
         filters: { type: 'nope', epic: 'e1', assignee: 'me', x: '1' },
         properties: ['key', 'secret', 'key', 3],
+        timeline: { scale: 'year', lanes: 'assignee', x: 1 },
       })
     ).toEqual({
       layout: 'board',
       grouping: 'none',
       filters: { assignee: 'me', type: '', priority: '', epic: 'e1' },
       properties: ['key'],
+      timeline: { scale: 'week', lanes: 'assignee' },
     })
   })
 
-  it('stores the fixed layout and grouping of All projects and the grouping of My tasks', () => {
+  it('takes the timeline layout, scale and lanes on every scope', () => {
+    const timeline = { layout: 'timeline', timeline: { scale: 'month', lanes: 'assignee' } }
+    expect(parseViewConfig('project', timeline)).toMatchObject(timeline)
+    expect(parseViewConfig('all', timeline)).toMatchObject(timeline)
+    expect(parseViewConfig('mine', timeline)).toMatchObject(timeline)
+    // Lanes belong to their page: a project groups by epic, the cross-project pages by project.
+    expect(parseViewConfig('project', { timeline: { lanes: 'project' } }).timeline.lanes).toBe('epic')
+    expect(parseViewConfig('all', { timeline: { lanes: 'epic' } }).timeline.lanes).toBe('project')
+  })
+
+  it('stores the fixed grouping of All projects and the grouping of My tasks; no board off the project page', () => {
     expect(parseViewConfig('all', { layout: 'board', filters: { priority: 'high' } })).toEqual({
       layout: 'list',
       grouping: 'project',
       filters: { assignee: '', type: '', priority: 'high' },
       properties: [],
+      timeline: { scale: 'week', lanes: 'project' },
     })
     expect(parseViewConfig('mine', { grouping: 'status', filters: { assignee: 'u1', status: 'todo' } })).toEqual({
       layout: 'list',
       grouping: 'status',
       filters: { assignee: 'me', project: '', status: 'todo', type: '' },
       properties: [],
+      timeline: { scale: 'week', lanes: 'project' },
     })
   })
 
@@ -55,15 +93,32 @@ describe('parseViewConfig', () => {
   })
 
   it('round-trips a page state', () => {
-    const state = { layout: 'list', assignee: 'me', type: 'bug', priority: 'high', epic: 'none' }
+    const state = {
+      layout: 'timeline',
+      assignee: 'me',
+      type: 'bug',
+      priority: 'high',
+      epic: 'none',
+      scale: 'month',
+      lanes: 'assignee',
+    }
     expect(viewStateFromConfig('project', viewConfigFromState('project', state))).toEqual(state)
-    const mine = { assignee: 'anyone', project: 'personal', status: 'done', type: '', group: 'status' }
+    const mine = {
+      layout: 'timeline',
+      assignee: 'anyone',
+      project: 'personal',
+      status: 'done',
+      type: '',
+      group: 'status',
+      scale: 'week',
+      lanes: 'assignee',
+    }
     expect(viewStateFromConfig('mine', viewConfigFromState('mine', mine))).toEqual(mine)
   })
 })
 
 describe('applyViewQuery', () => {
-  const base = { layout: 'list', assignee: 'me', type: 'bug', priority: '', epic: '' }
+  const base = { layout: 'list', assignee: 'me', type: 'bug', priority: '', epic: '', scale: 'week', lanes: 'epic' }
 
   it('takes the base for keys the URL does not carry', () => {
     expect(applyViewQuery('project', base, {})).toEqual(base)
@@ -84,14 +139,14 @@ describe('applyViewQuery', () => {
   })
 
   it('ignores keys of other scopes and the view key', () => {
-    expect(applyViewQuery('all', defaultViewState('all'), { view: 'v1', epic: 'e1', layout: 'list' })).toEqual(
+    expect(applyViewQuery('all', defaultViewState('all'), { view: 'v1', epic: 'e1', layout: 'board' })).toEqual(
       defaultViewState('all')
     )
   })
 })
 
 describe('changedViewKeys and viewQuery', () => {
-  const base = { layout: 'board', assignee: '', type: 'bug', priority: '', epic: '' }
+  const base = { layout: 'board', assignee: '', type: 'bug', priority: '', epic: '', scale: 'week', lanes: 'epic' }
 
   it('finds nothing for an unchanged view', () => {
     expect(changedViewKeys('project', base, base)).toEqual([])
@@ -105,7 +160,7 @@ describe('changedViewKeys and viewQuery', () => {
   })
 
   it('round-trips through applyViewQuery', () => {
-    const state = { ...base, layout: 'list', type: '', priority: 'urgent' }
+    const state = { ...base, layout: 'timeline', type: '', priority: 'urgent', scale: 'month' }
     expect(applyViewQuery('project', base, viewQuery('project', state, base, 'v1'))).toEqual(state)
   })
 
