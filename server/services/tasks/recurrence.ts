@@ -81,7 +81,7 @@ export async function createNextOccurrence(
     followers.map((row) => row.userId)
   )
   // Mentions in the copied description are not new: stored without notifying anyone again.
-  if (completed.projectId) await restoreTaskMentions(tx, created.id)
+  if (completed.projectId) await restoreTaskMentions(tx, created.id, completed.projectId)
 
   const [settings] = completed.projectId
     ? await tx
