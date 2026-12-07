@@ -55,7 +55,7 @@
 
 - [ ] **Step 1: Write failing tests** in `tests/tasks-lib.test.ts`: `formatTaskKey('VEER',31)==='VEER-31'`; `parseTaskRef('veer-31')` → `{key:'VEER',number:31}`; `parseTaskRef('VEER-0')`, `'VEER'`, `'1-2'`, `'VEER-1x'` → `null`; the four `deriveTaskKey` examples above; every derived key matches `TASK_KEY_PATTERN`; `positionBetween` cases above; `needsRebalance(1, 1+1e-7)===true`, `needsRebalance(1,2)===false`. In `tests/modules.test.ts` extend the expected keys with `tasksEnabled` (default `false`).
 - [ ] **Step 2: Run** `yarn vitest run tests/tasks-lib.test.ts tests/modules.test.ts` → FAIL (module missing).
-- [ ] **Step 3: Implement** `lib/tasks.ts`; add to `lib/modules.ts`: `{ key: 'tasksEnabled', label: 'Tasks', icon: 'lucide:square-check-big', description: 'Plan and track your team's work on a board, linked to feedback and GitHub', dataLabel: 'tasks', default: false }`; add `tasksEnabled` wherever `[slug].put.ts` documents module keys.
+- [ ] **Step 3: Implement** `lib/tasks.ts`; add to `lib/modules.ts`: `{ key: 'tasksEnabled', label: 'Tasks', icon: 'lucide:square-check-big', description: "Plan and track your team's work on a board", dataLabel: 'tasks', default: false }`; add `tasksEnabled` wherever `[slug].put.ts` documents module keys.
 - [ ] **Step 4: Run** the same command → PASS.
 - [ ] **Step 5: Commit** `feat(tasks): add Tasks tool switch and shared task constants`
 
@@ -96,7 +96,7 @@
   - `type Tx` = same definition as `server/utils/support-counter.ts`.
   - `allocateTaskNumber(tx: Tx, projectId: string): Promise<number>` — copy of `allocateConversationDisplayId`'s algorithm on `taskCounter.nextNumber`.
   - `ensureTaskSettings(project: { id: string; organizationId: string; name: string }): Promise<TaskProjectSettingsRow>` — returns the row, creating it on first use with `deriveTaskKey(name)`; on a key collision in the organization tries `KEY2`, `KEY3`, … (trimmed so the whole key stays ≤ 10 chars); safe under two concurrent first calls (insert `onConflictDoNothing` on the PK, then re-select).
-  - `updateTaskSettings(projectId: string, organizationId: string, patch: { key?: string; doneRetentionDays?: number }): Promise<TaskProjectSettingsRow>` — throws `createError` 409 `CONFLICT` "Key already used by another project" when the key exists in the org; 400 when it fails `TASK_KEY_PATTERN`.
+  - `updateTaskSettings(projectId: string, organizationId: string, patch: { key?: string; doneRetentionDays?: number }): Promise<TaskProjectSettingsRow>` — throws `createError` 409 `CONFLICT` "Key already used by another project" when the key exists in the org; 400 when it fails `TASK_KEY_PATTERN`. A rename changes every task's key at once: old keys stop resolving and the freed key can be claimed by another project in the org (no alias or reservation in 01A; redirects are a follow-up).
 
 - [ ] **Step 1: Write failing integration tests** (pattern: `tests/integration/support-counter.test.ts` — random org/project ids, cleanup by org cascade):
   - `allocates 1..100 with no duplicates under 100 concurrent transactions`
@@ -126,7 +126,7 @@
   - `listTasks(projectId, actorUserId, query): Promise<TaskDto[]>` — excludes `deletedAt`; ordered by status order then `position`; `board=1` also excludes `done` tasks with `completedAt` older than `doneRetentionDays`.
   - `getTask(projectId, ref: string): Promise<TaskDto | null>` — `ref` is a task id or `KEY-N` (resolved through the project's settings key); never returns deleted tasks.
   - `updateTask(projectId, taskId, actorUserId, patch): Promise<{ task: TaskDto; addedAssigneeIds: string[] }>` — entering `done` sets `completedAt = now`, leaving clears it; `assigneeIds` replaces the set.
-  - `moveTask(projectId, taskId, input): Promise<TaskDto>` — sets status and `position = positionBetween(before.position, after.position)` where `beforeId`/`afterId` must be tasks in the same project and target status (else 400); when `needsRebalance`, renumbers that status column in steps of 1024 in the same transaction first. Done/completedAt rule as in update.
+  - `moveTask(projectId, taskId, input): Promise<TaskDto>` — sets status and `position = positionBetween(before.position, after.position)` where `beforeId`/`afterId` must be tasks in the same project and target status (else 400); when `needsRebalance`, renumbers that status column in steps of 1024 in the same transaction first. Create, update, move and delete take a per-project `pg_advisory_xact_lock` before reading neighbours, so concurrent moves and rebalances never interleave. Done/completedAt rule as in update.
   - `softDeleteTask(projectId, taskId): Promise<void>`.
   - Every assignee id must pass `hasProjectAccess(projectId, id)`, else `createError` 400 `VALIDATION_ERROR` "Assignee cannot open this project".
 
@@ -195,7 +195,7 @@
 - `projects/[projectId]/[taskRef]/index.patch.ts` — `updateTask` then `notifyTaskAssigned(addedAssigneeIds)`
 - `projects/[projectId]/[taskRef]/index.delete.ts` — soft delete, member
 - `projects/[projectId]/[taskRef]/move.post.ts` — `moveTask`
-- `resolve/[ref].get.ts` — `KEY-N` → `{ projectId, taskId, key }` within the caller's active organization (via `requireAuthWithResolvedProject`'s project org); 404 "Task not found" for unknown key, no access, tool off or deleted (one message, so existence never leaks)
+- `resolve/[ref].get.ts` — `KEY-N` → `{ projectId, taskId, key }` within the caller's active organization (via `requireAuthWithResolvedProject`'s project org); 404 "Task not found" for unknown key, no access, tool off or deleted (same status and message for all of them; response timing is not made constant)
 - Test: `tests/tasks-routes.test.ts`; regenerate `server/generated/openapi-routes.ts`
 
 **Interfaces:**

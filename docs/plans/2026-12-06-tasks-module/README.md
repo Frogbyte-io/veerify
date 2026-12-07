@@ -61,8 +61,8 @@ Everyone in the workspace; creator and admins edit; Timeline layout with drag to
 occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and follow notifications,
 "Create task" on an Inbox conversation.
 
-**06 — GitHub App.** Replace the unused OAuth integration and `GITHUB_CLIENT_*`; App env and
-`docs/github-app.md`; "Sign in with GitHub" on the App's OAuth client with encrypted tokens;
+**06 — GitHub App.** Move GitHub sign-in and the project repo-connect flow (both use `GITHUB_CLIENT_*` today) onto the
+App's OAuth client with encrypted tokens; App env and `docs/github-app.md`;
 installation and `githubRepoConnection` settings in `/tasks/settings`.
 
 **07 — Sync.** HMAC webhook route, idempotent processing, routing, auto-import, outbound pushes as the

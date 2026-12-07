@@ -133,8 +133,8 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 - **Routing a new issue:**
   - Among the projects connected to the repo, a project whose label filter matches gets it. If several match, the first by connection order wins, and the others are logged.
   - Otherwise the repo's default project gets it.
-  - One task per issue, always.
-- **Auto-import:** an issue opened or assigned to someone who can access the routed project creates a task in Backlog. Access follows `project-access.ts`, so in `workspace` access mode that means any org member. The person must have a connected GitHub account to be recognised. The type comes from a `type:*` label and the priority from a `priority:*` label.
+  - One task per issue, always: the issue link is unique on (repository id, issue number), and webhook and picker imports insert on conflict do nothing.
+- **Auto-import:** an issue creates a task in Backlog the first time it has an assignee who can access the routed project, whether assigned when opened or later. Access follows `project-access.ts`, so in `workspace` access mode that means any org member. The person must have a connected GitHub account to be recognised. The type comes from a `type:*` label and the priority from a `priority:*` label.
 - Unassigned issues don't auto-import. They appear in the project's GitHub issues picker.
 - An issue assigned to nobody in the project keeps its task, with an "unassigned" badge.
 - A deleted or transferred issue keeps its task, with a "broken link" badge.
@@ -155,7 +155,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 - Compare both sides with the stored snapshot.
 - If one side changed, apply it to the other and update the snapshot.
 - If both changed to different values, change nothing. Set `task.conflict` with both versions, show a badge and a resolve dialog, and notify the assignees. The resolved value is pushed to both sides.
-- Comments use the newest edit (by timestamp) per comment. Comment conflicts are rare and low-stakes.
+- Comments use the newest edit (by timestamp) per comment, so when both sides edit the same comment the older edit is dropped. This is an accepted exception to never silently losing an edit: comment conflicts are rare and low-stakes.
 
 **Pick-and-import:** a project page lists open issues from the connected repos, filtered by "assigned to me", "unassigned" and "all", with checkboxes to import into Backlog.
 
@@ -228,7 +228,7 @@ Personal tasks live in a built-in **personal space**: the task belongs to a user
 
 - They show in My tasks and on a Personal page under _You_, and are numbered per user (shown as `ME-12` or similar: builder's call).
 - They have status, priority, dates, repeat and reminders, but no assignees, epics, product or people mentions.
-- **Moving into a project:** pick the project. The task gets that project's next key, keeps its comments, dates and recurrence, and becomes visible to the project's members. The old key redirects.
+- **Moving into a project:** pick the project. The task gets that project's next key, keeps its comments, dates and recurrence, and becomes visible to the project's members. The old key redirects. The per-user counter and the old-key redirect table are builder's decisions in Stage 03.
 - **Moving back to personal:** only the task's creator or a project admin, only if it has no GitHub link, and it is confirmed because other people lose access. Assignees and epic are cleared; comments by other people are kept but marked as such.
 - Access checks need a personal-task branch next to `project-access.ts`: owner only.
 
