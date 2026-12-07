@@ -136,24 +136,17 @@ export default {
       this.isAdding = true
       this.addError = ''
       try {
-        await $fetch(this.base, { method: 'POST', body: { domain } })
+        const response = await $fetch(this.base, { method: 'POST', body: { domain } })
+        const created = response?.data
+        if (created?.id && !this.domains.some((x) => x.id === created.id)) {
+          this.domains = [...this.domains, created]
+        }
         this.newDomain = ''
-        await this.reloadList()
         toast.success('Domain added')
       } catch (error) {
         this.addError = this.errorMessage(error, 'Failed to add domain')
       } finally {
         this.isAdding = false
-      }
-    },
-
-    async reloadList() {
-      try {
-        const response = await $fetch(this.base)
-        this.domains = response?.data?.domains || []
-        this.notifyAdmins = response?.data?.notifyAdmins !== false
-      } catch (_error) {
-        /* the add itself succeeded; the list refreshes on the next visit */
       }
     },
 
