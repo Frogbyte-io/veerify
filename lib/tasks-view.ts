@@ -289,6 +289,33 @@ export function appendTasks<T extends { id: string }>(existing: readonly T[], ne
   return [...existing, ...next.filter((task) => !seen.has(task.id))]
 }
 
+/** The most tasks the cross-project list endpoints return per request. */
+export const MAX_TASK_PAGE = 500
+
+/**
+ * Re-reads a cross-project list from the top, as many tasks as are shown (at least `min`), in pages the API
+ * accepts. A refresh then keeps everything Load more had added instead of cutting the list back to one page.
+ */
+export async function rereadTaskPages<T extends { id: string }, P>(
+  fetchPage: (offset: number, limit: number) => Promise<{ tasks?: T[]; projects?: P[]; hasMore?: boolean }>,
+  shown: number,
+  min: number
+): Promise<{ tasks: T[]; projects: P[]; hasMore: boolean }> {
+  const want = Math.max(min, shown)
+  let tasks: T[] = []
+  let projects: P[] = []
+  let hasMore = false
+  do {
+    const page = await fetchPage(tasks.length, Math.min(MAX_TASK_PAGE, want - tasks.length))
+    if (!tasks.length) projects = page.projects || []
+    const before = tasks.length
+    tasks = appendTasks(tasks, page.tasks || [])
+    hasMore = Boolean(page.hasMore)
+    if (tasks.length === before) break
+  } while (hasMore && tasks.length < want)
+  return { tasks, projects, hasMore }
+}
+
 /**
  * The task page of a task from a cross-project list. A project task names its project, so the key is looked up
  * there even when it is in another workspace; a personal key always means the viewer's own task.

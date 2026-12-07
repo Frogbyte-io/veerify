@@ -66,7 +66,7 @@
 import { apiErrorMessage } from '~/lib/api-error'
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
-import { appendTasks, groupTasksByProject } from '~/lib/tasks-view'
+import { appendTasks, groupTasksByProject, rereadTaskPages } from '~/lib/tasks-view'
 
 const PAGE = 200
 
@@ -162,11 +162,14 @@ export default {
       const request = ++this.request
       this.loadingMore = false
       try {
-        const response = await $fetch('/api/tasks/all', {
-          query: this.params(0, Math.min(500, Math.max(PAGE, this.tasks.length))),
-        })
+        const data = await rereadTaskPages(
+          (offset, limit) =>
+            $fetch('/api/tasks/all', { query: this.params(offset, limit) }).then((response) => response.data),
+          this.tasks.length,
+          PAGE
+        )
         if (request !== this.request) return
-        this.apply(response.data)
+        this.apply(data)
         this.refreshError = null
       } catch (err) {
         if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not refresh tasks')

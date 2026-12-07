@@ -109,6 +109,7 @@ import {
   myTaskFiltersToQuery,
   myTaskListParams,
   parseMyTaskFilters,
+  rereadTaskPages,
 } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
@@ -249,13 +250,17 @@ export default {
       if (this.loading) return
       const request = ++this.request
       this.loadingMore = false
-      const limit = Math.min(500, Math.max(100, this.tasks.length))
       try {
-        const response = await $fetch('/api/tasks/mine', {
-          query: { ...myTaskListParams(this.filters, 0), limit: String(limit) },
-        })
+        const data = await rereadTaskPages(
+          (offset, limit) =>
+            $fetch('/api/tasks/mine', {
+              query: { ...myTaskListParams(this.filters, offset), limit: String(limit) },
+            }).then((response) => response.data),
+          this.tasks.length,
+          100
+        )
         if (request !== this.request) return
-        this.apply(response.data)
+        this.apply(data)
         this.refreshError = null
       } catch (err) {
         if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not refresh your tasks')
