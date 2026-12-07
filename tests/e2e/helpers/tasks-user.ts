@@ -63,8 +63,12 @@ export async function createTasksTestUser(browser: Browser, label: string): Prom
       const orgs = await db.select({ id: organization.id }).from(organization).where(eq(organization.slug, slug))
       await cleanupTasksTestUsers({ organizationIds: orgs.map((row) => row.id), userIds: users.map((row) => row.id) })
     } catch (cleanupError) {
-      // Keep the setup failure first; the cleanup failure says what may be left behind.
-      throw new AggregateError([error, cleanupError], `Could not set up ${label}, nor clean up ${credentials.email}`)
+      // Both messages in one: Playwright's report shows an error's message and cause, not AggregateError's errors.
+      const message = (value: unknown) => (value instanceof Error ? value.message : String(value))
+      throw new Error(
+        `Could not set up ${label} (${message(error)}), nor clean up ${credentials.email}: ${message(cleanupError)}`,
+        { cause: error }
+      )
     }
     throw error
   } finally {
