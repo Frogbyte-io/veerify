@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
@@ -10,6 +10,19 @@ import { transferToProject } from '../../server/services/tasks/transfer'
 import { requireLinkableConversation } from '../../server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '../../server/utils/task-input'
 import { taskFixture } from './task-fixtures'
+
+// Lets a test make the conversation access check fail the way a database error would.
+const access = vi.hoisted(() => ({ failure: null as Error | null }))
+vi.mock('../../server/utils/support-access', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../server/utils/support-access')>()
+  return {
+    ...actual,
+    requireConversationAccess: (...args: Parameters<typeof actual.requireConversationAccess>) => {
+      if (access.failure) return Promise.reject(access.failure)
+      return actual.requireConversationAccess(...args)
+    },
+  }
+})
 
 const f = taskFixture('task_inbox')
 const suffix = randomUUID()
@@ -141,5 +154,17 @@ describe('tasks from Inbox conversations (real Postgres)', () => {
     const kept = await transferToProject(f.ownerId, toOwn.id, f.proj)
     expect(kept.inboxConversationId).toBe(conversationId)
     expect((await listTaskActivity(f.proj.id, toOwn.id)).map((entry) => entry.kind)).not.toContain('inbox_unlinked')
+  })
+
+  it('a failing access check fails the move instead of clearing the Inbox link', async () => {
+    const personal = await createPersonalTask(f.ownerId, { title: 'Flaky', inboxConversationId: conversationId })
+    access.failure = new Error('connection lost')
+    try {
+      await expect(transferToProject(f.ownerId, personal.id, f.proj)).rejects.toThrow('connection lost')
+    } finally {
+      access.failure = null
+    }
+    const still = await getTask({ kind: 'personal', userId: f.ownerId }, personal.id)
+    expect(still).toMatchObject({ projectId: null, inboxConversationId: conversationId })
   })
 })
