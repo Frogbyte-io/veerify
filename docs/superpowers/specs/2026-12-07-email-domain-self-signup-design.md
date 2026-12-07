@@ -16,13 +16,13 @@ onboarding.
 - A new user with a verified email on a claimed domain, who is in no workspace, sees "Join <workspace>" as the main
   action on `/onboarding`, with "Create a workspace" as a secondary link. One click makes them a `member`.
 - After joining they land in the dashboard of that workspace like an invited member would.
+- Optionally notify the workspace's owners and admins when someone joins through a domain (workspace setting).
 
 ## Non-goals
 
 - Automatic joining without a click (approach B), and request-and-approve (approach C).
 - DNS (TXT record) domain verification.
 - Joining as anything other than `member`, or picking projects/roles at join time.
-- Notifying admins when someone joins (the Members list shows them).
 - Letting someone already in a workspace switch via a domain (one workspace per person stays).
 
 ## Anti-goals
@@ -68,6 +68,12 @@ onboarding.
    accepted that this tells someone signing up with an address on the domain that the team uses Veerify.)*
 8. **Removing a domain** stops future joins only; existing members stay. If the admin who claimed it later leaves or
    changes email, the claim stays (record `createdBy` for audit only). *(My call.)*
+10. **Join notification (optional).** A workspace setting "Notify admins when someone joins"
+    (`organization.settings.signupDomainNotifyAdmins`, default **on**). When on, a successful domain join sends every
+    owner/admin an in-app notification (new `NotificationType` `member_joined`, via `createNotification`, so it also
+    goes to push), e.g. "Jane Doe joined Frogbyte" / "Signed up with jane@frogbyte.io", linking to
+    `/workspace?tab=members`. Sent after the join commits, fire-and-forget. Not gated by a personal preference key
+    beyond the global in-app switch. *(Asked for in review; default on, in-app + push rather than email, is my call.)*
 9. **Pending invitations:** if the user also has a pending invitation to the same workspace, joining marks it
    `accepted`; invitations to other workspaces are left alone (the user can no longer accept them because of the
    one-workspace rule, as today).
@@ -105,6 +111,7 @@ Routes (OpenAPI blocks like the invitation routes, `createSuccessResponse`, `cre
 | `GET /api/orgs/[slug]/signup-domains`              | owner/admin, session or key      | List domains                                     |
 | `POST /api/orgs/[slug]/signup-domains`             | owner/admin, session or key      | `{ domain }` → add (rules 1–4)                   |
 | `DELETE /api/orgs/[slug]/signup-domains/[domainId]`| owner/admin, session or key      | Remove                                           |
+| `PUT /api/orgs/[slug]/signup-domains/settings`     | owner/admin, session or key      | `{ notifyAdmins: boolean }`; GET list returns it too |
 | `GET /api/onboarding/joinable-workspace`           | session (`requireInteractiveSession`) | `{ workspace: { slug, name, logo, memberCount } \| null }` |
 | `POST /api/onboarding/join`                        | session (`requireInteractiveSession`) | `{ slug }` → join (rule 5), set the session's active organization (and active project as the invitation flow does), return the workspace |
 
@@ -118,7 +125,7 @@ ever uses the caller's own email.
 - **Workspace settings** (`components/workspace/`, new `WorkspaceSignupDomains.vue` as a `SettingsSection` on the
   Members tab, below Pending Invitations): title "Join by email domain", one-line explainer ("People who sign up with
   a verified address on these domains can join this workspace as members."), list of domains with remove, an input
-  + Add button. Owners/admins only; the input's hint names the domain of the admin's own email, and errors show the
+  + Add button, and a switch "Notify admins when someone joins". Owners/admins only; the input's hint names the domain of the admin's own email, and errors show the
   server message. Options API, skeleton while loading, error with retry.
 - **Onboarding**: with `requiresVerification`, the card shows "Verify your email to join <name>" and a resend button
   instead of Join.
@@ -144,7 +151,7 @@ ever uses the caller's own email.
 - Tests (repo's existing `tests/` style): rules (normalisation, public-domain refusal, owner-of-domain check), API
   (claim conflicts, non-admin 403, key can manage domains but cannot join, unverified user gets null/403, member of
   another workspace refused, capacity 409 with many pending invitations not blocking, pending invitation marked accepted, removed member blocked
-until re-invited, self-leave not blocked, unverified user gets `requiresVerification`).
+until re-invited, self-leave not blocked, unverified user gets `requiresVerification`, admins notified only when the setting is on).
 
 ## Left to the builder
 
