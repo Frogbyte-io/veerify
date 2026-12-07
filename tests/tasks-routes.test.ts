@@ -184,14 +184,27 @@ describe('task routes', () => {
       await route('projects/[projectId]/[taskRef]/move.post')
     )(event)
     expect(mocks.moveTaskDetailed).toHaveBeenCalledWith('p1', 't1', state.body, 'u1')
-    expect(mocks.notifyTaskFollowers).toHaveBeenCalledWith(
-      expect.objectContaining({ event: { kind: 'status', statusLabel: 'Todo' } })
-    )
+    expect(mocks.notifyTaskFollowers).toHaveBeenCalledWith({
+      task: { ...dto, status: 'todo' },
+      projectId: 'p1',
+      actor: { id: 'u1', name: 'Mara' },
+      event: { kind: 'status', statusLabel: 'Todo' },
+    })
     await (
       await route('projects/[projectId]/[taskRef]/index.delete')
     )(event)
     expect(mocks.softDeleteTask).toHaveBeenCalledWith('p1', 't1')
     expect(mocks.publishTasksChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('a move inside the same column tells no follower', async () => {
+    mocks.getTask.mockResolvedValue(dto)
+    mocks.moveTaskDetailed.mockResolvedValue({ task: dto, statusChanged: false })
+    state.body = { status: 'todo', beforeId: 't0' }
+    await (
+      await route('projects/[projectId]/[taskRef]/move.post')
+    )(event)
+    expect(mocks.notifyTaskFollowers).not.toHaveBeenCalled()
   })
 
   it('settings.get ensures the settings row', async () => {
