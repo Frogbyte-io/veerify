@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '../../server/database/drizzle'
 import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
 import { createPersonalTask, createTask, getTask, listTasksAcross, updateTask } from '../../server/services/tasks/tasks'
+import { listTaskActivity } from '../../server/services/tasks/activity'
+import { transferToProject } from '../../server/services/tasks/transfer'
 import { requireLinkableConversation } from '../../server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '../../server/utils/task-input'
 import { taskFixture } from './task-fixtures'
@@ -127,5 +129,17 @@ describe('tasks from Inbox conversations (real Postgres)', () => {
     expect(forMember).not.toContain(unrelated.id)
     // Someone without the project sees only their own personal tasks.
     expect(await list(f.memberId, [])).toEqual([membersOwn.id])
+  })
+
+  it("a personal task keeps its Inbox link only when it moves into the conversation's own project", async () => {
+    const toOther = await createPersonalTask(f.ownerId, { title: 'Elsewhere', inboxConversationId: conversationId })
+    const moved = await transferToProject(f.ownerId, toOther.id, f.other)
+    expect(moved.inboxConversationId).toBeNull()
+    expect((await listTaskActivity(f.other.id, toOther.id)).map((entry) => entry.kind)).toContain('inbox_unlinked')
+
+    const toOwn = await createPersonalTask(f.ownerId, { title: 'Home', inboxConversationId: conversationId })
+    const kept = await transferToProject(f.ownerId, toOwn.id, f.proj)
+    expect(kept.inboxConversationId).toBe(conversationId)
+    expect((await listTaskActivity(f.proj.id, toOwn.id)).map((entry) => entry.kind)).not.toContain('inbox_unlinked')
   })
 })

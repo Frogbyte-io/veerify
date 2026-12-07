@@ -17,6 +17,7 @@ export const TASK_ACTIVITY_KINDS = [
   'comment_deleted',
   'moved_to_project',
   'moved_to_personal',
+  'inbox_unlinked',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -148,6 +149,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `moved it to ${String(to)}`
     case 'moved_to_personal':
       return `moved it to personal tasks as ${String(to)}`
+    case 'inbox_unlinked':
+      return 'unlinked its Inbox conversation, which belongs to another project'
     default:
       return 'changed the task'
   }
