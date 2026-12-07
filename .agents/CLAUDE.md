@@ -261,8 +261,8 @@ Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
 - Env `GITHUB_APP_*` (six variables): all set and valid, or GitHub is off (`requireGithubApp()` answers 503).
 - An installation is linked to a workspace only by the verified install flow (`installations.ts`): never from an id
   sent by a client or from an `installation.created` webhook. One installation belongs to one workspace.
-- Installation tokens come only from `installationToken(config, row)` with a `github_installation` row read on the
-  server; they stay in memory and are never stored, logged or returned. Call GitHub through `githubRequest()`.
+- Installation tokens come only from `installationToken(config, rowId)` (`tokens.ts`), which reads the
+  `github_installation` row itself; they stay in memory and are never stored, logged or returned. Call GitHub through `githubRequest()`.
 - `/api/github/app/webhook` verifies `X-Hub-Signature-256` on the raw body before parsing and applies each
   `X-GitHub-Delivery` once (`github_webhook_delivery`, written in the same transaction as the effect).
 

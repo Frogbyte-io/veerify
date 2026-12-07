@@ -1,13 +1,7 @@
 import { createVerify } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  createAppJwt,
-  forgetInstallationTokens,
-  getAppInstallation,
-  installationToken,
-  userCanAccessInstallation,
-} from '../server/services/github/app'
+import { createAppJwt, getAppInstallation, userCanAccessInstallation } from '../server/services/github/app'
 import { readGithubAppConfig, type GithubAppConfig } from '../server/services/github/config'
 import { GithubApiError, githubRequest } from '../server/services/github/http'
 import { mockGithubFetch, TEST_GITHUB_APP_ID, TEST_GITHUB_ENV, TEST_GITHUB_PUBLIC_KEY } from './helpers/github-mock'
@@ -95,53 +89,6 @@ describe('getAppInstallation', () => {
     mockGithubFetch({ 'GET /app/installations/78': { body: { ...raw, id: 78, app_id: 1 } } })
     await expect(getAppInstallation(config, 77)).resolves.toBeNull()
     await expect(getAppInstallation(config, 78)).resolves.toBeNull()
-  })
-})
-
-describe('installationToken', () => {
-  const row = { installationId: 501, suspendedAt: null }
-
-  it('mints a token for one installation and caches it until 5 minutes before expiry', async () => {
-    const now = Date.UTC(2026, 11, 7, 12, 0, 0)
-    let minted = 0
-    const { calls } = mockGithubFetch({
-      'POST /app/installations/501/access_tokens': () => ({
-        status: 201,
-        body: { token: `ghs_${++minted}`, expires_at: new Date(now + 60 * 60_000).toISOString() },
-      }),
-    })
-    forgetInstallationTokens(501)
-    expect(await installationToken(config, row, { now })).toBe('ghs_1')
-    expect(await installationToken(config, row, { now: now + 50 * 60_000 })).toBe('ghs_1')
-    expect(await installationToken(config, row, { now: now + 56 * 60_000 })).toBe('ghs_2')
-    expect(calls).toHaveLength(2)
-    expect(calls[0].body).toBeUndefined()
-  })
-
-  it('narrows a token to repositories and caches it separately', async () => {
-    const now = Date.now()
-    const { calls } = mockGithubFetch({
-      'POST /app/installations/501/access_tokens': (call) => ({
-        status: 201,
-        body: { token: call.body ? 'ghs_repos' : 'ghs_all', expires_at: new Date(now + 3_600_000).toISOString() },
-      }),
-    })
-    forgetInstallationTokens(501)
-    expect(await installationToken(config, row, { repositoryIds: [3, 1, 3], now })).toBe('ghs_repos')
-    expect(await installationToken(config, row, { repositoryIds: [1, 3], now })).toBe('ghs_repos')
-    expect(await installationToken(config, row, { now })).toBe('ghs_all')
-    expect(calls[0].body).toEqual({ repository_ids: [3, 1] })
-    forgetInstallationTokens(501)
-    await installationToken(config, row, { now })
-    expect(calls).toHaveLength(3)
-  })
-
-  it('refuses a suspended installation without calling GitHub', async () => {
-    const { calls } = mockGithubFetch({})
-    await expect(installationToken(config, { installationId: 501, suspendedAt: new Date() })).rejects.toMatchObject({
-      status: 403,
-    })
-    expect(calls).toHaveLength(0)
   })
 })
 

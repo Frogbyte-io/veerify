@@ -48,11 +48,13 @@ Configuration and hosting; Decisions). Base: the stage 01–05 plans.
 - **No new dependency.** The App JWT is RS256 signed with `node:crypto` (`iat` 60 s in the past, `exp` 9 minutes
   ahead, `iss` the App ID). GitHub HTTP goes through one `githubRequest()` (`fetch`, `Accept:
 application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout). Tests stub `fetch`.
-- **Installation tokens are scoped to the installation and minted only from our own rows.** `installationToken(row,
-{ repositoryIds? })` takes a `github_installation` row read on the server (never an id from a request) and asks
-  GitHub for a token for that installation, narrowed to the given repositories when passed. Tokens are cached in
-  process memory per installation + repository set until 5 minutes before they expire, never written to the database
-  or logs, and dropped when the installation is unlinked, deleted or suspended.
+- **Installation tokens are scoped to the installation and minted only from our own rows.** `installationToken(config,
+rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_installation` row, reads the row itself
+  (gone or suspended → refused) and asks GitHub for a token for that row's installation, narrowed to the given
+  repositories when passed. After minting it reads the row again and drops the token if the installation was
+  disconnected or suspended meanwhile. Tokens are cached in process memory per row + repository set until 5 minutes
+  before they expire, never written to the database or logs, and dropped when the installation is unlinked, deleted
+  or suspended.
 - **Tables (new `server/database/schema/github.ts`):**
   - `github_installation`: `id`, `organization_id` (workspace, cascade), `installation_id` (bigint, **unique**: one
     installation belongs to one workspace), `account_id`, `account_login`, `account_type` (`User` /
@@ -249,12 +251,13 @@ test `tests/github-app-config.test.ts`.
 ### Task 2: JWT, HTTP client and installation tokens
 
 **Files:** `server/services/github/http.ts` (`githubRequest`, `GithubApiError`), `server/services/github/app.ts`
-(`createAppJwt`, `getAppInstallation`, `installationToken`, `forgetInstallationTokens`); test
-`tests/github-app-client.test.ts`.
+(`createAppJwt`, `getAppInstallation`), `server/services/github/tokens.ts` (`installationToken`,
+`forgetInstallationTokens`); tests `tests/github-app-client.test.ts`, `tests/integration/github-tokens.test.ts`.
 
 - [ ] Tests: JWT verifies with the public key and has `iss`, `iat`, `exp`; requests carry the headers; a 4xx/5xx
-      becomes `GithubApiError` with status (no body echoed); tokens are cached per installation + repositories,
-      refreshed near expiry and forgotten on demand.
+      becomes `GithubApiError` with status (no body echoed); tokens are cached per row + repositories,
+      refreshed near expiry and forgotten on demand; a disconnect or suspend during a mint returns and caches
+      nothing.
 - [ ] Implement; commit `feat(github): App JWT, GitHub requests and installation tokens`.
 
 ### Task 3: Verified install flow and disconnect

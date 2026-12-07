@@ -65,47 +65,6 @@ export async function getAppInstallation(config: GithubAppConfig, installationId
   }
 }
 
-const REFRESH_BEFORE_MS = 5 * 60_000
-const tokenCache = new Map<string, { token: string; expiresAt: number }>()
-
-function cacheKey(installationId: number, repositoryIds?: number[]) {
-  const repos = repositoryIds?.length ? [...new Set(repositoryIds)].sort((a, b) => a - b).join(',') : '*'
-  return `${installationId}:${repos}`
-}
-
-/**
- * A token for one installation, read from our own `github_installation` row (never an id from a request), narrowed
- * to `repositoryIds` when given. Cached until 5 minutes before it expires. Refused for a suspended installation.
- */
-export async function installationToken(
-  config: GithubAppConfig,
-  installation: { installationId: number; suspendedAt: Date | null },
-  options: { repositoryIds?: number[]; now?: number } = {}
-): Promise<string> {
-  if (installation.suspendedAt) throw new GithubApiError(403, 'The GitHub installation is suspended')
-  const now = options.now ?? Date.now()
-  const key = cacheKey(installation.installationId, options.repositoryIds)
-  const cached = tokenCache.get(key)
-  if (cached && cached.expiresAt - REFRESH_BEFORE_MS > now) return cached.token
-
-  const { data } = await githubRequest<{ token: string; expires_at: string }>(config, {
-    method: 'POST',
-    path: `/app/installations/${installation.installationId}/access_tokens`,
-    auth: { kind: 'app', jwt: createAppJwt(config, now) },
-    body: options.repositoryIds?.length ? { repository_ids: [...new Set(options.repositoryIds)] } : undefined,
-  })
-  const expiresAt = Date.parse(data?.expires_at ?? '')
-  if (!data?.token || !Number.isFinite(expiresAt)) throw new GithubApiError(502, 'GitHub sent no installation token')
-  tokenCache.set(key, { token: data.token, expiresAt })
-  return data.token
-}
-
-/** Drops every cached token of an installation (unlinked, deleted or suspended). */
-export function forgetInstallationTokens(installationId: number) {
-  const prefix = `${installationId}:`
-  for (const key of tokenCache.keys()) if (key.startsWith(prefix)) tokenCache.delete(key)
-}
-
 /** Exchanges an OAuth `code` for a user-to-server token, or `null` when GitHub refuses the code. */
 export async function exchangeOAuthCode(config: GithubAppConfig, code: string, redirectUri: string) {
   const { data } = await githubRequest<{ access_token?: string; error?: string }>(config, {

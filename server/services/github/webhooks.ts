@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { githubInstallation, githubWebhookDelivery } from '~/server/database/schema/github'
-import { forgetInstallationTokens } from './app'
+import { forgetInstallationTokens } from './tokens'
 
 /**
  * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
@@ -65,7 +65,8 @@ export async function handleWebhookDelivery(input: {
   const installation = (input.payload.installation ?? {}) as InstallationPayload
   const installationId = safeId(installation.id)
 
-  const forget = await db.transaction(async (tx) => {
+  // `null`: a duplicate; otherwise the row whose cached tokens must go (or `false`).
+  const forget = await db.transaction(async (tx): Promise<string | false | null> => {
     const [recorded] = await tx
       .insert(githubWebhookDelivery)
       .values({ deliveryId: input.deliveryId, event: input.event, action, installationId })
@@ -84,7 +85,7 @@ export async function handleWebhookDelivery(input: {
 
     if (input.event === 'installation' && action === 'deleted') {
       await tx.delete(githubInstallation).where(eq(githubInstallation.id, row.id))
-      return true
+      return row.id
     }
 
     const update: Partial<typeof githubInstallation.$inferInsert> = { ...accountDetails(installation) }
@@ -98,10 +99,10 @@ export async function handleWebhookDelivery(input: {
       .update(githubInstallation)
       .set({ ...update, updatedAt: new Date() })
       .where(eq(githubInstallation.id, row.id))
-    return action === 'suspend'
+    return action === 'suspend' ? row.id : false
   })
 
   if (forget === null) return 'duplicate'
-  if (forget && installationId) forgetInstallationTokens(installationId)
+  if (forget) forgetInstallationTokens(forget)
   return 'processed'
 }

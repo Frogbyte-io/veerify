@@ -9,7 +9,6 @@ import { getOrganizationRole, isOrganizationAdminRole } from '~/server/utils/pro
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import {
   exchangeOAuthCode,
-  forgetInstallationTokens,
   getAppInstallation,
   revokeUserToken,
   userAdministersAccount,
@@ -19,6 +18,7 @@ import {
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { nonceMatches, type InstallState } from './install-state'
+import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
 
@@ -298,7 +298,7 @@ export async function unlinkInstallation(organizationId: string, id: string) {
   const [removed] = await db
     .delete(githubInstallation)
     .where(and(eq(githubInstallation.id, id), eq(githubInstallation.organizationId, organizationId)))
-    .returning({ installationId: githubInstallation.installationId })
+    .returning({ id: githubInstallation.id })
   if (!removed) {
     throw createError({
       statusCode: 404,
@@ -306,5 +306,5 @@ export async function unlinkInstallation(organizationId: string, id: string) {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'GitHub installation not found'),
     })
   }
-  forgetInstallationTokens(removed.installationId)
+  forgetInstallationTokens(removed.id)
 }
