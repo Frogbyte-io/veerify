@@ -134,6 +134,41 @@ export async function userCanAccessInstallation(config: GithubAppConfig, userTok
   return false
 }
 
+/**
+ * Whether the user behind `userToken` administers the installation's account on GitHub: they are that personal
+ * account, or an active admin of that organization. `/user/installations` alone also lists installations a user
+ * only collaborates on or is an ordinary member of.
+ */
+export async function userAdministersAccount(
+  config: GithubAppConfig,
+  userToken: string,
+  installation: Pick<AppInstallation, 'accountId' | 'accountLogin' | 'accountType'>
+): Promise<boolean> {
+  if (installation.accountType === 'User') {
+    const { data } = await githubRequest<{ id?: number }>(config, {
+      path: '/user',
+      auth: { kind: 'user', token: userToken },
+    })
+    return typeof data?.id === 'number' && data.id === installation.accountId
+  }
+  if (installation.accountType !== 'Organization' || !installation.accountLogin) return false
+  try {
+    const { data } = await githubRequest<{ state?: string; role?: string; organization?: { id?: number } }>(config, {
+      path: `/user/memberships/orgs/${encodeURIComponent(installation.accountLogin)}`,
+      auth: { kind: 'user', token: userToken },
+    })
+    return (
+      data?.state === 'active' &&
+      data.role === 'admin' &&
+      (data.organization?.id === undefined || data.organization.id === installation.accountId)
+    )
+  } catch (error) {
+    // Not a member (404) or not visible (403): not an admin.
+    if (error instanceof GithubApiError && (error.status === 403 || error.status === 404)) return false
+    throw error
+  }
+}
+
 /** Revokes a user token we no longer need. Best effort: a failure only leaves it to expire. */
 export async function revokeUserToken(config: GithubAppConfig, userToken: string) {
   try {

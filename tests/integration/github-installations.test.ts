@@ -14,11 +14,16 @@ const config = readGithubAppConfig(TEST_GITHUB_ENV) as GithubAppConfig
 const REDIRECT = 'http://localhost:3000/api/github/app/authorize'
 const APP_ID = Number(TEST_GITHUB_APP_ID)
 
-/** Fake GitHub: the user can access `userInstallations`; `/app/installations/:id` knows `appInstallations`. */
+/**
+ * Fake GitHub: the user (`githubUserId`, default 555) can access `userInstallations`; `/app/installations/:id` knows
+ * `appInstallations`; the user's membership of each organization account is `membership` (default active admin).
+ */
 function fakeGithub(options: {
   userInstallations: number[]
   appInstallations?: Record<number, object>
   code?: string
+  githubUserId?: number
+  membership?: { status?: number; state?: string; role?: string }
 }) {
   const raw = (id: number) => ({
     id,
@@ -36,9 +41,14 @@ function fakeGithub(options: {
         ? { body: { total_count: 1, installations: options.userInstallations.map(raw) } }
         : { status: 401 },
     'DELETE /applications/Iv23liTEST/token': { status: 204 },
+    'GET /user': { body: { id: options.githubUserId ?? 555, login: 'octo' } },
   }
+  const membership = { state: 'active', role: 'admin', ...options.membership }
   for (const id of options.userInstallations) {
     routes[`GET /app/installations/${id}`] = { body: { ...raw(id), ...(options.appInstallations?.[id] ?? {}) } }
+    routes[`GET /user/memberships/orgs/acct-${id}`] = membership.status
+      ? { status: membership.status }
+      : { body: { state: membership.state, role: membership.role, organization: { id: id + 1 } } }
   }
   return mockGithubFetch(routes)
 }
@@ -95,6 +105,27 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
 
   it('refuses an installation GitHub does not list for the user, and writes nothing', async () => {
     fakeGithub({ userInstallations: [ids[2]] })
+    const state = pending(fx.ownerId, ids[1])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('denied')
+    expect(await rows(ids[1])).toHaveLength(0)
+  })
+
+  it('refuses an organization installation unless the user is an active admin of that organization', async () => {
+    for (const membership of [{ role: 'member' }, { state: 'pending' }, { status: 404 }, { status: 403 }]) {
+      fakeGithub({ userInstallations: [ids[1]], membership })
+      const state = pending(fx.ownerId, ids[1])
+      await expect(
+        completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+      ).resolves.toBe('denied')
+    }
+    expect(await rows(ids[1])).toHaveLength(0)
+  })
+
+  it('refuses a personal-account installation of another GitHub user', async () => {
+    const personal = { account: { id: 777, login: 'someone-else', type: 'User' } }
+    fakeGithub({ userInstallations: [ids[1]], appInstallations: { [ids[1]]: personal }, githubUserId: 555 })
     const state = pending(fx.ownerId, ids[1])
     await expect(
       completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
@@ -159,6 +190,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
       appInstallations: {
         [ids[0]]: { account: { id: 5, login: 'renamed', type: 'User' }, suspended_at: '2026-12-01T00:00:00Z' },
       },
+      githubUserId: 5,
     })
     const again = pending(fx.ownerId, ids[0])
     await expect(

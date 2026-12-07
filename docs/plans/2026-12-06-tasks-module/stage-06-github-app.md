@@ -74,7 +74,10 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
   3. `GET /api/github/app/authorize?code&state` requires `state` to equal the cookie's nonce (strict) and the same
      user, exchanges the code for a user-to-server token, and links the installation only if
      **`GET /user/installations` lists it** (the user can administer that installation on GitHub) and
-     **`GET /app/installations/{id}` with the App JWT** confirms it belongs to this App. The account and
+     **`GET /app/installations/{id}` with the App JWT** confirms it belongs to this App, and the user
+     **administers the installation's account**: for a personal account `GET /user` is that account, for an
+     organization `GET /user/memberships/orgs/{org}` is `state: active`, `role: admin` (`/user/installations` alone
+     also lists installations of collaborators and ordinary members). The account and
      repository selection come from GitHub's answer, never from query parameters. The user token is used only for
      this check, revoked right after (best effort) and never stored. The cookie is cleared on every outcome.
   4. The caller is re-checked as a workspace admin in step 3 (roles can change in 15 minutes). The browser returns
@@ -178,7 +181,7 @@ development if you want to try it locally). Never commit any of these values.
    - **Webhook:** Active; **Webhook URL** `https://app.veerify.io/api/github/app/webhook`; **Webhook secret**: a
      random value, for example `openssl rand -hex 32`.
    - **Repository permissions:** Issues **Read and write**; Metadata **Read-only** (required). Nothing else.
-   - **Organization permissions:** none.
+   - **Organization permissions:** Members **Read-only** (to check the installing user is an organization admin).
    - **Account permissions:** Email addresses **Read-only**.
    - **Subscribe to events:** Issues, Issue comment. (Installation, installation repositories and authorization
      revoked events are sent to every App without a checkbox.)

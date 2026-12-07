@@ -30,7 +30,7 @@ dashboard URL (`BETTER_AUTH_URL`).
    | Webhook URL                                            | `https://veerify.example.com/api/github/app/webhook`      |
    | Webhook secret                                         | A random value, for example `openssl rand -hex 32`        |
    | Repository permissions                                 | Issues: **Read and write**; Metadata: **Read-only**       |
-   | Organization permissions                               | None                                                      |
+   | Organization permissions                               | Members: **Read-only**                                    |
    | Account permissions                                    | Email addresses: **Read-only**                            |
    | Subscribe to events                                    | **Issues**, **Issue comment**                             |
    | Where can this GitHub App be installed?                | Any account (or "Only on this account" for a private App) |
@@ -64,8 +64,9 @@ webhook secret on GitHub and update the env together.
 2. GitHub returns to the **Setup URL** with an installation id. Veerify keeps it only as a candidate and sends the
    browser through GitHub's OAuth page (no prompt when the user already authorized the App).
 3. The **OAuth callback** links the installation only if the OAuth `state` matches the cookie, the same user is still a
-   workspace admin, GitHub lists the installation among the user's installations, and the App JWT reads it as this
-   App's. The OAuth token is revoked right after; nothing from the browser is trusted.
+   workspace admin, GitHub lists the installation among the user's installations, the App JWT reads it as this
+   App's, and the user administers its account (is that personal account, or an active admin of that organization;
+   this is what needs the Members permission). The OAuth token is revoked right after; nothing from the browser is trusted.
 
 One installation belongs to one workspace. Disconnecting in Veerify keeps the App installed on GitHub; uninstall it
 from the installation's settings on GitHub. Uninstalling or suspending on GitHub reaches Veerify by webhook.

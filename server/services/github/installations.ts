@@ -11,6 +11,7 @@ import {
   forgetInstallationTokens,
   getAppInstallation,
   revokeUserToken,
+  userAdministersAccount,
   userCanAccessInstallation,
   type AppInstallation,
 } from './app'
@@ -76,7 +77,8 @@ export function acceptSetup(
 /**
  * The OAuth callback. Links `state.installationId` to `state.organizationId` only when: `state` matches the
  * cookie's nonce and user, the user is still a workspace owner/admin, GitHub lists the installation among the
- * user's (`/user/installations`), and the App JWT reads it as this App's. The user token is revoked afterwards
+ * user's (`/user/installations`), the App JWT reads it as this App's, and the user administers its account (is
+ * the personal account, or an active admin of the organization). The user token is revoked afterwards
  * and never stored.
  */
 export async function completeInstall(
@@ -108,6 +110,14 @@ export async function completeInstall(
     }
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation) return 'denied'
+    if (!(await userAdministersAccount(config, userToken, installation))) {
+      logger.warn('GitHub install refused: the user does not administer the GitHub account', {
+        userId,
+        organizationId: state.organizationId,
+        installationId: state.installationId,
+      })
+      return 'denied'
+    }
     return await linkInstallation(state.organizationId, userId, installation)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
