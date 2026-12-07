@@ -6,6 +6,7 @@
       :model-value="modelValue"
       :class="textareaClass"
       :placeholder="placeholder"
+      :aria-label="ariaLabel"
       :disabled="disabled"
       :data-testid="testid"
       @update:model-value="onInput"
@@ -51,6 +52,7 @@ export default {
     members: { type: Array, default: () => [] },
     id: { type: String, default: undefined },
     placeholder: { type: String, default: '' },
+    ariaLabel: { type: String, default: undefined },
     disabled: { type: Boolean, default: false },
     testid: { type: String, default: undefined },
     textareaClass: { type: String, default: '' },
@@ -98,7 +100,7 @@ export default {
     },
     /** Caret moves (arrows, Home, End) close or move the picker; Up/Down are its own keys while open. */
     onKeyup(event) {
-      if (this.picker && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) return
+      if (this.matches.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) return
       // Escape closed the picker on keydown; its keyup must not open it again.
       if (event.key === 'Escape') return
       this.updatePicker()
