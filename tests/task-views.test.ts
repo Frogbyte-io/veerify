@@ -17,6 +17,7 @@ describe('defaultViewState', () => {
       type: '',
       priority: '',
       epic: '',
+      due: '',
       scale: 'week',
       lanes: 'epic',
     })
@@ -25,6 +26,7 @@ describe('defaultViewState', () => {
       assignee: '',
       type: '',
       priority: '',
+      due: '',
       scale: 'week',
       lanes: 'project',
     })
@@ -34,6 +36,7 @@ describe('defaultViewState', () => {
       project: '',
       status: '',
       type: '',
+      due: '',
       group: 'project',
       scale: 'week',
       lanes: 'project',
@@ -47,14 +50,14 @@ describe('parseViewConfig', () => {
       parseViewConfig('project', {
         layout: 'gantt',
         grouping: 'status',
-        filters: { type: 'nope', epic: 'e1', assignee: 'me', x: '1' },
+        filters: { type: 'nope', epic: 'e1', assignee: 'me', due: 'soon', x: '1' },
         properties: ['key', 'secret', 'key', 3],
         timeline: { scale: 'year', lanes: 'assignee', x: 1 },
       })
     ).toEqual({
       layout: 'board',
       grouping: 'none',
-      filters: { assignee: 'me', type: '', priority: '', epic: 'e1' },
+      filters: { assignee: 'me', type: '', priority: '', epic: 'e1', due: '' },
       properties: ['key'],
       timeline: { scale: 'week', lanes: 'assignee' },
     })
@@ -74,14 +77,16 @@ describe('parseViewConfig', () => {
     expect(parseViewConfig('all', { layout: 'board', filters: { priority: 'high' } })).toEqual({
       layout: 'list',
       grouping: 'project',
-      filters: { assignee: '', type: '', priority: 'high' },
+      filters: { assignee: '', type: '', priority: 'high', due: '' },
       properties: [],
       timeline: { scale: 'week', lanes: 'project' },
     })
-    expect(parseViewConfig('mine', { grouping: 'status', filters: { assignee: 'u1', status: 'todo' } })).toEqual({
+    expect(
+      parseViewConfig('mine', { grouping: 'due', filters: { assignee: 'u1', status: 'todo', due: 'overdue' } })
+    ).toEqual({
       layout: 'list',
-      grouping: 'status',
-      filters: { assignee: 'me', project: '', status: 'todo', type: '' },
+      grouping: 'due',
+      filters: { assignee: 'me', project: '', status: 'todo', type: '', due: 'overdue' },
       properties: [],
       timeline: { scale: 'week', lanes: 'project' },
     })
@@ -99,6 +104,7 @@ describe('parseViewConfig', () => {
       type: 'bug',
       priority: 'high',
       epic: 'none',
+      due: 'today',
       scale: 'month',
       lanes: 'assignee',
     }
@@ -109,7 +115,8 @@ describe('parseViewConfig', () => {
       project: 'personal',
       status: 'done',
       type: '',
-      group: 'status',
+      due: 'none',
+      group: 'due',
       scale: 'week',
       lanes: 'assignee',
     }
@@ -118,7 +125,16 @@ describe('parseViewConfig', () => {
 })
 
 describe('applyViewQuery', () => {
-  const base = { layout: 'list', assignee: 'me', type: 'bug', priority: '', epic: '', scale: 'week', lanes: 'epic' }
+  const base = {
+    layout: 'list',
+    assignee: 'me',
+    type: 'bug',
+    priority: '',
+    epic: '',
+    due: '',
+    scale: 'week',
+    lanes: 'epic',
+  }
 
   it('takes the base for keys the URL does not carry', () => {
     expect(applyViewQuery('project', base, {})).toEqual(base)
@@ -146,7 +162,16 @@ describe('applyViewQuery', () => {
 })
 
 describe('changedViewKeys and viewQuery', () => {
-  const base = { layout: 'board', assignee: '', type: 'bug', priority: '', epic: '', scale: 'week', lanes: 'epic' }
+  const base = {
+    layout: 'board',
+    assignee: '',
+    type: 'bug',
+    priority: '',
+    epic: '',
+    due: '',
+    scale: 'week',
+    lanes: 'epic',
+  }
 
   it('finds nothing for an unchanged view', () => {
     expect(changedViewKeys('project', base, base)).toEqual([])
@@ -160,7 +185,7 @@ describe('changedViewKeys and viewQuery', () => {
   })
 
   it('round-trips through applyViewQuery', () => {
-    const state = { ...base, layout: 'timeline', type: '', priority: 'urgent', scale: 'month' }
+    const state = { ...base, layout: 'timeline', type: '', priority: 'urgent', due: 'next7', scale: 'month' }
     expect(applyViewQuery('project', base, viewQuery('project', state, base, 'v1'))).toEqual(state)
   })
 
