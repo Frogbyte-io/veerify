@@ -288,22 +288,24 @@ Uses `drizzle-orm/node-postgres` with a raw `pg` `Client`. Connection parameters
 
 ### Schema — `server/database/schema/auth.ts`
 
-Eight tables, all defined with `pgTable` from `drizzle-orm/pg-core`:
+Ten tables, all defined with `pgTable` from `drizzle-orm/pg-core`:
 
-| Table          | Key Columns                                                           | Notes                                      |
-| -------------- | --------------------------------------------------------------------- | ------------------------------------------ |
-| `user`         | id, name, email (unique), emailVerified, twoFactorEnabled             | Core identity                              |
-| `session`      | id, token (unique), userId (FK→user), expiresAt, activeOrganizationId | Auth sessions                              |
-| `account`      | id, accountId, providerId, userId (FK→user), password                 | Stores credential per provider             |
-| `verification` | id, identifier, value, expiresAt                                      | Email verification & password reset tokens |
-| `organization` | id, name, slug (unique), logo                                         | Multi-tenant orgs                          |
-| `member`       | id, organizationId (FK→organization), userId (FK→user), role          | Org membership                             |
-| `invitation`   | id, organizationId, email, role, status, inviterId, expiresAt         | Pending invites                            |
-| `twoFactor`    | id, userId (FK→user), secret, backupCodes                             | TOTP 2FA                                   |
+| Table                        | Key Columns                                                           | Notes                                           |
+| ---------------------------- | --------------------------------------------------------------------- | ----------------------------------------------- |
+| `user`                       | id, name, email (unique), emailVerified, twoFactorEnabled             | Core identity                                   |
+| `session`                    | id, token (unique), userId (FK→user), expiresAt, activeOrganizationId | Auth sessions                                   |
+| `account`                    | id, accountId, providerId, userId (FK→user), password                 | Stores credential per provider                  |
+| `verification`               | id, identifier, value, expiresAt                                      | Email verification & password reset tokens      |
+| `organization`               | id, name, slug (unique), logo                                         | Multi-tenant orgs                               |
+| `member`                     | id, organizationId (FK→organization), userId (FK→user), role          | Org membership                                  |
+| `invitation`                 | id, organizationId, email, role, status, inviterId, expiresAt         | Pending invites                                 |
+| `twoFactor`                  | id, userId (FK→user), secret, backupCodes                             | TOTP 2FA                                        |
+| `organization_signup_domain` | id, organizationId (FK→organization), domain (unique), createdBy      | Email domain a workspace claims for self-signup |
+| `organization_signup_block`  | id, organizationId, userId (unique together), createdBy               | Removed member may not rejoin by domain         |
 
 App feedback keys (`project_api_key`: project + product scoped, SHA-256 hash only stored) live in `server/database/schema/feedback.ts`, not `auth.ts`.
 
-Self-signup by email domain: `organization_signup_domain` (one claimed domain per row, globally unique, `createdBy` audit only) and `organization_signup_block` (workspace + user: set when another member removes someone, not on leaving; cleared when an invitation is accepted (same transaction) or by `afterAddMember` for the live membership, never by a stale one). Both in `schema/auth.ts`; rules in `server/services/organization-signup-domain-rules.ts`, logic in `organization-signup-domains.ts` and `organization-membership.ts`. Invitations are accepted only through `POST /api/invitations/[id]/accept` (`acceptOrganizationInvitation`), which takes the workspace row lock and then a per-user advisory lock, like the domain join, so one person never ends up with two memberships; Better-Auth's own accept route is refused by `beforeAcceptInvitation`. UI: `WorkspaceSignupDomains` (Workspace settings → Members), `/onboarding`.
+Self-signup by email domain: `organization_signup_domain` (one claimed domain per row, globally unique, `createdBy` audit only) and `organization_signup_block` (workspace + user: set when another member removes someone, not on leaving; cleared when an invitation is accepted (same transaction) or by `afterAddMember` through `clearSignupBlock`, only while that exact member row still exists, never by a stale one). Both in `schema/auth.ts`; rules in `server/services/organization-signup-domain-rules.ts`, logic in `organization-signup-domains.ts` and `organization-membership.ts`. Invitations are accepted only through `POST /api/invitations/[id]/accept` (`acceptOrganizationInvitation`), which takes the workspace row lock and then a per-user advisory lock, like the domain join. Domain join and invitation acceptance run one after the other per user under these locks and refuse a user who is already in a workspace; this is not a global one-workspace rule (users can still create additional workspaces). Better-Auth's own accept route is refused by `beforeAcceptInvitation`. UI: `WorkspaceSignupDomains` (Workspace settings → Members), `/onboarding`.
 
 ### Migration Workflow
 
@@ -553,8 +555,8 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/invitations/[id]/accept`                                                          | Required | Browser session only; the invited address, in no workspace, with a free seat (Better-Auth's accept is refused)                                                                                                         |
 | `PATCH`/`DELETE /api/orgs/[slug]/members/[memberId]`                                         | Required | Owners change anyone; admins plain members only; never the last owner (`organization-membership.ts`)                                                                                                                   |
 | `/api/orgs/[slug]/signup-domains` (+ `/[domainId]`, `/settings`)                             | Required | Owners/admins, keys too: claim, list, remove email domains; `PUT /settings` `{ notifyAdmins }`. Public providers refused. POST also needs the caller's own verified email on that domain (else 403 `DOMAIN_NOT_YOURS`) |
-| `GET /api/onboarding/joinable-workspace`                                                     | Required | Browser session only; workspace claiming your email domain, or null (in a workspace, removed from it); unverified email gets `requiresVerification`                                                                    |
-| `POST /api/onboarding/join`                                                                  | Required | Browser session only, verified email, no workspace yet (one per person); 50-member cap; refused after removal (`organization_signup_block`)                                                                            |
+| `GET /api/onboarding/joinable-workspace`                                                     | Required | Browser session only; workspace claiming your email domain, or `workspace: null` (none claims it, in a workspace, removed from it); `requiresVerification` if unverified, `isFull` at the member cap                   |
+| `POST /api/onboarding/join`                                                                  | Required | Browser session only, verified email, not in any workspace yet; 50-member cap; refused after removal (`organization_signup_block`)                                                                                     |
 | `/api/user/api-keys` (+ `/[keyId]`)                                                          | Required | Browser session only (`requireInteractiveSession`); 403 for personal keys. Max 25 active keys per user                                                                                                                 |
 | `POST /api/device/code`, `POST /api/device/token`                                            | Public   | Device login start and poll; rate limited per IP; errors are RFC 8628 bodies                                                                                                                                           |
 | `/api/device/requests/[userCode]` (+ `/approve`, `/deny`)                                    | Required | Browser session only; approving mints a 90-day personal key                                                                                                                                                            |

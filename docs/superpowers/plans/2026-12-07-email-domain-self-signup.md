@@ -1,5 +1,9 @@
 # Email-domain self-signup Implementation Plan
 
+> **Note:** This is the original implementation plan, kept for history. Review changed several parts (block clearing
+> by member id, app-owned invitation accept under the workspace + per-user locks, `notifyUser` for notifications).
+> The spec (`docs/superpowers/specs/2026-12-07-email-domain-self-signup-design.md`) and the code are authoritative.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Workspace owners/admins claim email domains; verified new users on a claimed domain join the workspace as members with one click on `/onboarding`, with an optional admin notification.

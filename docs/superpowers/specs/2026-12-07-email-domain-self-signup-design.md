@@ -45,8 +45,10 @@ onboarding.
    the actor. _(Decided in conversation.)_
 2. **Public mail domains are refused** (400 `PUBLIC_EMAIL_DOMAIN`) from a built-in list (gmail.com, googlemail.com,
    outlook.com, hotmail.com, live.com, msn.com, yahoo.com, icloud.com, me.com, mac.com, aol.com, proton.me,
-   protonmail.com, `gmx.*`, mail.com, `yandex.*`, zoho.com, hey.com, fastmail.com and similar). Rule 1 alone would let a
-   gmail user claim gmail.com. _(My call.)_
+   protonmail.com, `gmx.*`, mail.com, `yandex.*`, zoho.com, hey.com, fastmail.com, the Mail.ru family, ...). The list
+   lives in `server/services/organization-signup-domain-rules.ts`, is covered by a table test
+   (`tests/organization-signup-domain-rules.test.ts`), and is extended there. Rule 1 alone would let a gmail user claim
+   gmail.com. _(My call.)_
 3. **A domain belongs to at most one workspace** (unique on the domain). A second workspace gets 409
    `DOMAIN_ALREADY_CLAIMED`. This keeps onboarding to a single match. _(My call.)_
 4. **Matching is exact** on the lower-cased domain after the last `@`; no subdomain wildcard (`eu.acme.com` does not
@@ -62,15 +64,16 @@ onboarding.
    admin invitation still works, and accepting it (or a direct re-add) clears the block. Leaving voluntarily does
    not block. _(Decided in conversation.)_
 7. **Unverified users are asked to verify.** If the user's email is on a claimed domain but not yet verified,
-   `joinable-workspace` returns the workspace with `requiresVerification: true`; onboarding shows "Verify your email
-   to join <name>" with a resend button (existing Better-Auth `sendVerificationEmail`, `callbackURL: '/onboarding'`)
-   and the create-workspace link below. Joining itself still requires verification. _(Decided in conversation;
-   accepted that this tells someone signing up with an address on the domain that the team uses Veerify.)_
+   `joinable-workspace` returns the workspace with `requiresVerification: true` inside the `workspace` object;
+   onboarding shows "Verify your email to join <name>" with a resend button (existing Better-Auth
+   `sendVerificationEmail` to the session's current address, `callbackURL: '/onboarding'`) and the create-workspace
+   link below. Joining itself still requires verification. _(Decided in conversation; accepted that this tells
+   someone signing up with an address on the domain that the team uses Veerify.)_
 8. **Removing a domain** stops future joins only; existing members stay. If the admin who claimed it later leaves or
    changes email, the claim stays (record `createdBy` for audit only). _(My call.)_
 9. **Join notification (optional).** A workspace setting "Notify admins when someone joins"
    (`organization.settings.signupDomainNotifyAdmins`, default **on**). When on, a successful domain join sends every
-   owner/admin an in-app notification (new `NotificationType` `member_joined`, via `createNotification`, so it also
+   owner/admin an in-app notification (new `NotificationType` `member_joined`, via `notifyUser`, so it also
    goes to push), e.g. "Jane Doe joined Frogbyte" / "Signed up with jane@frogbyte.io", linking to
    `/workspace?tab=members`. Sent after the join commits, fire-and-forget. Not gated by a personal preference key
    beyond the global in-app switch. _(Asked for in review; default on, in-app + push rather than email, is my call.)_
@@ -90,19 +93,35 @@ New table `organization_signup_domain` in `server/database/schema/auth.ts` (next
 | `createdBy`      | text FK   | → user, set null on delete     |
 | `createdAt`      | timestamp |                                |
 
-New table `organization_signup_block` (`organizationId` FK cascade, `userId` FK cascade, `createdBy`, `createdAt`,
-unique on `organizationId + userId`): written by `removeOrganizationMember` when the removal is by another member
-(not self-leave), deleted when that user becomes a member again by invitation or re-add.
+New table `organization_signup_block` (`id` text PK, `organizationId` FK cascade, `userId` FK cascade, `createdBy`,
+`createdAt`, unique on `organizationId + userId`): written by `removeOrganizationMember` when the removal is by another
+member (not self-leave), deleted when that user becomes a member again by invitation (same transaction) or re-add
+(`clearSignupBlock`, only while that exact member row still exists).
 
 Migration via `yarn db:generate` (never hand-written). Mirror in `auth-schema.ts` is not needed (not a Better-Auth
 table) unless the builder finds the mirror must stay identical.
 
 ## Server
 
-Service `server/services/organization-signup-domains.ts` (rules as pure functions in the `-rules.ts` file so they are
-unit-testable): `listSignupDomains`, `addSignupDomain`, `removeSignupDomain`, `findJoinableWorkspace(user)`,
-`joinWorkspaceByDomain(user, organizationId)`. Joining reuses `lockWorkspace` / capacity check from
-`organization-membership.ts` (export what's needed rather than duplicating).
+Pure rules (normalisation, public domains, claim check, join capacity, notify setting) are in
+`server/services/organization-signup-domain-rules.ts`.
+
+`server/services/organization-signup-domains.ts` manages claims under the workspace lock for owners/admins:
+`listSignupDomains`, `addSignupDomain`, `removeSignupDomain`, `setSignupDomainNotifyAdmins`.
+
+Everything that makes someone a member lives in `server/services/organization-membership.ts`:
+
+- `findJoinableWorkspace(userId)`: the workspace claiming the caller's own email domain, or null.
+- `joinWorkspaceByDomain({ userId, slug })`: joins as `member`, then notifies admins (`notifyUser`) after the commit.
+- `acceptOrganizationInvitation({ invitationId, userId })`: behind the app-owned `POST /api/invitations/[id]/accept`;
+  Better-Auth's own accept route is refused (`beforeAcceptInvitation` in `lib/auth.ts`).
+- `removeOrganizationMember` writes the removal block; `clearSignupBlock({ organizationId, userId, memberId })` lifts
+  it from Better-Auth `afterAddMember`, only while that member row still exists.
+
+Joining and accepting take the workspace row lock (`lockWorkspaceForJoin`, no actor check) and then a per-user
+advisory lock, so the two run one after the other for the same user and both refuse a user who is already in a
+workspace. Creating another workspace is not covered by this and stays allowed. Everything is re-checked under the
+locks, including the 50-member cap.
 
 Routes (OpenAPI blocks like the invitation routes, `createSuccessResponse`, `createError`, rate limited):
 
@@ -112,12 +131,15 @@ Routes (OpenAPI blocks like the invitation routes, `createSuccessResponse`, `cre
 | `POST /api/orgs/[slug]/signup-domains`              | owner/admin, session or key           | `{ domain }` → add (rules 1–4)                                                                                                           |
 | `DELETE /api/orgs/[slug]/signup-domains/[domainId]` | owner/admin, session or key           | Remove                                                                                                                                   |
 | `PUT /api/orgs/[slug]/signup-domains/settings`      | owner/admin, session or key           | `{ notifyAdmins: boolean }`; GET list returns it too                                                                                     |
-| `GET /api/onboarding/joinable-workspace`            | session (`requireInteractiveSession`) | `{ workspace: { slug, name, logo, memberCount } \| null }`                                                                               |
+| `GET /api/onboarding/joinable-workspace`            | session (`requireInteractiveSession`) | `{ workspace: { id, slug, name, logo, memberCount, requiresVerification, isFull } \| null }`                                             |
 | `POST /api/onboarding/join`                         | session (`requireInteractiveSession`) | `{ slug }` → join (rule 5), set the session's active organization (and active project as the invitation flow does), return the workspace |
 
-`joinable-workspace` returns `{ workspace, requiresVerification }` or null; null (not 4xx) for users already in a
-workspace, blocked users or no match, so onboarding can
-call it unconditionally. Members of other workspaces must not be able to enumerate claimed domains: the lookup only
+`joinable-workspace` returns `{ workspace }`; `workspace` is null (not 4xx) for users already in a workspace, blocked
+users or when no workspace claims the domain, so onboarding can call it unconditionally. Inside `workspace`,
+`requiresVerification` is true while the caller's email is unverified (rule 7) and `isFull` is true at the 50-member
+cap: onboarding then says "<name> has reached its member limit. Ask an admin to make room." with Join disabled and
+"Create a new workspace instead" still available. Joining re-checks the cap under the lock either way. Members of other
+workspaces must not be able to enumerate claimed domains: the lookup only
 ever uses the caller's own email.
 
 ## UI
