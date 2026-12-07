@@ -7,6 +7,7 @@ import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } fr
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
+import { restoreTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import { lockTaskSpaces, personalSpace, projectSpace, spaceColumns } from './space'
 import { lastPosition, lockedTaskRow, spaceInfo, taskToDto, type TaskDto } from './tasks'
@@ -51,6 +52,7 @@ export async function transferToProject(
       .where(eq(task.id, taskId))
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
+    await restoreTaskMentions(tx, taskId)
     await recordTaskActivity(tx, taskId, ownerUserId, [
       {
         kind: 'moved_to_project',

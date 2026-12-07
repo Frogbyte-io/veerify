@@ -6,11 +6,11 @@ import { db } from '../../server/database/drizzle'
 import { feedback, project } from '../../server/database/schema/feedback'
 import { epic, task, taskAssignee, taskFeedbackLink, taskMention } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
-import { createTaskComment, listTaskComments } from '../../server/services/tasks/comments'
+import { createTaskComment, listTaskComments, updateTaskComment } from '../../server/services/tasks/comments'
 import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
 import { personalSpace } from '../../server/services/tasks/space'
-import { createPersonalTask, createTask, getTask } from '../../server/services/tasks/tasks'
+import { createPersonalTask, createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal, transferToProject } from '../../server/services/tasks/transfer'
 import { formatMention } from '../../lib/task-mentions'
 import { taskFixture } from './task-fixtures'
@@ -132,6 +132,25 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
       })
     }
     expect(await resolveTaskKey(f.memberId, f.orgId, inProject.key)).toBeNull()
+  })
+
+  it('mentions already in the text survive a round trip: no new notifications, edits keep working', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Mentions', description: `${mention(f.memberId)} look` })
+    const { comment } = await createTaskComment(f.proj.id, t.id, f.ownerId, { body: `${mention(f.memberId)} hi` })
+    await transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true })
+    // Into a project where the mentioned member cannot open it.
+    await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.other.id))
+    try {
+      await transferToProject(f.ownerId, t.id, f.other)
+      const edited = await updateTask(f.other.id, t.id, f.ownerId, { description: `${mention(f.memberId)} look again` })
+      expect(edited.mentionedUserIds).toEqual([])
+      const commentEdit = await updateTaskComment(f.other.id, t.id, comment.id, f.ownerId, {
+        body: `${mention(f.memberId)} hi again`,
+      })
+      expect(commentEdit.mentionedUserIds).toEqual([])
+    } finally {
+      await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.other.id))
+    }
   })
 
   it('two opposite transfers by one user at once both finish with unique numbers', async () => {
