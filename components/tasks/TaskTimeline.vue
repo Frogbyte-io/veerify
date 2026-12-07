@@ -365,8 +365,8 @@ export default {
       const rect = canvas.getBoundingClientRect()
       if (event.clientY < rect.top || event.clientY > rect.bottom) return null
       // The Task column is sticky: over it, the days behind it are hidden.
-      const visibleLeft = canvas.parentElement ? canvas.parentElement.getBoundingClientRect().left : rect.left
-      if (event.clientX < visibleLeft + this.labelWidth) return null
+      const visible = (canvas.parentElement || canvas).getBoundingClientRect()
+      if (event.clientX < visible.left + this.labelWidth || event.clientX >= visible.right) return null
       const x = event.clientX - rect.left - this.labelWidth
       if (x < 0) return null
       return this.range.days[dayFromOffset(x, this.dayWidth)] ?? null
