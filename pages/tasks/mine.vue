@@ -10,6 +10,18 @@
     </PageHeader>
 
     <div class="flex min-w-0 flex-col gap-4">
+      <TaskViewTabs
+        scope="mine"
+        :views="taskViews"
+        :active-view="activeTaskView"
+        :state="filters"
+        :changed="viewChanged(filters)"
+        @select="selectTaskView"
+        @reset="resetTaskView"
+        @saved="onTaskViewSaved"
+        @deleted="onTaskViewDeleted"
+        @stale="loadTaskViews"
+      />
       <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
         <select
           :value="filters.assignee"
@@ -101,13 +113,13 @@
 import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
+import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import {
   appendTasks,
   groupTasksByProject,
   groupTasksByStatus,
   isQuickCreateKey,
-  myTaskFiltersToQuery,
   myTaskListParams,
   parseMyTaskFilters,
   projectLabelAmong,
@@ -119,10 +131,12 @@ const SELECT_CLASS =
 
 /**
  * My tasks: every task the user can open in all their workspaces (projects with Tasks on) plus their personal
- * tasks, starting with the ones assigned to them. Filters live in the URL; pages load 100 at a time.
+ * tasks, starting with the ones assigned to them. Filters live in the URL (on top of an open saved view); pages
+ * load 100 at a time.
  */
 export default {
   name: 'MyTasksPage',
+  mixins: [taskViewsMixin],
   data() {
     return {
       filters: parseMyTaskFilters(this.$route.query),
@@ -166,14 +180,8 @@ export default {
     },
   },
   watch: {
-    '$route.query'(query) {
-      if (this.$route.path !== '/tasks/mine') return
-      const next = parseMyTaskFilters(query)
-      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
-      const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })
-      this.filters = next
-      // Grouping is only how the list is shown.
-      if (reload) this.load()
+    '$route.query'() {
+      this.syncViewState()
     },
   },
   created() {
@@ -193,6 +201,13 @@ export default {
         this.startRealtime()
       })
       .catch(() => {})
+    const views = this.loadTaskViews()
+    // A view named in the URL: its filters decide the first load.
+    if (this.activeViewId) {
+      await views
+      if (this.left) return
+      this.filters = this.viewStateFromRoute()
+    }
     await this.load()
   },
   beforeUnmount() {
@@ -212,9 +227,23 @@ export default {
       const next = { ...this.filters, [name]: value }
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
       this.filters = next
-      this.$router.replace({ query: myTaskFiltersToQuery(next) })
+      this.writeViewState(next)
       // Grouping is only how the list is shown.
       if (name !== 'group') this.load()
+    },
+
+    taskViewTarget() {
+      return { scope: 'mine' }
+    },
+
+    /** Filters from the URL on top of the open view; reloads unless only the grouping changed. */
+    syncViewState() {
+      if (this.$route.path !== '/tasks/mine') return
+      const next = this.viewStateFromRoute()
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })
+      this.filters = next
+      if (reload) this.load()
     },
 
     projectLabel(option) {

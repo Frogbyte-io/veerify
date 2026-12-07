@@ -1,33 +1,45 @@
 <template>
   <div class="flex min-w-0 flex-col gap-4" data-testid="tasks-all-projects">
+    <TaskViewTabs
+      scope="all"
+      :views="taskViews"
+      :active-view="activeTaskView"
+      :state="filters"
+      :changed="viewChanged(filters)"
+      @select="selectTaskView"
+      @reset="resetTaskView"
+      @saved="onTaskViewSaved"
+      @deleted="onTaskViewDeleted"
+      @stale="loadTaskViews"
+    />
     <div class="flex flex-wrap items-center gap-2" data-testid="tasks-all-filters">
       <select
-        v-model="filters.assignee"
+        :value="filters.assignee"
         :class="selectClass"
         aria-label="Assignee"
         data-testid="tasks-all-filter-assignee"
-        @change="load()"
+        @change="setFilter('assignee', $event.target.value)"
       >
         <option value="">Anyone</option>
         <option value="me">Assigned to me</option>
         <option value="none">Unassigned</option>
       </select>
       <select
-        v-model="filters.type"
+        :value="filters.type"
         :class="selectClass"
         aria-label="Type"
         data-testid="tasks-all-filter-type"
-        @change="load()"
+        @change="setFilter('type', $event.target.value)"
       >
         <option value="">All types</option>
         <option v-for="type in types" :key="type.value" :value="type.value">{{ type.label }}</option>
       </select>
       <select
-        v-model="filters.priority"
+        :value="filters.priority"
         :class="selectClass"
         aria-label="Priority"
         data-testid="tasks-all-filter-priority"
-        @change="load()"
+        @change="setFilter('priority', $event.target.value)"
       >
         <option value="">Any priority</option>
         <option v-for="priority in priorities" :key="priority.value" :value="priority.value">
@@ -65,6 +77,8 @@
 <script>
 import { apiErrorMessage } from '~/lib/api-error'
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
+import { applyViewQuery, defaultViewState } from '~/lib/task-views'
+import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { appendTasks, groupTasksByProject, rereadTaskPages } from '~/lib/tasks-view'
 
@@ -76,9 +90,11 @@ const SELECT_CLASS =
 /**
  * All projects on `/tasks`: the tasks of every project in view, grouped by project (personal tasks never
  * appear here). Read-only rows that open each task in its own project; refreshes when any of them changes.
+ * Filters live in the URL (on top of an open saved view), like the project board's.
  */
 export default {
   name: 'TaskAllProjects',
+  mixins: [taskViewsMixin],
   data() {
     return {
       tasks: [],
@@ -93,7 +109,7 @@ export default {
       // A refresh asked for while the first page loads runs once it is in (that answer may predate the change).
       refreshQueued: false,
       request: 0,
-      filters: { assignee: '', type: '', priority: '' },
+      filters: applyViewQuery('all', defaultViewState('all'), this.$route.query),
       unsubscribe: null,
       unregisterReconnect: null,
       subscribedKey: '',
@@ -110,8 +126,19 @@ export default {
       return Boolean(this.filters.assignee || this.filters.type || this.filters.priority)
     },
   },
+  watch: {
+    '$route.query'() {
+      this.syncViewState()
+    },
+  },
   async mounted() {
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
+    const views = this.loadTaskViews()
+    // A view named in the URL: its filters decide the first load.
+    if (this.activeViewId) {
+      await views
+      this.filters = this.viewStateFromRoute()
+    }
     await this.load()
   },
   beforeUnmount() {
@@ -120,6 +147,23 @@ export default {
     if (this.unregisterReconnect) this.unregisterReconnect()
   },
   methods: {
+    taskViewTarget() {
+      return { scope: 'all' }
+    },
+
+    /** Filters from the URL on top of the open view; reloads when they changed. */
+    syncViewState() {
+      if (this.$route.path !== '/tasks') return
+      const next = this.viewStateFromRoute()
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      this.filters = next
+      this.load()
+    },
+
+    setFilter(name, value) {
+      this.writeViewState({ ...this.filters, [name]: value })
+    },
+
     params(offset, limit = PAGE) {
       // A list of every task, Done included (board retention is for the board).
       const params = { limit: String(limit), offset: String(offset) }
