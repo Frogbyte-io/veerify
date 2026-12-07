@@ -6,6 +6,7 @@ import {
   mergeTaskDrafts,
   planFieldSave,
   reconcileDraftField,
+  rereadTaskPages,
   moveAnchors,
   parseTaskFilters,
   sortTasks,
@@ -316,5 +317,32 @@ describe('resolvedTaskLocation', () => {
         { key: 'ME-4', projectId: 'personal' }
       )
     ).toEqual({ path: '/tasks/ME-4', query: { from: '/tasks' } })
+  })
+})
+
+describe('rereadTaskPages', () => {
+  const rows = Array.from({ length: 1200 }, (_, index) => ({ id: `t${index}` }))
+  const api = (calls: Array<[number, number]>) => async (offset: number, limit: number) => {
+    calls.push([offset, limit])
+    return { tasks: rows.slice(offset, offset + limit), projects: ['p'], hasMore: offset + limit < rows.length }
+  }
+
+  it('keeps a list extended past one page at its shown length', async () => {
+    const calls: Array<[number, number]> = []
+    const result = await rereadTaskPages(api(calls), 700, 100)
+    expect(calls).toEqual([
+      [0, 500],
+      [500, 200],
+    ])
+    expect(result.tasks.map((task) => task.id)).toEqual(rows.slice(0, 700).map((task) => task.id))
+    expect(result).toMatchObject({ projects: ['p'], hasMore: true })
+  })
+
+  it('reads at least the minimum and stops when the list ends', async () => {
+    const calls: Array<[number, number]> = []
+    expect((await rereadTaskPages(api(calls), 3, 100)).tasks).toHaveLength(100)
+    const short = await rereadTaskPages(async () => ({ tasks: rows.slice(0, 40), hasMore: false }), 600, 100)
+    expect(short).toMatchObject({ projects: [], hasMore: false })
+    expect(short.tasks).toHaveLength(40)
   })
 })
