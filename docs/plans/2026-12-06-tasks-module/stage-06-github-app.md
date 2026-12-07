@@ -165,9 +165,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     sign-in isn't available on this server" (`runtimeConfig.public.githubLogin`, decided 2026-12-07), and GitHub
     users sign in with a magic link or password reset on the same email; no account is lost. The deploy
     note in `docs/github-app.md` says to set the App env first.
-  - `account.encryptOAuthTokens: true`; better-auth still reads plaintext rows, and a backfill
-    (`scripts/encrypt-oauth-tokens.ts`, run by `yarn db:migrate` like the domain backfill, idempotent) encrypts
-    existing access, refresh and id tokens in place.
+  - `account.encryptOAuthTokens: true`; better-auth still reads plaintext rows, and an idempotent backfill at
+    server start encrypts existing access, refresh and id tokens in place (details in the 06C decisions).
   - The `github_app_authorization` `revoked` event deletes the stored tokens of that GitHub user (they stay able to
     sign in; Stage 07 falls back to the installation token).
   - Old OAuth-app tokens are not migrated: they belong to another client and are replaced on next sign-in.
@@ -414,14 +413,47 @@ test `tests/github-app-config.test.ts`.
 
 # Part 06C — login on the App, old integration removed (`agent/TASKS-06C-github-login`, stacked on 06B)
 
-Outline; detailed when 06B is reviewed.
+## 06C decisions (builder's call, recorded here)
 
-- `lib/auth.ts`: GitHub provider on `GITHUB_APP_CLIENT_*`, `account.encryptOAuthTokens`, `mapProfileToUser` filling
-  `githubId` / `githubLogin`; `scripts/encrypt-oauth-tokens.ts` in `db:migrate`; without the App env, login and signup
-  show the button disabled with "GitHub sign-in isn't available on this server".
-- Settings → Security: Connected accounts (Connect / Disconnect GitHub through better-auth account linking).
-- Webhook: `github_app_authorization.revoked`.
-- Remove the old integration (tables, routes, utils, tests, Feedback settings GitHub tab, Create GitHub issue,
-  export column, `GITHUB_CLIENT_*`, docs).
-- Tests: an existing GitHub account row signs in to the same user (mocked GitHub), the backfill encrypts and is
-  idempotent, Playwright for Connected accounts and the disabled button with its note.
+- **One App config for login too.** `lib/auth.ts` registers better-auth's GitHub provider with the App's client id
+  and secret only when the whole App config is valid (`readGithubAppConfig()`, the same six variables); otherwise no
+  GitHub provider exists. `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` are gone.
+- **The pages ask the server.** `GET /api/public/auth/providers` (public, no data beyond `{ github: boolean }`) tells
+  login, signup and Settings whether GitHub sign-in works, at runtime (a prebuilt image picks up its env). Without it
+  the button stays, disabled, with "GitHub sign-in isn't available on this server" (decided).
+- **Existing GitHub users keep their Veerify user.** better-auth looks the account up by `providerId = 'github'` and
+  `accountId` = the numeric GitHub user id before anything else, and the App's OAuth answers with the same id as the
+  old OAuth app. Covered by an integration test that signs in through better-auth's real callback (mocked GitHub)
+  with an account row the old app wrote (plaintext token) and a changed GitHub email.
+- **Token encryption: better-auth's own (`account.encryptOAuthTokens: true`)**, keyed from `BETTER_AUTH_SECRET` with
+  the versioned rotation already configured in `lib/auth.ts` (`BETTER_AUTH_SECRET_PREV`). Not `server/utils/secrets.ts`
+  (`SECRETS_ENCRYPTION_KEY`): better-auth itself reads, refreshes and rewrites these tokens (sign-in, `getAccessToken`
+  for Stage 07), so they must be in the format it decrypts. better-auth still reads plaintext rows.
+- **Backfill:** `server/services/auth/oauth-token-backfill.ts` encrypts plaintext access, refresh and id tokens of
+  `account` rows in place with better-auth's own encryption, 100 rows at a time, each with a compare-and-set update
+  (only if the stored value is still the plaintext it read), so concurrent app instances and reruns are safe. A
+  token already encrypted (better-auth's envelope, or its legacy hex format) is skipped. A Nitro plugin runs it once
+  at server start, in the background; it logs counts only, never tokens. (Not in `yarn db:migrate`: the auth config
+  needs the Nuxt aliases that the migration scripts do not load.)
+- **Connected accounts** (Settings → Security): shows whether GitHub is connected (with the GitHub login), Connect
+  (better-auth `linkSocial`, back to Settings) and Disconnect (`unlinkAccount`; better-auth refuses to remove the last
+  way to sign in). Linking a GitHub account whose email differs from the Veerify email is allowed
+  (`allowDifferentEmails`): the user is signed in and consents on GitHub.
+- **`user.githubId` / `githubLogin`:** filled from the GitHub profile when a user signs up with GitHub, and `githubId`
+  from the account row whenever a GitHub account is created or linked; both are cleared when it is unlinked. The login
+  of users who already had a GitHub account is filled later (Stage 07 reads GitHub profiles anyway).
+- **`github_app_authorization` `revoked`:** the webhook clears the stored tokens of that GitHub user's account rows
+  (the user can still sign in; Stage 07 falls back to the installation token).
+- **Old integration removed:** `github_integration` and the old `github_issue_link` (migration `0089`), the routes
+  (`/api/github/issues`, `/api/github/webhook`, `/api/projects/{slug}/github*`, the nested OAuth callback), their utils
+  and tests, the Feedback settings GitHub tab, the GitHub column and "Create GitHub issue" on the feedback list, and
+  the GitHub Issue column of the feedback CSV export. Stage 07 brings issue links back through tasks.
+
+### Deploy steps (also in `docs/github-app.md`)
+
+1. Register the App and set the six `GITHUB_APP_*` variables (06A) — before or with the 06C deploy.
+2. Add the App's sign-in callback (`/api/auth/callback/github`) to its Callback URLs.
+3. Deploy 06C. GitHub users sign in on the App; GitHub asks them to authorize once. Tokens are encrypted at start.
+4. Remove `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` from the deployment.
+5. Delete the old OAuth app on GitHub only after GitHub sign-in works on the App (its tokens are no longer used;
+   deleting it revokes them).
