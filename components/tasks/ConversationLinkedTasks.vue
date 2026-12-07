@@ -55,6 +55,8 @@ export default {
   },
   watch: {
     conversationId() {
+      // A dialog left open would create in the previous conversation's project.
+      this.showCreate = false
       this.tasks = []
       this.createIn = null
       this.loaded = false
