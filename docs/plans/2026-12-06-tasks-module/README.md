@@ -35,8 +35,8 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A        | [stage-04-views.md](stage-04-views.md)           | PR #140 |
 | 05A   | Due dates in the UI and due grouping, following, due-date reminders         | 04B        | [stage-05-extras.md](stage-05-extras.md)         | PR #142 |
 | 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)         | Active  |
-| 06A   | GitHub App: config, installations (verified install flow), webhook receiver | 05B        | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
-| 06B   | GitHub App: repo connections per project, issue routing                     | 06A        | [stage-06-github-app.md](stage-06-github-app.md) | Planned |
+| 06A   | GitHub App: config, installations (verified install flow), webhook receiver | 05B        | [stage-06-github-app.md](stage-06-github-app.md) | PR #145 |
+| 06B   | GitHub App: repo connections per project, issue routing                     | 06A        | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
 | 06C   | GitHub App: login on the App, encrypted tokens, old integration removed     | 06B        | [stage-06-github-app.md](stage-06-github-app.md) | Planned |
 | 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                          | Blocked |
 

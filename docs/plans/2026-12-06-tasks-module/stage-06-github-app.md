@@ -237,7 +237,7 @@ development if you want to try it locally). Never commit any of these values.
 ## Global Constraints
 
 - `createError()` for every server error with `data: createErrorResponse(code, msg)`; new code
-  `GITHUB_NOT_CONFIGURED` in `ErrorCode` (06B adds `GITHUB_UNAVAILABLE` for GitHub outages); success via `createSuccessResponse(data)`.
+  `GITHUB_NOT_CONFIGURED` in `ErrorCode` (06B adds `GITHUB_UNAVAILABLE`, 502, for GitHub outages); success via `createSuccessResponse(data)`.
 - Every route file has an `@openapi` block (tags `[Tasks]` for project routes, `[GitHub]` for the App endpoints),
   then `yarn openapi:generate`; `yarn openapi:check` passes.
 - Schema changes only via `yarn db:generate` (06A: `0088`, `0089`), then `yarn db:migrate`. Never hand-edit SQL.
@@ -330,16 +330,67 @@ test `tests/github-app-config.test.ts`.
 
 # Part 06B — repo connections and routing (`agent/TASKS-06B-repo-connections`, stacked on 06A)
 
-Outline; detailed when 06A is reviewed.
+## 06B decisions (builder's call, recorded here)
 
-- `github_repo_connection` (migration `0087`); `server/services/github/repos.ts` (list an installation's
-  repositories with its token, connect, edit, disconnect, default-per-repo under a row lock);
-  `server/services/github/routing.ts` (`routeIssue`, `resolveIssueProject`).
-- Routes `…/github/repositories.get.ts` (repositories the workspace's installations can see, marked when already
-  connected) and `…/github/connections` (GET, POST, PATCH, DELETE), project admins only.
-- Webhook: `installation_repositories` marks or clears `access_lost_at`.
-- Card: connected repositories with label filter, Default and Auto-import, Connect repository dialog.
-- Tests: unit (routing table), integration (foreign repository refused, default moves, concurrency), Playwright.
+- **Table `github_repo_connection`** (migration `0087`): `id`, `project_id` (cascade), `installation_row_id` (the
+  `github_installation` row it was found in; cascade, so disconnecting the installation in Workspace settings removes
+  its connections), `repo_id` (GitHub's numeric id), `repo_full_name` (display; Stage 07 refreshes renames),
+  `label_filter` (null = none), `is_default`, `access_lost_at`, `created_by_user_id`, timestamps. Unique
+  `(project_id, repo_id)`; partial unique `(repo_id) where is_default` (one default per repository).
+- **No `position` and no `auto_import` yet.** Connection order is creation order (`created_at`, then `id`), which is
+  what routing needs. `auto_import` arrives with Stage 07, which uses it; a toggle that does nothing is not shown.
+- **Trust:** the client sends only a GitHub repository id. The server lists the repositories of every installation
+  linked to the **project's** workspace (not suspended) with that installation's token
+  (`GET /installation/repositories`, 100 per page, at most 10 pages per installation) and connects the repository
+  only if one of them lists it, recording that installation. A repository GitHub does not list for the workspace is 404. The repository picker shows exactly that list.
+- **Locking:** every connection write (connect, label filter, make default, disconnect) runs in one transaction that
+  first locks the `github_installation` row (`for update`; all writes for that installation's repositories
+  serialize, which keeps the one-default rule under concurrency), checks the installation still exists and is not
+  suspended, then locks the caller's `member` and `project_member` rows and the project (`for share`) and re-checks
+  that the caller is a project admin and Tasks is on. A demotion or a disconnected installation during the GitHub
+  listing therefore never writes.
+- **Default:** the first connection of a repository (across the workspace's projects) becomes its default.
+  "Make default" moves the flag in the same transaction. Disconnecting the default passes it to the oldest remaining
+  connection of that repository. A default cannot be unset directly (choose another one instead).
+- **Label filters:** one label name, trimmed, 1–50 characters; matched case-insensitively. Empty clears it.
+- **Who sees what:** project members see the project's connections (repository, Default, label filter, access lost)
+  in Tasks settings; project admins (org owners/admins included) connect, edit and disconnect, and see the picker.
+  Other projects connected to the same repository are not named (a restricted project's name must not leak): a
+  non-default connection says "Another project is the default for this repository".
+- **Routing** (`server/services/github/routing.ts`): `routeIssue(connections, labels)` is pure: label-filter matches in
+  connection order (the first wins; the others are returned for logging), otherwise the default, otherwise nothing.
+  `resolveIssueProject(repoId, labels)` loads the repository's connections and skips projects with Tasks off and
+  connections whose access was lost before calling it. Unrouted issues go nowhere (decided).
+- **Access lost:** `installation_repositories` `removed` marks the installation's connections of those repositories
+  `access_lost_at`; `added` clears it; an `installation` event with `repository_selection: all` clears it for the whole
+  installation. Lost connections stay (with a warning) so the project's setup survives a mistaken removal on GitHub.
+- **GitHub errors** while listing answer 502 `GITHUB_UNAVAILABLE` ("GitHub could not be reached"); nothing is written.
+
+### Task 1: Table, routing and the connection service
+
+**Files:** `server/database/schema/github.ts` (+ migration), `server/services/github/routing.ts`,
+`server/services/github/repos.ts`; tests `tests/github-routing.test.ts`, `tests/integration/github-repos.test.ts`.
+
+- [ ] Unit: label match (case, trim), first-match order and the losers, default fallback, nothing; lost and
+      Tasks-off connections skipped by the resolver.
+- [ ] Integration (fake GitHub): connect a listed repository; a repository of another workspace's installation or
+      not listed is 404; a suspended installation is refused; non-admins are refused, also when demoted during the
+      listing; first connection is default; make default moves it; disconnecting the default hands it on; concurrent
+      first connections of one repository end with exactly one default; label filter validation.
+
+### Task 2: Routes and webhook
+
+**Files:** `server/api/tasks/projects/[projectId]/github/repositories.get.ts`, `connections/index.get.ts`,
+`connections/index.post.ts`, `connections/[connectionId].patch.ts`, `connections/[connectionId].delete.ts`,
+`server/services/github/webhooks.ts`; tests extend `tests/integration/github-webhooks.test.ts`.
+
+### Task 3: Tasks settings card and Playwright
+
+**Files:** `components/tasks/TaskGithubRepos.vue`, `pages/tasks/settings.vue`, `tests/e2e/tasks-github-repos.spec.ts`
+(a local fake GitHub API from `tests/e2e/helpers/github-app.ts`).
+
+- [ ] Admin connects a repository from the picker (search), sets a label filter, makes another default, disconnects;
+      a member sees the list read-only; a repository removed on GitHub (signed webhook) shows "Access lost".
 
 # Part 06C — login on the App, old integration removed (`agent/TASKS-06C-github-login`, stacked on 06B)
 
