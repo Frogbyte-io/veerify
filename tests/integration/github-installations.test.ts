@@ -140,7 +140,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
       expect.objectContaining({
         installationId: ids[0],
         suspended: false,
-        settingsUrl: `https://github.com/organizations/acct-${ids[0]}/settings/installations/${ids[0]}`,
+        settingsUrl: `https://github.invalid/organizations/acct-${ids[0]}/settings/installations/${ids[0]}`,
       })
     )
   })
@@ -441,7 +441,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     expect(row.suspendedAt).not.toBeNull()
     expect((await listInstallations(fx.orgId, config)).find((i) => i.installationId === ids[0])).toMatchObject({
       suspended: true,
-      settingsUrl: `https://github.com/settings/installations/${ids[0]}`,
+      settingsUrl: `https://github.invalid/settings/installations/${ids[0]}`,
     })
   })
 
@@ -457,7 +457,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     // The owner's session may be active in any workspace: only the requested one counts.
     const { state, url } = await startInstall(config, fx.ownerId, fx.orgId)
     expect(state).toMatchObject({ userId: fx.ownerId, organizationId: fx.orgId })
-    expect(url).toBe(`https://github.com/apps/veerify-test/installations/new?state=${state.nonce}`)
+    expect(url).toBe(`https://github.invalid/apps/veerify-test/installations/new?state=${state.nonce}`)
     await expect(startInstall(config, fx.ownerId, fx.otherOrgId)).rejects.toMatchObject({ statusCode: 403 })
     await expect(startInstall(config, fx.memberId, fx.orgId)).rejects.toMatchObject({ statusCode: 403 })
     await expect(startInstall(config, fx.outsiderId, fx.otherOrgId)).resolves.toMatchObject({

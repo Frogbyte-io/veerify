@@ -5,20 +5,20 @@ import { githubInstallation, githubWebhookDelivery } from '../../server/database
 import { organization } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { db } from './helpers/db'
+import { E2E_GITHUB } from './helpers/github-app'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
 
 /**
  * Stage 06A: Workspace settings → GitHub (installations, Connect, Disconnect, the install outcome), the status line in
- * Tasks settings, and the App endpoints. GitHub itself is never reached: the server runs a throwaway App from playwright.config.ts, github.com is
+ * Tasks settings, and the App endpoints. GitHub itself is never reached: the server runs a throwaway App from playwright.config.ts, its web host is
  * intercepted, and installations are seeded in the database.
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 // playwright.config.ts sets this App unless the caller brings their own GITHUB_APP_* env.
-const OWN_APP = !process.env.GITHUB_APP_ID
-const WEBHOOK_SECRET = 'e2e-webhook-secret'
+const WEBHOOK_SECRET = E2E_GITHUB.webhookSecret
 
 const RUN = Date.now()
 const SLUG = `e2e-tasks-github-${RUN}`
@@ -52,10 +52,10 @@ async function seedInstallation(installationId: number, accountLogin: string) {
   })
 }
 
-/** Answers every github.com navigation with a stub page and records the URLs. */
+/** Answers every navigation to the fake App's GitHub web host with a stub page and records the URLs. */
 async function stubGithub(page: Page) {
   const urls: URL[] = []
-  await page.route('https://github.com/**', async (route) => {
+  await page.route(`${E2E_GITHUB.webUrl}/**`, async (route) => {
     urls.push(new URL(route.request().url()))
     await route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>GitHub stub</h1>' })
   })
@@ -79,7 +79,6 @@ test.afterAll(async ({ browser }) => {
 
 test('an admin sees the workspace’s GitHub installations and disconnects one', async ({ page }) => {
   test.slow()
-  test.skip(!OWN_APP, 'Runs against the throwaway App from playwright.config.ts')
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks GitHub ${RUN}`, slug: SLUG } })
   expect(created.status(), await created.text()).toBe(201)
@@ -111,7 +110,7 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   await expect(item).toContainText('Selected repositories')
   await expect(item.getByRole('link', { name: 'On GitHub' })).toHaveAttribute(
     'href',
-    `https://github.com/organizations/${ACCOUNT}/settings/installations/${installationIds[0]}`
+    `${E2E_GITHUB.webUrl}/organizations/${ACCOUNT}/settings/installations/${installationIds[0]}`
   )
   await expect(card.getByTestId('workspace-github-connect')).toBeEnabled()
 
@@ -157,7 +156,7 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
 test('Connect GitHub goes to the App’s install page and the Setup URL continues to GitHub’s OAuth check', async ({
   page,
 }) => {
-  test.skip(!OWN_APP || !projectId, 'Needs the project from the first test')
+  test.skip(!projectId, 'Needs the project from the first test')
   await login(page)
   const github = await stubGithub(page)
   await page.goto('/workspace?tab=github', { waitUntil: 'domcontentloaded' })
@@ -165,7 +164,8 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   await page.getByTestId('workspace-github-connect').click({ timeout: 90_000 })
   // Connect names the workspace the page shows; the signed state is bound to it.
   expect((await connectRequest).postDataJSON()).toEqual({ organizationId })
-  await expect(page).toHaveURL(/github\.com\/apps\/veerify-e2e\/installations\/new\?state=/)
+  await expect.poll(() => github.length).toBeGreaterThan(0)
+  expect(github[0].origin + github[0].pathname).toBe(`${E2E_GITHUB.webUrl}/apps/${E2E_GITHUB.slug}/installations/new`)
   const nonce = github[0].searchParams.get('state')
   expect(nonce).toBeTruthy()
   const cookie = (await page.context().cookies()).find((c) => c.name === 'veerify_github_install')
@@ -181,8 +181,8 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   )
   expect(setup.status()).toBe(302)
   const authorize = new URL(setup.headers().location)
-  expect(authorize.origin + authorize.pathname).toBe('https://github.com/login/oauth/authorize')
-  expect(authorize.searchParams.get('client_id')).toBe('Iv23liE2E')
+  expect(authorize.origin + authorize.pathname).toBe(`${E2E_GITHUB.webUrl}/login/oauth/authorize`)
+  expect(authorize.searchParams.get('client_id')).toBe(E2E_GITHUB.clientId)
   expect(authorize.searchParams.get('state')).toBe(nonce)
   expect(authorize.searchParams.get('redirect_uri')).toMatch(/\/api\/github\/app\/authorize$/)
 
@@ -217,7 +217,7 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
 test('a workspace member sees the GitHub status in Tasks settings but cannot manage installations', async ({
   browser,
 }) => {
-  test.skip(!OWN_APP || !projectId, 'Needs the project from the first test')
+  test.skip(!projectId, 'Needs the project from the first test')
   await seedInstallation(installationIds[1], `${ACCOUNT}-two`)
   const context = await browser.newContext()
   const page = await context.newPage()
@@ -241,7 +241,6 @@ test('a workspace member sees the GitHub status in Tasks settings but cannot man
 })
 
 test('the webhook route checks signatures and acknowledges deliveries', async ({ request }) => {
-  test.skip(!OWN_APP, 'Signs with the throwaway App’s webhook secret')
   const body = JSON.stringify({ zen: 'Design for failure.', hook_id: 1 })
   const sign = (text: string) => `sha256=${createHmac('sha256', WEBHOOK_SECRET).update(text).digest('hex')}`
   const post = (event: string, signature: string | null, data = body) => {

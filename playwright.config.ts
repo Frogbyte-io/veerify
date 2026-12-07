@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
+import { E2E_GITHUB } from './tests/e2e/helpers/github-app'
 
 const PORT = Number(process.env.PLAYWRIGHT_PORT || 4173)
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${PORT}`
@@ -16,22 +17,20 @@ function localRunFolder() {
   return `${basename(cwd)}-${createHash('sha256').update(cwd).digest('hex').slice(0, 8)}`
 }
 
-// A throwaway GitHub App for the e2e server (tests/e2e/tasks-github.spec.ts): a key generated per run and fake ids.
-// The browser never reaches GitHub; specs intercept github.com. Never a real App.
-const e2eGithubApp: Record<string, string> = process.env.GITHUB_APP_ID
-  ? {}
-  : {
-      GITHUB_APP_ID: '424242',
-      GITHUB_APP_SLUG: 'veerify-e2e',
-      GITHUB_APP_CLIENT_ID: 'Iv23liE2E',
-      GITHUB_APP_CLIENT_SECRET: 'e2e-client-secret',
-      GITHUB_APP_PRIVATE_KEY: generateKeyPairSync('rsa', { modulusLength: 2048 })
-        .privateKey.export({ type: 'pkcs1', format: 'pem' })
-        .toString(),
-      GITHUB_APP_WEBHOOK_SECRET: 'e2e-webhook-secret',
-      // Server-side GitHub API calls go nowhere: an e2e run never reaches GitHub.
-      GITHUB_API_URL: 'http://127.0.0.1:9',
-    }
+// The e2e server always runs a throwaway GitHub App (tests/e2e/helpers/github-app.ts), overriding any GITHUB_APP_*
+// or GitHub URL a local .env holds, so tests never use a real App or reach GitHub. A key is generated per run.
+const e2eGithubApp: Record<string, string> = {
+  GITHUB_APP_ID: E2E_GITHUB.appId,
+  GITHUB_APP_SLUG: E2E_GITHUB.slug,
+  GITHUB_APP_CLIENT_ID: E2E_GITHUB.clientId,
+  GITHUB_APP_CLIENT_SECRET: E2E_GITHUB.clientSecret,
+  GITHUB_APP_PRIVATE_KEY: generateKeyPairSync('rsa', { modulusLength: 2048 })
+    .privateKey.export({ type: 'pkcs1', format: 'pem' })
+    .toString(),
+  GITHUB_APP_WEBHOOK_SECRET: E2E_GITHUB.webhookSecret,
+  GITHUB_WEB_URL: E2E_GITHUB.webUrl,
+  GITHUB_API_URL: E2E_GITHUB.apiUrl,
+}
 
 export default defineConfig({
   testDir: './tests/e2e',
