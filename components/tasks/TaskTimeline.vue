@@ -426,9 +426,7 @@ export default {
         if (epoch === this.epoch) toast.error(apiErrorMessage(err, 'Could not change the dates'))
       } finally {
         if (epoch === this.epoch && this.overrides[task.id]?.write === write) {
-          const rest = { ...this.overrides }
-          delete rest[task.id]
-          this.overrides = rest
+          this.overrides = Object.fromEntries(Object.entries(this.overrides).filter(([id]) => id !== task.id))
         }
       }
     },
