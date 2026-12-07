@@ -2,13 +2,15 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { workspaceTabSelector } from './helpers/selectors'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+import { emailDomain } from '../../server/services/organization-signup-domain-rules'
 
 /** Workspace → Members → "Join by email domain": visible to owners/admins only. */
 
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 const ORG_SLUG = 'preview-org'
-const OWN_DOMAIN = TEST_EMAIL.split('@')[1].trim().toLowerCase()
+// The server's canonical form (trailing dot stripped, IDN as punycode), so precheck and assertions match its records.
+const OWN_DOMAIN = emailDomain(TEST_EMAIL) as string
 const BASE = `/api/orgs/${ORG_SLUG}/signup-domains`
 
 test.setTimeout(90_000)
@@ -28,6 +30,7 @@ async function openMembers(page: import('@playwright/test').Page) {
 }
 
 test('owner adds a domain, sees the public-domain error and keeps the notification setting', async ({ page }) => {
+  expect(OWN_DOMAIN, `${TEST_EMAIL} has no valid domain`).toBeTruthy()
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   // Only touch what this test creates: leave existing claims alone and restore the original preference.
   const initial = await readState(page.request)
@@ -81,12 +84,15 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
     if (flipped) await expect(page.getByTestId('workspace-signup-domain-notify')).toBeChecked()
     else await expect(page.getByTestId('workspace-signup-domain-notify')).not.toBeChecked()
   } finally {
-    if (createdId) {
-      const removed = await page.request.delete(`${BASE}/${createdId}`)
-      expect(removed.ok(), `cleanup DELETE ${createdId}`).toBeTruthy()
-    }
-    const restored = await page.request.put(`${BASE}/settings`, { data: { notifyAdmins: initial.notifyAdmins } })
-    expect(restored.ok(), 'cleanup PUT settings').toBeTruthy()
+    // Attempt both cleanups before asserting either, so a failed DELETE still restores the preference.
+    const removed = createdId ? await page.request.delete(`${BASE}/${createdId}`).catch((e: unknown) => e) : null
+    const restored = await page.request
+      .put(`${BASE}/settings`, { data: { notifyAdmins: initial.notifyAdmins } })
+      .catch((e: unknown) => e)
+    const ok = (r: unknown) =>
+      !!r && typeof (r as { ok?: unknown }).ok === 'function' && (r as { ok: () => boolean }).ok()
+    if (createdId) expect(ok(removed), `cleanup DELETE ${createdId}`).toBeTruthy()
+    expect(ok(restored), 'cleanup PUT settings').toBeTruthy()
   }
 })
 
