@@ -45,7 +45,7 @@ onboarding.
    the actor. _(Decided in conversation.)_
 2. **Public mail domains are refused** (400 `PUBLIC_EMAIL_DOMAIN`) from a built-in list (gmail.com, googlemail.com,
    outlook.com, hotmail.com, live.com, msn.com, yahoo.com, icloud.com, me.com, mac.com, aol.com, proton.me,
-   protonmail.com, gmx._, mail.com, yandex._, zoho.com, hey.com, fastmail.com and similar). Rule 1 alone would let a
+   protonmail.com, `gmx.*`, mail.com, `yandex.*`, zoho.com, hey.com, fastmail.com and similar). Rule 1 alone would let a
    gmail user claim gmail.com. _(My call.)_
 3. **A domain belongs to at most one workspace** (unique on the domain). A second workspace gets 409
    `DOMAIN_ALREADY_CLAIMED`. This keeps onboarding to a single match. _(My call.)_
