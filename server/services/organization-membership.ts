@@ -1,5 +1,5 @@
 /**
- * Workspace membership changes (invite, cancel invitation, change role, remove member, join by email domain) for
+ * Workspace membership changes (invite, accept or cancel an invitation, change role, remove member, join by email domain) for
  * browser sessions and personal API keys alike. Better-Auth's organization endpoints only accept a session cookie,
  * so this applies the same rules directly (`server/services/organization-membership-rules.ts`). Every change takes the workspace row
  * `FOR UPDATE` first, so two concurrent requests can never remove or demote the last owner between them.
@@ -372,17 +372,27 @@ const NOT_JOINABLE: MembershipDenial = {
 }
 
 /**
- * Locks a workspace row for a domain join. Unlike `lockWorkspace` there is no actor check: the joiner is not a member
- * yet. Removing a signup domain or a member takes the same row lock, so a join never races either.
+ * Locks a workspace row (by slug or id) for someone joining it, by email domain or invitation. Unlike `lockWorkspace`
+ * there is no actor check: the joiner is not a member yet. Removing a signup domain or a member takes the same row
+ * lock, so a join never races either.
  */
-export async function lockWorkspaceForJoin(tx: Tx, slug: string) {
+export async function lockWorkspaceForJoin(tx: Tx, key: string | { id: string }) {
   const [org] = await tx
     .select({ id: organization.id, name: organization.name, slug: organization.slug, settings: organization.settings })
     .from(organization)
-    .where(eq(organization.slug, slug))
+    .where(typeof key === 'string' ? eq(organization.slug, key) : eq(organization.id, key.id))
     .for('update')
     .limit(1)
   return org ?? null
+}
+
+/**
+ * One workspace per person: every path that makes someone a member (domain join, invitation accept) takes this lock
+ * after the workspace row lock, so two of them for the same user, in the same or different workspaces, run one after
+ * the other and the second sees the first one's membership.
+ */
+async function lockMemberUser(tx: Tx, userId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`veerify:member-user:${userId}`}, 0))`)
 }
 
 type Reader = Tx | typeof db
@@ -450,8 +460,8 @@ export async function joinWorkspaceByDomain(p: {
   const joined = await db.transaction(async (tx) => {
     const org = await lockWorkspaceForJoin(tx, p.slug)
     if (!org?.slug) deny(NOT_JOINABLE)
+    await lockMemberUser(tx, p.userId)
 
-    // Locking the user row serialises joins by the same person.
     const [joiner] = await tx
       .select({ id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified })
       .from(user)
@@ -540,8 +550,9 @@ export async function joinWorkspaceByDomain(p: {
 }
 
 /**
- * Lets a removed member join through a signup domain again, after they were invited back or re-added (Better-Auth
- * hooks in `lib/auth.ts`). Those hooks run after the membership is written and outside our lock, so an admin may
+ * Lets a removed member join through a signup domain again, after they were re-added (Better-Auth `afterAddMember`
+ * in `lib/auth.ts`; an accepted invitation lifts it in `acceptOrganizationInvitation`). That hook runs after the
+ * membership is written and outside our lock, so an admin may
  * already have removed that membership again (writing a fresh block). Under the workspace lock, the block is only
  * cleared while the exact membership created by that operation still exists.
  */
@@ -568,7 +579,85 @@ export async function clearSignupBlock(p: { organizationId: string; userId: stri
   })
 }
 
-/** One workspace per person: true when the user is a member of any workspace. */
-export async function isInAnyWorkspace(userId: string): Promise<boolean> {
-  return hasAnyMembership(db, userId)
+const INVITATION_NOT_FOUND: MembershipDenial = {
+  statusCode: 404,
+  code: 'INVITATION_NOT_FOUND',
+  message: 'This invitation link is invalid or has already been used.',
+}
+
+/**
+ * Accepts an invitation for the signed-in user. Better-Auth's own accept route is refused (`beforeAcceptInvitation` in
+ * `lib/auth.ts`) because it checks membership and the member cap outside any lock. Here everything is re-checked under
+ * the workspace row lock and the per-user lock that domain joins take too: the invitation is pending, unexpired and for
+ * this user's address (case-insensitive, like Better-Auth), the user is in no workspace and the workspace has a free
+ * seat. The membership, the accepted invitation and the lifted signup block commit together.
+ */
+export async function acceptOrganizationInvitation(p: { invitationId: string; userId: string }): Promise<{
+  organization: { id: string; slug: string | null; name: string }
+  member: { id: string; organizationId: string; userId: string; role: string }
+}> {
+  return db.transaction(async (tx) => {
+    const [found] = await tx
+      .select({ organizationId: invitation.organizationId })
+      .from(invitation)
+      .where(eq(invitation.id, p.invitationId))
+      .limit(1)
+    if (!found) deny(INVITATION_NOT_FOUND)
+
+    const org = await lockWorkspaceForJoin(tx, { id: found.organizationId })
+    if (!org) deny(INVITATION_NOT_FOUND)
+    await lockMemberUser(tx, p.userId)
+
+    const [invite] = await tx.select().from(invitation).where(eq(invitation.id, p.invitationId)).limit(1)
+    if (!invite || invite.organizationId !== org.id) deny(INVITATION_NOT_FOUND)
+    if (invite.status !== 'pending') deny(INVITATION_NOT_FOUND)
+    const now = new Date()
+    if (invite.expiresAt <= now) {
+      deny({
+        statusCode: 410,
+        code: 'INVITATION_EXPIRED',
+        message: 'This invitation has expired. Ask the workspace admin to send a new one.',
+      })
+    }
+
+    const [invitee] = await tx
+      .select({ id: user.id, email: user.email })
+      .from(user)
+      .where(eq(user.id, p.userId))
+      .limit(1)
+    if (!invitee || invitee.email.toLowerCase() !== invite.email.toLowerCase()) {
+      deny({
+        statusCode: 403,
+        code: 'NOT_INVITATION_RECIPIENT',
+        message: 'This invitation was sent to a different email address.',
+      })
+    }
+
+    if (await hasAnyMembership(tx, invitee.id)) {
+      deny({
+        statusCode: 409,
+        code: 'EMAIL_ALREADY_IN_ORG',
+        message: 'You are already a member of another workspace. Leave it before accepting this invitation.',
+      })
+    }
+
+    const [members] = await tx.select({ value: count() }).from(member).where(eq(member.organizationId, org.id))
+    const capacityDenial = checkJoinCapacity(Number(members?.value ?? 0))
+    if (capacityDenial) deny(capacityDenial)
+
+    const created = {
+      id: randomUUID(),
+      organizationId: org.id,
+      userId: invitee.id,
+      role: invite.role,
+    }
+    await tx.insert(member).values({ ...created, createdAt: now, updatedAt: now })
+    await tx.update(invitation).set({ status: 'accepted', updatedAt: now }).where(eq(invitation.id, invite.id))
+    // Being invited back lifts a removal block for this workspace.
+    await tx
+      .delete(organizationSignupBlock)
+      .where(and(eq(organizationSignupBlock.organizationId, org.id), eq(organizationSignupBlock.userId, invitee.id)))
+
+    return { organization: { id: org.id, slug: org.slug, name: org.name }, member: created }
+  })
 }

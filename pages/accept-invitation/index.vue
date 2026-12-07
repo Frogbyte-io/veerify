@@ -167,21 +167,22 @@ export default {
 
       try {
         this.isAccepting = true
-        await authClient.organization.acceptInvitation({
-          invitationId: this.invitationId,
+        // Accepting also makes the workspace active; switching again covers an activation that failed after the
+        // membership was committed.
+        const response = await $fetch(`/api/invitations/${encodeURIComponent(this.invitationId)}/accept`, {
+          method: 'POST',
         })
+        const organizationId = response?.data?.organization?.id || this.invitationSummary?.organizationId
 
-        if (this.invitationSummary?.organizationId) {
+        if (organizationId) {
           // Server-side activation also picks a project the new member can open.
           await $fetch('/api/organizations/active', {
             method: 'POST',
-            body: { organizationId: this.invitationSummary.organizationId },
+            body: { organizationId },
           }).catch(() => null)
-          await authClient.organization.setActive({
-            organizationId: this.invitationSummary.organizationId,
-          })
-          clearDashboardBootstrapCache()
+          await authClient.organization.setActive({ organizationId }).catch(() => null)
         }
+        clearDashboardBootstrapCache()
 
         this.wasAccepted = true
         toast.success('Invitation accepted')
@@ -189,7 +190,12 @@ export default {
       } catch (error) {
         console.error('Error accepting invitation:', error)
         const message =
-          error?.data?.error?.message || error?.data?.message || error?.statusMessage || 'Failed to accept invitation'
+          error?.data?.error?.message ||
+          error?.data?.data?.error?.message ||
+          error?.data?.message ||
+          error?.data?.statusMessage ||
+          error?.statusMessage ||
+          'Failed to accept invitation'
         this.errorMessage = message
         toast.error(message)
       } finally {

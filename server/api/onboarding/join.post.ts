@@ -5,7 +5,7 @@
  *     tags: [Organizations]
  *     summary: Join a workspace by email domain
  *     description: >
- *       Joins the workspace as a member because it claims the domain of the caller's verified email address, then makes it the session's active workspace (and its first project the active project). The caller must be in no workspace and must not have been removed from this one by an owner or admin. Pending invitations to this workspace are marked accepted.
+ *       Joins the workspace as a member because it claims the domain of the caller's verified email address, then makes it the session's active workspace (and its first project the active project). The membership is committed first: when switching the workspace fails the join still succeeds with `project: null`, and the client switches with POST /api/organizations/active. The caller must be in no workspace and must not have been removed from this one by an owner or admin. Pending invitations to this workspace are marked accepted.
  *       Requires a browser session; personal API keys get 403.
  *     operationId: joinWorkspaceByDomain
  *     security:
@@ -30,8 +30,7 @@
 import { z } from 'zod'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
 import { joinWorkspaceByDomain } from '~/server/services/organization-membership'
-import { contextTargetFor, setActiveOrganizationForSession } from '~/server/utils/project-context'
-import { toProjectSummary } from '~/server/utils/project-summary'
+import { activateJoinedWorkspace } from '~/server/utils/activate-joined-workspace'
 import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
@@ -47,14 +46,7 @@ export default defineEventHandler(async (event) => {
 
   const joined = await joinWorkspaceByDomain({ userId: session.user.id, slug: body.slug })
 
-  const activeProject = await setActiveOrganizationForSession({
-    target: contextTargetFor(session),
-    userId: session.user.id,
-    organizationId: joined.organization.id,
-  })
+  const project = await activateJoinedWorkspace(session, joined.organization.id)
 
-  return createSuccessResponse({
-    organization: joined.organization,
-    project: activeProject ? toProjectSummary(activeProject) : null,
-  })
+  return createSuccessResponse({ organization: joined.organization, project })
 })

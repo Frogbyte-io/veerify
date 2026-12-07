@@ -3350,6 +3350,58 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/invitations/{id}/accept": {
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Accept a workspace invitation",
+      "description": "Accepts a pending invitation sent to the caller's email address: the caller becomes a member of the workspace with the invitation's role, the invitation is marked accepted and a signup-domain removal block for that workspace is lifted. Then the workspace becomes the session's active workspace (and its first project the active project); when that switch fails the accept still succeeds with `project: null`. One workspace per person: the caller must be in no workspace. This replaces Better-Auth's `/api/auth/organization/accept-invitation`, which is refused. Requires a browser session; personal API keys get 403.\n",
+      "operationId": "acceptOrganizationInvitation",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "description": "Invitation id (the `id` in the invitation link)",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ organization: { id, slug, name }, member: { id, organizationId, userId, role }, project: project summary | null }"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "FORBIDDEN (personal API key) or NOT_INVITATION_RECIPIENT (sent to another address) (see data.code)"
+        },
+        "404": {
+          "description": "INVITATION_NOT_FOUND: unknown, already used or canceled"
+        },
+        "409": {
+          "description": "EMAIL_ALREADY_IN_ORG or MEMBERSHIP_LIMIT_REACHED (see data.code)"
+        },
+        "410": {
+          "description": "INVITATION_EXPIRED"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
   "/api/marketing/google/callback": {
     "get": {
       "tags": [
@@ -7105,7 +7157,7 @@ export const openapiPaths = {
         "Organizations"
       ],
       "summary": "Join a workspace by email domain",
-      "description": "Joins the workspace as a member because it claims the domain of the caller's verified email address, then makes it the session's active workspace (and its first project the active project). The caller must be in no workspace and must not have been removed from this one by an owner or admin. Pending invitations to this workspace are marked accepted. Requires a browser session; personal API keys get 403.\n",
+      "description": "Joins the workspace as a member because it claims the domain of the caller's verified email address, then makes it the session's active workspace (and its first project the active project). The membership is committed first: when switching the workspace fails the join still succeeds with `project: null`, and the client switches with POST /api/organizations/active. The caller must be in no workspace and must not have been removed from this one by an owner or admin. Pending invitations to this workspace are marked accepted. Requires a browser session; personal API keys get 403.\n",
       "operationId": "joinWorkspaceByDomain",
       "security": [
         {

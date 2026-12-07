@@ -236,26 +236,21 @@ export const auth = betterAuth({
             throw new APIError('BAD_REQUEST', { message: 'This workspace URL is reserved. Choose another one.' })
           }
         },
-        // Someone removed by an admin cannot rejoin through a signup domain; being invited back (or re-added)
-        // lifts that block (server/services/organization-membership.ts). The membership is already written when these
-        // run, so a failure is logged rather than failing the request.
-        async afterAcceptInvitation({ organization: org, user, member }) {
-          await liftSignupBlock(org.id, user.id, member.id)
-        },
+        // Someone removed by an admin cannot rejoin through a signup domain; being re-added lifts that block
+        // (server/services/organization-membership.ts). The membership is already written when this runs, so a
+        // failure is logged rather than failing the request.
         async afterAddMember({ organization: org, user, member }) {
           await liftSignupBlock(org.id, user.id, member.id)
         },
-        // One workspace per person, as for invitations (EMAIL_ALREADY_IN_ORG): someone who is already in a workspace
-        // (for example after joining by email domain) cannot accept an invitation to another. `beforeAddMember` is
-        // not used: Better-Auth also runs it when someone creates an additional workspace, which stays allowed.
-        async beforeAcceptInvitation({ user }) {
-          const { isInAnyWorkspace } = await loadMembership()
-          if (await isInAnyWorkspace(user.id)) {
-            throw new APIError('CONFLICT', {
-              code: 'EMAIL_ALREADY_IN_ORG',
-              message: 'You are already a member of another workspace. Leave it before accepting this invitation.',
-            })
-          }
+        // Invitations are accepted through POST /api/invitations/{id}/accept (`acceptOrganizationInvitation`), which
+        // checks one workspace per person and the member cap under the same locks as joining by email domain.
+        // Better-Auth's own accept route checks them outside any lock, so it is refused. `beforeAddMember` is not
+        // used: Better-Auth also runs it when someone creates an additional workspace, which stays allowed.
+        async beforeAcceptInvitation() {
+          throw new APIError('FORBIDDEN', {
+            code: 'ACCEPT_THROUGH_APP',
+            message: 'Accept this invitation in Veerify at /accept-invitation.',
+          })
         },
       },
     }),
