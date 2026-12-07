@@ -57,7 +57,7 @@ function accountDetails(installation: InstallationPayload) {
 export async function handleWebhookDelivery(input: {
   deliveryId: string
   event: string
-  payload: Record<string, any>
+  payload: Record<string, unknown>
 }): Promise<DeliveryResult> {
   if (!HANDLED_EVENTS.has(input.event)) return 'ignored'
 

@@ -1,0 +1,206 @@
+import { createHmac, randomInt, randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { eq, inArray } from 'drizzle-orm'
+import { githubInstallation, githubWebhookDelivery } from '../../server/database/schema/github'
+import { project } from '../../server/database/schema/feedback'
+import { db } from './helpers/db'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import { deleteProjectViaApi } from './helpers/projects'
+import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+
+/**
+ * Stage 06A: the GitHub card in Tasks settings (installations, Connect, Disconnect, the install outcome) and the App
+ * endpoints. GitHub itself is never reached: the server runs a throwaway App from playwright.config.ts, github.com is
+ * intercepted, and installations are seeded in the database.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+// playwright.config.ts sets this App unless the caller brings their own GITHUB_APP_* env.
+const OWN_APP = !process.env.GITHUB_APP_ID
+const WEBHOOK_SECRET = 'e2e-webhook-secret'
+
+const RUN = Date.now()
+const SLUG = `e2e-tasks-github-${RUN}`
+const ACCOUNT = `e2e-acme-${RUN}`
+
+let projectId = ''
+let organizationId = ''
+let member: WorkspaceMemberFixture | null = null
+const installationIds = [randomInt(1e12, 2 ** 47), randomInt(1e12, 2 ** 47)]
+const deliveryIds: string[] = []
+
+test.describe.configure({ mode: 'serial' })
+
+async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
+  await loginViaProgrammaticPage(page, credentials)
+  if (projectId) {
+    const response = await page.request.post('/api/projects/active', { data: { projectId } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+}
+
+async function seedInstallation(installationId: number, accountLogin: string) {
+  await db.insert(githubInstallation).values({
+    id: randomUUID(),
+    organizationId,
+    installationId,
+    accountId: installationId + 1,
+    accountLogin,
+    accountType: 'Organization',
+    repositorySelection: 'selected',
+  })
+}
+
+/** Answers every github.com navigation with a stub page and records the URLs. */
+async function stubGithub(page: Page) {
+  const urls: URL[] = []
+  await page.route('https://github.com/**', async (route) => {
+    urls.push(new URL(route.request().url()))
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>GitHub stub</h1>' })
+  })
+  return urls
+}
+
+test.afterAll(async ({ browser }) => {
+  const page = await browser.newPage()
+  try {
+    await db.delete(githubInstallation).where(inArray(githubInstallation.installationId, installationIds))
+    if (deliveryIds.length) {
+      await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveryIds))
+    }
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    if (projectId) await deleteProjectViaApi(page.request, SLUG)
+  } finally {
+    await page.close()
+    if (member) await cleanupWorkspaceMember(member)
+  }
+})
+
+test('an admin sees the workspace’s GitHub installations and disconnects one', async ({ page }) => {
+  test.slow()
+  test.skip(!OWN_APP, 'Runs against the throwaway App from playwright.config.ts')
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks GitHub ${RUN}`, slug: SLUG } })
+  expect(created.status(), await created.text()).toBe(201)
+  projectId = (await created.json()).data.project.id as string
+  const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  const [row] = await db
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(eq(project.id, projectId))
+  organizationId = row.organizationId
+  await seedInstallation(installationIds[0], ACCOUNT)
+  await login(page)
+
+  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('task-github-card')
+  const item = card.getByTestId(`task-github-installation-${ACCOUNT}`)
+  await expect(item).toBeVisible({ timeout: 90_000 })
+  await expect(item).toContainText('Selected repositories')
+  await expect(item.getByRole('link', { name: 'On GitHub' })).toHaveAttribute(
+    'href',
+    `https://github.com/organizations/${ACCOUNT}/settings/installations/${installationIds[0]}`
+  )
+  await expect(card.getByTestId('task-github-connect')).toBeEnabled()
+
+  await card.getByTestId(`task-github-disconnect-${ACCOUNT}`).click()
+  await page.getByTestId('task-github-disconnect-confirm').click()
+  await expect(item).toHaveCount(0)
+  await expect(card.getByTestId('task-github-empty')).toBeVisible()
+  expect(
+    await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationIds[0]))
+  ).toHaveLength(0)
+})
+
+test('Connect GitHub goes to the App’s install page and the Setup URL continues to GitHub’s OAuth check', async ({
+  page,
+}) => {
+  test.skip(!OWN_APP || !projectId, 'Needs the project from the first test')
+  await login(page)
+  const github = await stubGithub(page)
+  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('task-github-connect').click()
+  await expect(page).toHaveURL(/github\.com\/apps\/veerify-e2e\/installations\/new\?state=/)
+  const nonce = github[0].searchParams.get('state')
+  expect(nonce).toBeTruthy()
+  const cookie = (await page.context().cookies()).find((c) => c.name === 'veerify_github_install')
+  expect(cookie).toMatchObject({ httpOnly: true, path: '/api/github/app' })
+
+  // GitHub sends the browser to the Setup URL; Veerify continues to OAuth with its own state. The redirects are
+  // read without following them (route interception does not cover redirect hops), with the browser's cookies.
+  const setup = await page.request.get(
+    `/api/github/app/setup?installation_id=${installationIds[1]}&setup_action=install&state=${nonce}`,
+    { maxRedirects: 0 }
+  )
+  expect(setup.status()).toBe(302)
+  const authorize = new URL(setup.headers().location)
+  expect(authorize.origin + authorize.pathname).toBe('https://github.com/login/oauth/authorize')
+  expect(authorize.searchParams.get('client_id')).toBe('Iv23liE2E')
+  expect(authorize.searchParams.get('state')).toBe(nonce)
+  expect(authorize.searchParams.get('redirect_uri')).toMatch(/\/api\/github\/app\/authorize$/)
+
+  // A callback with another state is refused, links nothing and ends the flow.
+  const callback = await page.request.get('/api/github/app/authorize?code=forged&state=not-the-nonce', {
+    maxRedirects: 0,
+  })
+  expect(callback.status()).toBe(302)
+  expect(callback.headers().location).toBe('/tasks/settings?github=expired')
+  await page.goto(callback.headers().location, { waitUntil: 'domcontentloaded' })
+  await expect(page).toHaveURL(/\/tasks\/settings$/)
+  await expect(page.getByText('Connecting GitHub took too long or was started in another browser')).toBeVisible()
+  expect(
+    await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationIds[1]))
+  ).toHaveLength(0)
+  expect((await page.context().cookies()).find((c) => c.name === 'veerify_github_install')).toBeUndefined()
+})
+
+test('a workspace member sees the installations but cannot connect or disconnect', async ({ browser }) => {
+  test.skip(!OWN_APP || !projectId, 'Needs the project from the first test')
+  await seedInstallation(installationIds[1], `${ACCOUNT}-two`)
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  try {
+    member = await createWorkspaceMember(page.request)
+    await login(page, { email: member.email, password: member.password })
+    const install = await page.request.post(`/api/tasks/projects/${projectId}/github/install`)
+    expect(install.status()).toBe(403)
+
+    await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+    const card = page.getByTestId('task-github-card')
+    await expect(card.getByTestId(`task-github-installation-${ACCOUNT}-two`)).toBeVisible({ timeout: 90_000 })
+    await expect(card.getByTestId('task-github-readonly')).toBeVisible()
+    await expect(card.getByTestId('task-github-connect')).toHaveCount(0)
+    await expect(card.getByTestId(`task-github-disconnect-${ACCOUNT}-two`)).toHaveCount(0)
+  } finally {
+    await context.close()
+  }
+})
+
+test('the webhook route checks signatures and acknowledges deliveries', async ({ request }) => {
+  test.skip(!OWN_APP, 'Signs with the throwaway App’s webhook secret')
+  const body = JSON.stringify({ zen: 'Design for failure.', hook_id: 1 })
+  const sign = (text: string) => `sha256=${createHmac('sha256', WEBHOOK_SECRET).update(text).digest('hex')}`
+  const post = (event: string, signature: string | null, data = body) => {
+    const deliveryId = randomUUID()
+    deliveryIds.push(deliveryId)
+    return request.post('/api/github/app/webhook', {
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': event,
+        'x-github-delivery': deliveryId,
+        ...(signature ? { 'x-hub-signature-256': signature } : {}),
+      },
+      data,
+    })
+  }
+
+  expect((await post('ping', null)).status()).toBe(401)
+  expect((await post('ping', sign(`${body} `))).status()).toBe(401)
+  const ping = await post('ping', sign(body))
+  expect(ping.status(), await ping.text()).toBe(200)
+  expect((await ping.json()).data.result).toBe('processed')
+  const issue = await post('issues', sign(body))
+  expect(issue.status()).toBe(202)
+  expect((await issue.json()).data.result).toBe('ignored')
+})

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
@@ -15,6 +15,21 @@ function localRunFolder() {
   const cwd = process.cwd()
   return `${basename(cwd)}-${createHash('sha256').update(cwd).digest('hex').slice(0, 8)}`
 }
+
+// A throwaway GitHub App for the e2e server (tests/e2e/tasks-github.spec.ts): a key generated per run and fake ids.
+// The browser never reaches GitHub; specs intercept github.com. Never a real App.
+const e2eGithubApp: Record<string, string> = process.env.GITHUB_APP_ID
+  ? {}
+  : {
+      GITHUB_APP_ID: '424242',
+      GITHUB_APP_SLUG: 'veerify-e2e',
+      GITHUB_APP_CLIENT_ID: 'Iv23liE2E',
+      GITHUB_APP_CLIENT_SECRET: 'e2e-client-secret',
+      GITHUB_APP_PRIVATE_KEY: generateKeyPairSync('rsa', { modulusLength: 2048 })
+        .privateKey.export({ type: 'pkcs1', format: 'pem' })
+        .toString(),
+      GITHUB_APP_WEBHOOK_SECRET: 'e2e-webhook-secret',
+    }
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -65,6 +80,7 @@ export default defineConfig({
           SUPPORT_SENDING_DOMAIN_PROVIDER: process.env.SUPPORT_SENDING_DOMAIN_PROVIDER ?? 'fake',
           // Test-only key so encrypted settings (Discord webhooks) can be saved; never a production value.
           SECRETS_ENCRYPTION_KEY: process.env.SECRETS_ENCRYPTION_KEY || 'e2e0'.repeat(16),
+          ...e2eGithubApp,
         },
       },
   projects: [

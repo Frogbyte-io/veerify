@@ -82,7 +82,7 @@ export default defineEventHandler(async (event) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) badRequest('The body is not a JSON object')
 
   try {
-    const result = await handleWebhookDelivery({ deliveryId, event: name, payload: payload as Record<string, any> })
+    const result = await handleWebhookDelivery({ deliveryId, event: name, payload: payload as Record<string, unknown> })
     if (result === 'ignored') setResponseStatus(event, 202)
     return createSuccessResponse({ result })
   } catch (error) {
