@@ -867,6 +867,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-due-reminders": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Send due-date reminders for tasks",
+      "operationId": "cronTasksDueReminders",
+      "responses": {
+        "200": {
+          "description": "Due-date reminder pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/dashboard/bootstrap": {
     "get": {
       "tags": [

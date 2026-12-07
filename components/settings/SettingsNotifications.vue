@@ -90,6 +90,39 @@
             @update:model-value="updatePreference('taskMentions', $event)"
           />
         </SettingsRow>
+        <SettingsRow label="Tasks you follow" description="Status changes, comments and assignee changes">
+          <Switch
+            :model-value="preferences.taskFollowing"
+            data-testid="pref-task-following"
+            @update:model-value="updatePreference('taskFollowing', $event)"
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Due-date reminders"
+          description="On the due date of tasks assigned to you and of your personal tasks"
+          stack
+        >
+          <template #below>
+            <span class="mt-0.5 block text-xs text-muted-foreground" data-testid="pref-task-reminder-zone">
+              Time zone: {{ reminderTimeZone }}
+            </span>
+          </template>
+          <select
+            :value="preferences.taskReminderHour"
+            :disabled="!preferences.taskDueReminders"
+            aria-label="Reminder time"
+            class="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            data-testid="pref-task-reminder-hour"
+            @change="updatePreference('taskReminderHour', Number($event.target.value))"
+          >
+            <option v-for="hour in reminderHours" :key="hour.value" :value="hour.value">{{ hour.label }}</option>
+          </select>
+          <Switch
+            :model-value="preferences.taskDueReminders"
+            data-testid="pref-task-due-reminders"
+            @update:model-value="updatePreference('taskDueReminders', $event)"
+          />
+        </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Marketing</p>
         <SettingsRow label="Marketing digest" description="Daily email with new mentions of your products">
           <Switch
@@ -104,6 +137,8 @@
 </template>
 
 <script>
+import { browserTimeZone, rememberReminderTimeZone } from '~/lib/task-time-zone'
+
 export default {
   name: 'SettingsNotifications',
   data() {
@@ -122,9 +157,24 @@ export default {
         conversationMentions: true,
         taskAssigned: true,
         taskMentions: true,
+        taskFollowing: true,
+        taskDueReminders: true,
+        taskReminderHour: 9,
+        taskReminderTimeZone: null,
         marketingDigest: true,
       },
+      reminderHours: Array.from({ length: 24 }, (_, hour) => ({
+        value: hour,
+        label: `${String(hour).padStart(2, '0')}:00`,
+      })),
+      browserZone: browserTimeZone(),
     }
+  },
+  computed: {
+    /** The zone reminders use: the one saved (from a browser), else this browser's, which is saved on load. */
+    reminderTimeZone() {
+      return this.preferences.taskReminderTimeZone || this.browserZone || 'UTC'
+    },
   },
   methods: {
     async fetchPreferences() {
@@ -156,6 +206,7 @@ export default {
     },
   },
   mounted() {
+    rememberReminderTimeZone()
     this.fetchPreferences()
   },
 }

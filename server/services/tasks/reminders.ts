@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto'
+import { and, between, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
+import { project } from '~/server/database/schema/feedback'
+import { task, taskAssignee, taskProjectSettings, taskReminder } from '~/server/database/schema/tasks'
+import { isModuleEnabled } from '~/lib/modules'
+import { addDays, todayInZone } from '~/lib/task-timeline'
+import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
+import { createLogger } from '~/server/utils/logger'
+import { createNotification, prefersNotification } from '~/server/utils/notifications'
+import { hasProjectAccess } from '~/server/utils/project-access'
+
+const logger = createLogger('tasks')
+
+const DEFAULT_HOUR = 9
+
+function isTimeZone(value: unknown): value is string {
+  if (typeof value !== 'string' || !value) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The reminder hour and timezone in a user's settings (09:00 UTC until they set them). */
+export function reminderSettings(settings: { notificationPreferences?: Record<string, unknown> | null } | null): {
+  hour: number
+  timeZone: string
+} {
+  const prefs = settings?.notificationPreferences ?? {}
+  const hour = prefs.taskReminderHour
+  return {
+    hour: typeof hour === 'number' && Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : DEFAULT_HOUR,
+    timeZone: isTimeZone(prefs.taskReminderTimeZone) ? prefs.taskReminderTimeZone : 'UTC',
+  }
+}
+
+/** Whether the reminder for `dueDate` is due: it is that date in `timeZone` and the local hour has reached `hour`. */
+export function reminderDueNow(params: { dueDate: string; now: Date; timeZone: string; hour: number }): boolean {
+  if (todayInZone(params.timeZone, params.now) !== params.dueDate) return false
+  const localHour = Number(
+    new Intl.DateTimeFormat('en-GB', { timeZone: params.timeZone, hour: '2-digit', hourCycle: 'h23' }).format(
+      params.now
+    )
+  )
+  return localHour >= params.hour
+}
+
+/**
+ * The `tasks:due-reminders` job: tells each assignee of an open project task (or the owner of a personal task) on
+ * its due date, at their reminder hour in their timezone, that it is due today. Recipients must still open the
+ * project with Tasks on, and want `task_due` notifications. The `task_reminder` row is claimed first (unique per
+ * task, person and due date), so a reminder goes out once, also with several instances running the job.
+ */
+export async function runTaskDueReminders(now: Date = new Date()): Promise<{ sent: number }> {
+  // Every timezone's today is within a day of the UTC date.
+  const utcToday = todayInZone('UTC', now)
+  const tasks = await db
+    .select({
+      id: task.id,
+      projectId: task.projectId,
+      ownerUserId: task.ownerUserId,
+      number: task.number,
+      title: task.title,
+      dueDate: task.dueDate,
+      key: taskProjectSettings.key,
+      projectSettings: project.settings,
+    })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .leftJoin(project, eq(project.id, task.projectId))
+    .where(
+      and(
+        isNull(task.deletedAt),
+        ne(task.status, 'done'),
+        between(task.dueDate, addDays(utcToday, -1), addDays(utcToday, 1))
+      )
+    )
+  const live = tasks.filter(
+    (row) =>
+      row.dueDate &&
+      (!row.projectId || isModuleEnabled(row.projectSettings as Record<string, unknown> | null, 'tasksEnabled'))
+  )
+  if (!live.length) return { sent: 0 }
+
+  const projectTaskIds = live.filter((row) => row.projectId).map((row) => row.id)
+  const assignees = projectTaskIds.length
+    ? await db
+        .select({ taskId: taskAssignee.taskId, userId: taskAssignee.userId })
+        .from(taskAssignee)
+        .where(inArray(taskAssignee.taskId, projectTaskIds))
+    : []
+  const pairs = live.flatMap((row) =>
+    row.projectId
+      ? assignees.filter((a) => a.taskId === row.id).map((a) => ({ row, userId: a.userId }))
+      : [{ row, userId: row.ownerUserId! }]
+  )
+  if (!pairs.length) return { sent: 0 }
+
+  const users = await db
+    .select({ id: user.id, settings: user.settings })
+    .from(user)
+    .where(inArray(user.id, [...new Set(pairs.map((pair) => pair.userId))]))
+  const settingsById = new Map(users.map((u) => [u.id, u.settings]))
+  const access = new Map<string, boolean>()
+
+  let sent = 0
+  for (const { row, userId } of pairs) {
+    try {
+      if (!settingsById.has(userId)) continue
+      const settings = settingsById.get(userId) ?? null
+      if (!prefersNotification(settings, 'task_due')) continue
+      const { hour, timeZone } = reminderSettings(settings)
+      if (!reminderDueNow({ dueDate: row.dueDate!, now, timeZone, hour })) continue
+      if (row.projectId) {
+        const accessKey = `${row.projectId}:${userId}`
+        if (!access.has(accessKey)) access.set(accessKey, await hasProjectAccess(row.projectId, userId))
+        if (!access.get(accessKey)) continue
+      }
+      const claimed = await db
+        .insert(taskReminder)
+        .values({
+          id: randomUUID(),
+          taskId: row.id,
+          userId,
+          kind: 'due',
+          dueDate: row.dueDate,
+          remindAt: now,
+          sentAt: now,
+        })
+        .onConflictDoNothing()
+        .returning({ id: taskReminder.id })
+      if (!claimed.length) continue
+      const key = formatTaskKey(row.projectId ? (row.key ?? '') : PERSONAL_TASK_KEY, row.number)
+      await createNotification({
+        userId,
+        type: 'task_due',
+        title: `${key} is due today`,
+        body: row.title,
+        link: `/tasks/${key}`,
+        projectId: row.projectId ?? undefined,
+      })
+      sent++
+    } catch (error) {
+      logger.error('Failed to send a task due reminder', {
+        taskId: row.id,
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  return { sent }
+}

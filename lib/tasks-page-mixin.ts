@@ -2,6 +2,7 @@ import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { loadActiveProject } from '~/lib/active-project'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { PERSONAL_SPACE } from '~/lib/tasks'
+import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 
 /** What `resolveWantedProjectId()` answers to ask for All projects instead of one project. */
 export const ALL_PROJECTS = 'all'
@@ -68,6 +69,7 @@ const tasksPageMixin = {
   },
 
   async mounted(this: Host) {
+    void rememberReminderTimeZone()
     window.addEventListener('veerify:active-project-changed', this.onTasksProjectChanged)
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(this.onTasksRealtimeChange)
     await this.bootstrap()

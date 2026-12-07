@@ -143,6 +143,7 @@ import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 import taskViewsMixin from '~/lib/task-views-mixin'
+import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import {
   appendTasks,
@@ -228,6 +229,7 @@ export default {
     useHead({ title: 'My tasks' })
   },
   async mounted() {
+    rememberReminderTimeZone()
     document.addEventListener('keydown', this.onKeydown)
     // The palette's New personal task opens this page's quick-create, like N.
     setPageCommands(this, {

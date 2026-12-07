@@ -76,9 +76,8 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
   - Notification type `task_due`, preference `taskDueReminders` ("Due-date reminders", on by default), title
     "VEER-3 is due today", the task title as body. Web push follows from `createNotification`.
   - **Reminder hour and timezone:** Settings → Notifications gets an hour select (`taskReminderHour`, 0–23) next to the
-    toggle. The timezone (`taskReminderTimeZone`) is the browser's, recorded by the Tasks pages and the
-    notification settings page whenever it differs from the one this browser last sent (localStorage), and shown
-    read-only under the hour select. No timezone picker (**open question 2**). Without a recorded timezone, UTC.
+    toggle. The timezone (`taskReminderTimeZone`) is the browser's, sent once per app load by the Tasks pages and the
+    notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**open question 2**). Without a recorded timezone, UTC.
 - **Migration:** one migration `0083` with `task_follower` and `task_reminder`. Existing tasks get no follower rows
   (nobody followed before this stage); new activity fills them.
 
@@ -168,7 +167,7 @@ tests `tests/integration/task-followers.test.ts`, `tests/task-notifications.test
 **Files:** `server/services/tasks/reminders.ts` (`reminderDueNow`, `runTaskDueReminders`),
 `server/services/scheduler/tasks/task-due-reminders.ts`, `server/tasks/tasks/due-reminders.ts`,
 `server/api/cron/tasks-due-reminders.get.ts`, `nuxt.config.ts`, notification preference keys
-(`taskDueReminders`, `taskReminderHour`, `taskReminderTimeZone`), `lib/task-time-zone.ts` (remember the browser
+(`taskDueReminders`, `taskReminderHour`, `taskReminderTimeZone`), `lib/task-time-zone.ts` (send the browser
 timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
 `tests/integration/task-reminders.test.ts`.
 
