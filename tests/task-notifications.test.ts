@@ -142,7 +142,7 @@ describe('notifyTaskFollowers', () => {
       type: 'task_activity',
       title: 'Mara moved VEER-3 to Done',
       body: 'Fix the login page',
-      link: '/tasks/VEER-3',
+      link: '/tasks/VEER-3?project=p1',
       projectId: 'p1',
       actorUserId: 'u-actor',
       actorName: 'Mara',

@@ -128,7 +128,7 @@ export async function notifyTaskFollowers(params: {
         type: 'task_activity',
         title,
         body,
-        link: `/tasks/${task.key}`,
+        link: `/tasks/${task.key}?project=${encodeURIComponent(projectId)}`,
         projectId,
         actorUserId: actor.id,
         actorName: actor.name,

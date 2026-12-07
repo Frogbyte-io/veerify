@@ -58,7 +58,7 @@ describe('due-date reminders (real Postgres)', () => {
     await runTaskDueReminders(NOW)
     await runTaskDueReminders(NOW)
     const notes = await dueNotes(f.memberId)
-    expect(notes).toEqual([{ title: `${t.key} is due today`, link: `/tasks/${t.key}` }])
+    expect(notes).toEqual([{ title: `${t.key} is due today`, link: `/tasks/${t.key}?project=${f.proj.id}` }])
     // The creator is not assigned: no reminder.
     expect(await dueNotes(f.ownerId)).toEqual([])
 

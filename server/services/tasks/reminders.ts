@@ -187,7 +187,8 @@ export async function runTaskDueReminders(
           type: 'task_due',
           title: `${key} is due today`,
           body: live.title,
-          link: `/tasks/${key}`,
+          // A project task names its project, like links from cross-project lists (`taskHref`).
+          link: live.projectId ? `/tasks/${key}?project=${encodeURIComponent(live.projectId)}` : `/tasks/${key}`,
           projectId: live.projectId ?? undefined,
         }
         // The claim and the notification commit together: a failed notification leaves the reminder for next time.
