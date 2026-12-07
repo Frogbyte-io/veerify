@@ -16,6 +16,16 @@ export type TasksTestUser = LoginCredentials & { userId: string; name: string; o
 const PASSWORD = 'password123'
 
 /**
+ * How long a Tasks spec waits for a page to load. Locally the specs run in parallel against `nuxt dev`, which serves
+ * each page as a few hundred unbundled modules; with all spec files loading pages at once one navigation measured
+ * about 45 seconds. Only reached on failure.
+ */
+export const PAGE_LOAD = 120_000
+
+/** Per test: several navigations at that pace. */
+export const TEST_TIMEOUT = 300_000
+
+/**
  * Signs up a fresh user in a browser context of its own and gives it a workspace it owns (active from then on).
  * Specs create their projects in it. `cleanupTasksTestUser` removes all of it.
  */

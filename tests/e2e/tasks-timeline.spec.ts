@@ -1,16 +1,20 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { addDays, mondayOf, todayInZone } from '../../lib/task-timeline'
 import { loginViaProgrammaticPage } from './helpers/auth'
-import { deleteProjectViaApi } from './helpers/projects'
+import {
+  cleanupTasksTestUsers,
+  createTasksTestUser,
+  PAGE_LOAD,
+  TEST_TIMEOUT,
+  testUserOrganizationIds,
+  type TasksTestUser,
+} from './helpers/tasks-user'
 
 /**
  * Timeline (Stage 04B): start and due dates on the task page, bars on the project timeline, dragging a bar and
  * its edge, scheduling an undated task by dropping it on a day, a saved timeline view, and the timeline on My
- * tasks. One project with Tasks on in the seeded workspace; the tests share it and run serially.
+ * tasks. One project with Tasks on in this file's own workspace; the tests share it and run serially.
  */
-const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
-const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
-
 const RUN = Date.now()
 const SLUG = `e2e-timeline-${RUN}`
 /** Pixels per day on the week scale (`TIMELINE_DAY_WIDTH.week`). */
@@ -26,12 +30,20 @@ let datedId = ''
 let undatedKey = ''
 let undatedId = ''
 
-test.describe.configure({ mode: 'serial' })
+// The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
+test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
+
+let owner: TasksTestUser
+
+// This file's own user and workspace: spec files run in parallel and must not share a user's active workspace.
+test.beforeAll(async ({ browser }) => {
+  owner = await createTasksTestUser(browser, 'timeline')
+})
 // Wide enough for two weeks of days and the Unscheduled list side by side.
 test.use({ viewport: { width: 1680, height: 1000 } })
 
 async function login(page: Page) {
-  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await loginViaProgrammaticPage(page, owner)
   if (projectId) {
     const response = await page.request.post('/api/projects/active', { data: { projectId } })
     expect(response.ok(), await response.text()).toBeTruthy()
@@ -75,23 +87,21 @@ async function drag(page: Page, from: Locator, target: { dx: number } | { to: Lo
 async function openTimeline(page: Page) {
   await page.goto('/tasks?layout=timeline', { waitUntil: 'domcontentloaded' })
   // The first page of a fresh dev server can wait for Vite's dependency optimisation.
-  await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: PAGE_LOAD })
 }
 
-test.afterAll(async ({ browser }) => {
-  const page = await browser.newPage()
-  try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    // Its tasks and saved views go with it.
-    if (projectId) await deleteProjectViaApi(page.request, SLUG)
-  } finally {
-    await page.close()
-  }
+test.afterAll(async () => {
+  if (!owner) return
+  // Hard deletes: this file's workspaces (projects, tasks, views, inbox rows) and users (personal tasks too).
+  await cleanupTasksTestUsers({
+    organizationIds: [...(await testUserOrganizationIds(owner.userId))],
+    userIds: [owner.userId],
+  })
 })
 
 test('dates set on the task page show as a bar on the timeline', async ({ page }) => {
   test.slow()
-  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await loginViaProgrammaticPage(page, owner)
   const created = await page.request.post('/api/projects', { data: { name: `E2E Timeline ${RUN}`, slug: SLUG } })
   expect(created.status(), await created.text()).toBe(201)
   projectId = (await created.json()).data.project.id as string
@@ -106,7 +116,7 @@ test('dates set on the task page show as a bar on the timeline', async ({ page }
   undatedId = undated.id
 
   await page.goto(`/tasks/${datedKey}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-start-date')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('task-start-date')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-start-date')).toHaveValue('')
   let saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(projectId))
   await page.getByTestId('task-start-date').fill(day(1))
@@ -122,15 +132,15 @@ test('dates set on the task page show as a bar on the timeline', async ({ page }
   expect((await saved).status()).toBe(400)
   await expect(page.getByTestId('task-due-date')).toHaveValue(day(2))
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-start-date')).toHaveValue(day(1), { timeout: 30_000 })
+  await expect(page.getByTestId('task-start-date')).toHaveValue(day(1), { timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-due-date')).toHaveValue(day(2))
 
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-view-timeline').click()
   await expect(page).toHaveURL(/layout=timeline/)
   const bar = page.getByTestId(`task-timeline-bar-${datedKey}`)
-  await expect(bar).toBeVisible({ timeout: 30_000 })
+  await expect(bar).toBeVisible({ timeout: PAGE_LOAD })
   await expect(bar).toHaveAttribute('data-start', day(1))
   await expect(bar).toHaveAttribute('data-due', day(2))
   await expect(page.getByTestId('task-timeline-lane-epic:none')).toBeVisible()
@@ -147,7 +157,7 @@ test('dragging a bar moves both dates and persists', async ({ page }) => {
   await login(page)
   await openTimeline(page)
   const bar = page.getByTestId(`task-timeline-bar-${datedKey}`)
-  await expect(bar).toHaveAttribute('data-start', day(1), { timeout: 30_000 })
+  await expect(bar).toHaveAttribute('data-start', day(1), { timeout: PAGE_LOAD })
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(datedId))
   await drag(page, bar, { dx: 2 * WEEK_DAY })
   const response = await saved
@@ -158,7 +168,7 @@ test('dragging a bar moves both dates and persists', async ({ page }) => {
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-timeline-bar-${datedKey}`)).toHaveAttribute('data-start', day(3), {
-    timeout: 30_000,
+    timeout: PAGE_LOAD,
   })
   expect(await storedDates(page.request, datedKey)).toEqual({ startDate: day(3), dueDate: day(4) })
 })
@@ -167,7 +177,7 @@ test('dragging the right edge changes only the due date', async ({ page }) => {
   await login(page)
   await openTimeline(page)
   const bar = page.getByTestId(`task-timeline-bar-${datedKey}`)
-  await expect(bar).toHaveAttribute('data-due', day(4), { timeout: 30_000 })
+  await expect(bar).toHaveAttribute('data-due', day(4), { timeout: PAGE_LOAD })
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(datedId))
   await drag(page, page.getByTestId(`task-timeline-bar-${datedKey}-end`), { dx: WEEK_DAY })
   const response = await saved
@@ -191,7 +201,7 @@ test('dropping an undated task on a day schedules it there', async ({ page }) =>
   await login(page)
   await openTimeline(page)
   const row = page.getByTestId(`task-timeline-unscheduled-${undatedKey}`)
-  await expect(row).toBeVisible({ timeout: 30_000 })
+  await expect(row).toBeVisible({ timeout: PAGE_LOAD })
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(undatedId))
   await drag(page, row, { to: page.getByTestId(`task-timeline-day-${day(2)}`) })
   expect((await saved).ok()).toBeTruthy()
@@ -228,14 +238,14 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
   })
 
   await page.getByTestId('task-view-tab-default').click()
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId(`task-view-tab-${viewId}`).click()
-  await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('task-timeline-lanes')).toHaveValue('assignee')
 
   await page.goto(`/tasks?view=${viewId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId(`task-timeline-bar-${datedKey}`)).toBeVisible()
 
@@ -251,7 +261,7 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
 test('My tasks shows the timeline with rows by project', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks/mine?assignee=anyone&project=${projectId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId(`task-row-${datedKey}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`task-row-${datedKey}`)).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('my-tasks-layout-timeline').click()
   await expect(page).toHaveURL(/layout=timeline/)
   await expect(page.getByTestId(`task-timeline-bar-${datedKey}`)).toHaveAttribute('data-start', day(5))

@@ -1,15 +1,19 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { loginViaProgrammaticPage } from './helpers/auth'
-import { deleteProjectViaApi } from './helpers/projects'
-import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+import { loginViaProgrammaticPage, type LoginCredentials } from './helpers/auth'
+import { createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+import {
+  cleanupTasksTestUsers,
+  createTasksTestUser,
+  PAGE_LOAD,
+  TEST_TIMEOUT,
+  testUserOrganizationIds,
+  type TasksTestUser,
+} from './helpers/tasks-user'
 
 /**
  * Stage 05A: due dates on cards, in the list and in quick-create; the due filter and My tasks grouped by due date;
  * following a task; the follow and reminder notification settings. One project; the tests run serially.
  */
-const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
-const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
-
 const RUN = Date.now()
 const SLUG = `e2e-tasks-due-${RUN}`
 
@@ -18,7 +22,15 @@ let userId = ''
 let member: WorkspaceMemberFixture | null = null
 const keys = { overdue: '', today: '', later: '', undated: '' }
 
-test.describe.configure({ mode: 'serial' })
+// The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
+test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
+
+let owner: TasksTestUser
+
+// This file's own user and workspace: spec files run in parallel and must not share a user's active workspace.
+test.beforeAll(async ({ browser }) => {
+  owner = await createTasksTestUser(browser, 'due')
+})
 
 /** A calendar date `days` from today in this machine's timezone (the browser's too). */
 function day(days: number): string {
@@ -27,7 +39,7 @@ function day(days: number): string {
   return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
 }
 
-async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
+async function login(page: Page, credentials: LoginCredentials = owner) {
   await loginViaProgrammaticPage(page, credentials)
   if (projectId) {
     const response = await page.request.post('/api/projects/active', { data: { projectId } })
@@ -41,25 +53,19 @@ async function createTask(request: APIRequestContext, data: Record<string, unkno
   return (await response.json()).data as { id: string; key: string }
 }
 
-test.afterAll(async ({ browser }) => {
-  const page = await browser.newPage()
-  try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    if (projectId) await deleteProjectViaApi(page.request, SLUG)
-    // Leave the shared test user's settings as they were.
-    await page.request.put('/api/notifications/preferences', {
-      data: { taskFollowing: true, taskDueReminders: true, taskReminderHour: 9 },
-    })
-  } finally {
-    await page.close()
-    if (member) await cleanupWorkspaceMember(member)
-  }
+test.afterAll(async () => {
+  if (!owner) return
+  // Hard deletes: this file's workspaces (projects, tasks, views, inbox rows) and users (personal tasks too).
+  await cleanupTasksTestUsers({
+    organizationIds: [...(await testUserOrganizationIds(owner.userId))],
+    userIds: [owner.userId, member?.userId ?? ''],
+  })
 })
 
 test('due dates on cards and in the list, the due filter and quick-create with a due date', async ({ page }) => {
   // Often the first test on a cold dev server: it compiles the board on first visit.
   test.slow()
-  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await loginViaProgrammaticPage(page, owner)
   const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks Due ${RUN}`, slug: SLUG } })
   expect(created.status(), await created.text()).toBe(201)
   projectId = (await created.json()).data.project.id as string
@@ -76,7 +82,7 @@ test('due dates on cards and in the list, the due filter and quick-create with a
 
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   const overdueDue = page.getByTestId(`task-card-${keys.overdue}`).getByTestId('task-due')
-  await expect(overdueDue).toHaveAttribute('data-tone', 'overdue', { timeout: 90_000 })
+  await expect(overdueDue).toHaveAttribute('data-tone', 'overdue', { timeout: PAGE_LOAD })
   await expect(overdueDue).toHaveClass(/text-red-600/)
   await expect(page.getByTestId(`task-card-${keys.today}`).getByTestId('task-due')).toHaveAttribute(
     'data-tone',
@@ -131,7 +137,7 @@ test('due dates on cards and in the list, the due filter and quick-create with a
 test('My tasks filters by due date and groups by it', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks/mine?project=${projectId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId(`task-row-${keys.overdue}`)).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId(`task-row-${keys.overdue}`)).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('my-tasks-group').selectOption('due')
   await expect(page).toHaveURL(/group=due/)
   await expect(page.getByTestId('task-group-overdue').getByTestId(`task-row-${keys.overdue}`)).toBeVisible()
@@ -160,7 +166,7 @@ test('follow and unfollow a task; followers hear about comments from others', as
   await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
   const follow = page.getByTestId('task-follow')
   // The creator follows automatically.
-  await expect(follow).toHaveAttribute('data-following', 'true', { timeout: 60_000 })
+  await expect(follow).toHaveAttribute('data-following', 'true', { timeout: PAGE_LOAD })
   await expect(follow).toContainText('Following')
   await follow.click()
   await expect(follow).toHaveAttribute('data-following', 'false')
@@ -177,7 +183,7 @@ test('follow and unfollow a task; followers hear about comments from others', as
       .length
   }
   try {
-    member = await createWorkspaceMember(memberPage.request)
+    member = await createWorkspaceMember(memberPage.request, { organizationId: owner.organizationId })
     await login(memberPage, { email: member.email, password: member.password })
     const comment = async (body: string) => {
       const response = await memberPage.request.post(`/api/tasks/projects/${projectId}/${task.key}/comments`, {
@@ -203,7 +209,7 @@ test('notification settings: tasks you follow and due-date reminders', async ({ 
   await login(page)
   await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
   const following = page.getByTestId('pref-task-following')
-  await expect(following).toBeVisible({ timeout: 30_000 })
+  await expect(following).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('pref-task-reminder-zone')).toContainText('Time zone:')
   const saved = (key: string) =>
     page.waitForResponse(

@@ -4,17 +4,22 @@ import { eq } from 'drizzle-orm'
 import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { db } from './helpers/db'
-import { deleteProjectViaApi, getActiveProjectViaApi, listProjectsViaApi } from './helpers/projects'
+import { getActiveProjectViaApi } from './helpers/projects'
 import { openThreadDetails } from './helpers/support-details'
 import { enableProjectSupport } from './helpers/support-project'
+import {
+  cleanupTasksTestUsers,
+  createTasksTestUser,
+  PAGE_LOAD,
+  TEST_TIMEOUT,
+  testUserOrganizationIds,
+  type TasksTestUser,
+} from './helpers/tasks-user'
 
 /**
  * Stage 05B: repeating tasks (the next occurrence on Done), Remind me on the task page, and Create task from an
  * Inbox conversation. One project with Tasks and Support on; the tests run serially.
  */
-const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
-const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
-
 const RUN = Date.now()
 const SLUG = `e2e-tasks-repeat-${RUN}`
 const suffix = randomUUID().slice(0, 8)
@@ -26,10 +31,18 @@ const SUBJECT = `Customer cannot log in ${RUN}`
 
 let projectId = ''
 
-test.describe.configure({ mode: 'serial' })
+// The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
+test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
+
+let owner: TasksTestUser
+
+// This file's own user and workspace: spec files run in parallel and must not share a user's active workspace.
+test.beforeAll(async ({ browser }) => {
+  owner = await createTasksTestUser(browser, 'repeat')
+})
 
 async function login(page: Page) {
-  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await loginViaProgrammaticPage(page, owner)
   if (projectId) {
     const response = await page.request.post('/api/projects/active', { data: { projectId } })
     expect(response.ok(), await response.text()).toBeTruthy()
@@ -60,7 +73,7 @@ async function tasks(request: APIRequestContext) {
 test.beforeAll(async ({ browser }) => {
   const page = await browser.newPage()
   try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await loginViaProgrammaticPage(page, owner)
     const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks Repeat ${RUN}`, slug: SLUG } })
     expect(created.status(), await created.text()).toBe(201)
     projectId = (await created.json()).data.project.id as string
@@ -106,19 +119,18 @@ test.beforeAll(async ({ browser }) => {
   }
 })
 
-test.afterAll(async ({ browser }) => {
+test.afterAll(async () => {
   // Inbox rows first: a conversation must go before its inbox.
   await db.delete(conversation).where(eq(conversation.id, conversationId))
   await db.delete(contact).where(eq(contact.id, contactId))
   await db.delete(supportInboxMember).where(eq(supportInboxMember.id, membershipId))
   await db.delete(supportInbox).where(eq(supportInbox.id, inboxId))
-  const page = await browser.newPage()
-  try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    if (projectId) await deleteProjectViaApi(page.request, SLUG)
-  } finally {
-    await page.close()
-  }
+  if (!owner) return
+  // Hard deletes: this file's workspace (projects, tasks) and user (personal tasks too).
+  await cleanupTasksTestUsers({
+    organizationIds: await testUserOrganizationIds(owner.userId),
+    userIds: [owner.userId],
+  })
 })
 
 test('a weekly task gets its next occurrence when it is done', async ({ page }) => {
@@ -127,7 +139,7 @@ test('a weekly task gets its next occurrence when it is done', async ({ page }) 
   await login(page)
   const task = await createTask(page.request, { title: `Weekly report ${RUN}`, dueDate: '2026-12-07' })
   await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-repeat-freq')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('task-repeat-freq')).toBeVisible({ timeout: PAGE_LOAD })
 
   const saved = () =>
     page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(task.id) && r.ok())
@@ -149,7 +161,7 @@ test('a weekly task gets its next occurrence when it is done', async ({ page }) 
 
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId(`task-card-${next!.key}`)
-  await expect(card).toBeVisible({ timeout: 30_000 })
+  await expect(card).toBeVisible({ timeout: PAGE_LOAD })
   await expect(card.getByTestId('task-card-repeat')).toBeVisible()
   // Moving the done one back and forth creates no second occurrence.
   const reopen = await page.request.patch(`/api/tasks/projects/${projectId}/${task.id}`, { data: { status: 'todo' } })
@@ -162,7 +174,7 @@ test('a weekly task gets its next occurrence when it is done', async ({ page }) 
 test('quick-create can make a repeating task', async ({ page }) => {
   await login(page)
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await page.getByTestId('tasks-new').click({ timeout: 30_000 })
+  await page.getByTestId('tasks-new').click({ timeout: PAGE_LOAD })
   await page.getByTestId('task-create-title').fill(`Daily standup ${RUN}`)
   await page.getByTestId('task-create-repeat').selectOption('daily')
   const posted = page.waitForResponse(
@@ -184,7 +196,7 @@ test('Remind me adds and deletes your own reminders', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, { title: `Call back ${RUN}` })
   await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-reminder-at')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-reminder-at')).toBeVisible({ timeout: PAGE_LOAD })
   const when = new Date(Date.now() + 2 * 86_400_000)
   const pad = (value: number) => String(value).padStart(2, '0')
   const local = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T09:30`
@@ -213,7 +225,7 @@ test('Create task from an Inbox conversation links both ways', async ({ page }) 
   await page.goto(`/inbox?inboxId=${inboxId}&view=all&conversationId=${conversationId}`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: PAGE_LOAD })
   const panel = await openThreadDetails(page)
   await panel.getByTestId('conversation-create-task').click()
   const dialog = page.getByTestId('task-create-dialog')
@@ -245,10 +257,10 @@ test('Create task from an Inbox conversation links both ways', async ({ page }) 
   await linked.click()
   await expect(page).toHaveURL(new RegExp(`/tasks/${created.key}`))
   const back = page.getByTestId('task-inbox-conversation-link')
-  await expect(back).toContainText(SUBJECT, { timeout: 30_000 })
+  await expect(back).toContainText(SUBJECT, { timeout: PAGE_LOAD })
   await back.click()
   await expect(page).toHaveURL(new RegExp(`conversationId=${conversationId}`))
-  await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: PAGE_LOAD })
 })
 
 test("a personal task's link to its conversation opens it while another project is active", async ({ page }) => {
@@ -259,21 +271,24 @@ test("a personal task's link to its conversation opens it while another project 
   })
   expect(created.status(), await created.text()).toBe(201)
   const task = (await created.json()).data as { id: string; key: string }
-  // Another project, whose Inbox is off: the Inbox page would boot from it.
-  const other = (await listProjectsViaApi(page.request)).find((item) => item.id !== projectId)
-  expect(other, 'a second project to switch to').toBeTruthy()
-  const switched = await page.request.post('/api/projects/active', { data: { projectId: other!.id } })
+  // Another project of this workspace, whose Inbox is off: the Inbox page would boot from it.
+  const made = await page.request.post('/api/projects', {
+    data: { name: `E2E No Inbox ${RUN}`, slug: `e2e-tasks-no-inbox-${RUN}` },
+  })
+  expect(made.status(), await made.text()).toBe(201)
+  const other = (await made.json()).data.project as { id: string }
+  const switched = await page.request.post('/api/projects/active', { data: { projectId: other.id } })
   expect(switched.ok()).toBeTruthy()
 
   try {
     await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
     const back = page.getByTestId('task-inbox-conversation-link')
-    await expect(back).toContainText(SUBJECT, { timeout: 60_000 })
-    expect((await getActiveProjectViaApi(page.request)).id).toBe(other!.id)
+    await expect(back).toContainText(SUBJECT, { timeout: PAGE_LOAD })
+    expect((await getActiveProjectViaApi(page.request)).id).toBe(other.id)
 
     await back.click()
     await expect(page).toHaveURL(new RegExp(`conversationId=${conversationId}`))
-    await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: PAGE_LOAD })
     expect((await getActiveProjectViaApi(page.request)).id).toBe(projectId)
   } finally {
     await page.request.delete(`/api/tasks/projects/personal/${task.id}`)
