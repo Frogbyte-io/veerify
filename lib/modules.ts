@@ -102,7 +102,7 @@ export const MODULES: readonly VeerifyModule[] = [
     key: 'tasksEnabled',
     label: 'Tasks',
     icon: 'lucide:square-check-big',
-    description: "Plan and track your team's work on a board, linked to feedback and GitHub",
+    description: "Plan and track your team's work on a board",
     dataLabel: 'tasks',
     default: false,
   },
