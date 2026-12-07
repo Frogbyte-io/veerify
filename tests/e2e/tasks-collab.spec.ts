@@ -254,8 +254,12 @@ test('notification settings offer a task mentions toggle', async ({ page }) => {
   const toggle = page.getByTestId('pref-task-mentions')
   await expect(toggle).toBeVisible({ timeout: 30_000 })
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  // The page also saves the browser timezone for reminders: wait for this toggle's own save.
   const saved = page.waitForResponse(
-    (r) => r.url().includes('/api/notifications/preferences') && r.request().method() === 'PUT'
+    (r) =>
+      r.url().includes('/api/notifications/preferences') &&
+      r.request().method() === 'PUT' &&
+      (r.request().postData() || '').includes('taskMentions')
   )
   await toggle.click()
   expect((await saved).ok()).toBeTruthy()
