@@ -68,7 +68,8 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
   - A due reminder goes to each assignee of a project task (who can still open the project, with Tasks on) and to
     the owner of a personal task, on the due date in their timezone, at their reminder hour (default 09:00). Done or
     deleted tasks never remind. Unassigned project tasks remind nobody in 05A; from 05B they remind their followers (**question 1, decided**).
-  - The job `tasks:due-reminders` runs every 15 minutes (05B: every 5, for custom reminders) (`*/15 * * * *`, plus `/api/cron/tasks-due-reminders` for
+  - The job `tasks:due-reminders` runs every 15 minutes in 05A (`*/15 * * * *`) and every 5 from 05B, for custom
+    reminders (`*/5 * * * *`, plus `/api/cron/tasks-due-reminders` for
     external schedulers, like the other jobs). It reads open tasks due within a day of the UTC date, and for each
     recipient whose local date is the due date and whose local hour has reached their reminder hour, opens one
     transaction that takes the task's space lock, re-reads the task (same space, not Done or deleted, same due
@@ -244,8 +245,9 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
     already requires opening the project with Tasks on), so its content only lands where Tasks is on and the creator
     has access; a personal task may link any conversation the caller can open. Create-only (not patchable).
   - The conversation's Details panel gets a Tasks section: its linked tasks the viewer can open (tasks of projects
-    they open with Tasks on, and their own personal ones) and "Create task", which opens quick-create titled from
-    the subject, defaulting to the conversation's project when the viewer can create tasks there, else Personal.
+    they open with Tasks on, and their own personal ones) and "Create task", which opens quick-create defaulting to
+    the conversation's project when the viewer can create tasks there, else Personal. The subject is offered as the
+    title only while Personal is selected (project members may not open the Inbox).
   - The task page shows the linked conversation (subject, link to the Inbox) only when the viewer can open it.
 
 - **Due reminders for unassigned tasks (question 1, decided):** a project task with no assignee reminds its followers
