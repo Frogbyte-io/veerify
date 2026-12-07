@@ -83,15 +83,31 @@ async function newWorkspace(specs: SeatSpec[], settings: Record<string, unknown>
   const orgId = `orgsd_${randomUUID().slice(0, 8)}`
   await db.insert(organization).values({ id: orgId, name: 'Signup Co', slug: orgId.replace('_', '-'), settings })
   orgIds.push(orgId)
-  const seats: Seat[] = []
-  for (const [index, spec] of specs.entries()) {
+  // One insert per table: big workspaces (49 seats) stay fast under a loaded parallel run.
+  const seats: Seat[] = specs.map((spec, index) => {
     const userId = `orgsd_u_${randomUUID().slice(0, 8)}`
-    const email = spec.email ?? `orgsd-${index}-${userId.slice(-8)}@example.com`
-    await db.insert(user).values({ id: userId, name: `User ${index}`, email, emailVerified: spec.verified ?? true })
-    userIds.push(userId)
-    const memberId = randomUUID()
-    await db.insert(member).values({ id: memberId, organizationId: orgId, userId, role: spec.role })
-    seats.push({ userId, memberId, email })
+    return { userId, memberId: randomUUID(), email: spec.email ?? `orgsd-${index}-${userId.slice(-8)}@example.com` }
+  })
+  if (seats.length) {
+    await db.insert(user).values(
+      seats.map((seat, index) => ({
+        id: seat.userId,
+        name: `User ${index}`,
+        email: seat.email,
+        emailVerified: specs[index]!.verified ?? true,
+      }))
+    )
+    userIds.push(...seats.map((seat) => seat.userId))
+    await db
+      .insert(member)
+      .values(
+        seats.map((seat, index) => ({
+          id: seat.memberId,
+          organizationId: orgId,
+          userId: seat.userId,
+          role: specs[index]!.role,
+        }))
+      )
   }
   return { orgId, seats }
 }
