@@ -20071,7 +20071,39 @@ export const openapiPaths = {
                 },
                 "config": {
                   "type": "object",
-                  "description": "As on create"
+                  "properties": {
+                    "layout": {
+                      "type": "string",
+                      "description": "project: board or list; all and mine: list"
+                    },
+                    "grouping": {
+                      "type": "string",
+                      "description": "mine: project or status"
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+                    },
+                    "properties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "key",
+                          "type",
+                          "status",
+                          "priority",
+                          "updatedAt",
+                          "epic",
+                          "assignees"
+                        ]
+                      }
+                    }
+                  }
                 }
               }
             }

@@ -27,7 +27,18 @@
  *             properties:
  *               name: { type: string, minLength: 1, maxLength: 60 }
  *               visibility: { type: string, enum: [private, workspace] }
- *               config: { type: object, description: "As on create" }
+ *               config:
+ *                 type: object
+ *                 properties:
+ *                   layout: { type: string, description: "project: board or list; all and mine: list" }
+ *                   grouping: { type: string, description: "mine: project or status" }
+ *                   filters:
+ *                     type: object
+ *                     additionalProperties: { type: string, maxLength: 200 }
+ *                     description: "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+ *                   properties:
+ *                     type: array
+ *                     items: { type: string, enum: [key, type, status, priority, updatedAt, epic, assignees] }
  *     responses:
  *       200: { description: "The view, as in the list" }
  *       400: { description: Validation failed }
