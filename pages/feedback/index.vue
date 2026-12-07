@@ -1092,7 +1092,8 @@ export default {
       immediate: true,
     },
     // `?new=1` (the palette's New feedback from another page) opens the dialog once the page can.
-    createReady: 'openCreateFromQuery',
+    // Immediate: with a warm project cache the page can be ready from its first render.
+    createReady: { handler: 'openCreateFromQuery', immediate: true },
     '$route.query.new': 'openCreateFromQuery',
     // The sidebar links to /feedback?product=<slug>: react to query changes while mounted
     productFilterId() {

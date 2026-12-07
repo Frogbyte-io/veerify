@@ -30,12 +30,12 @@ A create action names a handler and a fallback URL. If the open page registered 
 (the page's own dialog opens, e.g. the Tasks quick-create that `N` opens). Otherwise it navigates to the fallback,
 which opens the same dialog through `?new=1`:
 
-| Action            | Rule                                                 | Handler / fallback                                                |
-| ----------------- | ---------------------------------------------------- | ----------------------------------------------------------------- |
-| New feedback      | `feedbackEnabled`                                    | feedback page / `/feedback?new=1`                                 |
-| Changelog entry   | `changelogEnabled`, not in All projects              | `/dashboard/changelog/new`                                        |
-| New task          | `tasksEnabled`, not in All projects                  | board or task page / `/tasks?new=1`                               |
-| New personal task | Tasks on anywhere or personal tasks (as the sidebar) | personal board, My tasks, personal task / `/tasks/personal?new=1` |
+| Action            | Rule                                                  | Handler / fallback                                                |
+| ----------------- | ----------------------------------------------------- | ----------------------------------------------------------------- |
+| New feedback      | `feedbackEnabled`                                     | feedback page / `/feedback?new=1`                                 |
+| Changelog entry   | `changelogEnabled` (All projects: the project picker) | changelog page / `/dashboard/changelog?new=1`                     |
+| New task          | `tasksEnabled`, not in All projects                   | board or task page / `/tasks?new=1`                               |
+| New personal task | Tasks on anywhere or personal tasks (as the sidebar)  | personal board, My tasks, personal task / `/tasks/personal?new=1` |
 
 The `N` shortcut shows next to a task action only on pages where `N` works (the page registered the handler).
 Inbox has no "new email" UI yet, so there is no Inbox create action.

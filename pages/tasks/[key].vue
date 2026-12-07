@@ -406,7 +406,8 @@ export default {
         })
       }
       const myId = this.me?.id
-      if (!this.isPersonal && myId) {
+      // The assignee buttons wait for saves too: a full list sent during one would undo it.
+      if (!this.isPersonal && myId && !this.busy) {
         if (this.isAssigned(myId)) {
           actions.push({
             id: 'task.unassign-me',
