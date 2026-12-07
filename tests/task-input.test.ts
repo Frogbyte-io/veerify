@@ -61,10 +61,11 @@ describe('epic input', () => {
     expect(updateEpicSchema.safeParse({ targetDate: null }).success).toBe(true)
   })
 
-  it('does not accept feedbackId on update', async () => {
+  it('does not accept feedbackId on update, also next to a valid field', async () => {
     const { updateTaskSchema } = await import('../server/utils/task-input')
-    const parsed = updateTaskSchema.safeParse({ feedbackId: 'f1' })
-    expect(parsed.success).toBe(false)
+    expect(updateTaskSchema.safeParse({ feedbackId: 'f1' }).success).toBe(false)
+    expect(updateTaskSchema.safeParse({ title: 'Renamed', feedbackId: 'f1' }).success).toBe(false)
+    expect(updateTaskSchema.safeParse({ title: 'Renamed' }).success).toBe(true)
   })
 })
 

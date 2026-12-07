@@ -40,6 +40,8 @@ export const createTaskSchema = z.object({
 export const updateTaskSchema = createTaskSchema
   .omit({ feedbackId: true })
   .partial()
+  // Linking is its own endpoint: refuse instead of silently dropping it.
+  .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
 export const moveTaskSchema = z.object({
