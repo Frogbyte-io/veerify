@@ -396,3 +396,38 @@ test('an All projects view link for someone with one project drops the view and 
     await context.close()
   }
 })
+
+test('a link to a My tasks view of another workspace switches to that workspace', async ({ page }) => {
+  test.slow()
+  await login(page)
+  const org = await page.request.post('/api/orgs', {
+    data: { name: `E2E Views W3 ${RUN}`, slug: `e2e-views-w3-${RUN}` },
+  })
+  expect(org.status(), await org.text()).toBe(201)
+  const orgId = (await org.json()).data.id as string
+  orgIds.push(orgId)
+  try {
+    const toW3 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
+    expect(toW3.ok(), await toW3.text()).toBeTruthy()
+    await createProject(page.request, `E2E W3 one ${RUN}`, `e2e-views-w3a-${RUN}`)
+    const created = await page.request.post('/api/tasks/views', {
+      data: { scope: 'mine', name: `W3 anyone ${RUN}`, config: { filters: { assignee: 'anyone' } } },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const viewId = (await created.json()).data.id as string
+
+    // Back in the seeded workspace, the link moves to W3 with its view open instead of dropping it.
+    const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(back.ok(), await back.text()).toBeTruthy()
+    await page.goto(`/tasks/mine?view=${viewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId(`task-view-tab-${viewId}`)).toHaveAttribute('aria-selected', 'true', {
+      timeout: 60_000,
+    })
+    await expect(page.getByTestId('my-tasks-filter-assignee')).toHaveValue('anyone')
+    expect(new URL(page.url()).searchParams.get('view')).toBe(viewId)
+    const active = (await (await page.request.get('/api/projects/active')).json()).data
+    expect(active.organization.id).toBe(orgId)
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})

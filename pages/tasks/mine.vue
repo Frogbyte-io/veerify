@@ -110,8 +110,10 @@
 </template>
 
 <script>
+import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
@@ -195,7 +197,6 @@ export default {
     setPageCommands(this, {
       handlers: { 'tasks.new-personal': { run: () => (this.showCreate = true), shortcut: ['N'] } },
     })
-    window.addEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
     $fetch('/api/auth/session')
       .then((session) => {
@@ -204,6 +205,9 @@ export default {
         this.startRealtime()
       })
       .catch(() => {})
+    if (this.activeViewId) await this.followViewWorkspace()
+    if (this.left) return
+    window.addEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     const views = this.loadTaskViews()
     // A view named in the URL: its filters decide the first load.
     if (this.activeViewId) {
@@ -243,7 +247,27 @@ export default {
 
     /** My tasks views belong to the active workspace: another one brings its own tabs. */
     onWorkspaceChanged() {
-      this.loadTaskViews({ quiet: true })
+      this.loadTaskViews({ quiet: true, replace: true })
+    },
+
+    /**
+     * A link to a My tasks view of another of the user's workspaces switches to that workspace first, so the view
+     * is among the tabs. An unknown view is left to the tabs load, which drops it.
+     */
+    async followViewWorkspace() {
+      try {
+        const [response, context] = await Promise.all([
+          $fetch(`/api/tasks/views/${encodeURIComponent(this.activeViewId)}`),
+          loadActiveProject(),
+        ])
+        const organizationId = response?.data?.scope === 'mine' ? response.data.organizationId : ''
+        if (!organizationId || organizationId === context?.organization?.id || this.left) return
+        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
+        clearDashboardBootstrapCache()
+        window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { organizationId } }))
+      } catch {
+        // The tabs load decides: a view it does not list is dropped from the URL.
+      }
     },
 
     /** Filters from the URL on top of the open view; reloads unless only the grouping changed. */
