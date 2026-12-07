@@ -2,7 +2,6 @@
   <Button
     variant="outline"
     :disabled="loading || busy"
-    :aria-pressed="following"
     :title="followersTitle"
     data-testid="task-follow"
     :data-following="following ? 'true' : 'false'"
@@ -66,11 +65,14 @@ export default {
     },
     async toggle() {
       const api = this.api
-      const request = ++this.request
       this.busy = true
       try {
         const response = await $fetch(`${api}/follow`, { method: this.following ? 'DELETE' : 'POST' })
-        if (request === this.request && api === this.api) this.apply(response.data)
+        if (api === this.api) {
+          // Newer than any load still in flight, which may have read the followers before this change.
+          this.request++
+          this.apply(response.data)
+        }
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change following'))
       } finally {
