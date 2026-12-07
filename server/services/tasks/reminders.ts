@@ -108,7 +108,11 @@ export async function runTaskDueReminders(
   // Unassigned project tasks remind their followers instead.
   const byTask = (rows: { taskId: string; userId: string }[]) => {
     const map = new Map<string, { taskId: string; userId: string }[]>()
-    for (const row of rows) map.set(row.taskId, [...(map.get(row.taskId) ?? []), row])
+    for (const row of rows) {
+      const bucket = map.get(row.taskId)
+      if (bucket) bucket.push(row)
+      else map.set(row.taskId, [row])
+    }
     return map
   }
   const assigneesByTask = byTask(assignees)
