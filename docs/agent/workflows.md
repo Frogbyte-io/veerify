@@ -30,6 +30,12 @@ Deterministic workflows for assistants working in this repository.
 - Playwright runs only in cloud/CI or when `PLAYWRIGHT_FORCE=1`.
 - A database connection must be configured and reachable.
 - If the guarded e2e command skips, include the skip reason in status updates and final output.
+- Running all Tasks specs (`tests/e2e/tasks*.spec.ts`) with the default worker count needs the production build,
+  as CI uses: `yarn build && yarn preview --host localhost --port 4173`, then run Playwright with
+  `PLAYWRIGHT_BASE_URL=http://localhost:4173`. Against `yarn dev` (Playwright's local default) use `--workers=2`:
+  the dev server serves each page as hundreds of unbundled modules and stalls when every spec file loads pages at
+  once. Local Playwright output goes to the OS temp folder (`veerify-e2e/<worktree>/test-results`), outside the
+  dev server's file watcher.
 
 ## UI Change Policy
 
