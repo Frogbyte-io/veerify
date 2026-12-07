@@ -96,6 +96,8 @@ export default {
   },
   methods: {
     async refreshActiveProject(event) {
+      // A Tools toggle may switch Tasks on or off: My tasks and Personal tasks follow (they are in More).
+      if (event?.type === 'veerify:project-modules-changed') loadTasksPresence({ force: true })
       try {
         // Tools are switched per project, so a project switch or a Tools toggle changes the tabs.
         await loadActiveProject({ force: Boolean(event) })
