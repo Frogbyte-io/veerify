@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import {
   githubInstallation,
@@ -7,6 +7,7 @@ import {
   githubRepoConnection,
   githubWebhookDelivery,
 } from '~/server/database/schema/github'
+import { applyRepositorySelection, bumpRepositoryAccess } from './repo-access'
 import { forgetInstallationTokens } from './tokens'
 
 /**
@@ -48,9 +49,6 @@ function accountDetails(installation: InstallationPayload) {
   if (account && typeof account.login === 'string' && account.login) details.accountLogin = account.login
   if (account && (account.type === 'User' || account.type === 'Organization')) details.accountType = account.type
   if (account && safeId(account.id)) details.accountId = safeId(account.id)!
-  if (installation.repository_selection === 'all' || installation.repository_selection === 'selected') {
-    details.repositorySelection = installation.repository_selection
-  }
   return details
 }
 
@@ -65,29 +63,18 @@ function repositoryIds(value: unknown): number[] {
 
 /**
  * Repository access of a linked installation's connections (Stage 06B): repositories removed from the installation
- * on GitHub mark their connections `access_lost_at`; added ones clear it. The installation switching from selected
- * repositories to all clears every marker once, on that transition only (later deliveries that merely report `all`
- * leave markers alone), before the delivery's own lists apply. Connections stay, so a project's setup survives a
+ * on GitHub mark their connections `access_lost_at`; added ones clear it. (A switch to all repositories is handled
+ * before, by `applyRepositorySelection`, on that transition only.) Connections stay, so a project's setup survives a
  * removal made by mistake.
  */
 async function markRepositoryAccess(
   tx: Tx,
   installationRowId: string,
-  previousSelection: string,
   event: string,
   action: string | null,
   payload: Record<string, unknown>
 ) {
   const now = new Date()
-  const installation = payload.installation as InstallationPayload | undefined
-  if (installation?.repository_selection === 'all' && previousSelection !== 'all') {
-    await tx
-      .update(githubRepoConnection)
-      .set({ accessLostAt: null, updatedAt: now })
-      .where(
-        and(eq(githubRepoConnection.installationRowId, installationRowId), isNotNull(githubRepoConnection.accessLostAt))
-      )
-  }
   if (event !== 'installation_repositories') return
   const removed = repositoryIds(payload.repositories_removed)
   const added = repositoryIds(payload.repositories_added)
@@ -181,18 +168,11 @@ export async function handleWebhookDelivery(input: {
       .update(githubInstallation)
       .set({ ...update, updatedAt: new Date() })
       .where(eq(githubInstallation.id, row.id))
-    await markRepositoryAccess(tx, row.id, row.repositorySelection, input.event, action, input.payload)
-    // Repository access changed (or may have): a repository connection listed before this must list again.
-    const selection = (installation as InstallationPayload).repository_selection
-    if (
-      input.event === 'installation_repositories' ||
-      (typeof selection === 'string' && selection !== row.repositorySelection)
-    ) {
-      await tx
-        .update(githubInstallation)
-        .set({ repositoryAccessRevision: sql`${githubInstallation.repositoryAccessRevision} + 1` })
-        .where(eq(githubInstallation.id, row.id))
-    }
+    // A selection change (bumps the access revision; a switch to `all` clears lost markers), then the delivery's
+    // own added/removed repositories (which bump the revision too).
+    await applyRepositorySelection(tx, row, installation.repository_selection)
+    await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
+    if (input.event === 'installation_repositories') await bumpRepositoryAccess(tx, row.id)
     return action === 'suspend' ? row.id : false
   })
 

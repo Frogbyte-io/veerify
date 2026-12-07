@@ -22,6 +22,7 @@ import {
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { flowIdMatches, newInstallState, nonceMatches, randomToken, type InstallState } from './install-state'
+import { applyRepositorySelection } from './repo-access'
 import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -377,14 +378,17 @@ async function linkInstallation(
       })
       return 'taken'
     }
+    const { repositorySelection, ...rest } = details
     await tx
       .update(githubInstallation)
       .set({
-        ...details,
+        ...rest,
         suspendedAt: details.suspendedAt ? (existing.suspendedAt ?? details.suspendedAt) : null,
         updatedAt: new Date(),
       })
       .where(eq(githubInstallation.id, existing.id))
+    // A switch to all repositories seen here first (before its webhook) restores lost connections, like the webhook.
+    await applyRepositorySelection(tx, existing, repositorySelection)
     return 'connected'
   })
 }
