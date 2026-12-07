@@ -3,6 +3,7 @@
  * list sorting and the `N` quick-create shortcut.
  */
 import {
+  PERSONAL_SPACE,
   TASK_PRIORITIES,
   TASK_STATUSES,
   TASK_STATUS_LABELS,
@@ -304,4 +305,23 @@ export function taskHref(
 /** Whether a task page's Back may return to `path`: the board, the Personal page or My tasks, with filters. */
 export function isTasksViewPath(path: string): boolean {
   return /^\/tasks(\/(personal|mine))?(\?|$)/.test(path)
+}
+
+/**
+ * Where a task page goes once its key is resolved (`found`: the task's current key and `projectId`, `personal`
+ * for a personal task), or null to stay. It moves on when the key changed, or when the URL names a project the
+ * task is no longer in (the same key can exist in another workspace). A project task reached under a new key
+ * names its project; a personal one names none.
+ */
+export function resolvedTaskLocation(
+  current: { key: string; query: Record<string, unknown> },
+  found: { key: string; projectId: string }
+): { path: string; query: Record<string, unknown> } | null {
+  const named = typeof current.query.project === 'string' ? current.query.project : ''
+  const wanted = found.projectId === PERSONAL_SPACE ? '' : found.projectId
+  if (found.key === current.key && (!named || named === wanted)) return null
+  const query = { ...current.query }
+  if (wanted) query.project = wanted
+  else delete query.project
+  return { path: `/tasks/${found.key}`, query }
 }

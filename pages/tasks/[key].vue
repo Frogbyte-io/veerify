@@ -306,6 +306,7 @@ import {
   mergeTaskDrafts,
   planFieldSave,
   reconcileDraftField,
+  resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
 
@@ -409,6 +410,8 @@ export default {
       this.task = null
       this.taskId = null
       this.notFound = false
+      // A redirect that only changed the project lands here (same path): this load is the one it asked for.
+      this.redirecting = false
       this.draft = { title: '', description: '' }
       this.fieldSaves = { title: { sending: null, queued: null }, description: { sending: null, queued: null } }
       this.savesInFlight = 0
@@ -487,12 +490,10 @@ export default {
      * key, in the project the server found it in (that key may mean another task in the active workspace).
      */
     async showResolved(found) {
-      if (found.key !== this.routeKey) {
-        const query = { ...this.$route.query }
-        if (found.projectId === PERSONAL_SPACE) delete query.project
-        else query.project = found.projectId
+      const location = resolvedTaskLocation({ key: this.routeKey, query: this.$route.query }, found)
+      if (location) {
         this.redirecting = true
-        const failure = await navigateTo({ path: `/tasks/${found.key}`, query }, { replace: true })
+        const failure = await navigateTo(location, { replace: true })
         if (!failure) return null
         // The navigation did not happen: show the task here under the key as typed.
         this.redirecting = false
