@@ -13,13 +13,11 @@ const BASE = `/api/orgs/${ORG_SLUG}/signup-domains`
 
 test.setTimeout(90_000)
 
-async function removeAllDomains(request: APIRequestContext) {
+async function readState(request: APIRequestContext) {
   const response = await request.get(BASE)
-  if (!response.ok()) return
-  for (const d of (await response.json())?.data?.domains || []) {
-    await request.delete(`${BASE}/${d.id}`)
-  }
-  await request.put(`${BASE}/settings`, { data: { notifyAdmins: true } })
+  expect(response.ok()).toBeTruthy()
+  const data = (await response.json())?.data
+  return { domains: (data?.domains || []) as Array<{ id: string; domain: string }>, notifyAdmins: !!data?.notifyAdmins }
 }
 
 async function openMembers(page: import('@playwright/test').Page) {
@@ -31,7 +29,12 @@ async function openMembers(page: import('@playwright/test').Page) {
 
 test('owner adds a domain, sees the public-domain error and keeps the notification setting', async ({ page }) => {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-  await removeAllDomains(page.request)
+  // Only touch what this test creates: leave existing claims alone and restore the original preference.
+  const initial = await readState(page.request)
+  test.skip(
+    initial.domains.some((d) => d.domain === OWN_DOMAIN),
+    `${OWN_DOMAIN} is already claimed by ${ORG_SLUG}; not touching an existing claim`
+  )
 
   try {
     await openMembers(page)
@@ -42,29 +45,39 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
     // Public domain is rejected inline and nothing is added
     await page.getByTestId('workspace-signup-domain-input').fill('gmail.com')
     await section.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByTestId('workspace-signup-domain-error')).toBeVisible()
-    await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(0)
+    await expect(page.getByTestId('workspace-signup-domain-error')).toContainText('Public mail domains')
+    await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(initial.domains.length)
 
     // Own domain is added
     await page.getByTestId('workspace-signup-domain-input').fill(OWN_DOMAIN)
     await section.getByRole('button', { name: 'Add' }).click()
-    await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(1)
-    await expect(page.getByTestId('workspace-signup-domain-row')).toContainText(OWN_DOMAIN)
+    await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(initial.domains.length + 1)
+    await expect(page.getByTestId('workspace-signup-domain-row').filter({ hasText: OWN_DOMAIN })).toHaveCount(1)
 
     // Notification setting survives a reload
     const notify = page.getByTestId('workspace-signup-domain-notify')
-    await expect(notify).toBeChecked()
+    const flipped = !initial.notifyAdmins
+    if (initial.notifyAdmins) await expect(notify).toBeChecked()
+    else await expect(notify).not.toBeChecked()
     await notify.click()
-    await expect(notify).not.toBeChecked()
+    if (flipped) await expect(notify).toBeChecked()
+    else await expect(notify).not.toBeChecked()
     await expect
       .poll(async () => (await (await page.request.get(BASE)).json())?.data?.notifyAdmins, { timeout: 20_000 })
-      .toBe(false)
+      .toBe(flipped)
 
     await openMembers(page)
-    await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(1, { timeout: 20_000 })
-    await expect(page.getByTestId('workspace-signup-domain-notify')).not.toBeChecked()
+    await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(initial.domains.length + 1, {
+      timeout: 20_000,
+    })
+    if (flipped) await expect(page.getByTestId('workspace-signup-domain-notify')).toBeChecked()
+    else await expect(page.getByTestId('workspace-signup-domain-notify')).not.toBeChecked()
   } finally {
-    await removeAllDomains(page.request)
+    const current = await readState(page.request)
+    for (const d of current.domains) {
+      if (d.domain === OWN_DOMAIN) await page.request.delete(`${BASE}/${d.id}`)
+    }
+    await page.request.put(`${BASE}/settings`, { data: { notifyAdmins: initial.notifyAdmins } })
   }
 })
 
