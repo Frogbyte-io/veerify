@@ -142,10 +142,11 @@ export default {
       if (this.form.doneRetentionDays !== this.settings.doneRetentionDays) {
         body.doneRetentionDays = this.form.doneRetentionDays
       }
-      const projectId = this.project.id
+      // Applies only while the page still shows the load it was made from (a project switch reloads).
+      const run = this.bootstrapRun
       try {
         const response = await $fetch(this.tasksApi('/settings'), { method: 'PUT', body })
-        if (this.project?.id === projectId) this.apply(response.data)
+        if (run === this.bootstrapRun) this.apply(response.data)
         toast.success('Task settings saved')
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save task settings'))
