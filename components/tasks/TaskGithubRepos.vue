@@ -171,7 +171,7 @@
                 v-else
                 size="sm"
                 variant="outline"
-                :disabled="connecting !== null"
+                :disabled="busy !== null"
                 :data-testid="`task-github-picker-${repo.fullName}`"
                 @click="connect(repo)"
               >
@@ -306,6 +306,8 @@ export default {
     },
 
     async connect(repo) {
+      if (this.busy !== null) return
+      this.busy = 'connect'
       this.connecting = repo.repoId
       try {
         await $fetch(`${this.api}/connections`, { method: 'POST', body: { repoId: repo.repoId } })
@@ -316,11 +318,13 @@ export default {
         toast.error(apiErrorMessage(err, 'Could not connect the repository'))
       } finally {
         this.connecting = null
+        this.busy = null
       }
     },
 
     async patch(connection, body, success) {
-      // One change at a time: each reloads the list, so overlapping changes could show a stale state.
+      // One change at a time (connect, patch, disconnect), each held through its reload: overlapping changes could
+      // otherwise show a stale list.
       if (this.busy !== null) return
       this.busy = connection.id
       try {
