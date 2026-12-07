@@ -50,7 +50,7 @@
  */
 import { listTaskProjectRefs, listTasksAcross } from '~/server/services/tasks/tasks'
 import { requireScopedProjects } from '~/server/utils/project-context'
-import { createSuccessResponse } from '~/server/utils/response'
+import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { allTasksQuerySchema } from '~/server/utils/task-input'
 import { validateQuery } from '~/server/utils/validation'
 
@@ -58,8 +58,15 @@ export default defineEventHandler(async (event) => {
   const { session, projects } = await requireScopedProjects(event, { module: 'tasksEnabled' })
   const query = validateQuery(event, allTasksQuerySchema)
   const projectIds = projects.map((p) => p.id)
+  if (query.projects?.some((id) => !projectIds.includes(id))) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Forbidden',
+      data: createErrorResponse(ErrorCode.FORBIDDEN, 'A requested project is outside the current scope'),
+    })
+  }
   const { tasks, hasMore } = await listTasksAcross({
-    projectIds,
+    projectIds: query.projects ?? projectIds,
     personalOwnerId: null,
     actorUserId: session.user.id,
     filters: {

@@ -114,5 +114,7 @@ describe('cross-project query input', () => {
       offset: 0,
     })
     expect(allTasksQuerySchema.parse({ epic: 'e1' })).not.toHaveProperty('epic')
+    expect(allTasksQuerySchema.parse({ projects: 'p1,,p2,p1' }).projects).toEqual(['p1', 'p2'])
+    expect(allTasksQuerySchema.safeParse({ projects: ',' }).success).toBe(false)
   })
 })

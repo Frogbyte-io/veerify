@@ -94,8 +94,20 @@ export const myTasksQuerySchema = z.object({
   ...paging,
 })
 
-/** All projects: the project board filters (no epic or feedback, which belong to one project) and paging. */
-export const allTasksQuerySchema = listTasksQuerySchema.omit({ epic: true, feedback: true }).extend(paging)
+/**
+ * All projects: the project board filters (no epic or feedback, which belong to one project), paging, and `projects`
+ * (comma-separated ids within the scope) to narrow it.
+ */
+export const allTasksQuerySchema = listTasksQuerySchema
+  .omit({ epic: true, feedback: true })
+  .extend(paging)
+  .extend({
+    projects: z
+      .string()
+      .transform((value) => [...new Set(value.split(',').filter(Boolean))])
+      .pipe(z.array(z.string()).min(1).max(100))
+      .optional(),
+  })
 
 export const updateTaskSettingsSchema = z
   .object({

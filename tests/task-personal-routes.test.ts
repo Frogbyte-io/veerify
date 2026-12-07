@@ -258,4 +258,17 @@ describe('My tasks and All projects', () => {
       offset: 0,
     })
   })
+
+  it('all narrows to the requested projects of the scope and refuses others with 403', async () => {
+    mocks.requireScopedProjects.mockResolvedValue({ session, projects: [{ id: 'p1' }, { id: 'p3' }] })
+    state.query = { projects: ['p3'], limit: 200, offset: 0 }
+    const handler = await route('all.get')
+    await handler(event)
+    expect(mocks.listTasksAcross).toHaveBeenLastCalledWith(expect.objectContaining({ projectIds: ['p3'] }))
+
+    mocks.listTasksAcross.mockClear()
+    state.query = { projects: ['p3', 'elsewhere'], limit: 200, offset: 0 }
+    await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 })
+    expect(mocks.listTasksAcross).not.toHaveBeenCalled()
+  })
 })
