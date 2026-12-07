@@ -6,15 +6,8 @@ import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { task } from '../../server/database/schema/tasks'
-import {
-  createTask,
-  findTaskByKey,
-  getTask,
-  listTasks,
-  moveTask,
-  softDeleteTask,
-  updateTask,
-} from '../../server/services/tasks/tasks'
+import { resolveTaskKey } from '../../server/services/tasks/resolve'
+import { createTask, getTask, listTasks, moveTask, softDeleteTask, updateTask } from '../../server/services/tasks/tasks'
 
 const suffix = randomUUID()
 const orgId = `task_service_org_${suffix}`
@@ -163,12 +156,21 @@ describe('task service (real Postgres)', () => {
     })
   })
 
-  it('findTaskByKey resolves a key within the organization only', async () => {
-    const found = await findTaskByKey(orgId, 'veer-2')
+  it('resolveTaskKey resolves a key within the given organization only', async () => {
+    const found = await resolveTaskKey(ownerId, orgId, 'veer-2')
     expect(found).toMatchObject({ projectId: proj.id, key: 'VEER-2' })
-    expect(await findTaskByKey(otherOrgId, 'VEER-2')).toBeNull()
-    expect(await findTaskByKey(orgId, 'VEER-99999')).toBeNull()
-    expect(await findTaskByKey(orgId, 'not a key')).toBeNull()
+    // A member of both workspaces asking in the other one gets nothing: keys are per workspace.
+    const [both] = await db
+      .insert(member)
+      .values({ id: randomUUID(), organizationId: otherOrgId, userId: ownerId, role: 'member' })
+      .returning()
+    try {
+      expect(await resolveTaskKey(ownerId, otherOrgId, 'VEER-2')).toBeNull()
+    } finally {
+      await db.delete(member).where(eq(member.id, both!.id))
+    }
+    expect(await resolveTaskKey(ownerId, orgId, 'VEER-99999')).toBeNull()
+    expect(await resolveTaskKey(ownerId, orgId, 'not a key')).toBeNull()
   })
 
   it('moveTask with only beforeId lands between it and the next card', async () => {
