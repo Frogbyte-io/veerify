@@ -70,7 +70,10 @@ test.afterAll(async ({ browser }) => {
 test('the shortcut opens and closes the palette and focus returns', async ({ page }) => {
   await login(page, '')
   offProjectId = await createProject(page, OFF_NAME, OFF_SLUG, { tasksEnabled: false })
-  onProjectId = await createProject(page, `E2E Palette ${RUN}`, ON_SLUG, { tasksEnabled: true })
+  onProjectId = await createProject(page, `E2E Palette ${RUN}`, ON_SLUG, {
+    tasksEnabled: true,
+    changelogEnabled: true,
+  })
   const activate = await page.request.post('/api/projects/active', { data: { projectId: onProjectId } })
   expect(activate.ok(), await activate.text()).toBeTruthy()
 
@@ -184,13 +187,41 @@ test('a task page offers its own actions', async ({ page }) => {
   await page.keyboard.press('Escape')
 })
 
+test('New changelog entry opens the editor, or the project picker in All projects', async ({ page }) => {
+  await login(page)
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  await waitForApp(page)
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill('changelog entry')
+  await item(page, 'changelog.new').click()
+  await expect(page.getByTestId('changelog-editor')).toBeVisible({ timeout: 60_000 })
+  await expect(page).toHaveURL(/\/dashboard\/changelog\/new/)
+  // The `?new=1` step is replaced: Back returns to where the palette was opened.
+  await page.goBack()
+  await expect(page).toHaveURL(/\/dashboard$/)
+
+  const all = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
+  expect(all.ok(), await all.text()).toBeTruthy()
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  await waitForApp(page)
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill('changelog entry')
+  await item(page, 'changelog.new').click()
+  await expect(page.getByTestId('changelog-new-entry-projects')).toBeVisible({ timeout: 60_000 })
+  await expect(page).toHaveURL(/\/dashboard\/changelog$/)
+  await page.keyboard.press('Escape')
+})
+
 test('switching project from the palette, and a switched-off tool has no actions', async ({ page }) => {
   await login(page)
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
   await waitForApp(page)
   await page.locator('body').click()
   await openWithShortcut(page)
-  await expect(item(page, `project:${onProjectId}`)).toContainText('Alt')
+  // The switcher's shortcuts: All projects is Alt+0 (projects are numbered only up to nine).
+  await expect(item(page, 'project:all').locator('kbd')).toHaveText(['Alt', '0'])
   await page.getByTestId('command-palette-input').fill(OFF_NAME)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
