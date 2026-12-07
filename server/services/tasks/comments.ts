@@ -7,6 +7,7 @@ import { task, taskComment, taskMention, type TaskCommentRow } from '~/server/da
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
+import type { Tx } from './counter'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { liveTaskIn, lockLiveTask, toSpace, type SpaceRef } from './space'
 
@@ -49,8 +50,8 @@ async function toDto(row: TaskCommentRow): Promise<TaskCommentDto> {
 }
 
 /** The live comment of the task, or 404. */
-async function liveComment(taskId: string, commentId: string): Promise<TaskCommentRow> {
-  const [row] = await db
+async function liveComment(tx: Tx, taskId: string, commentId: string): Promise<TaskCommentRow> {
+  const [row] = await tx
     .select()
     .from(taskComment)
     .where(and(eq(taskComment.id, commentId), eq(taskComment.taskId, taskId), isNull(taskComment.deletedAt)))
@@ -125,13 +126,13 @@ export async function updateTaskComment(
   actorUserId: string,
   patch: UpdateTaskCommentInput
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
-  const existing = await liveComment(taskId, commentId)
-  if (existing.authorUserId !== actorUserId) fail(403, 'You can only edit your own comments')
   const space = toSpace(spaceRef)
-  if (space.kind === 'personal' && patch.body !== undefined) assertNoNewMentions(existing.body, patch.body)
-
   const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+    // Checked after the lock: a request that raced a transfer gets 404, never a verdict about the moved task.
     await lockLiveTask(tx, space, taskId)
+    const existing = await liveComment(tx, taskId, commentId)
+    if (existing.authorUserId !== actorUserId) fail(403, 'You can only edit your own comments')
+    if (space.kind === 'personal' && patch.body !== undefined) assertNoNewMentions(existing.body, patch.body)
     const [updated] = await tx
       .update(taskComment)
       .set({ ...patch, updatedAt: new Date() })
@@ -141,7 +142,13 @@ export async function updateTaskComment(
     const mentioned =
       patch.body === undefined || space.kind === 'personal'
         ? []
-        : await syncTaskMentions(tx, { projectId: space.projectId, taskId, commentId, body: patch.body })
+        : await syncTaskMentions(tx, {
+            projectId: space.projectId,
+            taskId,
+            commentId,
+            body: patch.body,
+            previousBody: existing.body,
+          })
     return { row: updated, mentionedUserIds: mentioned }
   })
   return { comment: await toDto(row), mentionedUserIds }
@@ -154,11 +161,10 @@ export async function deleteTaskComment(
   commentId: string,
   actor: { id: string; canManage: boolean }
 ): Promise<void> {
-  const existing = await liveComment(taskId, commentId)
-  if (existing.authorUserId !== actor.id && !actor.canManage) fail(403, 'You can only delete your own comments')
-
   await db.transaction(async (tx) => {
     await lockLiveTask(tx, space, taskId)
+    const existing = await liveComment(tx, taskId, commentId)
+    if (existing.authorUserId !== actor.id && !actor.canManage) fail(403, 'You can only delete your own comments')
     const deleted = await tx
       .update(taskComment)
       .set({ deletedAt: new Date() })
