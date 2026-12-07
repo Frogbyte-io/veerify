@@ -85,6 +85,33 @@ async function deleteOrganizationIfExists(request: APIRequestContext, slug: stri
   expect(response.ok()).toBeTruthy()
 }
 
+type ActiveContext = { organizationId: string; projectId: string }
+
+async function getActiveContext(request: APIRequestContext): Promise<ActiveContext> {
+  const response = await request.get('/api/projects/active')
+  expect(response.ok()).toBeTruthy()
+  const data = (await response.json()).data
+  return { organizationId: data.organization.id, projectId: data.project.id }
+}
+
+/**
+ * Best-effort teardown that never throws, so it cannot mask the real failure: deletes the temporary
+ * workspace under any slug it may have had and switches the shared seeded user back to the workspace
+ * and project it started in, so later specs do not run inside a temporary (or deleted) workspace.
+ */
+async function restoreActiveContext(request: APIRequestContext, original: ActiveContext, temporarySlugs: string[]) {
+  for (const slug of temporarySlugs) {
+    await request.delete(`/api/orgs/${slug}`, { data: { confirmSlug: slug } }).catch(() => undefined)
+  }
+  await request
+    .post('/api/auth/organization/set-active', {
+      headers: withOriginHeaders('/workspace'),
+      data: { organizationId: original.organizationId },
+    })
+    .catch(() => undefined)
+  await request.post('/api/projects/active', { data: { projectId: original.projectId } }).catch(() => undefined)
+}
+
 async function cleanupTemporaryOrganizations(request: APIRequestContext) {
   const organizations = await listOrganizations(request)
   const temporarySlugs = organizations
@@ -100,127 +127,135 @@ test('owner can view, update, and delete the workspace from workspace settings',
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
 
   await cleanupTemporaryOrganizations(page.request)
+  const originalContext = await getActiveContext(page.request)
 
   const baseSlug = `org-e2e-${Date.now()}`
-  const originalName = `Org E2E ${Date.now()}`
-  const created = await createOrganization(page.request, originalName, baseSlug)
-  await activateOrganizationWithProject(page.request, created)
-
-  await page.goto('/workspace')
-  await expect(page.getByTestId('workspace-page')).toHaveAttribute('data-hydrated', 'true')
-  await expect(page.locator(workspaceTabSelector('general'))).toBeVisible({ timeout: 20_000 })
-
-  await page.locator(workspaceTabSelector('general')).click()
-  await expect(page).toHaveURL(/tab=general/)
-  await expect(page.locator(selectors.organizationTitle)).toBeVisible()
-
-  await page.locator(workspaceTabSelector('members')).click()
-  await expect(page).toHaveURL(/tab=members/)
-  await expect(page.locator(selectors.organizationMembersCount)).toHaveText(/\d+\s+member(s)?/)
-  await expect(page.locator('[data-testid="organization-member-role"]').first()).toHaveText(/owner|admin|member/i)
-
-  await page.locator(workspaceTabSelector('general')).click()
-  await expect(page).toHaveURL(/tab=general/)
-
-  const updatedName = `${originalName} Updated`
   const updatedSlug = `${baseSlug}-updated`
-  const logoPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO2m7w0AAAAASUVORK5CYII='
+  const originalName = `Org E2E ${Date.now()}`
+  let workspaceDeleted = false
 
-  // Safety net: only ever edit the temporary workspace, never the seeded one.
-  await expect(page.locator(selectors.organizationNameInput)).toHaveValue(originalName)
-  await page.locator(selectors.organizationNameInput).fill(updatedName)
-  await page.locator(selectors.organizationSlugInput).fill(updatedSlug)
-  await page.locator(selectors.organizationLogoUploadInput).setInputFiles({
-    name: 'workspace-logo.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from(logoPngBase64, 'base64'),
-  })
-  await page.locator(selectors.organizationSave).click()
+  try {
+    const created = await createOrganization(page.request, originalName, baseSlug)
+    await activateOrganizationWithProject(page.request, created)
 
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get(`/api/orgs/${updatedSlug}`)
-        if (!response.ok()) return null
-        const payload = await response.json()
-        return payload?.data?.name || null
-      },
-      { timeout: 20_000 }
-    )
-    .toBe(updatedName)
+    await page.goto('/workspace')
+    await expect(page.getByTestId('workspace-page')).toHaveAttribute('data-hydrated', 'true')
+    await expect(page.locator(workspaceTabSelector('general'))).toBeVisible({ timeout: 20_000 })
 
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get(`/api/orgs/${updatedSlug}`)
-        if (!response.ok()) return null
-        const payload = await response.json()
-        return payload?.data?.logo || null
-      },
-      { timeout: 20_000 }
-    )
-    .toMatch(/(\/api\/uploads\/object\/|https?:\/\/)/)
+    await page.locator(workspaceTabSelector('general')).click()
+    await expect(page).toHaveURL(/tab=general/)
+    await expect(page.locator(selectors.organizationTitle)).toBeVisible()
 
-  const oldSlugResponse = await page.request.get(`/api/orgs/${baseSlug}`)
-  expect(oldSlugResponse.status()).toBe(404)
+    await page.locator(workspaceTabSelector('members')).click()
+    await expect(page).toHaveURL(/tab=members/)
+    await expect(page.locator(selectors.organizationMembersCount)).toHaveText(/\d+\s+member(s)?/)
+    await expect(page.locator('[data-testid="organization-member-role"]').first()).toHaveText(/owner|admin|member/i)
 
-  await page.locator(selectors.organizationNameInput).fill(originalName)
-  await page.locator(selectors.organizationSlugInput).fill(baseSlug)
-  await expect(page.locator(selectors.organizationLogoRemove)).toBeVisible()
-  await page.locator(selectors.organizationLogoRemove).click()
-  await page.locator(selectors.organizationSave).click()
+    await page.locator(workspaceTabSelector('general')).click()
+    await expect(page).toHaveURL(/tab=general/)
 
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get(`/api/orgs/${baseSlug}`)
-        if (!response.ok()) return null
-        const payload = await response.json()
-        return payload?.data?.slug || null
-      },
-      { timeout: 20_000 }
-    )
-    .toBe(baseSlug)
+    const updatedName = `${originalName} Updated`
+    const logoPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO2m7w0AAAAASUVORK5CYII='
 
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get(`/api/orgs/${baseSlug}`)
-        if (!response.ok()) return null
-        const payload = await response.json()
-        return payload?.data?.logo ?? null
-      },
-      { timeout: 20_000 }
-    )
-    .toBeNull()
+    // Safety net: only ever edit the temporary workspace, never the seeded one.
+    await expect(page.locator(selectors.organizationNameInput)).toHaveValue(originalName)
+    await page.locator(selectors.organizationNameInput).fill(updatedName)
+    await page.locator(selectors.organizationSlugInput).fill(updatedSlug)
+    await page.locator(selectors.organizationLogoUploadInput).setInputFiles({
+      name: 'workspace-logo.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(logoPngBase64, 'base64'),
+    })
+    await page.locator(selectors.organizationSave).click()
 
-  await page.locator(selectors.organizationOpenDeleteDialog).click()
-  await expect(page.locator(selectors.organizationDeleteConfirmInput)).toBeVisible()
-  await page.locator(selectors.organizationDeleteConfirmInput).fill(baseSlug)
-  await page.locator(selectors.organizationDeleteSubmit).click()
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`/api/orgs/${updatedSlug}`)
+          if (!response.ok()) return null
+          const payload = await response.json()
+          return payload?.data?.name || null
+        },
+        { timeout: 20_000 }
+      )
+      .toBe(updatedName)
 
-  // The owner still has the seeded workspace, so deleting this one lands them back in a project.
-  await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 })
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`/api/orgs/${updatedSlug}`)
+          if (!response.ok()) return null
+          const payload = await response.json()
+          return payload?.data?.logo || null
+        },
+        { timeout: 20_000 }
+      )
+      .toMatch(/(\/api\/uploads\/object\/|https?:\/\/)/)
 
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get(`/api/orgs/${baseSlug}`)
-        return response.status()
-      },
-      { timeout: 20_000 }
-    )
-    .toBe(404)
+    const oldSlugResponse = await page.request.get(`/api/orgs/${baseSlug}`)
+    expect(oldSlugResponse.status()).toBe(404)
 
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get('/api/projects/active')
-        return response.status()
-      },
-      { timeout: 20_000 }
-    )
-    .toBe(200)
+    await page.locator(selectors.organizationNameInput).fill(originalName)
+    await page.locator(selectors.organizationSlugInput).fill(baseSlug)
+    await expect(page.locator(selectors.organizationLogoRemove)).toBeVisible()
+    await page.locator(selectors.organizationLogoRemove).click()
+    await page.locator(selectors.organizationSave).click()
+
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`/api/orgs/${baseSlug}`)
+          if (!response.ok()) return null
+          const payload = await response.json()
+          return payload?.data?.slug || null
+        },
+        { timeout: 20_000 }
+      )
+      .toBe(baseSlug)
+
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`/api/orgs/${baseSlug}`)
+          if (!response.ok()) return null
+          const payload = await response.json()
+          return payload?.data?.logo ?? null
+        },
+        { timeout: 20_000 }
+      )
+      .toBeNull()
+
+    await page.locator(selectors.organizationOpenDeleteDialog).click()
+    await expect(page.locator(selectors.organizationDeleteConfirmInput)).toBeVisible()
+    await page.locator(selectors.organizationDeleteConfirmInput).fill(baseSlug)
+    await page.locator(selectors.organizationDeleteSubmit).click()
+
+    // The owner still has the seeded workspace, so deleting this one lands them back in a project.
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 20_000 })
+
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(`/api/orgs/${baseSlug}`)
+          return response.status()
+        },
+        { timeout: 20_000 }
+      )
+      .toBe(404)
+    workspaceDeleted = true
+
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get('/api/projects/active')
+          return response.status()
+        },
+        { timeout: 20_000 }
+      )
+      .toBe(200)
+  } finally {
+    await restoreActiveContext(page.request, originalContext, workspaceDeleted ? [] : [baseSlug, updatedSlug])
+  }
 })
 
 test('owner can add billing contact emails for receipt copy', async ({ page }) => {
