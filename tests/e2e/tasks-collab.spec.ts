@@ -21,6 +21,9 @@ let projectId = ''
 let otherProjectId = ''
 const OTHER_SLUG = `e2e-tasks-collab-b-${RUN}`
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -131,7 +134,7 @@ test('comments can be internal or not', async ({ page }) => {
   const internal = page.locator('[data-testid^="task-comment-"]').filter({ hasText: 'Only for us' })
   await expect(internal.getByTestId('task-comment-internal-badge')).toBeVisible()
 
-  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/comments`)
+  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/comments`, { maxRetries: 1 })
   const comments = (await stored.json()).data as { body: string; internal: boolean }[]
   expect(comments.map((c) => [c.body, c.internal])).toEqual([
     ['Visible to the team and later GitHub', false],
@@ -141,7 +144,7 @@ test('comments can be internal or not', async ({ page }) => {
 
 test('typing @ opens the picker and the mention renders as a chip after saving', async ({ page }) => {
   await login(page)
-  const session = await (await page.request.get('/api/auth/session')).json()
+  const session = await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json()
   const me = session.data.user as { id: string; name: string }
   const task = await createTask(page, { title: 'Mention someone' })
   await openTask(page, task.key)
@@ -210,7 +213,7 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   await expect(page.getByTestId(`task-feedback-status-${feedbackId}`)).toHaveText('Completed')
   await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
 
-  const post = await page.request.get(`/api/feedback/${feedbackId}`)
+  const post = await page.request.get(`/api/feedback/${feedbackId}`, { maxRetries: 1 })
   expect((await post.json()).data.status).toBe('completed')
 
   // Another post can be found and linked with the keyboard only.
@@ -272,7 +275,7 @@ test('notification settings offer a task mentions toggle', async ({ page }) => {
   )
   await toggle.click()
   expect((await saved).ok()).toBeTruthy()
-  const prefs = await (await page.request.get('/api/notifications/preferences')).json()
+  const prefs = await (await page.request.get('/api/notifications/preferences', { maxRetries: 1 })).json()
   expect(prefs.data.taskMentions).toBe(false)
   // Leave the shared test user as it was.
   await page.request.put('/api/notifications/preferences', { data: { taskMentions: true } })
@@ -316,7 +319,7 @@ test('changing only ?project= on a task page loads that project task and saves t
   await page.getByTestId('task-title').press('Enter')
   const response = await saved
   expect(response.url()).toContain(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
-  const stored = await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
+  const stored = await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`, { maxRetries: 1 })
   expect((await stored.json()).data.title).toBe('Task in B, renamed')
 
   // A delete dialog left open does not survive the switch, so it cannot delete the next task.
@@ -325,7 +328,9 @@ test('changing only ?project= on a task page loads that project task and saves t
   await routerPush(page, `/tasks/${inB.id}?project=${projectId}`)
   await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-delete-confirm')).toHaveCount(0)
-  expect((await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)).ok()).toBeTruthy()
+  expect(
+    (await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`, { maxRetries: 1 })).ok()
+  ).toBeTruthy()
 })
 
 test('a title edit queued behind a pending save is still saved after leaving the page', async ({ page }) => {
@@ -351,6 +356,10 @@ test('a title edit queued behind a pending save is still saved after leaving the
   await held[0]!.continue()
 
   await expect
-    .poll(async () => (await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`)).json()).data.title)
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`, { maxRetries: 1 })).json()).data
+          .title
+    )
     .toBe('Second edit')
 })

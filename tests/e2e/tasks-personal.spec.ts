@@ -30,6 +30,9 @@ let phoneUser: WorkspaceMemberFixture | null = null
 let otherOrgId = ''
 let phoneOrgId = ''
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -66,7 +69,7 @@ async function createTask(request: APIRequestContext, space: string, data: Recor
 }
 
 async function findPersonalTask(request: APIRequestContext, title: string) {
-  const response = await request.get('/api/tasks/projects/personal')
+  const response = await request.get('/api/tasks/projects/personal', { maxRetries: 1 })
   expect(response.ok(), await response.text()).toBeTruthy()
   return ((await response.json()).data as { id: string; key: string; title: string }[]).find((t) => t.title === title)
 }
@@ -87,7 +90,7 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
   projectA = await createProject(page.request, `E2E Personal A ${RUN}`, SLUG_A)
   projectB = await createProject(page.request, `E2E Personal B ${RUN}`, SLUG_B)
   await login(page)
-  myId = ((await (await page.request.get('/api/auth/session')).json()).data.user.id as string) || ''
+  myId = ((await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json()).data.user.id as string) || ''
 
   await page.goto('/tasks/personal', { waitUntil: 'domcontentloaded' })
   // The first page of a fresh dev server can wait for Vite's dependency optimisation.
@@ -147,7 +150,9 @@ test('another workspace member and an admin cannot open each other personal task
     // By key: ME-n always means the member's own task, and they have none.
     await memberPage.goto(`/tasks/${mine.key}`, { waitUntil: 'domcontentloaded' })
     await expect(memberPage.getByTestId('task-not-found')).toBeVisible({ timeout: PAGE_LOAD })
-    expect((await memberPage.request.get(`/api/tasks/projects/personal/${mine.id}`)).status()).toBe(404)
+    expect((await memberPage.request.get(`/api/tasks/projects/personal/${mine.id}`, { maxRetries: 1 })).status()).toBe(
+      404
+    )
 
     // The member's own personal task is closed to the workspace owner too.
     const theirs = await memberPage.request.post('/api/tasks/projects/personal', {
@@ -157,7 +162,7 @@ test('another workspace member and an admin cannot open each other personal task
     const theirId = (await theirs.json()).data.id as string
     await page.goto(`/tasks/${theirId}?project=personal`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: PAGE_LOAD })
-    expect((await page.request.get(`/api/tasks/projects/personal/${theirId}`)).status()).toBe(404)
+    expect((await page.request.get(`/api/tasks/projects/personal/${theirId}`, { maxRetries: 1 })).status()).toBe(404)
   } finally {
     await memberContext.close()
   }
@@ -226,7 +231,7 @@ test('All projects shows every project tasks grouped by project, without persona
     await expect(page).toHaveURL(/\/tasks$/)
     await expect(page.getByTestId(`task-group-${projectA}`)).toBeVisible({ timeout: PAGE_LOAD })
     await expect(page.getByTestId(`task-group-${projectB}`)).toBeVisible()
-    const active = await (await page.request.get('/api/projects/active')).json()
+    const active = await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()
     expect(active.data.scope).toBe('all')
   } finally {
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
@@ -289,7 +294,8 @@ test('a link naming the old project follows a task that moved to the same key in
   page,
 }) => {
   await login(page)
-  const keyA = (await (await page.request.get(`/api/tasks/projects/${projectA}/settings`)).json()).data.key as string
+  const keyA = (await (await page.request.get(`/api/tasks/projects/${projectA}/settings`, { maxRetries: 1 })).json())
+    .data.key as string
   const task = await createTask(page.request, projectA, { title: `Travels ${RUN}` })
   const number = Number(task.key.split('-').pop())
 
@@ -319,7 +325,7 @@ test('a link naming the old project follows a task that moved to the same key in
   await page.goto(`/tasks/${task.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}\\?project=${projectInB}$`), { timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-title')).toHaveValue(`Travels ${RUN}`, { timeout: PAGE_LOAD })
-  const active = await (await page.request.get('/api/projects/active')).json()
+  const active = await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()
   expect(active.data.organization.id).toBe(otherOrgId)
   expect(active.data.project.id).toBe(projectInB)
   await login(page)

@@ -30,6 +30,9 @@ let datedId = ''
 let undatedKey = ''
 let undatedId = ''
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -57,7 +60,7 @@ async function createTask(request: APIRequestContext, data: Record<string, unkno
 }
 
 async function storedDates(request: APIRequestContext, key: string) {
-  const response = await request.get(`/api/tasks/projects/${projectId}/${key}`)
+  const response = await request.get(`/api/tasks/projects/${projectId}/${key}`, { maxRetries: 1 })
   expect(response.ok(), await response.text()).toBeTruthy()
   const { startDate, dueDate } = (await response.json()).data
   return { startDate, dueDate }
@@ -231,7 +234,7 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
   const viewId = new URL(page.url()).searchParams.get('view') as string
   // The saved view is the whole setup: the URL names only the view.
   await expect.poll(() => Object.fromEntries(new URL(page.url()).searchParams.entries())).toEqual({ view: viewId })
-  const stored = await page.request.get(`/api/tasks/views/${viewId}`)
+  const stored = await page.request.get(`/api/tasks/views/${viewId}`, { maxRetries: 1 })
   expect((await stored.json()).data.config).toMatchObject({
     layout: 'timeline',
     timeline: { scale: 'month', lanes: 'assignee' },

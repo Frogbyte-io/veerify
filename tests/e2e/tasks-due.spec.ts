@@ -22,6 +22,9 @@ let userId = ''
 let member: WorkspaceMemberFixture | null = null
 const keys = { overdue: '', today: '', later: '', undated: '' }
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -72,7 +75,7 @@ test('due dates on cards and in the list, the due filter and quick-create with a
   const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()
   await login(page)
-  userId = (await (await page.request.get('/api/auth/session')).json())?.data?.user?.id ?? ''
+  userId = (await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json())?.data?.user?.id ?? ''
   expect(userId).toBeTruthy()
   const mine = { assigneeIds: [userId] }
   keys.overdue = (await createTask(page.request, { title: `Overdue ${RUN}`, dueDate: day(-3), ...mine })).key
@@ -177,7 +180,7 @@ test('follow and unfollow a task; followers hear about comments from others', as
   const memberContext = await browser.newContext()
   const memberPage = await memberContext.newPage()
   const commentsAbout = async () => {
-    const response = await page.request.get('/api/notifications?limit=50')
+    const response = await page.request.get('/api/notifications?limit=50', { maxRetries: 1 })
     const list = (await response.json()).data.notifications as { type: string; title: string }[]
     return list.filter((item) => item.type === 'task_activity' && item.title.endsWith(`commented on ${task.key}`))
       .length
@@ -232,7 +235,7 @@ test('notification settings: tasks you follow and due-date reminders', async ({ 
   expect((await remindersSaved).ok()).toBeTruthy()
   await expect(page.getByTestId('pref-task-reminder-hour')).toBeDisabled()
 
-  const prefs = (await (await page.request.get('/api/notifications/preferences')).json()).data
+  const prefs = (await (await page.request.get('/api/notifications/preferences', { maxRetries: 1 })).json()).data
   expect(prefs).toMatchObject({ taskFollowing: false, taskReminderHour: 7, taskDueReminders: false })
   expect(typeof prefs.taskReminderTimeZone).toBe('string')
 })

@@ -26,6 +26,9 @@ let owner: TasksTestUser
 
 let projectId = ''
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -52,7 +55,7 @@ async function login(page: Page) {
 }
 
 async function taskKey(page: Page): Promise<string> {
-  const response = await page.request.get(`/api/tasks/projects/${projectId}/settings`)
+  const response = await page.request.get(`/api/tasks/projects/${projectId}/settings`, { maxRetries: 1 })
   expect(response.ok(), await response.text()).toBeTruthy()
   return (await response.json()).data.key as string
 }
@@ -101,7 +104,7 @@ test('tasks is gated by the project tool switch', async ({ page }) => {
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   // The first page of a fresh dev server can wait for Vite's dependency optimisation.
   await expect(page.getByTestId('tasks-disabled')).toBeVisible({ timeout: PAGE_LOAD })
-  expect((await page.request.get(`/api/tasks/projects/${projectId}`)).status()).toBe(403)
+  expect((await page.request.get(`/api/tasks/projects/${projectId}`, { maxRetries: 1 })).status()).toBe(403)
 
   const on = await page.request.put(`/api/projects/${PROJECT_SLUG}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()
@@ -239,7 +242,7 @@ test('a description typed and left without blurring is still saved', async ({ pa
   )
   await page.goBack()
   expect((await saved).ok()).toBeTruthy()
-  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}`)
+  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}`, { maxRetries: 1 })
   expect((await stored.json()).data.description).toBe('Typed, then browser Back')
 })
 

@@ -33,6 +33,9 @@ let singleUser: WorkspaceMemberFixture | null = null
 // Workspaces made here go with their projects and views.
 const orgIds: string[] = []
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -162,7 +165,7 @@ test('a second member sees only the shared view, cannot save it, and duplicates 
     await memberPage.goto('/tasks', { waitUntil: 'domcontentloaded' })
     await expect(memberPage.getByTestId(`task-view-tab-${sharedViewId}`)).toBeVisible({ timeout: PAGE_LOAD })
     await expect(memberPage.getByTestId(`task-view-tab-${privateViewId}`)).toHaveCount(0)
-    expect((await memberPage.request.get(`/api/tasks/views/${privateViewId}`)).status()).toBe(404)
+    expect((await memberPage.request.get(`/api/tasks/views/${privateViewId}`, { maxRetries: 1 })).status()).toBe(404)
     expect(
       (await memberPage.request.patch(`/api/tasks/views/${sharedViewId}`, { data: { name: 'Taken' } })).status()
     ).toBe(403)
@@ -196,13 +199,13 @@ test('a second member sees only the shared view, cannot save it, and duplicates 
     await expect(memberPage.getByTestId('task-view-save')).toBeVisible()
     await memberPage.getByTestId('task-view-save').click()
     await expect(memberPage.getByTestId('task-view-reset')).toHaveCount(0)
-    const copy = (await (await memberPage.request.get(`/api/tasks/views/${copyId}`)).json()).data
+    const copy = (await (await memberPage.request.get(`/api/tasks/views/${copyId}`, { maxRetries: 1 })).json()).data
     expect(copy).toMatchObject({ visibility: 'private', canEdit: true })
     expect(copy.config.filters).toMatchObject({ type: 'task', priority: 'low' })
 
     // The owner never sees the member's private copy.
     await login(page)
-    expect((await page.request.get(`/api/tasks/views/${copyId}`)).status()).toBe(404)
+    expect((await page.request.get(`/api/tasks/views/${copyId}`, { maxRetries: 1 })).status()).toBe(404)
   } finally {
     await memberContext.close()
   }
@@ -228,7 +231,7 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
     timeout: PAGE_LOAD,
   })
   await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: PAGE_LOAD })
-  const active = await (await page.request.get('/api/projects/active')).json()
+  const active = await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()
   expect(active.data.project?.id ?? active.data.projectId).toBe(projectA)
 
   const mine = await page.request.post('/api/tasks/views', {
@@ -241,7 +244,7 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
   expect(mine.status(), await mine.text()).toBe(201)
   const mineId = (await mine.json()).data.id as string
   // My tasks views belong to the active workspace; the page lists that workspace's views.
-  const listed = await page.request.get('/api/tasks/views?scope=mine')
+  const listed = await page.request.get('/api/tasks/views?scope=mine', { maxRetries: 1 })
   const listedIds = ((await listed.json()).data as { id: string }[]).map((view) => view.id)
   expect(listedIds, `created in ${(await mine.json()).data.organizationId}`).toContain(mineId)
   await page.goto(`/tasks/mine?view=${mineId}`, { waitUntil: 'domcontentloaded' })
@@ -277,7 +280,7 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
     await expect(page.getByTestId(`task-row-${highKey}`)).toBeVisible({ timeout: PAGE_LOAD })
     await expect(page.getByTestId(`task-row-${lowKey}`)).toHaveCount(0)
     expect(new URL(page.url()).searchParams.get('view')).toBe(allViewId)
-    expect((await (await page.request.get('/api/projects/active')).json()).data.scope).toBe('all')
+    expect((await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()).data.scope).toBe('all')
   } finally {
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
   }
@@ -309,7 +312,7 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveText(`Renamed bugs ${RUN}`)
   await expect.poll(() => viewParams(page)).toEqual({ view: sharedViewId, priority: 'low' })
   await expect(page.getByTestId('tasks-filter-priority')).toHaveValue('low')
-  const renamed = (await (await page.request.get(`/api/tasks/views/${sharedViewId}`)).json()).data
+  const renamed = (await (await page.request.get(`/api/tasks/views/${sharedViewId}`, { maxRetries: 1 })).json()).data
   expect(renamed).toMatchObject({ name: `Renamed bugs ${RUN}`, visibility: 'private' })
   expect(renamed.config.filters.priority).toBe('')
 
@@ -318,7 +321,7 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await page.getByTestId('task-view-delete-confirm').click()
   await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveCount(0)
   await expect(page.getByTestId('task-view-tab-default')).toHaveAttribute('aria-selected', 'true')
-  expect((await page.request.get(`/api/tasks/views/${sharedViewId}`)).status()).toBe(404)
+  expect((await page.request.get(`/api/tasks/views/${sharedViewId}`, { maxRetries: 1 })).status()).toBe(404)
 })
 
 test('a link to an All projects view of another workspace opens All projects there', async ({ page }) => {
@@ -353,7 +356,7 @@ test('a link to an All projects view of another workspace opens All projects the
     })
     await expect(page.getByTestId(`task-row-${inW2.key}`)).toBeVisible({ timeout: PAGE_LOAD })
     expect(new URL(page.url()).searchParams.get('view')).toBe(viewId)
-    const active = (await (await page.request.get('/api/projects/active')).json()).data
+    const active = (await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()).data
     expect(active.organization.id).toBe(orgId)
     expect(active.scope).toBe('all')
   } finally {

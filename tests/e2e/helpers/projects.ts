@@ -17,8 +17,9 @@ type ActiveProjectPayload = {
   products: Array<{ id: string; name: string; slug: string }>
 }
 
+// Reads retry once on ECONNRESET: a keep-alive socket the server closed just as it was reused (never for writes).
 export async function listProjectsViaApi(request: APIRequestContext): Promise<ProjectSummary[]> {
-  const response = await request.get('/api/projects')
+  const response = await request.get('/api/projects', { maxRetries: 1 })
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy()
   const payload = await response.json()
   return (payload?.data ?? []) as ProjectSummary[]
@@ -26,7 +27,7 @@ export async function listProjectsViaApi(request: APIRequestContext): Promise<Pr
 
 /** Makes sure the session has an organization and an active project (picks the first accessible one). */
 export async function ensureProjectContext(request: APIRequestContext) {
-  const activeResponse = await request.get('/api/projects/active')
+  const activeResponse = await request.get('/api/projects/active', { maxRetries: 1 })
   if (activeResponse.ok()) return
 
   const projects = await listProjectsViaApi(request)
@@ -43,7 +44,7 @@ export async function setActiveProject(request: APIRequestContext, projectId: st
 }
 
 export async function getActiveProjectViaApi(request: APIRequestContext): Promise<ActiveProject> {
-  const response = await request.get('/api/projects/active')
+  const response = await request.get('/api/projects/active', { maxRetries: 1 })
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy()
 
   const payload = await response.json()

@@ -31,6 +31,9 @@ const SUBJECT = `Customer cannot log in ${RUN}`
 
 let projectId = ''
 
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
 // The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -56,7 +59,7 @@ async function createTask(request: APIRequestContext, data: Record<string, unkno
 }
 
 async function tasks(request: APIRequestContext) {
-  const response = await request.get(`/api/tasks/projects/${projectId}`)
+  const response = await request.get(`/api/tasks/projects/${projectId}`, { maxRetries: 1 })
   expect(response.ok()).toBeTruthy()
   return (await response.json()).data as {
     id: string
@@ -80,7 +83,8 @@ test.beforeAll(async ({ browser }) => {
     const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
     expect(on.ok(), await on.text()).toBeTruthy()
     await enableProjectSupport(projectId)
-    const userId = (await (await page.request.get('/api/auth/session')).json()).data.user.id as string
+    const userId = (await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json()).data.user
+      .id as string
     const now = new Date()
     await db.insert(supportInbox).values({
       id: inboxId,
@@ -205,8 +209,9 @@ test('Remind me adds and deletes your own reminders', async ({ page }) => {
   await page.getByTestId('task-reminder-add').click()
   expect((await added).status()).toBe(201)
 
-  const listed = (await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}/reminders`)).json())
-    .data as { id: string; remindAt: string }[]
+  const listed = (
+    await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}/reminders`, { maxRetries: 1 })).json()
+  ).data as { id: string; remindAt: string }[]
   expect(listed).toHaveLength(1)
   expect(new Date(listed[0]!.remindAt).getTime()).toBe(new Date(local).getTime())
   await expect(page.getByTestId(`task-reminder-${listed[0]!.id}`)).toBeVisible()
