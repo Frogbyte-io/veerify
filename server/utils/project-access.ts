@@ -210,6 +210,54 @@ export async function listAccessibleProjects(
   return result
 }
 
+/**
+ * Every project the user can open across all their organizations, with their role and the organization's name,
+ * in three queries whatever the number of organizations (same rules as `listAccessibleProjects`).
+ */
+export async function listAccessibleProjectsForUser(
+  userId: string
+): Promise<Array<ProjectRow & { role: ProjectRole; organizationName: string }>> {
+  const orgs = await db
+    .select({ organizationId: member.organizationId, role: member.role, name: organization.name })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId))
+  if (orgs.length === 0) return []
+  const orgById = new Map(orgs.map((org) => [org.organizationId, org]))
+
+  const projects = await db
+    .select()
+    .from(project)
+    .where(inArray(project.organizationId, [...orgById.keys()]))
+    .orderBy(asc(project.createdAt), asc(project.id))
+  if (projects.length === 0) return []
+
+  const memberships = await db
+    .select({ projectId: projectMember.projectId, role: projectMember.role })
+    .from(projectMember)
+    .where(
+      and(
+        eq(projectMember.userId, userId),
+        inArray(
+          projectMember.projectId,
+          projects.map((p) => p.id)
+        )
+      )
+    )
+  const byProject = new Map(memberships.map((m) => [m.projectId, m.role]))
+
+  const result: Array<ProjectRow & { role: ProjectRole; organizationName: string }> = []
+  for (const p of projects) {
+    const org = orgById.get(p.organizationId)!
+    const organizationName = org.name
+    const explicit = byProject.get(p.id)
+    if (isOrganizationAdminRole(org.role || 'member')) result.push({ ...p, role: 'admin', organizationName })
+    else if (explicit) result.push({ ...p, role: explicit === 'admin' ? 'admin' : 'member', organizationName })
+    else if (p.accessMode !== 'restricted') result.push({ ...p, role: 'member', organizationName })
+  }
+  return result
+}
+
 /** Ids of every project the user can open across all their organizations. */
 export async function listAccessibleProjectIds(userId: string): Promise<string[]> {
   const orgs = await db.select({ organizationId: member.organizationId }).from(member).where(eq(member.userId, userId))

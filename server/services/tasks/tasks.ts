@@ -1,8 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, type SQL } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  max,
+  ne,
+  notExists,
+  exists,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { user } from '~/server/database/schema/auth'
+import { organization, user } from '~/server/database/schema/auth'
+import { project } from '~/server/database/schema/feedback'
 import {
   epic,
   task,
@@ -531,4 +548,111 @@ export async function findTaskByKey(
     )
   // The inner join on project settings means the task is a project task.
   return row ? { projectId: row.projectId!, taskId: row.taskId, key: formatTaskKey(parsed.key, parsed.number) } : null
+}
+
+/** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */
+export type AcrossFilters = {
+  status?: TaskStatus[]
+  type?: TaskType
+  priority?: TaskPriority
+  assignee?: string
+  /** Hide Done tasks older than each project's own Done retention (14 days for personal tasks). */
+  board?: boolean
+}
+
+/**
+ * Tasks of many projects, plus the personal tasks of `personalOwnerId` when given, in one query (and one each for
+ * assignees and epics), newest update first. With `assignee: 'me'` a personal task counts as the caller's;
+ * `none` leaves personal tasks out. Callers pass only project ids the actor can open with Tasks on.
+ */
+export async function listTasksAcross(params: {
+  projectIds: string[]
+  personalOwnerId: string | null
+  actorUserId: string
+  filters: AcrossFilters
+  limit: number
+  offset: number
+}): Promise<{ tasks: TaskDto[]; hasMore: boolean }> {
+  const { projectIds, personalOwnerId, actorUserId, filters, limit, offset } = params
+  const spaces: SQL[] = []
+  if (projectIds.length) spaces.push(inArray(task.projectId, projectIds))
+  if (personalOwnerId) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, personalOwnerId))!)
+  if (!spaces.length) return { tasks: [], hasMore: false }
+
+  const assignedTo = (userId: string) =>
+    exists(
+      db
+        .select()
+        .from(taskAssignee)
+        .where(and(eq(taskAssignee.taskId, task.id), eq(taskAssignee.userId, userId)))
+    )
+  const conditions: SQL[] = [or(...spaces)!, isNull(task.deletedAt)]
+  if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
+  if (filters.type) conditions.push(eq(task.type, filters.type))
+  if (filters.priority) conditions.push(eq(task.priority, filters.priority))
+  if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
+  else if (filters.assignee === 'none') {
+    conditions.push(
+      isNotNull(task.projectId),
+      notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id)))
+    )
+  } else if (filters.assignee && filters.assignee !== 'anyone') conditions.push(assignedTo(filters.assignee))
+  if (filters.board) {
+    // Stored timestamps are UTC wall times (`timestamp` without zone), so the cutoff is computed the same way.
+    const now = sql`${new Date().toISOString()}::timestamp`
+    const retention = sql`coalesce(${taskProjectSettings.doneRetentionDays}, ${PERSONAL_DONE_RETENTION_DAYS})`
+    conditions.push(
+      or(
+        ne(task.status, 'done'),
+        isNull(task.completedAt),
+        sql`${task.completedAt} >= ${now} - ${retention} * interval '1 day'`
+      )!
+    )
+  }
+
+  const rows = await db
+    .select({ task, key: taskProjectSettings.key })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(and(...conditions))
+    .orderBy(desc(task.updatedAt), asc(task.id))
+    .limit(limit + 1)
+    .offset(offset)
+  const page = rows.slice(0, limit)
+  const keyById = new Map(page.map((row) => [row.task.id, row.key ?? (row.task.projectId ? '' : PERSONAL_TASK_KEY)]))
+  return {
+    tasks: await toDtos(
+      page.map((row) => row.task),
+      (row) => keyById.get(row.id) ?? ''
+    ),
+    hasMore: rows.length > limit,
+  }
+}
+
+/** A project as cross-project task lists show it: name, task key (null before its first task) and workspace. */
+export type TaskProjectRef = {
+  id: string
+  name: string
+  key: string | null
+  organizationId: string
+  organizationName: string
+}
+
+/** Refs for the given projects, in the given order, in one query. */
+export async function listTaskProjectRefs(projectIds: string[]): Promise<TaskProjectRef[]> {
+  if (!projectIds.length) return []
+  const rows = await db
+    .select({
+      id: project.id,
+      name: project.name,
+      key: taskProjectSettings.key,
+      organizationId: project.organizationId,
+      organizationName: organization.name,
+    })
+    .from(project)
+    .innerJoin(organization, eq(organization.id, project.organizationId))
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, project.id))
+    .where(inArray(project.id, projectIds))
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  return projectIds.map((id) => byId.get(id)).filter((row): row is TaskProjectRef => Boolean(row))
 }

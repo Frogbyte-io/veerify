@@ -86,3 +86,30 @@ describe('comment input', () => {
     expect(updateTaskCommentSchema.safeParse({}).success).toBe(false)
   })
 })
+
+describe('cross-project query input', () => {
+  it('My tasks defaults to assigned to me, 200 per page', async () => {
+    const { myTasksQuerySchema } = await import('~/server/utils/task-input')
+    expect(myTasksQuerySchema.parse({})).toEqual({ assignee: 'me', limit: 200, offset: 0 })
+    expect(myTasksQuerySchema.parse({ status: 'todo,done', limit: '5', offset: '10', project: 'personal' })).toEqual({
+      assignee: 'me',
+      status: ['todo', 'done'],
+      limit: 5,
+      offset: 10,
+      project: 'personal',
+    })
+    expect(myTasksQuerySchema.safeParse({ limit: '501' }).success).toBe(false)
+    expect(myTasksQuerySchema.safeParse({ assignee: 'u1' }).success).toBe(false)
+  })
+
+  it('All projects takes the board filters and paging, no epic', async () => {
+    const { allTasksQuerySchema } = await import('~/server/utils/task-input')
+    expect(allTasksQuerySchema.parse({ board: '1', assignee: 'me' })).toEqual({
+      board: '1',
+      assignee: 'me',
+      limit: 200,
+      offset: 0,
+    })
+    expect(allTasksQuerySchema.parse({ epic: 'e1' })).not.toHaveProperty('epic')
+  })
+})
