@@ -88,14 +88,12 @@ export function sortByDue<T extends { dueDate?: string | null; number: number }>
   })
 }
 
-const GROUP_ORDER: DueBucket[] = ['overdue', 'today', 'next7', 'later', 'past', 'none']
-
-/** Tasks by due bucket in `GROUP_ORDER`, each sorted by due date; empty groups are left out. */
+/** Tasks by due bucket in `DUE_BUCKETS` order, each sorted by due date; empty groups are left out. */
 export function groupTasksByDue<T extends DueTask & { number: number }>(
   tasks: readonly T[],
   today: string
 ): { id: DueBucket; label: string; tasks: T[] }[] {
-  return GROUP_ORDER.map((id) => ({
+  return DUE_BUCKETS.map((id) => ({
     id,
     label: DUE_LABELS[id],
     tasks: sortByDue(tasks.filter((task) => dueBucket(task, today) === id)),
