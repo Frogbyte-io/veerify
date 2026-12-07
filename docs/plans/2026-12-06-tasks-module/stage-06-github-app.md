@@ -123,8 +123,9 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   - Handled in 06A: `ping`; `installation` (`deleted` removes the row, `suspend` / `unsuspend` set or clear
     `suspended_at`, every action refreshes account login and repository selection of a linked row);
     `installation_repositories` (refreshes repository selection; 06B also marks connections). `installation.created`
-    links nothing: only the verified flow links an installation to a workspace. Events for installations no
-    workspace has linked are acknowledged and ignored.
+    links nothing: only the verified flow links an installation to a workspace. For installations no workspace
+    has linked, `deleted` / `suspend` / `unsuspend` are only recorded in `github_installation_state` (so a link in
+    progress can refuse or adopt them); other events for them are acknowledged and ignored.
   - **Idempotency:** one transaction inserts the delivery row (`on conflict do nothing`; a
     concurrent copy waits on the key and then finds it) and applies the event. A delivery already processed answers 200 `{ duplicate: true }`; a
     failure rolls everything back and answers 500, so a GitHub redelivery (same delivery id) is processed again.
@@ -239,7 +240,7 @@ development if you want to try it locally). Never commit any of these values.
   `GITHUB_NOT_CONFIGURED` in `ErrorCode` (06B adds `GITHUB_UNAVAILABLE` for GitHub outages); success via `createSuccessResponse(data)`.
 - Every route file has an `@openapi` block (tags `[Tasks]` for project routes, `[GitHub]` for the App endpoints),
   then `yarn openapi:generate`; `yarn openapi:check` passes.
-- Schema changes only via `yarn db:generate` (06A: `0085`), then `yarn db:migrate`. Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (06A: `0085`, `0086`), then `yarn db:migrate`. Never hand-edit SQL.
 - No GitHub token, key, secret or code in logs, errors, responses or the database (except better-auth's encrypted
   account tokens in 06C).
 - Options API only, `<Skeleton>` while loading, `components/ui` untouched, every UI workflow in Playwright.
@@ -264,7 +265,7 @@ development if you want to try it locally). Never commit any of these values.
 
 ### Task 1: Config, schema and errors
 
-**Files:** `server/services/github/config.ts`, `server/database/schema/github.ts` (+ `index.ts`; migration `0085`),
+**Files:** `server/services/github/config.ts`, `server/database/schema/github.ts` (+ `index.ts`; migrations `0085`, and `0086` for `github_installation_state`),
 `server/utils/response.ts` (`GITHUB_NOT_CONFIGURED`), `.env.example`;
 test `tests/github-app-config.test.ts`.
 
@@ -305,7 +306,8 @@ test `tests/github-app-config.test.ts`.
 `tests/integration/github-webhooks.test.ts`.
 
 - [ ] Tests: valid, wrong, missing, short and non-hex signatures; `installation.deleted` / `suspend` /
-      `unsuspend` / account rename change the linked row; unlinked installations are ignored; a repeated delivery is
+      `unsuspend` / account rename change the linked row; for unlinked installations the lifecycle state is
+      recorded and nothing else changes; a repeated delivery is
       a duplicate; a failing handler leaves no delivery row; issue events are ignored and not stored.
 - [ ] Implement; `yarn openapi:generate`; commit `feat(github): verified, idempotent App webhook deliveries`.
 
@@ -330,7 +332,7 @@ test `tests/github-app-config.test.ts`.
 
 Outline; detailed when 06A is reviewed.
 
-- `github_repo_connection` (migration `0086`); `server/services/github/repos.ts` (list an installation's
+- `github_repo_connection` (migration `0087`); `server/services/github/repos.ts` (list an installation's
   repositories with its token, connect, edit, disconnect, default-per-repo under a row lock);
   `server/services/github/routing.ts` (`routeIssue`, `resolveIssueProject`).
 - Routes `…/github/repositories.get.ts` (repositories the workspace's installations can see, marked when already

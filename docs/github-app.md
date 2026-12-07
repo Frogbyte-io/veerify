@@ -69,7 +69,8 @@ webhook secret on GitHub and update the env together.
 3. The **OAuth callback** links the installation only if the OAuth `state` matches the cookie, the same user is still a
    workspace admin, GitHub lists the installation among the user's installations, the App JWT reads it as this
    App's, and the user administers its account (is that personal account, or an active admin of that organization;
-   this is what needs the Members permission). The OAuth token is revoked right after; nothing from the browser is trusted.
+   this is what needs the Members permission). Veerify then asks GitHub to revoke the OAuth token (best effort) and never stores it; nothing from the browser is
+   trusted.
 
 One installation belongs to one workspace. Disconnecting in Veerify keeps the App installed on GitHub; uninstall it
 from the installation's settings on GitHub. Uninstalling or suspending on GitHub reaches Veerify by webhook.
