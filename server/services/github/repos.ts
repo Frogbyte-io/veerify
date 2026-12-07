@@ -126,7 +126,12 @@ export async function listAvailableRepositories(
  * Locks the installation row (all connection writes for its repositories serialize on it) and checks it is still
  * linked to `organizationId` and not suspended.
  */
-async function lockInstallation(tx: Tx, installationRowId: string, organizationId: string) {
+async function lockInstallation(
+  tx: Tx,
+  installationRowId: string,
+  organizationId: string,
+  options: { allowSuspended?: boolean } = {}
+) {
   const [row] = await tx
     .select()
     .from(githubInstallation)
@@ -135,7 +140,9 @@ async function lockInstallation(tx: Tx, installationRowId: string, organizationI
   if (!row || row.organizationId !== organizationId) {
     fail(409, ErrorCode.CONFLICT, 'That GitHub account was disconnected from the workspace')
   }
-  if (row.suspendedAt) fail(409, ErrorCode.CONFLICT, 'That GitHub installation is suspended')
+  if (row.suspendedAt && !options.allowSuspended) {
+    fail(409, ErrorCode.CONFLICT, 'That GitHub installation is suspended')
+  }
   return row
 }
 
@@ -268,6 +275,7 @@ async function withLockedConnection<T>(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
+  options: { allowSuspended?: boolean },
   write: (tx: Tx, connection: GithubRepoConnectionRow) => Promise<T>
 ): Promise<T> {
   const [found] = await db
@@ -276,13 +284,9 @@ async function withLockedConnection<T>(
     .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
   if (!found) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
   return db.transaction(async (tx) => {
-    // The installation row lock comes first, like every connection write; a removed one has no connections left.
-    const [installation] = await tx
-      .select({ id: githubInstallation.id })
-      .from(githubInstallation)
-      .where(eq(githubInstallation.id, found.installationRowId))
-      .for('update')
-    if (!installation) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
+    // The installation row lock comes first, like every connection write, with the workspace and suspension checked
+    // under it. (A removed installation took its connections with it: 409, and a reload shows them gone.)
+    await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
     await lockProjectAdmin(tx, proj.id, userId)
     const [connection] = await tx
       .select()
@@ -303,7 +307,7 @@ export async function updateConnection(
   if (changes.isDefault === false) {
     fail(400, ErrorCode.VALIDATION_ERROR, 'Make another connection the default instead')
   }
-  return withLockedConnection(proj, userId, connectionId, async (tx, connection) => {
+  return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
     const now = new Date()
     if (changes.isDefault && !connection.isDefault) {
       // Clear the old default first: the partial unique index allows one per repository.
@@ -331,7 +335,8 @@ export async function disconnectRepository(
   userId: string,
   connectionId: string
 ): Promise<void> {
-  await withLockedConnection(proj, userId, connectionId, async (tx, connection) => {
+  // Cleaning up works while the installation is suspended on GitHub; changes to routing do not.
+  await withLockedConnection(proj, userId, connectionId, { allowSuspended: true }, async (tx, connection) => {
     await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id))
     if (!connection.isDefault) return
     const [next] = await tx

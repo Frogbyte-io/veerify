@@ -349,6 +349,9 @@ test `tests/github-app-config.test.ts`.
   suspended, then locks the caller's `member` and `project_member` rows and the project (`for share`) and re-checks
   that the caller is a project admin and Tasks is on. A demotion or a disconnected installation during the GitHub
   listing therefore never writes.
+- **Suspended installations:** connecting, label filters and "Make default" are refused (409) while the installation
+  is suspended on GitHub; disconnecting is allowed, so a project can still clean up. Each check runs under the
+  installation lock, together with the check that the installation still belongs to the project's workspace.
 - **Default:** the first connection of a repository (across the workspace's projects) becomes its default.
   "Make default" moves the flag in the same transaction. Disconnecting the default passes it to the oldest remaining
   connection of that repository. A default cannot be unset directly (choose another one instead).

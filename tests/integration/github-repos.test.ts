@@ -264,6 +264,24 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await expect(resolveIssueProject(base + 999, ['bug'])).resolves.toMatchObject({ connection: null })
   })
 
+  it('refuses label and default changes while the installation is suspended, but allows disconnecting', async () => {
+    fakeGithub()
+    const created = await connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.extra })
+    await db.update(githubInstallation).set({ suspendedAt: new Date() }).where(eq(githubInstallation.id, rows.mine))
+    try {
+      await expect(updateConnection(proj(), fx.ownerId, created.id, { labelFilter: 'x' })).rejects.toMatchObject({
+        statusCode: 409,
+      })
+      await expect(
+        connectRepository(config, { project: other(), userId: fx.ownerId, repoId: repo.extra })
+      ).rejects.toMatchObject({ statusCode: 404 })
+      await disconnectRepository(proj(), fx.ownerId, created.id)
+      expect(await connectionsOf(repo.extra)).toHaveLength(0)
+    } finally {
+      await db.update(githubInstallation).set({ suspendedAt: null }).where(eq(githubInstallation.id, rows.mine))
+    }
+  })
+
   it('hands the default to the oldest remaining connection on disconnect', async () => {
     const [theirs] = await listConnections(fx.other.id) // acme/web default
     const [mine] = await listConnections(fx.proj.id)
