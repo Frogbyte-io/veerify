@@ -205,8 +205,9 @@ export default {
       }
     },
   },
-  mounted() {
-    rememberReminderTimeZone()
+  async mounted() {
+    // Saved first, so the preferences read next already carry it.
+    await rememberReminderTimeZone()
     this.fetchPreferences()
   },
 }

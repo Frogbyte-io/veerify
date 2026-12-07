@@ -38,13 +38,11 @@
  *       401: { description: "Not authenticated" }
  */
 import { z } from 'zod'
-import { eq, sql } from 'drizzle-orm'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { validateBody } from '~/server/utils/validation'
+import { mergeNotificationPreferences } from '~/server/utils/notifications'
 import { isValidReportingTimezone } from '~/server/utils/support-reporting-calendar'
-import { db } from '~/server/database/drizzle'
-import { user } from '~/server/database/schema/auth'
 
 // Keys must stay in step with `DEFAULT_PREFERENCES` in `preferences.get.ts`
 // and `PREFERENCE_KEY_BY_TYPE` in `server/utils/notifications.ts`: a key
@@ -72,22 +70,8 @@ export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
   const body = await validateBody(event, preferencesSchema)
 
-  // Get current settings
-  const [dbUser] = await db.select({ settings: user.settings }).from(user).where(eq(user.id, session.user.id)).limit(1)
-
-  const currentSettings = dbUser?.settings || {}
-  const currentPrefs = currentSettings.notificationPreferences || {}
-
-  const updatedPrefs = { ...currentPrefs, ...body }
-
-  // Merge only this key, so a concurrent write to another settings key (e.g. lastContext) is kept.
-  await db
-    .update(user)
-    .set({
-      settings: sql`coalesce(${user.settings}, '{}'::jsonb) || jsonb_build_object('notificationPreferences', ${JSON.stringify(updatedPrefs)}::jsonb)`,
-      updatedAt: new Date(),
-    })
-    .where(eq(user.id, session.user.id))
+  // Merged in SQL, so concurrent saves of other keys (or other settings) are kept.
+  const updatedPrefs = await mergeNotificationPreferences(session.user.id, body)
 
   return createSuccessResponse(updatedPrefs)
 })

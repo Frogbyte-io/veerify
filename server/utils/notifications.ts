@@ -1,4 +1,4 @@
-import { eq, and, inArray, isNotNull } from 'drizzle-orm'
+import { eq, and, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedbackSubscription, project } from '~/server/database/schema/feedback'
 import { notification } from '~/server/database/schema/notifications'
@@ -52,6 +52,28 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   task_mention: 'taskMentions',
   task_activity: 'taskFollowing',
   task_due: 'taskDueReminders',
+}
+
+/**
+ * Merges `patch` into the user's stored notification preferences in one UPDATE, so two saves of different keys at
+ * the same time (a toggle and the automatic reminder timezone) both persist; other `settings` keys are kept too.
+ * Returns the stored preferences after the merge.
+ */
+export async function mergeNotificationPreferences(
+  userId: string,
+  patch: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const stored = sql`${user.settings} -> 'notificationPreferences'`
+  const [row] = await db
+    .update(user)
+    .set({
+      settings: sql`coalesce(${user.settings}, '{}'::jsonb) || jsonb_build_object('notificationPreferences',
+        (case when jsonb_typeof(${stored}) = 'object' then ${stored} else '{}'::jsonb end) || ${JSON.stringify(patch)}::jsonb)`,
+      updatedAt: new Date(),
+    })
+    .where(eq(user.id, userId))
+    .returning({ settings: user.settings })
+  return (row?.settings?.notificationPreferences as Record<string, unknown> | undefined) ?? {}
 }
 
 /** The slice of `user.settings` this module reads. */
