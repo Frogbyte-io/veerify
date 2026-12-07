@@ -25,7 +25,7 @@
  *     responses:
  *       200: { description: The task }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off (project tasks) }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
 import { getTask } from '~/server/services/tasks/tasks'

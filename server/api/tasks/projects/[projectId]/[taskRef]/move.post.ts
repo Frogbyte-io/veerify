@@ -40,7 +40,7 @@
  *       200: { description: The moved task }
  *       400: { description: Validation failed, or a neighbour is not in the target column }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off (project tasks) }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
 import { getTask, moveTask } from '~/server/services/tasks/tasks'

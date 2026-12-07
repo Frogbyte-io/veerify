@@ -18016,8 +18016,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off (project tasks)": null
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project not found"
@@ -18187,8 +18186,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off (project tasks)": null
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18238,8 +18236,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off (project tasks)": null
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18356,8 +18353,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off (project tasks)": null
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18371,7 +18367,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List task activity",
-      "description": "The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed, type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked and comment_deleted, each with its data and actor. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed, type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked, comment_deleted, moved_to_project and moved_to_personal, each with its data and actor. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskActivity",
       "security": [
         {
@@ -18554,7 +18550,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task comment",
-      "description": "Deletes your own comment; project admins can delete any comment. The activity log keeps a comment_deleted entry. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Deletes your own comment; project admins can delete any comment. The activity log keeps a comment_deleted entry. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only, where they can delete any comment (including ones kept from before the task moved to personal); project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTaskComment",
       "security": [
         {
@@ -18601,7 +18597,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not your comment and not a project admin; for project tasks also no access to the project, or Tasks is off"
+          "description": "Project tasks only: not your comment and not a project admin, no access to the project, or Tasks is off"
         },
         "404": {
           "description": "Project, task or comment not found"
@@ -19209,8 +19205,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off (project tasks)": null
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"

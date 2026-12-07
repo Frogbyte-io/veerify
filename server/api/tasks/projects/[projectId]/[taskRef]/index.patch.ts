@@ -44,7 +44,7 @@
  *       200: { description: The updated task }
  *       400: { description: "Validation failed, an assignee or newly mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off (project tasks) }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
 import { getTask, updateTask } from '~/server/services/tasks/tasks'

@@ -7,8 +7,9 @@
  *     description: >
  *       Deletes your own comment; project admins can delete any comment. The activity log keeps a comment_deleted
  *       entry. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's
- *       own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires
- *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       own personal task (`ME-n`) only, where they can delete any comment (including ones kept from before the task
+ *       moved to personal); project membership and the Tasks setting do not apply. Requires authentication: a session
+ *       cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: deleteTaskComment
  *     security:
  *       - cookieAuth: []
@@ -29,7 +30,7 @@
  *     responses:
  *       200: { description: "Deleted" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "Not your comment and not a project admin; for project tasks also no access to the project, or Tasks is off" }
+ *       403: { description: "Project tasks only: not your comment and not a project admin, no access to the project, or Tasks is off" }
  *       404: { description: "Project, task or comment not found" }
  */
 import { deleteTaskComment } from '~/server/services/tasks/comments'

@@ -46,7 +46,7 @@
  *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off (project tasks) }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project not found }
  */
 import { listTasks } from '~/server/services/tasks/tasks'
