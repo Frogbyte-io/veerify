@@ -103,7 +103,7 @@ test('saves a private view and a shared one on the project board', async ({ page
   await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0, { timeout: 30_000 })
   privateViewId = await saveView(page, `High ${RUN}`, 'private')
   // The saved view is open and unchanged: the URL names only the view.
-  expect(viewParams(page)).toEqual({ view: privateViewId })
+  await expect.poll(() => viewParams(page)).toEqual({ view: privateViewId })
   await expect(page.getByTestId(`task-view-tab-${privateViewId}`)).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('task-view-reset')).toHaveCount(0)
 
@@ -131,14 +131,14 @@ test('Reset brings back the view after a local change', async ({ page }) => {
   await page.getByTestId('tasks-filter-type').selectOption('')
   await expect(page.getByTestId(`task-card-${lowKey}`)).toBeVisible({ timeout: 30_000 })
   // The change is the viewer's own: the URL keeps the view plus the cleared filter.
-  expect(viewParams(page)).toEqual({ view: sharedViewId, type: '' })
+  await expect.poll(() => viewParams(page)).toEqual({ view: sharedViewId, type: '' })
   await expect(page.getByTestId('task-view-reset')).toBeVisible()
   await expect(page.getByTestId('task-view-save')).toBeVisible()
 
   await page.getByTestId('task-view-reset').click()
   await expect(page.getByTestId('tasks-filter-type')).toHaveValue('bug')
   await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0, { timeout: 30_000 })
-  expect(viewParams(page)).toEqual({ view: sharedViewId })
+  await expect.poll(() => viewParams(page)).toEqual({ view: sharedViewId })
   await expect(page.getByTestId('task-view-reset')).toHaveCount(0)
 })
 
@@ -269,7 +269,8 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await expect(page.getByTestId('tasks-list')).toBeVisible()
   await page.getByTestId('task-view-save').click()
   await expect(page.getByTestId('task-view-reset')).toHaveCount(0, { timeout: 30_000 })
-  expect(viewParams(page)).toEqual({ view: sharedViewId })
+  // Saved: the URL goes back to naming only the view.
+  await expect.poll(() => viewParams(page)).toEqual({ view: sharedViewId })
 
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('tasks-list')).toBeVisible({ timeout: 30_000 })
@@ -284,7 +285,7 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await page.getByTestId('task-view-visibility-private').check()
   await page.getByTestId('task-view-submit').click()
   await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveText(`Renamed bugs ${RUN}`)
-  expect(viewParams(page)).toEqual({ view: sharedViewId, priority: 'low' })
+  await expect.poll(() => viewParams(page)).toEqual({ view: sharedViewId, priority: 'low' })
   await expect(page.getByTestId('tasks-filter-priority')).toHaveValue('low')
   const renamed = (await (await page.request.get(`/api/tasks/views/${sharedViewId}`)).json()).data
   expect(renamed).toMatchObject({ name: `Renamed bugs ${RUN}`, visibility: 'private' })
