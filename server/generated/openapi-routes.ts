@@ -18277,7 +18277,7 @@ export const openapiPaths = {
                 "recurrence": {
                   "type": "object",
                   "nullable": true,
-                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules keep the due date's day of month (returned as monthDay, clamped in short months; set from the due date, not sent). null stops repeating.",
+                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules counted from the due date keep its day of month (returned as monthDay, clamped in short months; set from the due date, not sent); after-done monthly rules take the completion date's day. null stops repeating.",
                   "required": [
                     "freq"
                   ],
@@ -18303,6 +18303,7 @@ export const openapiPaths = {
                         "minimum": 0,
                         "maximum": 6
                       },
+                      "maxItems": 7,
                       "description": "Weekly only: 0 = Sunday ... 6 = Saturday"
                     },
                     "fromCompletion": {
@@ -18554,7 +18555,7 @@ export const openapiPaths = {
                 "recurrence": {
                   "type": "object",
                   "nullable": true,
-                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules keep the due date's day of month (returned as monthDay, clamped in short months; set from the due date, not sent). null stops repeating.",
+                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules counted from the due date keep its day of month (returned as monthDay, clamped in short months; set from the due date, not sent); after-done monthly rules take the completion date's day. null stops repeating.",
                   "required": [
                     "freq"
                   ],
@@ -18580,6 +18581,7 @@ export const openapiPaths = {
                         "minimum": 0,
                         "maximum": 6
                       },
+                      "maxItems": 7,
                       "description": "Weekly only: 0 = Sunday ... 6 = Saturday"
                     },
                     "fromCompletion": {
@@ -19665,7 +19667,7 @@ export const openapiPaths = {
           "description": "No access to this project, or Tasks is off"
         },
         "404": {
-          "description": "Project, task or reminder not found"
+          "description": "Project or task not found"
         }
       }
     },

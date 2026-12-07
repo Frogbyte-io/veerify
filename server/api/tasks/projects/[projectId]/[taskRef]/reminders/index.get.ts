@@ -24,7 +24,7 @@
  *       200: { description: "Array of reminders: id, remindAt (ISO instant)" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "No access to this project, or Tasks is off" }
- *       404: { description: "Project, task or reminder not found" }
+ *       404: { description: "Project or task not found" }
  */
 import { listMyTaskReminders } from '~/server/services/tasks/custom-reminders'
 import { createSuccessResponse } from '~/server/utils/response'
