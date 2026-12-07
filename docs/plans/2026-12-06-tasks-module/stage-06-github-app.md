@@ -185,6 +185,15 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
 5. **GitHub login without the App (06C) — decided:** the button stays on login and signup but is disabled, with
    the note "GitHub sign-in isn't available on this server".
 
+## Known limitations
+
+- **GitHub admin rights between Verify and the final Connect (review S13, accepted as a limitation).** On the
+  confirmation path, GitHub verifies once (OAuth check) that the user administers the installation's account; the
+  final Connect then re-reads the installation with the App JWT (same account) and re-checks the Veerify workspace
+  admin under a lock, but not the user's GitHub organization role, because the user token is revoked right after the
+  check. Someone whose org admin role is removed on GitHub in the minutes between Verify and Connect can still finish
+  linking. The window is bounded by the 15-minute install cookie, and the user had admin rights at Verify.
+
 ## Setup the user must do
 
 Nothing here is created by the code. Do this once per environment (production, staging, and a separate App for local

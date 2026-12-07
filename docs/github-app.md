@@ -74,6 +74,10 @@ webhook secret on GitHub and update the env together.
 One installation belongs to one workspace. Disconnecting in Veerify keeps the App installed on GitHub; uninstall it
 from the installation's settings on GitHub. Uninstalling or suspending on GitHub reaches Veerify by webhook.
 
+Known limitation: on the confirmation page path, GitHub checks the user's admin rights on the account once, when they
+press Continue. If those rights are removed on GitHub in the few minutes before they press Connect, the link still
+goes through (the install flow expires after 15 minutes).
+
 ## Webhooks
 
 `POST /api/github/app/webhook` checks `X-Hub-Signature-256` on the raw body (HMAC-SHA256, constant-time) before
