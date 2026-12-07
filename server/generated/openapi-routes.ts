@@ -2969,13 +2969,78 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/github/app/confirm": {
+    "post": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "Confirm the GitHub installation waiting for confirmation",
+      "description": "The user confirmed, on Veerify's confirmation page, the GitHub account of an install that came back from GitHub without the flow's `state`. Returns GitHub's OAuth page, where GitHub confirms the user administers that account; only then is it linked. Same-origin requests with the install flow's cookie and the same signed-in user (browser session) only. Not an API for clients.\n",
+      "operationId": "githubAppConfirmInstall",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ url }: GitHub's OAuth page"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys",
+          "or a cross-site request": null
+        },
+        "404": {
+          "description": "Nothing waits for confirmation"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server"
+        }
+      }
+    }
+  },
+  "/api/github/app/pending": {
+    "get": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "The GitHub installation waiting for confirmation",
+      "description": "For Veerify's confirmation page: the GitHub account (as GitHub reports it to the App) and the workspace of an install that came back from GitHub without the flow's `state`. Needs the install flow's cookie and the same signed-in user (browser session). 404 when nothing waits for confirmation. Not an API for clients.\n",
+      "operationId": "githubAppPendingInstall",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "installationId, accountLogin, accountType, workspaceName"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Personal API keys"
+        },
+        "404": {
+          "description": "Nothing waits for confirmation"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server"
+        }
+      }
+    }
+  },
   "/api/github/app/setup": {
     "get": {
       "tags": [
         "GitHub"
       ],
       "summary": "GitHub App Setup URL",
-      "description": "GitHub sends the browser here after the Veerify GitHub App is installed or its settings are saved. Continues the install started from Workspace settings (it needs that flow's cookie and the same signed-in user): the installation id is kept only as a candidate and the browser goes on to GitHub's OAuth page, so GitHub can confirm the user may access the installation. Otherwise ends at `/workspace?tab=github&github=<outcome>`. Not an API for clients.\n",
+      "description": "GitHub sends the browser here after the Veerify GitHub App is installed or its settings are saved. Continues the install started from Workspace settings (it needs that flow's cookie and the same signed-in user); the installation id is kept only as a candidate. With the flow's `state` the browser goes on to GitHub's OAuth page, so GitHub can confirm the user administers the installation; without one it goes to Veerify's confirmation page (`/workspace/github-confirm`) first; a wrong `state` ends the flow. Ends at `/workspace?tab=github&github=<outcome>` otherwise. Not an API for clients.\n",
       "operationId": "githubAppSetup",
       "parameters": [
         {
@@ -3008,7 +3073,8 @@ export const openapiPaths = {
       "responses": {
         "302": {
           "description": "To GitHub's OAuth page",
-          "or back to Tasks settings with the outcome": null
+          "the confirmation page": null,
+          "or Workspace settings with the outcome": null
         }
       }
     }

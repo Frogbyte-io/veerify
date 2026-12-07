@@ -61,8 +61,10 @@ webhook secret on GitHub and update the env together.
 
 1. **Connect GitHub** (workspace owners and admins, browser session) sets a 15-minute signed cookie and opens GitHub's
    install page.
-2. GitHub returns to the **Setup URL** with an installation id. Veerify keeps it only as a candidate and sends the
-   browser through GitHub's OAuth page (no prompt when the user already authorized the App).
+2. GitHub returns to the **Setup URL** with an installation id. Veerify keeps it only as a candidate and, when GitHub
+   brings back the flow's `state`, sends the browser through GitHub's OAuth page (no prompt when the user already
+   authorized the App). Without `state` (for example after saving an existing installation's settings) the user first
+   confirms the account on a Veerify page (`/workspace/github-confirm`).
 3. The **OAuth callback** links the installation only if the OAuth `state` matches the cookie, the same user is still a
    workspace admin, GitHub lists the installation among the user's installations, the App JWT reads it as this
    App's, and the user administers its account (is that personal account, or an active admin of that organization;

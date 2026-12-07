@@ -16,6 +16,11 @@ export interface InstallState {
   expiresAt: number
   /** Set by the Setup URL; never trusted before the ownership check. */
   installationId?: number
+  /**
+   * True once the candidate may go on to the OAuth check: the Setup URL brought our own `state`, or the user
+   * confirmed the installation on Veerify's confirmation page (a Setup redirect without `state`).
+   */
+  ready?: boolean
 }
 
 function signingKey(): Buffer {
@@ -56,7 +61,8 @@ export function decodeInstallState(value: string | undefined | null, now = Date.
       typeof state.organizationId !== 'string' ||
       typeof state.nonce !== 'string' ||
       typeof state.expiresAt !== 'number' ||
-      (state.installationId !== undefined && !Number.isSafeInteger(state.installationId))
+      (state.installationId !== undefined && !Number.isSafeInteger(state.installationId)) ||
+      (state.ready !== undefined && typeof state.ready !== 'boolean')
     ) {
       return null
     }

@@ -3,6 +3,7 @@ import { createError } from 'h3'
 import { and, asc, eq } from 'drizzle-orm'
 import { createConsola } from 'consola'
 import { db } from '~/server/database/drizzle'
+import { organization } from '~/server/database/schema/auth'
 import { githubInstallation, type GithubInstallationRow } from '~/server/database/schema/github'
 import { getOrganizationRole, isOrganizationAdminRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -46,7 +47,13 @@ export function oauthAuthorizeUrl(config: GithubAppConfig, nonce: string, redire
   return `${config.webUrl}/login/oauth/authorize?${params.toString()}`
 }
 
-export type SetupResult = { kind: 'authorize'; state: InstallState } | { kind: 'done'; outcome: InstallOutcome }
+/** Veerify's page where a Setup redirect without our `state` must be confirmed before anything continues. */
+export const CONFIRM_PAGE_PATH = '/workspace/github-confirm'
+
+export type SetupResult =
+  | { kind: 'authorize'; state: InstallState }
+  | { kind: 'confirm'; state: InstallState }
+  | { kind: 'done'; outcome: InstallOutcome }
 
 function positiveId(value: unknown): number | null {
   const text = Array.isArray(value) ? value[0] : value
@@ -56,8 +63,11 @@ function positiveId(value: unknown): number | null {
 }
 
 /**
- * GitHub's Setup URL. Needs the pending install of the same signed-in user; GitHub's `state`, when it sends one,
- * must be our nonce. The installation id is only kept as a candidate for `completeInstall` to verify.
+ * GitHub's Setup URL. Needs the pending install of the same signed-in user. The installation id is only kept as a
+ * candidate for `completeInstall` to verify. With our `state` (the nonce) the flow continues to the OAuth check;
+ * without one (GitHub's redirect after saving an existing installation's settings, or a cross-site navigation that
+ * swaps in another candidate) the user must first confirm it on Veerify's confirmation page. A wrong `state` ends
+ * the flow.
  */
 export function acceptSetup(
   state: InstallState | null,
@@ -65,13 +75,54 @@ export function acceptSetup(
   query: { installation_id?: unknown; setup_action?: unknown; state?: unknown }
 ): SetupResult {
   if (!state || !userId || state.userId !== userId) return { kind: 'done', outcome: 'expired' }
-  if (query.state !== undefined && !nonceMatches(state, typeof query.state === 'string' ? query.state : null)) {
+  const withState = query.state !== undefined
+  if (withState && !nonceMatches(state, typeof query.state === 'string' ? query.state : null)) {
     return { kind: 'done', outcome: 'expired' }
   }
   if (query.setup_action === 'request') return { kind: 'done', outcome: 'requested' }
   const installationId = positiveId(query.installation_id)
   if (!installationId) return { kind: 'done', outcome: 'cancelled' }
-  return { kind: 'authorize', state: { ...state, installationId } }
+  return withState
+    ? { kind: 'authorize', state: { ...state, installationId, ready: true } }
+    : { kind: 'confirm', state: { ...state, installationId, ready: false } }
+}
+
+export interface PendingInstall {
+  installationId: number
+  accountLogin: string
+  accountType: string
+  workspaceName: string
+}
+
+/**
+ * What the confirmation page shows: the candidate's account as GitHub reports it to the App (so the user sees which
+ * account they are about to connect) and the workspace it would join. `null` when there is nothing to confirm.
+ */
+export async function describePendingInstall(
+  config: GithubAppConfig,
+  state: InstallState | null,
+  userId: string | null
+): Promise<PendingInstall | null> {
+  if (!state || !userId || state.userId !== userId || !state.installationId || state.ready) return null
+  const installation = await getAppInstallation(config, state.installationId)
+  if (!installation) return null
+  const [workspace] = await db
+    .select({ name: organization.name })
+    .from(organization)
+    .where(eq(organization.id, state.organizationId))
+  if (!workspace) return null
+  return {
+    installationId: installation.id,
+    accountLogin: installation.accountLogin,
+    accountType: installation.accountType,
+    workspaceName: workspace.name,
+  }
+}
+
+/** The user confirmed the candidate: it may go on to the OAuth check. `null` when there is nothing to confirm. */
+export function confirmPendingInstall(state: InstallState | null, userId: string | null): InstallState | null {
+  if (!state || !userId || state.userId !== userId || !state.installationId || state.ready) return null
+  return { ...state, ready: true }
 }
 
 /**
@@ -92,6 +143,8 @@ export async function completeInstall(
   if (!nonceMatches(state, typeof query.state === 'string' ? query.state : null)) return 'expired'
   if (query.error !== undefined || typeof query.code !== 'string' || !query.code) return 'cancelled'
   if (!state.installationId) return 'cancelled'
+  // A candidate that arrived without our state and was never confirmed on Veerify's page links nothing.
+  if (!state.ready) return 'expired'
 
   const role = await getOrganizationRole(state.organizationId, userId)
   if (!isOrganizationAdminRole(role)) return 'denied'

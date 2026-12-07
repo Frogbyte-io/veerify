@@ -147,8 +147,14 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   expect(authorize.searchParams.get('state')).toBe(nonce)
   expect(authorize.searchParams.get('redirect_uri')).toMatch(/\/api\/github\/app\/authorize$/)
 
-  // A callback with another state is refused, links nothing and ends the flow.
-  const callback = await page.request.get('/api/github/app/authorize?code=forged&state=not-the-nonce', {
+  // A Setup redirect without the flow's state (a forged cross-site navigation swapping in another installation)
+  // never continues by itself: it goes to Veerify's confirmation page, and the OAuth callback links nothing.
+  const forged = await page.request.get(`/api/github/app/setup?installation_id=666&setup_action=update`, {
+    maxRedirects: 0,
+  })
+  expect(forged.status()).toBe(302)
+  expect(forged.headers().location).toBe('/workspace/github-confirm')
+  const callback = await page.request.get(`/api/github/app/authorize?code=from-github&state=${nonce}`, {
     maxRedirects: 0,
   })
   expect(callback.status()).toBe(302)

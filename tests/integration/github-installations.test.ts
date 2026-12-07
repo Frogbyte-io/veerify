@@ -6,7 +6,14 @@ import { db } from '../../server/database/drizzle'
 import { githubInstallation } from '../../server/database/schema/github'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { newInstallState, type InstallState } from '../../server/services/github/install-state'
-import { completeInstall, listInstallations, unlinkInstallation } from '../../server/services/github/installations'
+import {
+  acceptSetup,
+  completeInstall,
+  confirmPendingInstall,
+  describePendingInstall,
+  listInstallations,
+  unlinkInstallation,
+} from '../../server/services/github/installations'
 import { mockGithubFetch, TEST_GITHUB_APP_ID, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { taskFixture } from './task-fixtures'
 
@@ -58,7 +65,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
   const ids = Array.from({ length: 6 }, () => randomInt(1e12, 2 ** 47))
 
   function pending(userId: string, installationId?: number, organizationId = fx.orgId): InstallState {
-    return { ...newInstallState({ userId, organizationId }), installationId }
+    return { ...newInstallState({ userId, organizationId }), installationId, ready: true }
   }
 
   async function rows(installationId: number) {
@@ -131,6 +138,37 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
       completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
     ).resolves.toBe('denied')
     expect(await rows(ids[1])).toHaveLength(0)
+  })
+
+  it('never links a candidate from a Setup redirect without state until the user confirms it', async () => {
+    // A forged cross-site navigation to the Setup URL swaps a candidate into the admin's pending flow.
+    const { calls } = fakeGithub({ userInstallations: [ids[4]] })
+    const started = { ...newInstallState({ userId: fx.ownerId, organizationId: fx.orgId }) }
+    const setup = acceptSetup(started, fx.ownerId, { installation_id: String(ids[4]), setup_action: 'update' })
+    expect(setup.kind).toBe('confirm')
+    const waiting = (setup as { state: InstallState }).state
+
+    await expect(
+      completeInstall(config, waiting, fx.ownerId, { code: 'good-code', state: waiting.nonce }, REDIRECT)
+    ).resolves.toBe('expired')
+    expect(calls.filter((call) => call.url.pathname === '/login/oauth/access_token')).toHaveLength(0)
+    expect(await rows(ids[4])).toHaveLength(0)
+
+    // The confirmation page shows the account GitHub reports and the target workspace.
+    await expect(describePendingInstall(config, waiting, fx.ownerId)).resolves.toEqual({
+      installationId: ids[4],
+      accountLogin: `acct-${ids[4]}`,
+      accountType: 'Organization',
+      workspaceName: `gh_install org`,
+    })
+    await expect(describePendingInstall(config, waiting, fx.memberId)).resolves.toBeNull()
+
+    const confirmed = confirmPendingInstall(waiting, fx.ownerId) as InstallState
+    await expect(describePendingInstall(config, confirmed, fx.ownerId)).resolves.toBeNull()
+    await expect(
+      completeInstall(config, confirmed, fx.ownerId, { code: 'good-code', state: confirmed.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    expect(await rows(ids[4])).toHaveLength(1)
   })
 
   it('refuses an installation of another App', async () => {

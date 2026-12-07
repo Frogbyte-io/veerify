@@ -68,9 +68,14 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
      sets a short-lived signed cookie (`veerify_github_install`: user, workspace, nonce, 15 minutes,
      httpOnly, SameSite=Lax) and returns `https://github.com/apps/<slug>/installations/new?state=<nonce>`.
   2. GitHub sends the browser to the **Setup URL** `GET /api/github/app/setup?installation_id&setup_action&state`.
-     The handler requires the same signed-in user as the cookie and a matching `state` when GitHub sends one, keeps
-     the installation id **only as a candidate** in the cookie, and redirects to GitHub's OAuth authorize page
-     (`redirect_uri` = `/api/github/app/authorize`, `state` = the nonce).
+     The handler requires the same signed-in user as the cookie and keeps the installation id **only as a
+     candidate** in the cookie. With a `state` equal to the nonce it redirects to GitHub's OAuth authorize page
+     (`redirect_uri` = `/api/github/app/authorize`, `state` = the nonce); a wrong `state` ends the flow. **Without
+     `state`** (GitHub's redirect after saving an existing installation, or a cross-site navigation swapping in a
+     candidate) nothing continues by itself: the browser goes to `/workspace/github-confirm`, which shows the
+     account as GitHub reports it to the App and the target workspace, and only a same-origin `POST
+/api/github/app/confirm` (`requireSameOrigin`, browser session) marks the candidate ready and continues to
+     OAuth. The callback refuses a candidate that is not ready.
   3. `GET /api/github/app/authorize?code&state` requires `state` to equal the cookie's nonce (strict) and the same
      user, exchanges the code for a user-to-server token, and links the installation only if
      **`GET /user/installations` lists it** (the user can administer that installation on GitHub) and
