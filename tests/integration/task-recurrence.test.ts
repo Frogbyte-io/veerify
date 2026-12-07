@@ -1,5 +1,5 @@
 import { and, eq, isNull } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { user } from '../../server/database/schema/auth'
@@ -36,6 +36,9 @@ describe('recurring tasks (real Postgres)', () => {
       .where(eq(user.id, f.ownerId))
   })
   afterAll(f.teardown)
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
   it('completing a repeating task creates the next occurrence in Todo with the same fields and the next dates', async () => {
     const created = await createTask(f.proj, f.ownerId, {
@@ -169,11 +172,29 @@ describe('recurring tasks (real Postgres)', () => {
       dueDate: '2026-01-01',
       recurrence: { freq: 'daily', interval: 3, weekdays: [], fromCompletion: true, monthDay: null },
     })
+    // Completed at a fixed instant, so the expected date does not depend on the time of day the test runs.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-05-10T12:00:00Z') })
     await updateTask(personalSpace(f.ownerId), personal.id, f.ownerId, { status: 'done' })
     const [next] = await nextOf(personal.id)
-    const today = new Date().toISOString().slice(0, 10)
-    const expected = new Date(Date.parse(`${today}T00:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10)
-    expect(next).toMatchObject({ ownerUserId: f.ownerId, projectId: null, dueDate: expected, status: 'todo' })
+    expect(next).toMatchObject({ ownerUserId: f.ownerId, projectId: null, dueDate: '2027-05-13', status: 'todo' })
+  })
+
+  it('a repeating task created in Done starts its next occurrence, in a project and in the personal space', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Done at once',
+      status: 'done',
+      dueDate: '2027-01-05',
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
+    })
+    expect(await nextOf(created.id)).toMatchObject([{ status: 'todo', dueDate: '2027-01-06' }])
+
+    const personal = await createPersonalTask(f.ownerId, {
+      title: 'Personal done at once',
+      status: 'done',
+      dueDate: '2027-01-05',
+      recurrence: { freq: 'daily', interval: 2, weekdays: [], fromCompletion: false, monthDay: null },
+    })
+    expect(await nextOf(personal.id)).toMatchObject([{ status: 'todo', dueDate: '2027-01-07', projectId: null }])
   })
 
   it('monthly tasks keep their day of month across occurrences; a due date the user moves sets a new day', async () => {
@@ -217,10 +238,11 @@ describe('recurring tasks (real Postgres)', () => {
       recurrence: createTaskSchema.shape.recurrence.parse({ freq: 'monthly' }),
     })
     await updateTask(f.proj.id, created.id, f.ownerId, { dueDate: null })
+    // Completed on the 15th: the next one is due a month later on the 15th, not on the stale 31st.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-15T12:00:00Z') })
     await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
     const [next] = await nextOf(created.id)
-    expect(next!.dueDate).toBeTruthy()
-    expect(next!.recurrence).toMatchObject({ monthDay: Number(next!.dueDate!.slice(8, 10)) })
+    expect(next).toMatchObject({ dueDate: '2027-04-15', recurrence: expect.objectContaining({ monthDay: 15 }) })
   })
 
   it('records changes of the rule in the activity log', async () => {
