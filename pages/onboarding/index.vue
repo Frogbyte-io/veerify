@@ -2,7 +2,7 @@
   <NuxtLayout name="clean">
     <AuthCard wide :title="stepTitle" :description="stepDescription">
       <!-- Step Indicator -->
-      <div class="mb-6 flex items-center justify-center">
+      <div v-if="!showJoinCard" class="mb-6 flex items-center justify-center">
         <div v-for="(step, index) in steps" :key="step.key" class="flex items-center">
           <div
             class="flex h-7 w-7 items-center justify-center rounded-full text-[13px] font-medium transition-colors"
@@ -22,8 +22,83 @@
         </div>
       </div>
 
+      <!-- Join the workspace that claims the user's email domain -->
+      <div
+        v-if="showJoinCard"
+        data-testid="onboarding-join-card"
+        :data-hydrated="isHydrated ? 'true' : 'false'"
+        class="space-y-4"
+      >
+        <div class="flex items-center gap-3 rounded-md border px-3 py-2.5">
+          <Avatar class="h-9 w-9 rounded-md">
+            <AvatarImage v-if="joinableWorkspace.logo" :src="joinableWorkspace.logo" :alt="joinableWorkspace.name" />
+            <AvatarFallback class="rounded-md text-sm font-medium">{{ workspaceInitial }}</AvatarFallback>
+          </Avatar>
+          <div class="min-w-0">
+            <p class="truncate text-sm font-medium" data-testid="onboarding-join-name">
+              {{ joinableWorkspace.name }}
+            </p>
+            <p class="text-[13px] text-muted-foreground">{{ memberCountLabel }}</p>
+          </div>
+        </div>
+
+        <p v-if="userEmailDomain" class="text-center text-[13px] text-muted-foreground">
+          You signed up with @{{ userEmailDomain }}
+        </p>
+
+        <p
+          v-if="joinableWorkspace.requiresVerification"
+          class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
+          data-testid="onboarding-join-verify"
+        >
+          Verify your email to join {{ joinableWorkspace.name }}. Open the link we sent to
+          <span class="font-medium text-foreground">{{ userEmail }}</span
+          >.
+        </p>
+
+        <div
+          v-if="joinError"
+          class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          data-testid="onboarding-join-error"
+        >
+          {{ joinError }}
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Button
+            v-if="joinableWorkspace.requiresVerification"
+            class="w-full"
+            data-testid="onboarding-join-resend"
+            :disabled="isResending || !userEmail"
+            @click="resendVerification"
+          >
+            <Icon v-if="isResending" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            {{ isResending ? 'Sending...' : 'Resend verification email' }}
+          </Button>
+          <Button
+            v-else
+            class="w-full"
+            data-testid="onboarding-join-button"
+            :disabled="isJoining"
+            @click="joinWorkspace"
+          >
+            <Icon v-if="isJoining" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+            {{ isJoining ? 'Joining...' : `Join ${joinableWorkspace.name}` }}
+          </Button>
+          <Button
+            variant="link"
+            class="w-full"
+            data-testid="onboarding-create-instead"
+            :disabled="isJoining"
+            @click="createInstead = true"
+          >
+            Create a new workspace instead
+          </Button>
+        </div>
+      </div>
+
       <!-- Step 1: Create Workspace -->
-      <div v-if="currentStep === 0">
+      <div v-else-if="currentStep === 0">
         <form
           data-testid="onboarding-form"
           :data-hydrated="isHydrated ? 'true' : 'false'"
@@ -176,6 +251,7 @@
 <script>
 import { authClient } from '~/lib/auth-client'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
+import { toast } from 'vue-sonner'
 
 export default {
   name: 'OnboardingPage',
@@ -204,6 +280,14 @@ export default {
       projectOnly: false,
       isLoadingContext: true,
 
+      // Join by email domain: the workspace that claims the user's domain, if any
+      joinableWorkspace: null,
+      userEmail: '',
+      createInstead: false,
+      isJoining: false,
+      joinError: '',
+      isResending: false,
+
       // Step 2: Invite members
       inviteEmails: [''],
       isInviting: false,
@@ -213,7 +297,26 @@ export default {
   },
 
   computed: {
+    showJoinCard() {
+      return this.currentStep === 0 && !this.projectOnly && !this.createInstead && Boolean(this.joinableWorkspace)
+    },
+
+    workspaceInitial() {
+      return (this.joinableWorkspace?.name || '?').trim().charAt(0).toUpperCase()
+    },
+
+    memberCountLabel() {
+      const count = Number(this.joinableWorkspace?.memberCount) || 0
+      return `${count} ${count === 1 ? 'member' : 'members'}`
+    },
+
+    userEmailDomain() {
+      const at = this.userEmail.lastIndexOf('@')
+      return at < 0 ? '' : this.userEmail.slice(at + 1).toLowerCase()
+    },
+
     stepTitle() {
+      if (this.showJoinCard) return 'Join your team on Veerify'
       if (this.currentStep === 0) {
         return this.projectOnly ? 'Create your first project' : 'Create your workspace'
       }
@@ -222,6 +325,7 @@ export default {
     },
 
     stepDescription() {
+      if (this.showJoinCard) return ''
       if (this.currentStep === 0) {
         return this.projectOnly
           ? `Your workspace ${this.createdOrgName} has no project yet. A project is a brand or product line with its own feedback, tools and public site.`
@@ -271,8 +375,11 @@ export default {
     },
 
     // A workspace that exists but has no project (e.g. the switcher sent us here): only ask for the project.
+    // Otherwise a colleague's workspace may claim the user's email domain: offer to join it.
     async detectExistingWorkspace() {
       try {
+        const joinableRequest = $fetch('/api/onboarding/joinable-workspace').catch(() => null)
+        const sessionRequest = $fetch('/api/auth/get-session').catch(() => null)
         const activeOrg = await $fetch('/api/auth/organization/get-full-organization').catch(() => null)
         if (activeOrg?.id) {
           const projectsResponse = await $fetch('/api/projects').catch(() => null)
@@ -283,6 +390,11 @@ export default {
             this.createdOrgName = activeOrg.name || ''
             this.projectName = activeOrg.name || ''
           }
+        }
+        const [joinable, currentSession] = await Promise.all([joinableRequest, sessionRequest])
+        if (!this.projectOnly) {
+          this.joinableWorkspace = joinable?.data?.workspace || null
+          this.userEmail = currentSession?.user?.email || ''
         }
       } finally {
         this.isLoadingContext = false
@@ -347,6 +459,37 @@ export default {
         console.error('Error creating workspace:', error)
       } finally {
         this.isCreatingOrg = false
+      }
+    },
+
+    async joinWorkspace() {
+      if (!this.joinableWorkspace || this.isJoining) return
+      this.isJoining = true
+      this.joinError = ''
+      try {
+        await $fetch('/api/onboarding/join', { method: 'POST', body: { slug: this.joinableWorkspace.slug } })
+        clearDashboardBootstrapCache()
+        await navigateTo('/dashboard')
+      } catch (error) {
+        this.joinError =
+          error?.data?.statusMessage || error?.statusMessage || error?.data?.message || 'Could not join this workspace'
+        console.error('Error joining workspace:', error)
+      } finally {
+        this.isJoining = false
+      }
+    },
+
+    async resendVerification() {
+      if (!this.userEmail || this.isResending) return
+      this.isResending = true
+      try {
+        const result = await authClient.sendVerificationEmail({ email: this.userEmail, callbackURL: '/onboarding' })
+        if (result?.error) throw result.error
+        toast.success('Verification email sent')
+      } catch (error) {
+        toast.error(error?.message || 'Could not send the verification email')
+      } finally {
+        this.isResending = false
       }
     },
 
