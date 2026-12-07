@@ -299,6 +299,8 @@ test('a link naming the old project follows a task that moved to the same key in
   // The task takes the same number there, so only the project tells the two keys apart.
   await db.insert(taskCounter).values({ projectId: projectInB, nextNumber: number })
 
+  // Registered first, so teardown still finds the task if it is left in Personal by a failed move below.
+  personalTaskIds.push(task.id)
   const toPersonal = await page.request.post(`/api/tasks/projects/${projectA}/${task.id}/transfer`, {
     data: { to: 'personal' },
   })
@@ -350,6 +352,7 @@ test('on a phone, My tasks and Personal tasks follow the Tasks tool switch', asy
     await expect(tasksSwitch).toBeVisible({ timeout: 60_000 })
     await openMore()
     await expect(myTasks).toHaveCount(0)
+    await expect(personal).toHaveCount(0)
 
     await page.keyboard.press('Escape')
     await tasksSwitch.click()
