@@ -183,6 +183,10 @@ import {
 
 const TEXT_FIELDS = ['title', 'description']
 
+// Task PATCHes run one at a time, in the order made, across visits to the page: a save still queued
+// when the user leaves and reopens a task reaches the server before the newer one.
+let patchQueue = Promise.resolve()
+
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
@@ -236,8 +240,6 @@ export default {
   },
 
   created() {
-    // PATCHes run one at a time (see patch); not reactive.
-    this.patchQueue = Promise.resolve()
     useHead({ title: this.routeKey || 'Task' })
   },
 
@@ -341,13 +343,14 @@ export default {
       if (!this.task) return false
       this.savesInFlight++
       this.writeVersion++
-      // One PATCH at a time, in the order made: the server keeps the last choice and its response is shown last.
-      const previous = this.patchQueue
+      // One PATCH at a time (see patchQueue): the server keeps the last choice and its response is shown last.
+      const url = this.tasksApi(`/${this.task.id}`)
+      const previous = patchQueue
       let release
-      this.patchQueue = new Promise((resolve) => (release = resolve))
+      patchQueue = new Promise((resolve) => (release = resolve))
       try {
         await previous
-        const response = await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'PATCH', body })
+        const response = await $fetch(url, { method: 'PATCH', body })
         this.applyTask(response.data, sent)
         return true
       } catch (err) {
