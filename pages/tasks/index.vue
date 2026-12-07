@@ -301,6 +301,10 @@ export default {
     gate(value) {
       if (value) this.resetBoardMoves()
     },
+    // Changes announced while the board was loading are read once it shows.
+    ready(value) {
+      if (value) this.runPendingRefresh()
+    },
     '$route.query'(query) {
       if (this.$route.path !== '/tasks') return
       const next = parseTaskFilters(query)
@@ -390,7 +394,10 @@ export default {
 
     /** Realtime: another person (or tab) changed a task. Quiet refetch that keeps the board on errors. */
     async onTasksRealtimeChange() {
-      if (!this.ready) return
+      if (!this.ready) {
+        if (this.isLoading) this.refreshPending = true
+        return
+      }
       if (this.dragging || this.movesInFlight > 0) {
         this.refreshPending = true
         return
