@@ -74,6 +74,13 @@ test('without the GitHub App, login and signup show the GitHub button disabled w
   }
 })
 
+test('the GitHub button stays disabled when the server cannot say whether GitHub sign-in works', async ({ page }) => {
+  await page.route('**/api/public/auth/providers', (route) => route.fulfill({ status: 500, body: 'down' }))
+  await page.goto('/login', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('auth-github-unavailable')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('auth-github-button')).toBeDisabled()
+})
+
 test('Settings → Security connects and disconnects GitHub', async ({ page }) => {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   const [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, TEST_EMAIL))

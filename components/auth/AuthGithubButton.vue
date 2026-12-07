@@ -23,8 +23,9 @@
 
 <script>
 /**
- * "Continue with GitHub" on the login and signup pages. Disabled, with a note, when the server has no GitHub App set up
- * (`GET /api/public/auth/providers`); disabled while that is being checked.
+ * "Continue with GitHub" on the login and signup pages. Enabled only once the server confirms GitHub sign-in works
+ * (`GET /api/public/auth/providers`); disabled while that is checked, and disabled with a note when it is not set up or
+ * the check fails.
  */
 export default {
   name: 'AuthGithubButton',
@@ -45,8 +46,8 @@ export default {
       const response = await $fetch('/api/public/auth/providers')
       this.available = Boolean(response?.data?.github)
     } catch {
-      // Unknown: leave the button usable; a failed sign-in reports its own error.
-      this.available = true
+      // Unknown counts as unavailable: the button stays disabled until the server confirms GitHub sign-in works.
+      this.available = false
     } finally {
       this.checked = true
     }
