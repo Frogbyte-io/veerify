@@ -17,6 +17,14 @@
             data-testid="task-create-title"
           />
 
+          <label v-if="allowPersonal && projectId !== 'personal'" class="block space-y-1 text-xs text-muted-foreground">
+            Where
+            <select v-model="destination" :class="selectClass" data-testid="task-create-destination">
+              <option :value="projectId">{{ projectName || 'This project' }}</option>
+              <option value="personal">Personal (only you)</option>
+            </select>
+          </label>
+
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label class="space-y-1 text-xs text-muted-foreground">
               Type
@@ -42,7 +50,7 @@
             </label>
           </div>
 
-          <label v-if="epics.length" class="block space-y-1 text-xs text-muted-foreground">
+          <label v-if="epics.length && !isPersonal" class="block space-y-1 text-xs text-muted-foreground">
             Epic
             <select v-model="epicId" :class="selectClass" data-testid="task-create-epic">
               <option value="">No epic</option>
@@ -50,7 +58,7 @@
             </select>
           </label>
 
-          <div v-if="members.length" class="space-y-1">
+          <div v-if="members.length && !isPersonal" class="space-y-1">
             <p class="text-xs text-muted-foreground">Assignees</p>
             <div class="flex flex-wrap gap-1.5">
               <button
@@ -102,7 +110,10 @@ import {
 const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-/** Quick-create: title, type, priority, status, epic and assignees, then POST to the project's tasks. */
+/**
+ * Quick-create: title, type, priority, status, epic and assignees, then POST to the project's tasks, or to the
+ * caller's personal tasks when "Personal" is picked (or `projectId` is `personal`).
+ */
 export default {
   name: 'TaskQuickCreateDialog',
   props: {
@@ -112,6 +123,9 @@ export default {
     defaultStatus: { type: String, default: 'backlog' },
     epics: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
+    projectName: { type: String, default: '' },
+    /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
+    allowPersonal: { type: Boolean, default: false },
   },
   emits: ['update:open', 'created'],
   data() {
@@ -122,6 +136,7 @@ export default {
       status: this.defaultStatus,
       assigneeIds: [],
       epicId: '',
+      destination: this.projectId,
       saving: false,
       error: null,
       selectClass: SELECT_CLASS,
@@ -130,9 +145,15 @@ export default {
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
     }
   },
+  computed: {
+    isPersonal() {
+      return this.destination === 'personal'
+    },
+  },
   watch: {
     open(value) {
       if (!value) return
+      this.destination = this.projectId
       this.title = ''
       this.type = 'task'
       this.priority = 'none'
@@ -159,15 +180,16 @@ export default {
       this.saving = true
       this.error = null
       try {
-        const response = await $fetch(`/api/tasks/projects/${this.projectId}`, {
+        // Personal tasks have no assignees or epic.
+        const response = await $fetch(`/api/tasks/projects/${this.destination}`, {
           method: 'POST',
           body: {
             title: this.title.trim(),
             type: this.type,
             priority: this.priority,
             status: this.status,
-            assigneeIds: this.assigneeIds,
-            ...(this.epicId ? { epicId: this.epicId } : {}),
+            ...(this.isPersonal ? {} : { assigneeIds: this.assigneeIds }),
+            ...(this.epicId && !this.isPersonal ? { epicId: this.epicId } : {}),
           },
         })
         toast.success(`Created ${response.data.key}`)

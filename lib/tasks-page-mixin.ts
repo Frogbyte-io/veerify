@@ -1,12 +1,18 @@
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { loadActiveProject } from '~/lib/active-project'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
+import { PERSONAL_SPACE } from '~/lib/tasks'
 
 /**
  * Shared bootstrap for the Tasks pages (board, task, settings), following the Status page:
  * load the active project (switching to `resolveWantedProjectId()` when the page asks for another
  * one), stop at All projects or a switched-off tool, then call the page's `loadTasksData()`.
  * Also keeps the members list (assignee choices) and the realtime subscription.
+ *
+ * Personal tasks: a page with `personalPage: true`, or a task page whose `resolveWantedProjectId()` answers
+ * `personal`, works in the caller's personal space instead. `project` is then a stand-in with id `personal`
+ * (so `tasksApi()` reaches `/api/tasks/projects/personal`), the active project is left alone, there are no
+ * epics, and updates come on the caller's own `user:<id>` channel.
  */
 export type TasksGate = 'none' | 'all' | 'disabled' | null
 
@@ -29,6 +35,10 @@ const tasksPageMixin = {
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
+      // The Personal page sets this: the page always works in the caller's personal space.
+      personalPage: false,
+      // The signed-in user ({ id, name, email, image }), loaded on first use.
+      me: null as { id: string; name: string; email: string; image: string | null } | null,
       unsubscribeTasks: null as null | (() => void),
       unregisterReconnect: null as null | (() => void),
     }
@@ -45,6 +55,9 @@ const tasksPageMixin = {
   computed: {
     isAdmin(this: Host): boolean {
       return this.project?.role === 'admin' || this.organizationRole === 'owner' || this.organizationRole === 'admin'
+    },
+    isPersonal(this: Host): boolean {
+      return this.project?.id === PERSONAL_SPACE
     },
     ready(this: Host): boolean {
       return !this.isLoading && !!this.project && this.gate === null && !this.error
@@ -75,8 +88,23 @@ const tasksPageMixin = {
       this.error = null
       this.gate = null
       try {
+        const wanted = this.personalPage
+          ? PERSONAL_SPACE
+          : this.resolveWantedProjectId
+            ? await this.resolveWantedProjectId()
+            : null
+        if (stale()) return
+        if (wanted === PERSONAL_SPACE) {
+          await this.loadMe()
+          if (stale()) return
+          // Personal tasks never touch the active project.
+          this.project = { id: PERSONAL_SPACE, slug: '', name: 'Personal tasks', role: 'admin' }
+          this.organizationRole = ''
+          this.startTasksRealtime()
+          await this.loadTasksData()
+          return
+        }
         let context = await loadActiveProject()
-        const wanted = this.resolveWantedProjectId ? await this.resolveWantedProjectId() : null
         if (stale()) return
         if (wanted && (wanted !== context?.project?.id || context?.scope === 'all')) {
           await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
@@ -128,7 +156,23 @@ const tasksPageMixin = {
       return `/api/tasks/projects/${this.project.id}${path}`
     },
 
+    /** The signed-in user, once per page. */
+    async loadMe(this: Host) {
+      if (this.me) return this.me
+      const response: any = await $fetch('/api/auth/session')
+      const user = response?.data?.user
+      this.me = user ? { id: user.id, name: user.name || '', email: user.email || '', image: user.image ?? null } : null
+      return this.me
+    },
+
     async loadMembers(this: Host) {
+      // Personal tasks have nobody to assign or mention; the owner is listed so their name shows.
+      if (this.isPersonal) {
+        this.members = this.me
+          ? [{ userId: this.me.id, name: this.me.name, email: this.me.email, image: this.me.image }]
+          : []
+        return
+      }
       if (!this.project?.slug) return
       // A slower response for a project the page has since left must not replace the current list.
       const run = this.bootstrapRun
@@ -142,7 +186,7 @@ const tasksPageMixin = {
     },
 
     async loadEpics(this: Host) {
-      if (!this.project?.id) return
+      if (!this.project?.id || this.isPersonal) return
       const projectId = this.project.id
       const request = ++this.epicsRequest
       try {
@@ -160,6 +204,21 @@ const tasksPageMixin = {
     startTasksRealtime(this: Host) {
       this.stopTasksRealtime()
       if (!import.meta.client || !this.project?.id || !this.$realtime) return
+      if (this.isPersonal) {
+        // Personal changes are published on the owner's own channel only.
+        const userId = this.me?.id
+        if (!userId) return
+        this.unsubscribeTasks = this.$realtime.subscribe(`user:${userId}`, {
+          onEvent: (envelope: { type?: string; userId?: string }) => {
+            if (envelope.type !== 'tasks.changed' || envelope.userId !== userId) return
+            if (this.isPersonal && this.me?.id === userId) this.onTasksRealtimeChange()
+          },
+          onSubscribeError: (reason: string) => {
+            console.warn(`Could not subscribe to task updates: ${reason}`)
+          },
+        })
+        return
+      }
       const projectId = this.project.id
       this.unsubscribeTasks = this.$realtime.subscribe(`project:${projectId}`, {
         onEvent: (envelope: { type?: string; projectId?: string }) => {
@@ -181,7 +240,8 @@ const tasksPageMixin = {
     onTasksRealtimeChange() {},
 
     async onTasksProjectChanged(this: Host) {
-      if (this.ignoreProjectEvent) return
+      // Personal tasks do not depend on the active project.
+      if (this.ignoreProjectEvent || this.personalPage) return
       await this.bootstrap()
     },
   },
