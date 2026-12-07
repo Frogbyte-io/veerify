@@ -87,8 +87,12 @@ with "GitHub sign-in isn't available on this server".
 
 - A user is matched to GitHub by the numeric GitHub user id, never by email, so people who signed in with the old
   GitHub OAuth app keep their Veerify user (GitHub asks them to authorize the App once).
-- OAuth tokens are stored encrypted with better-auth's versioned secrets (`BETTER_AUTH_SECRET`, rotation through
-  `BETTER_AUTH_SECRET_PREV`). Tokens stored in plaintext before are encrypted at server start (idempotent).
+- OAuth tokens are stored encrypted with better-auth's versioned secrets (`BETTER_AUTH_SECRET`). Each key keeps its
+  version: to rotate, move the old secret to `BETTER_AUTH_SECRET_PREV` and raise `BETTER_AUTH_SECRET_VERSION` by one
+  (first rotation: `2`); see `.env.example`. Tokens stored in plaintext before are encrypted at server start
+  (idempotent; logs counts only).
+- A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
+  themselves in Settings → Security. One GitHub account belongs to one Veerify user (unique index).
 - Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
   `github_app_authorization`).
 

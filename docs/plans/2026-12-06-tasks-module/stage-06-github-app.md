@@ -424,15 +424,18 @@ test `tests/github-app-config.test.ts`.
   `accountId` = the numeric GitHub user id before anything else, and the App's OAuth answers with the same id as the
   old OAuth app. Covered by an integration test that signs in through better-auth's real callback (mocked GitHub)
   with an account row the old app wrote (plaintext token) and a changed GitHub email.
-- **Token encryption: better-auth's own (`account.encryptOAuthTokens: true`)**, keyed from `BETTER_AUTH_SECRET` with
-  the versioned rotation already configured in `lib/auth.ts` (`BETTER_AUTH_SECRET_PREV`). Not `server/utils/secrets.ts`
+- **Token encryption: better-auth's own (`account.encryptOAuthTokens: true`)** (approved by the user 2026-12-08), keyed
+  from `BETTER_AUTH_SECRET`. Key versions come from env (`BETTER_AUTH_SECRET_VERSION`, `BETTER_AUTH_SECRET_PREV` with
+  `BETTER_AUTH_SECRET_PREV_VERSION`, `server/utils/auth-secrets.ts`) so a key keeps its version across rotation; a
+  previous secret without an explicit current version is refused at startup. Not `server/utils/secrets.ts`
   (`SECRETS_ENCRYPTION_KEY`): better-auth itself reads, refreshes and rewrites these tokens (sign-in, `getAccessToken`
   for Stage 07), so they must be in the format it decrypts. better-auth still reads plaintext rows.
 - **Backfill:** `server/services/auth/oauth-token-backfill.ts` encrypts plaintext access, refresh and id tokens of
   `account` rows in place with better-auth's own encryption, 100 rows at a time, each with a compare-and-set update
   (only if the stored value is still the plaintext it read), so concurrent app instances and reruns are safe. A
   token already encrypted (better-auth's envelope, or its legacy hex format) is skipped. A Nitro plugin runs it once
-  at server start, in the background; it logs counts only, never tokens. (Not in `yarn db:migrate`: the auth config
+  at server start, in the background; it logs a fixed message and counts only (a failed write's error message, which carries the
+  bound tokens, is never logged). (Not in `yarn db:migrate`: the auth config
   needs the Nuxt aliases that the migration scripts do not load.)
 - **One GitHub identity, one Veerify user:** a partial unique index on `account (provider_id, account_id) where
 provider_id = 'github'` (migration `0090`), so racing OAuth callbacks cannot link one GitHub id twice. Migration
