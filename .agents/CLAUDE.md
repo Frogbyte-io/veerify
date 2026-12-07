@@ -252,6 +252,20 @@ Projects post events to Discord through incoming webhooks (Project settings → 
   `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
 - `monitor_down` is the only event that may ping: with the webhook's `mentionOnDown` its `content` is `@here`.
 
+### GitHub App
+
+Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
+`docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code in `server/services/github/`, tables in
+`server/database/schema/github.ts`. The old per-project OAuth integration (`github_integration`) goes away in Stage 06C.
+
+- Env `GITHUB_APP_*` (six variables): all set and valid, or GitHub is off (`requireGithubApp()` answers 503).
+- An installation is linked to a workspace only by the verified install flow (`installations.ts`): never from an id
+  sent by a client or from an `installation.created` webhook. One installation belongs to one workspace.
+- Installation tokens come only from `installationToken(config, row)` with a `github_installation` row read on the
+  server; they stay in memory and are never stored, logged or returned. Call GitHub through `githubRequest()`.
+- `/api/github/app/webhook` verifies `X-Hub-Signature-256` on the raw body before parsing and applies each
+  `X-GitHub-Delivery` once (`github_webhook_delivery`, written in the same transaction as the effect).
+
 ### Status monitors
 
 The Status tool (`statusEnabled`, dashboard `/dashboard/status`) checks sites, mail servers, provider status pages,
@@ -551,6 +565,8 @@ A `project_member` row with role `admin` makes them a project admin.
 | `GET/PUT /api/status/projects/[projectId]/subscription`                                      | Required | Members read and set their own alert emails; project admins also see every subscriber (Status settings)                                                                                                                |
 | `GET/POST/HEAD /api/public/heartbeat/[token]`                                                | Public   | Heartbeat ping for a heartbeat monitor; 30/min per URL, 300/min per client                                                                                                                                             |
 | `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)              | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                                                                                                                        |
+| `/api/tasks/projects/[projectId]/github` (+ `/install`, `/installations/[installationId]`)   | Required | Members read; workspace admins (browser session) connect and disconnect GitHub installations                                                                                                                           |
+| `/api/github/app/setup`, `/api/github/app/authorize`, `/api/github/app/webhook`              | Public   | GitHub App: install flow (signed cookie + OAuth check), HMAC-signed webhooks (`docs/github-app.md`)                                                                                                                    |
 | `POST /api/orgs/[slug]/invitations` (+ `DELETE /[invitationId]`)                             | Required | Owners/admins invite and revoke, keys too; only owners invite or revoke an `owner`                                                                                                                                     |
 | `POST /api/invitations/[id]/accept`                                                          | Required | Browser session only; the invited address, in no workspace, with a free seat (Better-Auth's accept is refused)                                                                                                         |
 | `PATCH`/`DELETE /api/orgs/[slug]/members/[memberId]`                                         | Required | Owners change anyone; admins plain members only; never the last owner (`organization-membership.ts`)                                                                                                                   |
