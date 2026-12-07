@@ -367,6 +367,36 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     }
   })
 
+  it('a project-qualified old key follows the task for whoever can open it now, and only in that project', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Wanders' })
+    await transferToPersonal(f.proj.id, t.id, { id: f.memberId, canManage: false })
+    const there = await transferToProject(f.memberId, t.id, f.other)
+    const scoped = { projectId: f.proj.id }
+    expect(await resolveTaskKey(f.memberId, null, t.key, scoped)).toEqual({
+      projectId: f.other.id,
+      taskId: t.id,
+      key: there.key,
+    })
+    expect(await resolveTaskKey(f.ownerId, f.otherOrgId, t.key, scoped)).toMatchObject({ key: there.key })
+    // Outside the project's workspace, or a key that is not the project's, leads nowhere.
+    expect(await resolveTaskKey(f.outsiderId, f.otherOrgId, t.key, scoped)).toBeNull()
+    expect(await resolveTaskKey(f.memberId, null, there.key, scoped)).toBeNull()
+
+    // A project with the same key in another workspace never follows this workspace's redirects.
+    const twinId = `task_transfer_twin_${randomUUID()}`
+    await db.insert(project).values({
+      id: twinId,
+      organizationId: f.otherOrgId,
+      name: 'Veerify',
+      slug: `twin-${twinId}`,
+      settings: { tasksEnabled: true },
+    })
+    const twin = { id: twinId, organizationId: f.otherOrgId, name: 'Veerify' }
+    await createTask(twin, f.outsiderId, { title: 'Twin task' })
+    expect(await resolveTaskKey(f.outsiderId, f.otherOrgId, t.key, { projectId: twinId })).toBeNull()
+    expect(await resolveTaskKey(f.memberId, f.orgId, t.key, { projectId: twinId })).toBeNull()
+  })
+
   it('resolveTaskKey hides a project task when the project is restricted or Tasks is off', async () => {
     const t = await createTask(f.other, f.ownerId, { title: 'Other project' })
     expect(await resolveTaskKey(f.memberId, f.orgId, t.key)).toMatchObject({ taskId: t.id })

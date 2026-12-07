@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
 vi.stubGlobal('getRouterParam', (_event: unknown, name: string) => state.params[name])
+vi.stubGlobal('getQuery', () => state.query)
 vi.stubGlobal('setResponseStatus', (_event: unknown, status: number) => {
   state.status = status
 })
@@ -204,7 +205,15 @@ describe('task routes', () => {
         success: true,
         data: { projectId: 'p2', taskId: 't9', key: 'APP-3' },
       })
-      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', 'o1', 'VEER-1')
+      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', 'o1', 'VEER-1', {})
+    })
+
+    it('looks only in the project a link names', async () => {
+      state.query = { project: 'p9' }
+      mocks.resolveTaskKey.mockResolvedValue({ projectId: 'p2', taskId: 't9', key: 'APP-3' })
+      const handler = await route('resolve/[ref].get')
+      await handler(event)
+      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', 'o1', 'VEER-1', { projectId: 'p9' })
     })
 
     it('passes a null organization when the session has none (personal keys still resolve)', async () => {
@@ -212,7 +221,7 @@ describe('task routes', () => {
       mocks.resolveTaskKey.mockResolvedValue({ projectId: 'personal', taskId: 't3', key: 'ME-3' })
       const handler = await route('resolve/[ref].get')
       await expect(handler(event)).resolves.toMatchObject({ data: { projectId: 'personal' } })
-      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', null, 'VEER-1')
+      expect(mocks.resolveTaskKey).toHaveBeenCalledWith('u1', null, 'VEER-1', {})
     })
 
     it('returns 404 when nothing the caller can open matches', async () => {
