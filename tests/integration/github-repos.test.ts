@@ -334,9 +334,10 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
 
     // With no default left for the repository (its default project was deleted), no other project is reported as one.
     await db.update(githubRepoConnection).set({ isDefault: false }).where(eq(githubRepoConnection.repoId, repo.web))
-    await expect(
-      updateConnection(proj(), fx.ownerId, lost.id, { labelFilter: 'Area: Web' })
-    ).resolves.toMatchObject({ isDefault: false, defaultElsewhere: false })
+    await expect(updateConnection(proj(), fx.ownerId, lost.id, { labelFilter: 'Area: Web' })).resolves.toMatchObject({
+      isDefault: false,
+      defaultElsewhere: false,
+    })
     await db
       .update(githubRepoConnection)
       .set({ isDefault: true })

@@ -153,10 +153,18 @@ test('an admin connects repositories from the picker, sets a label filter, moves
 test('a repository removed from the app on GitHub shows Access lost', async ({ page }) => {
   test.skip(!projectId, 'Needs the project from the first test')
   await login(page)
-  const created = await page.request.post(`/api/tasks/projects/${projectId}/github/connections`, {
+  // The second project is the default for both repositories, so this project's connections are not.
+  const elsewhere = await page.request.post(`/api/tasks/projects/${secondProjectId}/github/connections`, {
     data: { repoId: repo.api },
   })
-  expect(created.status(), await created.text()).toBe(201)
+  expect(elsewhere.status(), await elsewhere.text()).toBe(201)
+  for (const repoId of [repo.api, repo.web]) {
+    const created = await page.request.post(`/api/tasks/projects/${projectId}/github/connections`, {
+      data: { repoId },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    expect((await created.json()).data.isDefault).toBe(false)
+  }
 
   const body = JSON.stringify({
     action: 'removed',
@@ -184,6 +192,26 @@ test('a repository removed from the app on GitHub shows Access lost', async ({ p
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.api)))
   expect(connection.accessLostAt).not.toBeNull()
+
+  // A connection without access cannot be made the default; the reachable one can.
+  const web = page.getByTestId(`task-github-repo-acme-${RUN}/web`)
+  await expect(api.getByTestId('task-github-repo-make-default')).toHaveCount(0)
+  await expect(web.getByTestId('task-github-repo-make-default')).toBeEnabled()
+
+  // One change at a time: while one is pending, the other rows' controls are disabled.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/github/connections/*', async (route) => {
+    if (route.request().method() === 'PATCH') await held
+    await route.continue()
+  })
+  await web.getByTestId('task-github-repo-make-default').click()
+  await expect(api.getByTestId('task-github-repo-disconnect')).toBeDisabled()
+  await expect(web.getByTestId('task-github-repo-disconnect')).toBeDisabled()
+  release()
+  await expect(web.getByTestId('task-github-repo-default')).toBeVisible()
+  await expect(api.getByTestId('task-github-repo-disconnect')).toBeEnabled()
+  await page.unroute('**/github/connections/*')
 })
 
 test('a project member sees the repositories but cannot change them', async ({ browser }) => {
