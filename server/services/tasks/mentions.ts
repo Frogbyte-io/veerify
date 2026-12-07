@@ -118,9 +118,6 @@ export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: str
   if (!kept.length) return
   await tx.insert(taskMention).values(kept).onConflictDoNothing()
   // Mentioned people who can open the project follow the task again (moving it to personal had removed them).
-  const followers: string[] = []
-  for (const userId of new Set(kept.map((value) => value.mentionedUserId))) {
-    if (await hasProjectAccess(projectId, userId, tx)) followers.push(userId)
-  }
+  const followers = await filterProjectAccess(projectId, [...new Set(kept.map((value) => value.mentionedUserId))], tx)
   await addTaskFollowers(tx, taskId, followers)
 }
