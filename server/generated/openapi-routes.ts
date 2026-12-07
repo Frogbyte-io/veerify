@@ -17916,7 +17916,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List tasks",
-      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTasks",
       "security": [
         {
@@ -18017,7 +18017,7 @@ export const openapiPaths = {
         },
         "403": {
           "description": "No access to this project",
-          "or Tasks is off": null
+          "or Tasks is off (project tasks)": null
         },
         "404": {
           "description": "Project not found"
@@ -18149,7 +18149,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task",
-      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTask",
       "security": [
         {
@@ -18188,7 +18188,7 @@ export const openapiPaths = {
         },
         "403": {
           "description": "No access to this project",
-          "or Tasks is off": null
+          "or Tasks is off (project tasks)": null
         },
         "404": {
           "description": "Project or task not found"
@@ -18200,7 +18200,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Get a task",
-      "description": "One task by id or key (`VEER-31`, any case). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTask",
       "security": [
         {
@@ -18239,7 +18239,7 @@ export const openapiPaths = {
         },
         "403": {
           "description": "No access to this project",
-          "or Tasks is off": null
+          "or Tasks is off (project tasks)": null
         },
         "404": {
           "description": "Project or task not found"
@@ -18251,7 +18251,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Update a task",
-      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified), and the epic (`epicId`). People newly mentioned in the description as `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified), and the epic (`epicId`). People newly mentioned in the description as `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, feedback link and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTask",
       "security": [
         {
@@ -18357,7 +18357,7 @@ export const openapiPaths = {
         },
         "403": {
           "description": "No access to this project",
-          "or Tasks is off": null
+          "or Tasks is off (project tasks)": null
         },
         "404": {
           "description": "Project or task not found"
@@ -18371,7 +18371,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List task activity",
-      "description": "The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed, type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked and comment_deleted, each with its data and actor. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed, type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked and comment_deleted, each with its data and actor. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskActivity",
       "security": [
         {
@@ -18409,7 +18409,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project, or Tasks is off"
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18423,7 +18423,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List task comments",
-      "description": "The task's comments, oldest first, internal ones included (internal only means they never leave Veerify). Mentions in `body` are `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The task's comments, oldest first, internal ones included (internal only means they never leave Veerify). Mentions in `body` are `@[Name](user:<id>)`. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskComments",
       "security": [
         {
@@ -18461,7 +18461,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project, or Tasks is off"
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18473,7 +18473,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Comment on a task",
-      "description": "Adds a comment. People mentioned as `@[Name](user:<id>)` must be able to open the project and are notified (also in internal comments). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Adds a comment. People mentioned as `@[Name](user:<id>)` must be able to open the project and are notified (also in internal comments). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the Tasks setting; mentions are refused with 400. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTaskComment",
       "security": [
         {
@@ -18540,7 +18540,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project, or Tasks is off"
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18554,7 +18554,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task comment",
-      "description": "Deletes your own comment; project admins can delete any comment. The activity log keeps a comment_deleted entry. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Deletes your own comment; project admins can delete any comment. The activity log keeps a comment_deleted entry. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTaskComment",
       "security": [
         {
@@ -18601,7 +18601,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not your comment and not a project admin, no access to this project, or Tasks is off"
+          "description": "Not your comment and not a project admin; for project tasks also no access to the project, or Tasks is off"
         },
         "404": {
           "description": "Project, task or comment not found"
@@ -18613,7 +18613,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Edit a task comment",
-      "description": "Edits your own comment (body and/or the internal flag). Only people mentioned for the first time are notified. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Edits your own comment (body and/or the internal flag). Only people mentioned for the first time are notified. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the Tasks setting; new mentions are refused with 400. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskComment",
       "security": [
         {
@@ -18687,7 +18687,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not your comment, no access to this project, or Tasks is off"
+          "description": "Not your comment; for project tasks also no access to the project, or Tasks is off"
         },
         "404": {
           "description": "Project, task or comment not found"
@@ -18937,7 +18937,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List task links",
-      "description": "External links on the task (URLs such as a PR or a document). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "External links on the task (URLs such as a PR or a document). Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskLinks",
       "security": [
         {
@@ -18975,7 +18975,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project, or Tasks is off"
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -18987,7 +18987,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Add a link to a task",
-      "description": "Adds an external link (an http or https URL) to the task. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Adds an external link (an http or https URL) to the task. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "addTaskLink",
       "security": [
         {
@@ -19059,7 +19059,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project, or Tasks is off"
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project or task not found"
@@ -19073,7 +19073,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Remove a task link",
-      "description": "Removes an external link from the task. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Removes an external link from the task. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "removeTaskLink",
       "security": [
         {
@@ -19120,7 +19120,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project, or Tasks is off"
+          "description": "No access to this project, or Tasks is off (project tasks)"
         },
         "404": {
           "description": "Project, task or link not found"
@@ -19134,7 +19134,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Move a task on the board",
-      "description": "Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it wins if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the column. Moving into Done sets `completedAt`, moving out clears it. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it wins if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the column. Moving into Done sets `completedAt`, moving out clears it. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "moveTask",
       "security": [
         {
@@ -19210,7 +19210,7 @@ export const openapiPaths = {
         },
         "403": {
           "description": "No access to this project",
-          "or Tasks is off": null
+          "or Tasks is off (project tasks)": null
         },
         "404": {
           "description": "Project or task not found"

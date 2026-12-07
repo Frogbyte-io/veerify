@@ -7,9 +7,11 @@
  *     description: >
  *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and
  *       position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`,
- *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member;
- *       the Tasks tool must be on. Requires authentication: a session cookie or a personal API key
- *       (`Authorization: Bearer vfy_usr_...`).
+ *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done
+ *       tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on.
+ *       With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the
+ *       Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization:
+ *       Bearer vfy_usr_...`).
  *     operationId: listTasks
  *     security:
  *       - cookieAuth: []
@@ -44,7 +46,7 @@
  *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: No access to this project, or Tasks is off (project tasks) }
  *       404: { description: Project not found }
  */
 import { listTasks } from '~/server/services/tasks/tasks'

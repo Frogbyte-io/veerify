@@ -6,8 +6,10 @@
  *     summary: Edit a task comment
  *     description: >
  *       Edits your own comment (body and/or the internal flag). Only people mentioned for the first time are
- *       notified. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a
- *       personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       notified. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the
+ *       caller's own personal task (`ME-n`) only, without project membership or the Tasks setting; new mentions are
+ *       refused with 400. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
+ *       vfy_usr_...`).
  *     operationId: updateTaskComment
  *     security:
  *       - cookieAuth: []
@@ -39,7 +41,7 @@
  *       200: { description: "The updated comment" }
  *       400: { description: "Validation failed, or a mentioned person cannot open the project" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "Not your comment, no access to this project, or Tasks is off" }
+ *       403: { description: "Not your comment; for project tasks also no access to the project, or Tasks is off" }
  *       404: { description: "Project, task or comment not found" }
  */
 import { updateTaskComment } from '~/server/services/tasks/comments'

@@ -5,8 +5,10 @@
  *     tags: [Tasks]
  *     summary: Get a task
  *     description: >
- *       One task by id or key (`VEER-31`, any case). Any project member; the Tasks tool must be on. Requires
- *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       One task by id or key (`VEER-31`, any case). Project tasks: any project member, with the Tasks tool on. With
+ *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks
+ *       setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
+ *       vfy_usr_...`).
  *     operationId: getTask
  *     security:
  *       - cookieAuth: []
@@ -23,7 +25,7 @@
  *     responses:
  *       200: { description: The task }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: No access to this project, or Tasks is off (project tasks) }
  *       404: { description: Project or task not found }
  */
 import { getTask } from '~/server/services/tasks/tasks'

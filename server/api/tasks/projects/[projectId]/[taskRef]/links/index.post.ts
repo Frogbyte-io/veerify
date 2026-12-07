@@ -5,8 +5,10 @@
  *     tags: [Tasks]
  *     summary: Add a link to a task
  *     description: >
- *       Adds an external link (an http or https URL) to the task. Any project member; the Tasks tool must be on.
- *       Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Adds an external link (an http or https URL) to the task. Project tasks: any project member, with the Tasks
+ *       tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and
+ *       the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key
+ *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: addTaskLink
  *     security:
  *       - cookieAuth: []
@@ -35,7 +37,7 @@
  *       201: { description: "Link added: id, kind, url, title, createdByUserId, createdAt" }
  *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "No access to this project, or Tasks is off" }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: "Project or task not found" }
  */
 import { addTaskLink } from '~/server/services/tasks/links'

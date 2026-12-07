@@ -6,10 +6,11 @@
  *     summary: Move a task on the board
  *     description: >
  *       Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be
- *       tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it
- *       wins if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the
- *       column. Moving into Done sets `completedAt`, moving out clears it. Any project member; the
- *       Tasks tool must be on. Requires authentication: a session cookie or a personal API key
+ *       tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it wins
+ *       if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the column.
+ *       Moving into Done sets `completedAt`, moving out clears it. Project tasks: any project member, with the Tasks
+ *       tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and
+ *       the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key
  *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: moveTask
  *     security:
@@ -39,7 +40,7 @@
  *       200: { description: The moved task }
  *       400: { description: Validation failed, or a neighbour is not in the target column }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: No access to this project, or Tasks is off (project tasks) }
  *       404: { description: Project or task not found }
  */
 import { getTask, moveTask } from '~/server/services/tasks/tasks'
