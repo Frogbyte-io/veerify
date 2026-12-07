@@ -444,7 +444,9 @@ export default {
       })
       const updated = response.data
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
-      this.refresh()
+      // A list load started before this write may answer with the old dates: restart it instead of waiting.
+      if (this.loading) this.load()
+      else this.refresh()
     },
 
     taskLink(task) {
