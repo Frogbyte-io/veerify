@@ -133,7 +133,7 @@ Fixed five: Backlog, Todo, In progress, Review, Done. They are separate from fee
 - **Routing a new issue:**
   - Among the projects connected to the repo, a project whose label filter matches gets it. If several match, the first by connection order wins, and the others are logged.
   - Otherwise the repo's default project gets it.
-  - One task per issue, always: the issue link is unique on (repository id, issue number), and webhook and picker imports insert on conflict do nothing.
+  - One task per issue, always: the issue link is unique on (repository id, issue number), and webhook and picker imports insert the link in the same transaction as the task, so the losing import rolls back its task.
 - **Auto-import:** an issue creates a task in Backlog the first time it has an assignee who can access the routed project, whether assigned when opened or later. Access follows `project-access.ts`, so in `workspace` access mode that means any org member. The person must have a connected GitHub account to be recognised. The type comes from a `type:*` label and the priority from a `priority:*` label.
 - Unassigned issues don't auto-import. They appear in the project's GitHub issues picker.
 - An issue assigned to nobody in the project keeps its task, with an "unassigned" badge.
