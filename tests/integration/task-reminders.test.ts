@@ -6,6 +6,7 @@ import { user } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { notification } from '../../server/database/schema/notifications'
 import { task as taskTable, taskReminder } from '../../server/database/schema/tasks'
+import { setTaskFollowing } from '../../server/services/tasks/followers'
 import { runTaskDueReminders } from '../../server/services/tasks/reminders'
 import { createPersonalTask, createTask, updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal } from '../../server/services/tasks/transfer'
@@ -163,7 +164,7 @@ describe('due-date reminders (real Postgres)', () => {
     ).toEqual([])
   })
 
-  it('re-checks at claim time: an assignee removed after the scan gets nothing', async () => {
+  it('re-checks at claim time: an assignee unassigned and unfollowed after the scan gets nothing', async () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Reassigned', dueDate: TODAY, assigneeIds: [f.memberId] })
     let changed = false
     await runTaskDueReminders(NOW, {
@@ -171,9 +172,60 @@ describe('due-date reminders (real Postgres)', () => {
         if (changed) return
         changed = true
         await updateTask(f.proj.id, t.id, f.ownerId, { assigneeIds: [] })
+        // Being assigned made them follow; while they follow, an unassigned task would remind them as a follower.
+        await setTaskFollowing(f.proj.id, t.id, f.memberId, false)
       },
     })
     expect(await dueNotes(f.memberId)).toEqual([])
+  })
+
+  it('an unassigned task reminds its followers, each once', async () => {
+    // The creator follows automatically; the member follows too.
+    const t = await createTask(f.proj, f.ownerId, { title: 'Nobody yet', dueDate: TODAY })
+    await setTaskFollowing(f.proj.id, t.id, f.memberId, true)
+    await runTaskDueReminders(NOW)
+    await runTaskDueReminders(NOW)
+    const expected = [{ title: `${t.key} is due today`, link: `/tasks/${t.key}?project=${f.proj.id}` }]
+    expect(await dueNotes(f.ownerId)).toEqual(expected)
+    expect(await dueNotes(f.memberId)).toEqual(expected)
+  })
+
+  it('once someone is assigned before the run, only the assignee is reminded', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Assigned in time', dueDate: TODAY })
+    await setTaskFollowing(f.proj.id, t.id, f.memberId, true)
+    await updateTask(f.proj.id, t.id, f.ownerId, { assigneeIds: [f.memberId] })
+    await runTaskDueReminders(NOW)
+    expect(await dueNotes(f.memberId)).toHaveLength(1)
+    expect(await dueNotes(f.ownerId)).toEqual([])
+  })
+
+  it('re-checks at claim time: a follower of a task assigned after the scan gets nothing', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Assigned late', dueDate: TODAY })
+    let assigned = false
+    await runTaskDueReminders(NOW, {
+      beforeClaim: async () => {
+        if (assigned) return
+        assigned = true
+        await updateTask(f.proj.id, t.id, f.ownerId, { assigneeIds: [f.memberId] })
+      },
+    })
+    // The creator was scanned as a follower; by the claim the task had an assignee, so the follower is skipped.
+    expect(await dueNotes(f.ownerId)).toEqual([])
+  })
+
+  it('a follower who can no longer open the project is not reminded', async () => {
+    await createTask(f.proj, f.ownerId, { title: 'Restricted follow', dueDate: TODAY })
+    // Only the member follows besides the owner; make the member lose access.
+    const [t] = await db.select().from(taskTable).where(eq(taskTable.title, 'Restricted follow'))
+    await setTaskFollowing(f.proj.id, t!.id, f.memberId, true)
+    await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.proj.id))
+    try {
+      await runTaskDueReminders(NOW)
+    } finally {
+      await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.proj.id))
+    }
+    expect(await dueNotes(f.memberId)).toEqual([])
+    expect(await dueNotes(f.ownerId)).toHaveLength(1)
   })
 
   it('reminds the owner of a personal task', async () => {

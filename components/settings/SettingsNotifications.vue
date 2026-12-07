@@ -99,7 +99,7 @@
         </SettingsRow>
         <SettingsRow
           label="Due-date reminders"
-          description="On the due date of tasks assigned to you and of your personal tasks"
+          description="On the due date of tasks assigned to you, unassigned tasks you follow and your personal tasks"
           stack
         >
           <template #below>
