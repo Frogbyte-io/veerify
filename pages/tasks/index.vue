@@ -24,13 +24,18 @@
             List
           </Button>
         </div>
-        <Button v-if="!personalPage" as-child variant="outline" :class="{ 'pointer-events-none opacity-50': !ready }">
+        <Button
+          v-if="!personalPage && gate !== 'all'"
+          as-child
+          variant="outline"
+          :class="{ 'pointer-events-none opacity-50': !ready }"
+        >
           <NuxtLink to="/tasks/epics" data-testid="tasks-epics-link"
             ><Icon name="lucide:layers" class="mr-2 h-4 w-4" />Epics</NuxtLink
           >
         </Button>
         <Button
-          v-if="!personalPage"
+          v-if="!personalPage && gate !== 'all'"
           as-child
           variant="outline"
           size="icon"
@@ -207,7 +212,7 @@
             </thead>
             <tbody>
               <tr v-if="!sortedTasks.length">
-                <td colspan="8" class="px-4 py-10 text-center text-muted-foreground">
+                <td :colspan="isPersonal ? 6 : 8" class="px-4 py-10 text-center text-muted-foreground">
                   {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                 </td>
               </tr>

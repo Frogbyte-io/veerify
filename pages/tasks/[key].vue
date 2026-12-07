@@ -235,7 +235,13 @@
         <p v-else-if="!moveProjects.length" class="text-sm text-muted-foreground">
           No project with Tasks switched on that you can open.
         </p>
-        <select v-else v-model="moveProjectId" :class="selectClass" data-testid="task-move-project-select">
+        <select
+          v-else
+          v-model="moveProjectId"
+          :class="selectClass"
+          aria-label="Project"
+          data-testid="task-move-project-select"
+        >
           <option v-for="option in moveProjects" :key="option.id" :value="option.id">
             {{ moveProjectLabel(option) }}
           </option>
