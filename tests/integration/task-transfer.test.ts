@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { member } from '../../server/database/schema/auth'
+import { member, user } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
 import { epic, task, taskAssignee, taskFeedbackLink, taskMention } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
@@ -208,6 +208,17 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     expect((await listTaskComments(mine, t.id)).map((c) => c.body)).toEqual(['kept'])
     expect(await listTaskLinks(mine, t.id)).toHaveLength(1)
     expect((await listTaskActivity(mine, t.id)).length).toBeGreaterThan(0)
+  })
+
+  it('moving back into a project skips mentions of people who no longer exist', async () => {
+    const goneId = `task_transfer_gone_${randomUUID()}`
+    await db.insert(user).values({ id: goneId, name: 'Gone', email: `${goneId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: goneId, role: 'member' })
+    const t = await createTask(f.proj, f.ownerId, { title: 'Gone', description: `${mention(goneId)} said so` })
+    await transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true })
+    await db.delete(user).where(eq(user.id, goneId))
+    const moved = await transferToProject(f.ownerId, t.id, f.proj)
+    expect(moved.description).toBe(`${mention(goneId)} said so`)
   })
 
   it('two opposite transfers by one user at once both finish with unique numbers', async () => {

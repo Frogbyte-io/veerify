@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { user } from '~/server/database/schema/auth'
 import { task, taskComment, taskMention } from '~/server/database/schema/tasks'
 import { parseMentions } from '~/lib/task-mentions'
 import { hasProjectAccess } from '~/server/utils/project-access'
@@ -92,5 +93,16 @@ export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void>
       mentionedUserId: userId,
     }))
   )
-  if (values.length) await tx.insert(taskMention).values(values).onConflictDoNothing()
+  if (!values.length) return
+  // People deleted since keep their name in the text but get no row.
+  const existing = new Set(
+    (
+      await tx
+        .select({ id: user.id })
+        .from(user)
+        .where(inArray(user.id, [...new Set(values.map((value) => value.mentionedUserId))]))
+    ).map((row) => row.id)
+  )
+  const kept = values.filter((value) => existing.has(value.mentionedUserId))
+  if (kept.length) await tx.insert(taskMention).values(kept).onConflictDoNothing()
 }
