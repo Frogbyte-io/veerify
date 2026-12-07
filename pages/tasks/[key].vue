@@ -200,6 +200,10 @@ export default {
       fieldSaves: { title: { sending: null, queued: null }, description: { sending: null, queued: null } },
       savesInFlight: 0,
       writeVersion: 0,
+      // Bumped by every task read: only the newest read is shown.
+      readRequest: 0,
+      // Set when saves overlapped: their responses may arrive out of order, so read once they settle.
+      savesOverlapped: false,
       refreshPending: false,
       showDelete: false,
       showCreate: false,
@@ -270,8 +274,10 @@ export default {
     async fetchTask() {
       // A read that overlaps a save may carry older values: drop it and read again once saves settle.
       const version = this.writeVersion
+      const request = ++this.readRequest
       try {
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
+        if (request !== this.readRequest) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
           // Read again: now if nothing is being typed or saved, else when that ends.
           this.refreshPending = true
@@ -280,6 +286,7 @@ export default {
         }
         this.applyTask(response.data)
       } catch (err) {
+        if (request !== this.readRequest) return
         if (apiErrorStatus(err) === 404) this.notFound = true
         else throw err
       }
@@ -332,6 +339,7 @@ export default {
     /** PATCHes the task. `sent` names the text fields in `body` (see applyTask). */
     async patch(body, sent = {}) {
       if (!this.task) return false
+      if (this.savesInFlight > 0) this.savesOverlapped = true
       this.savesInFlight++
       this.writeVersion++
       try {
@@ -346,6 +354,10 @@ export default {
       } finally {
         this.savesInFlight--
         this.writeVersion++
+        if (this.savesInFlight === 0 && this.savesOverlapped) {
+          this.savesOverlapped = false
+          this.refreshPending = true
+        }
         this.runPendingRefresh()
       }
     },
