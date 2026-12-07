@@ -103,55 +103,81 @@ export function acceptSetup(
   if (query.setup_action === 'request') return { kind: 'done', outcome: 'requested' }
   const installationId = positiveId(query.installation_id)
   if (!installationId) return { kind: 'done', outcome: 'cancelled' }
+  const { account: _dropped, ...rest } = state
   return withState
-    ? { kind: 'authorize', state: { ...state, installationId, ready: true } }
-    : { kind: 'confirm', state: { ...state, installationId, ready: false } }
-}
-
-export interface PendingInstall {
-  installationId: number
-  accountLogin: string
-  accountType: string
-  workspaceName: string
+    ? { kind: 'authorize', state: { ...rest, installationId, stage: 'link' } }
+    : { kind: 'confirm', state: { ...rest, installationId, stage: 'unconfirmed' } }
 }
 
 /**
- * What the confirmation page shows: the candidate's account as GitHub reports it to the App (so the user sees which
- * account they are about to connect) and the workspace it would join. `null` when there is nothing to confirm.
+ * What the confirmation page shows. Before GitHub has verified the user (`start`): only the workspace, never the
+ * candidate's GitHub account (the installation id came from the browser; revealing its account would let anyone
+ * enumerate who installed the App). After verification (`final`): the verified account too. `null` when nothing
+ * waits for confirmation.
  */
+export type PendingInstall =
+  | { step: 'start'; workspaceName: string }
+  | { step: 'final'; workspaceName: string; account: { login: string; type: string } }
+
 export async function describePendingInstall(
-  config: GithubAppConfig,
   state: InstallState | null,
   userId: string | null
 ): Promise<PendingInstall | null> {
-  if (!state || !userId || state.userId !== userId || !state.installationId || state.ready) return null
-  const installation = await getAppInstallation(config, state.installationId)
-  if (!installation) return null
+  if (!state || !userId || state.userId !== userId || !state.installationId) return null
+  if (state.stage !== 'unconfirmed' && !(state.stage === 'verified' && state.account)) return null
   const [workspace] = await db
     .select({ name: organization.name })
     .from(organization)
     .where(eq(organization.id, state.organizationId))
   if (!workspace) return null
+  if (state.stage === 'unconfirmed') return { step: 'start', workspaceName: workspace.name }
   return {
-    installationId: installation.id,
-    accountLogin: installation.accountLogin,
-    accountType: installation.accountType,
+    step: 'final',
     workspaceName: workspace.name,
+    account: { login: state.account!.login, type: state.account!.type },
   }
 }
 
-/** The user confirmed the candidate: it may go on to the OAuth check. `null` when there is nothing to confirm. */
+/**
+ * Continue on the confirmation page's first step: the candidate goes on to the OAuth check, which only verifies it
+ * (`checking`). `null` when nothing waits for that step.
+ */
 export function confirmPendingInstall(state: InstallState | null, userId: string | null): InstallState | null {
-  if (!state || !userId || state.userId !== userId || !state.installationId || state.ready) return null
-  return { ...state, ready: true }
+  if (!state || !userId || state.userId !== userId || !state.installationId || state.stage !== 'unconfirmed') {
+    return null
+  }
+  return { ...state, stage: 'checking' }
 }
 
 /**
- * The OAuth callback. Links `state.installationId` to `state.organizationId` only when: `state` matches the
- * cookie's nonce and user, the user is still a workspace owner/admin, GitHub lists the installation among the
- * user's (`/user/installations`), the App JWT reads it as this App's, and the user administers its account (is
- * the personal account, or an active admin of the organization). The user token is revoked afterwards
- * and never stored.
+ * The final confirmation of a verified candidate: links it, re-reading the installation with the App JWT (it must
+ * still be the verified account) and re-checking the workspace admin under a lock.
+ */
+export async function finishVerifiedInstall(
+  config: GithubAppConfig,
+  state: InstallState | null,
+  userId: string | null
+): Promise<InstallOutcome> {
+  if (!state || !userId || state.userId !== userId || !state.installationId) return 'expired'
+  if (state.stage !== 'verified' || !state.account) return 'expired'
+  try {
+    const installation = await getAppInstallation(config, state.installationId)
+    if (!installation || installation.accountId !== state.account.id) return 'denied'
+    return await linkInstallation(state.organizationId, userId, installation)
+  } catch (error) {
+    if (!(error instanceof GithubApiError)) throw error
+    logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
+    return 'failed'
+  }
+}
+
+/**
+ * The OAuth callback. Verifies `state.installationId` for `state.organizationId`: `state` matches the cookie's
+ * nonce and user, the user is still a workspace owner/admin, GitHub lists the installation among the user's
+ * (`/user/installations`), the App JWT reads it as this App's, and the user administers its account (is the
+ * personal account, or an active admin of the organization). A `link` candidate is then linked; a `checking`
+ * candidate comes back `verified` (with the account) for the final confirmation instead. The user token is revoked
+ * afterwards and never stored.
  */
 export async function completeInstall(
   config: GithubAppConfig,
@@ -159,13 +185,13 @@ export async function completeInstall(
   userId: string | null,
   query: { code?: unknown; state?: unknown; error?: unknown },
   redirectUri: string
-): Promise<InstallOutcome> {
+): Promise<InstallOutcome | { verified: InstallState }> {
   if (!state || !userId || state.userId !== userId) return 'expired'
   if (!nonceMatches(state, typeof query.state === 'string' ? query.state : null)) return 'expired'
   if (query.error !== undefined || typeof query.code !== 'string' || !query.code) return 'cancelled'
   if (!state.installationId) return 'cancelled'
   // A candidate that arrived without our state and was never confirmed on Veerify's page links nothing.
-  if (!state.ready) return 'expired'
+  if (state.stage !== 'link' && state.stage !== 'checking') return 'expired'
 
   const role = await getOrganizationRole(state.organizationId, userId)
   if (!isOrganizationAdminRole(role)) return 'denied'
@@ -191,6 +217,10 @@ export async function completeInstall(
         installationId: state.installationId,
       })
       return 'denied'
+    }
+    if (state.stage === 'checking') {
+      const account = { id: installation.accountId, login: installation.accountLogin, type: installation.accountType }
+      return { verified: { ...state, stage: 'verified', account } }
     }
     return await linkInstallation(state.organizationId, userId, installation)
   } catch (error) {

@@ -42,23 +42,24 @@ describe('install state cookie', () => {
 describe('acceptSetup (Setup URL)', () => {
   it('keeps the installation id as a candidate and continues to the OAuth check', () => {
     const result = acceptSetup(state, 'user_1', { installation_id: '123', setup_action: 'install', state: state.nonce })
-    expect(result).toEqual({ kind: 'authorize', state: { ...state, installationId: 123, ready: true } })
+    expect(result).toEqual({ kind: 'authorize', state: { ...state, installationId: 123, stage: 'link' } })
   })
 
   it('sends a redirect without GitHub state to the confirmation page, never straight on', () => {
     expect(acceptSetup(state, 'user_1', { installation_id: '9', setup_action: 'update' })).toEqual({
       kind: 'confirm',
-      state: { ...state, installationId: 9, ready: false },
+      state: { ...state, installationId: 9, stage: 'unconfirmed' },
     })
     // A forged cross-site navigation swapping in another candidate looks the same: it must be confirmed too.
     expect(acceptSetup(state, 'user_1', { installation_id: '666', setup_action: 'install' }).kind).toBe('confirm')
   })
 
-  it('confirms only a pending candidate of the same user', () => {
-    const waiting = { ...state, installationId: 9, ready: false }
-    expect(confirmPendingInstall(waiting, 'user_1')).toEqual({ ...waiting, ready: true })
+  it('continues only an unconfirmed candidate of the same user, to a check that does not link', () => {
+    const waiting = { ...state, installationId: 9, stage: 'unconfirmed' as const }
+    expect(confirmPendingInstall(waiting, 'user_1')).toEqual({ ...waiting, stage: 'checking' })
     expect(confirmPendingInstall(waiting, 'user_2')).toBeNull()
-    expect(confirmPendingInstall({ ...waiting, ready: true }, 'user_1')).toBeNull()
+    expect(confirmPendingInstall({ ...waiting, stage: 'link' }, 'user_1')).toBeNull()
+    expect(confirmPendingInstall({ ...waiting, stage: 'verified' }, 'user_1')).toBeNull()
     expect(confirmPendingInstall(state, 'user_1')).toBeNull()
     expect(confirmPendingInstall(null, 'user_1')).toBeNull()
   })

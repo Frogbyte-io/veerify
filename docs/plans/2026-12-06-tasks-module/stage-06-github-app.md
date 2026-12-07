@@ -76,10 +76,13 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
      candidate** in the cookie. With a `state` equal to the nonce it redirects to GitHub's OAuth authorize page
      (`redirect_uri` = `/api/github/app/authorize`, `state` = the nonce); a wrong `state` ends the flow. **Without
      `state`** (GitHub's redirect after saving an existing installation, or a cross-site navigation swapping in a
-     candidate) nothing continues by itself: the browser goes to `/workspace/github-confirm`, which shows the
-     account as GitHub reports it to the App and the target workspace, and only a same-origin `POST
-/api/github/app/confirm` (`requireSameOrigin`, browser session) marks the candidate ready and continues to
-     OAuth. The callback refuses a candidate that is not ready.
+     candidate) nothing continues by itself, and nothing about the candidate's GitHub account is revealed before
+     GitHub has verified the user: the browser goes to `/workspace/github-confirm`, whose first step shows **only
+     the target workspace**; Continue (a same-origin `POST /api/github/app/confirm`, `requireSameOrigin`, browser
+     session) starts the OAuth check, which verifies with the S1 rules but does **not** link; the browser comes back
+     to the page, whose final step shows the verified account, and only Connect (the same POST) links it. The
+     callback refuses an unconfirmed candidate, and the pending endpoint never returns account details for an
+     unverified one.
   3. `GET /api/github/app/authorize?code&state` requires `state` to equal the cookie's nonce (strict) and the same
      user, exchanges the code for a user-to-server token, and links the installation only if
      **`GET /user/installations` lists it** (the user can administer that installation on GitHub) and

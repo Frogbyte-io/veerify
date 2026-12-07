@@ -19,20 +19,38 @@
           </div>
         </div>
 
-        <div v-else class="space-y-4">
+        <div v-else-if="pending.step === 'start'" class="space-y-4">
           <p class="text-sm" data-testid="github-confirm-text">
-            Connect the GitHub {{ pending.accountType === 'Organization' ? 'organization' : 'account' }}
-            <strong>{{ pending.accountLogin }}</strong> to the workspace <strong>{{ pending.workspaceName }}</strong
+            Connect a GitHub account to the workspace <strong>{{ pending.workspaceName }}</strong
             >?
           </p>
           <p class="text-xs text-muted-foreground">
-            GitHub came back without confirming this is the install you started here. Only continue if you expected this
-            account. GitHub then checks that you administer it.
+            GitHub came back without confirming this is the install you started here. Continue only if you just
+            installed or configured the Veerify app on GitHub. GitHub then checks that you administer the account, and
+            you confirm it once more before anything is connected.
           </p>
           <div class="flex gap-2">
             <Button :disabled="confirming" data-testid="github-confirm-continue" @click="confirm">
               <Icon v-if="confirming" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Continue
+            </Button>
+            <Button variant="outline" as-child data-testid="github-confirm-cancel">
+              <NuxtLink to="/workspace?tab=github&github=cancelled">Cancel</NuxtLink>
+            </Button>
+          </div>
+        </div>
+
+        <div v-else class="space-y-4">
+          <p class="text-sm" data-testid="github-confirm-text">
+            Connect the GitHub {{ pending.account.type === 'Organization' ? 'organization' : 'account' }}
+            <strong>{{ pending.account.login }}</strong> to the workspace <strong>{{ pending.workspaceName }}</strong
+            >?
+          </p>
+          <p class="text-xs text-muted-foreground">GitHub confirmed you administer this account.</p>
+          <div class="flex gap-2">
+            <Button :disabled="confirming" data-testid="github-confirm-connect" @click="confirm">
+              <Icon v-if="confirming" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+              Connect
             </Button>
             <Button variant="outline" as-child data-testid="github-confirm-cancel">
               <NuxtLink to="/workspace?tab=github&github=cancelled">Cancel</NuxtLink>
@@ -49,7 +67,8 @@ import { apiErrorMessage } from '~/lib/api-error'
 
 /**
  * GitHub's Setup redirect came back without the install flow's state (for example after saving an existing
- * installation's settings): nothing continues until the user confirms the account here.
+ * installation's settings). First step: only the target workspace is shown; Continue starts GitHub's check that the
+ * user administers the installation. Final step, after that check: the verified account is shown and Connect links it.
  */
 export default {
   name: 'GithubConfirmPage',

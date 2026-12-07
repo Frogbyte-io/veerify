@@ -8,7 +8,8 @@
  *       GitHub's OAuth callback for the install flow. Links the pending installation to the workspace only when the
  *       `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub
  *       lists the installation among the user's, and it belongs to this App. The OAuth token is only used for that
- *       check and then revoked. Ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested,
+ *       check and then revoked. A candidate that came back to the Setup URL without the flow's `state` is only
+ *       verified here and goes back to the confirmation page for a final confirmation. Otherwise ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested,
  *       denied, taken, expired, failed). Not an API for clients.
  *     operationId: githubAppAuthorize
  *     parameters:
@@ -22,19 +23,23 @@
  *         name: error
  *         schema: { type: string }
  *     responses:
- *       302: { description: Back to Workspace settings with the outcome }
+ *       302: { description: Back to Workspace settings with the outcome, or to the confirmation page }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { requireGithubApp } from '~/server/services/github/config'
-import { clearInstallCookie, readInstallCookie } from '~/server/services/github/install-cookie'
-import { AUTHORIZE_PATH, completeInstall, installResultPath } from '~/server/services/github/installations'
+import { clearInstallCookie, readInstallCookie, writeInstallCookie } from '~/server/services/github/install-cookie'
+import {
+  AUTHORIZE_PATH,
+  completeInstall,
+  CONFIRM_PAGE_PATH,
+  installResultPath,
+} from '~/server/services/github/installations'
 import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getPublicBaseUrl } from '~/server/utils/device-http'
 
 export default defineEventHandler(async (event) => {
   const config = requireGithubApp()
   const state = readInstallCookie(event)
-  clearInstallCookie(event)
   const session = await optionalAuth(event).catch(() => null)
   const userId = session && !session.credential ? session.user.id : null
   const outcome = await completeInstall(
@@ -44,5 +49,11 @@ export default defineEventHandler(async (event) => {
     getQuery(event),
     `${getPublicBaseUrl()}${AUTHORIZE_PATH}`
   )
+  if (typeof outcome === 'object') {
+    // Verified for a candidate that came without our state: the user confirms the account before it is linked.
+    writeInstallCookie(event, outcome.verified)
+    return sendRedirect(event, CONFIRM_PAGE_PATH, 302)
+  }
+  clearInstallCookie(event)
   return sendRedirect(event, installResultPath(outcome), 302)
 })

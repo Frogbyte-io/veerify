@@ -2937,7 +2937,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App install check (OAuth callback)",
-      "description": "GitHub's OAuth callback for the install flow. Links the pending installation to the workspace only when the `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub lists the installation among the user's, and it belongs to this App. The OAuth token is only used for that check and then revoked. Ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested, denied, taken, expired, failed). Not an API for clients.\n",
+      "description": "GitHub's OAuth callback for the install flow. Links the pending installation to the workspace only when the `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub lists the installation among the user's, and it belongs to this App. The OAuth token is only used for that check and then revoked. A candidate that came back to the Setup URL without the flow's `state` is only verified here and goes back to the confirmation page for a final confirmation. Otherwise ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested, denied, taken, expired, failed). Not an API for clients.\n",
       "operationId": "githubAppAuthorize",
       "parameters": [
         {
@@ -2964,7 +2964,8 @@ export const openapiPaths = {
       ],
       "responses": {
         "302": {
-          "description": "Back to Workspace settings with the outcome"
+          "description": "Back to Workspace settings with the outcome",
+          "or to the confirmation page": null
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
@@ -2978,7 +2979,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "Confirm the GitHub installation waiting for confirmation",
-      "description": "The user confirmed, on Veerify's confirmation page, the GitHub account of an install that came back from GitHub without the flow's `state`. Returns GitHub's OAuth page, where GitHub confirms the user administers that account; only then is it linked. Same-origin requests with the install flow's cookie and the same signed-in user (browser session) only. Not an API for clients.\n",
+      "description": "A step on Veerify's confirmation page of an install that came back from GitHub without the flow's `state`. First step: returns GitHub's OAuth page, where GitHub verifies the user administers the installation's account (nothing is linked there). Final step, after that verification: links the verified account and returns the Workspace settings page with the outcome. Same-origin requests with the install flow's cookie and the same signed-in user (browser session) only. Not an API for clients.\n",
       "operationId": "githubAppConfirmInstall",
       "security": [
         {
@@ -2987,7 +2988,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ url }: GitHub's OAuth page"
+          "description": "{ url }: GitHub's OAuth page, or Workspace settings with the outcome"
         },
         "401": {
           "description": "Not authenticated"
@@ -3011,7 +3012,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "The GitHub installation waiting for confirmation",
-      "description": "For Veerify's confirmation page: the GitHub account (as GitHub reports it to the App) and the workspace of an install that came back from GitHub without the flow's `state`. Needs the install flow's cookie and the same signed-in user (browser session). 404 when nothing waits for confirmation. Not an API for clients.\n",
+      "description": "For Veerify's confirmation page of an install that came back from GitHub without the flow's `state`: `step: start` with only the target workspace before GitHub has verified the user, `step: final` with the verified GitHub account after. Never returns account details for an unverified candidate. Needs the install flow's cookie and the same signed-in user (browser session). 404 when nothing waits for confirmation. Not an API for clients.\n",
       "operationId": "githubAppPendingInstall",
       "security": [
         {
@@ -3020,7 +3021,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "installationId, accountLogin, accountType, workspaceName"
+          "description": "step (start | final), workspaceName, account ({ login, type }, final only)"
         },
         "401": {
           "description": "Not authenticated"

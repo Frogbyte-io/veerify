@@ -17,11 +17,19 @@ export interface InstallState {
   /** Set by the Setup URL; never trusted before the ownership check. */
   installationId?: number
   /**
-   * True once the candidate may go on to the OAuth check: the Setup URL brought our own `state`, or the user
-   * confirmed the installation on Veerify's confirmation page (a Setup redirect without `state`).
+   * Where the candidate is:
+   * - `link`: the Setup URL brought our own `state`; the OAuth check links it when everything verifies;
+   * - `unconfirmed`: a Setup redirect without `state`; the confirmation page shows only the workspace;
+   * - `checking`: the user chose Continue; the OAuth check verifies it but does not link;
+   * - `verified`: GitHub confirmed the user administers `account`; linked only after a final confirmation.
    */
-  ready?: boolean
+  stage?: InstallStage
+  /** The candidate's account, set only once the user's GitHub access to it was verified (`verified`). */
+  account?: { id: number; login: string; type: string }
 }
+
+export type InstallStage = 'link' | 'unconfirmed' | 'checking' | 'verified'
+const STAGES = new Set<string>(['link', 'unconfirmed', 'checking', 'verified'])
 
 function signingKey(): Buffer {
   const secret =
@@ -62,7 +70,11 @@ export function decodeInstallState(value: string | undefined | null, now = Date.
       typeof state.nonce !== 'string' ||
       typeof state.expiresAt !== 'number' ||
       (state.installationId !== undefined && !Number.isSafeInteger(state.installationId)) ||
-      (state.ready !== undefined && typeof state.ready !== 'boolean')
+      (state.stage !== undefined && !STAGES.has(state.stage)) ||
+      (state.account !== undefined &&
+        (typeof state.account?.id !== 'number' ||
+          typeof state.account.login !== 'string' ||
+          typeof state.account.type !== 'string'))
     ) {
       return null
     }

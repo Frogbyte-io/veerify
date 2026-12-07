@@ -12,6 +12,7 @@ import {
   completeInstall,
   confirmPendingInstall,
   describePendingInstall,
+  finishVerifiedInstall,
   listInstallations,
   startInstall,
   unlinkInstallation,
@@ -72,7 +73,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
   const ids = Array.from({ length: 6 }, () => randomInt(1e12, 2 ** 47))
 
   function pending(userId: string, installationId?: number, organizationId = fx.orgId): InstallState {
-    return { ...newInstallState({ userId, organizationId }), installationId, ready: true }
+    return { ...newInstallState({ userId, organizationId }), installationId, stage: 'link' }
   }
 
   async function rows(installationId: number) {
@@ -163,21 +164,64 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     expect(calls.filter((call) => call.url.pathname === '/login/oauth/access_token')).toHaveLength(0)
     expect(await rows(ids[4])).toHaveLength(0)
 
-    // The confirmation page shows the account GitHub reports and the target workspace.
-    await expect(describePendingInstall(config, waiting, fx.ownerId)).resolves.toEqual({
-      installationId: ids[4],
-      accountLogin: `acct-${ids[4]}`,
-      accountType: 'Organization',
-      workspaceName: `gh_install org`,
+    // First step: only the target workspace, never the unverified candidate's GitHub account, and no GitHub call.
+    await expect(describePendingInstall(waiting, fx.ownerId)).resolves.toEqual({
+      step: 'start',
+      workspaceName: 'gh_install org',
     })
-    await expect(describePendingInstall(config, waiting, fx.memberId)).resolves.toBeNull()
+    await expect(describePendingInstall(waiting, fx.memberId)).resolves.toBeNull()
+    expect(calls).toHaveLength(0)
+    await expect(finishVerifiedInstall(config, waiting, fx.ownerId)).resolves.toBe('expired')
 
-    const confirmed = confirmPendingInstall(waiting, fx.ownerId) as InstallState
-    await expect(describePendingInstall(config, confirmed, fx.ownerId)).resolves.toBeNull()
-    await expect(
-      completeInstall(config, confirmed, fx.ownerId, { code: 'good-code', state: confirmed.nonce }, REDIRECT)
-    ).resolves.toBe('connected')
+    // Continue: GitHub's OAuth check verifies the user but links nothing.
+    const checking = confirmPendingInstall(waiting, fx.ownerId) as InstallState
+    expect(checking.stage).toBe('checking')
+    await expect(describePendingInstall(checking, fx.ownerId)).resolves.toBeNull()
+    const result = await completeInstall(
+      config,
+      checking,
+      fx.ownerId,
+      { code: 'good-code', state: checking.nonce },
+      REDIRECT
+    )
+    expect(result).toMatchObject({ verified: { stage: 'verified', installationId: ids[4] } })
+    expect(await rows(ids[4])).toHaveLength(0)
+
+    // Final step: the verified account is shown, and only Connect links it.
+    const verified = (result as { verified: InstallState }).verified
+    await expect(describePendingInstall(verified, fx.ownerId)).resolves.toEqual({
+      step: 'final',
+      workspaceName: 'gh_install org',
+      account: { login: `acct-${ids[4]}`, type: 'Organization' },
+    })
+    await expect(finishVerifiedInstall(config, verified, fx.memberId)).resolves.toBe('expired')
+    await expect(finishVerifiedInstall(config, verified, fx.ownerId)).resolves.toBe('connected')
     expect(await rows(ids[4])).toHaveLength(1)
+  })
+
+  it('refuses a GitHub user who cannot access the candidate at the verification step', async () => {
+    const { calls } = fakeGithub({ userInstallations: [ids[2]] })
+    const waiting = { ...pending(fx.ownerId, ids[1]), stage: 'unconfirmed' as const }
+    const checking = confirmPendingInstall(waiting, fx.ownerId) as InstallState
+    await expect(
+      completeInstall(config, checking, fx.ownerId, { code: 'good-code', state: checking.nonce }, REDIRECT)
+    ).resolves.toBe('denied')
+    // The account behind the browser-supplied id was never read.
+    expect(calls.some((call) => call.url.pathname === `/app/installations/${ids[1]}`)).toBe(false)
+  })
+
+  it('does not link a verified candidate whose installation now belongs to another account', async () => {
+    fakeGithub({
+      userInstallations: [ids[3]],
+      appInstallations: { [ids[3]]: { account: { id: 9, login: 'x', type: 'User' } } },
+    })
+    const verified: InstallState = {
+      ...pending(fx.ownerId, ids[3]),
+      stage: 'verified',
+      account: { id: ids[3] + 1, login: `acct-${ids[3]}`, type: 'Organization' },
+    }
+    await expect(finishVerifiedInstall(config, verified, fx.ownerId)).resolves.toBe('denied')
+    expect(await rows(ids[3])).toHaveLength(0)
   })
 
   it('refuses an installation of another App', async () => {

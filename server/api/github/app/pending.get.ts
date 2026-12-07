@@ -5,14 +5,15 @@
  *     tags: [GitHub]
  *     summary: The GitHub installation waiting for confirmation
  *     description: >
- *       For Veerify's confirmation page: the GitHub account (as GitHub reports it to the App) and the workspace of an
- *       install that came back from GitHub without the flow's `state`. Needs the install flow's cookie and the same
+ *       For Veerify's confirmation page of an install that came back from GitHub without the flow's `state`:
+ *       `step: start` with only the target workspace before GitHub has verified the user, `step: final` with the
+ *       verified GitHub account after. Never returns account details for an unverified candidate. Needs the install flow's cookie and the same
  *       signed-in user (browser session). 404 when nothing waits for confirmation. Not an API for clients.
  *     operationId: githubAppPendingInstall
  *     security:
  *       - cookieAuth: []
  *     responses:
- *       200: { description: "installationId, accountLogin, accountType, workspaceName" }
+ *       200: { description: "step (start | final), workspaceName, account ({ login, type }, final only)" }
  *       401: { description: Not authenticated }
  *       403: { description: Personal API keys }
  *       404: { description: Nothing waits for confirmation }
@@ -26,8 +27,8 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 
 export default defineEventHandler(async (event) => {
   const session = await requireInteractiveSession(event)
-  const config = requireGithubApp()
-  const pending = await describePendingInstall(config, readInstallCookie(event), session.user.id)
+  requireGithubApp()
+  const pending = await describePendingInstall(readInstallCookie(event), session.user.id)
   if (!pending) {
     throw createError({
       statusCode: 404,
