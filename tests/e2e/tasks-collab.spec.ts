@@ -277,8 +277,6 @@ test('notification settings offer a task mentions toggle', async ({ page }) => {
   expect((await saved).ok()).toBeTruthy()
   const prefs = await (await page.request.get('/api/notifications/preferences', { maxRetries: 1 })).json()
   expect(prefs.data.taskMentions).toBe(false)
-  // Leave the shared test user as it was.
-  await page.request.put('/api/notifications/preferences', { data: { taskMentions: true } })
 })
 
 /** Client-side navigation, so the task page instance is kept when only the query changes. */
