@@ -278,9 +278,6 @@ export const taskReminder = pgTable(
     dueUnique: uniqueIndex('task_reminder_due_idx')
       .on(table.taskId, table.userId, table.dueDate)
       .where(sql`${table.kind} = 'due'`),
-    pendingIdx: index('task_reminder_pending_idx')
-      .on(table.remindAt)
-      .where(sql`${table.sentAt} is null`),
     kindCheck: check('task_reminder_kind_check', sql`${table.kind} in ('due','custom')`),
     dueCheck: check('task_reminder_due_check', sql`(${table.kind} = 'due') = (${table.dueDate} is not null)`),
   })
