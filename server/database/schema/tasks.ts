@@ -17,6 +17,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
 import { feedback, project } from './feedback'
+import { conversation } from './support'
 
 /**
  * Tasks (the Tasks tool, `project.settings.tasksEnabled`). See `docs/plans/2026-12-06-tasks-module/design.md`
@@ -96,6 +97,12 @@ export const task = pgTable(
     // Calendar dates (`YYYY-MM-DD`), each optional; start is never after due.
     startDate: date('start_date', { mode: 'string' }),
     dueDate: date('due_date', { mode: 'string' }),
+    // Repeat rule (`lib/task-recurrence.ts`); null when the task does not repeat.
+    recurrence: jsonb('recurrence').$type<Record<string, unknown> | null>(),
+    // The occurrence this one was created from when that was completed; at most one next occurrence per task.
+    previousTaskId: text('previous_task_id').references((): AnyPgColumn => task.id, { onDelete: 'set null' }),
+    // The Inbox conversation the task was created from.
+    inboxConversationId: text('inbox_conversation_id').references(() => conversation.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -116,6 +123,8 @@ export const task = pgTable(
       table.position
     ),
     epicIdx: index('task_epic_idx').on(table.epicId),
+    previousTaskIdx: uniqueIndex('task_previous_task_idx').on(table.previousTaskId),
+    inboxConversationIdx: index('task_inbox_conversation_idx').on(table.inboxConversationId),
     typeCheck: check('task_type_check', sql`${table.type} in ('bug','story','task')`),
     statusCheck: check('task_status_check', sql`${table.status} in ('backlog','todo','in_progress','review','done')`),
     priorityCheck: check('task_priority_check', sql`${table.priority} in ('none','low','medium','high','urgent')`),
@@ -278,6 +287,10 @@ export const taskReminder = pgTable(
     dueUnique: uniqueIndex('task_reminder_due_idx')
       .on(table.taskId, table.userId, table.dueDate)
       .where(sql`${table.kind} = 'due'`),
+    // Unsent reminders by time: the custom-reminder sweep's query.
+    pendingIdx: index('task_reminder_pending_idx')
+      .on(table.remindAt)
+      .where(sql`${table.sentAt} is null`),
     kindCheck: check('task_reminder_kind_check', sql`${table.kind} in ('due','custom')`),
     dueCheck: check('task_reminder_due_check', sql`(${table.kind} = 'due') = (${table.dueDate} is not null)`),
   })
