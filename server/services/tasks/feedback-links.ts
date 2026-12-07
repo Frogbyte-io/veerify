@@ -94,7 +94,7 @@ export async function unlinkTaskFeedback(taskId: string, feedbackId: string, act
 
 /**
  * Marks every linked post of the task's project that is not completed as `completed`, through the
- * feedback status flow, which notifies as when the status is changed by hand.
+ * feedback status flow, so the same people are notified as when the status is changed by hand.
  * Returns the posts it changed. 400 when the project has no `completed` status.
  */
 export async function completeLinkedFeedback(
