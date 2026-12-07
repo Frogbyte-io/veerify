@@ -21,6 +21,15 @@ export const DUE_LABELS: Record<DueBucket, string> = {
   none: 'No due date',
 }
 
+/** The `due` filter's choices, as the filter selects show them. */
+export const DUE_FILTER_OPTIONS: { value: DueFilter; label: string }[] = [
+  { value: 'overdue', label: 'Overdue' },
+  { value: 'today', label: 'Due today' },
+  { value: 'next7', label: 'Due in the next 7 days' },
+  { value: 'later', label: 'Due later' },
+  { value: 'none', label: 'No due date' },
+]
+
 /** "Next 7 days" ends this many days after today. */
 const NEXT_DAYS = 7
 
