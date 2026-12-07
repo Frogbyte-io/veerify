@@ -115,6 +115,21 @@ describe('installation tokens (real Postgres, fake GitHub)', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('does not cache a token when its tokens are forgotten while it is minted', async () => {
+    const expires = new Date(Date.now() + 3_600_000).toISOString()
+    let minted = 0
+    const { calls } = mockGithubFetch({
+      [mintPath]: () => {
+        // A disconnect elsewhere forgets this row's tokens while GitHub is minting.
+        if (++minted === 1) forgetInstallationTokens(rowId)
+        return { status: 201, body: { token: `ghs_${minted}`, expires_at: expires } }
+      },
+    })
+    await expect(installationToken(config, rowId)).rejects.toMatchObject({ status: 404 })
+    expect(await installationToken(config, rowId)).toBe('ghs_2')
+    expect(calls).toHaveLength(2)
+  })
+
   it('drops a token minted while the installation was suspended', async () => {
     mockGithubFetch({
       [mintPath]: async () => {

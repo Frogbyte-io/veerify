@@ -13,6 +13,8 @@ import { GithubApiError, githubRequest } from './http'
 
 const REFRESH_BEFORE_MS = 5 * 60_000
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
+/** Bumped by `forgetInstallationTokens`: a token minted across a bump is never cached. */
+const generations = new Map<string, number>()
 
 function cacheKey(rowId: string, repositoryIds?: number[]) {
   const repos = repositoryIds?.length ? [...new Set(repositoryIds)].sort((a, b) => a - b).join(',') : '*'
@@ -49,6 +51,7 @@ export async function installationToken(
   const key = cacheKey(row.id, options.repositoryIds)
   const cached = tokenCache.get(key)
   if (cached && cached.expiresAt - REFRESH_BEFORE_MS > now) return cached.token
+  const generation = generations.get(rowId) ?? 0
 
   const { data } = await githubRequest<{ token: string; expires_at: string }>(config, {
     method: 'POST',
@@ -59,22 +62,20 @@ export async function installationToken(
   const expiresAt = Date.parse(data?.expires_at ?? '')
   if (!data?.token || !Number.isFinite(expiresAt)) throw new GithubApiError(502, 'GitHub sent no installation token')
 
-  // Cached before the row is read again, so a disconnect or suspend that commits meanwhile (and forgets this row's
-  // tokens) either runs after this set or is seen by the re-read; either way the token does not stay cached.
+  // Disconnected, uninstalled or suspended while the token was minted: drop it. A forget that ran during the re-read
+  // (before its commit was visible) bumped the generation; one that runs after this point deletes the cached entry.
+  const still = await activeRow(rowId)
+  if (still.installationId !== row.installationId || (generations.get(rowId) ?? 0) !== generation) {
+    throw new GithubApiError(404, 'The GitHub installation changed')
+  }
   pruneExpired(now)
   tokenCache.set(key, { token: data.token, expiresAt })
-  try {
-    const still = await activeRow(rowId)
-    if (still.installationId !== row.installationId) throw new GithubApiError(404, 'The GitHub installation changed')
-  } catch (error) {
-    tokenCache.delete(key)
-    throw error
-  }
   return data.token
 }
 
 /** Drops every cached token of a row (unlinked, deleted or suspended). */
 export function forgetInstallationTokens(rowId: string) {
+  generations.set(rowId, (generations.get(rowId) ?? 0) + 1)
   const prefix = `${rowId}:`
   for (const key of tokenCache.keys()) if (key.startsWith(prefix)) tokenCache.delete(key)
 }
