@@ -369,7 +369,6 @@ export default {
       immediate: true,
     },
     // `?new=1` (the palette's New task from another page) opens the quick-create once the board is ready.
-    ready: 'openCreateFromQuery',
     '$route.query.new': 'openCreateFromQuery',
     'project.id'(id, previous) {
       this.resetBoardMoves()
@@ -380,9 +379,10 @@ export default {
     gate(value) {
       if (value) this.resetBoardMoves()
     },
-    // Changes announced while the board was loading are read once it shows.
+    // Changes announced while the board was loading are read once it shows, and a waiting `?new=1` opens.
     ready(value) {
       if (value) this.runPendingRefresh()
+      this.openCreateFromQuery()
     },
     '$route.query'(query) {
       if (this.$route.path !== this.boardPath) return
