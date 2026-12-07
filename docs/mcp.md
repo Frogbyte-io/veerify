@@ -250,6 +250,10 @@ The rules are the browser's: admins invite and revoke `member` and `admin` invit
 members only (never admins or owners, and never grant `owner`); owners can change anyone, including other owners and themselves, but a workspace always keeps
 one owner (409 `LAST_OWNER`). Project roles are separate: `/api/projects/{slug}/members`.
 
+Email-domain self-signup is managed with `GET`/`POST /api/orgs/{slug}/signup-domains`, `DELETE .../signup-domains/{domainId}` and
+`PUT .../signup-domains/settings` (`{ "notifyAdmins": true }`); owners and admins only. Joining itself is browser-only. Removing
+a member blocks them from re-joining through the domain; a new invitation lifts the block.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
