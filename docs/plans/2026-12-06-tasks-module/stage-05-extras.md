@@ -208,8 +208,11 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
   set null) with a **unique** index, `task.inbox_conversation_id` (FK to `conversation`, set null) with an index, and
   the pending-reminder index on `task_reminder (remind_at) where sent_at is null` for the custom-reminder query.
 - **Repeat rules** (`lib/task-recurrence.ts`): `{ freq: daily | weekly | monthly, interval: 1..99, weekdays: 0..6[]
-(weekly only, Monday-based weeks), fromCompletion: boolean }`. Monthly adds calendar months and clamps to the
-  month's last day (31 Jan → 28 Feb → 28 Mar: the day drifts after a short month; no anchor day stored).
+(weekly only, Monday-based weeks), fromCompletion: boolean }`. Monthly rules keep their day of month
+  (question 3, decided): the rule stores `monthDay`, set by the server from the due date when the rule is set or the
+  user moves the due date (never sent by the client, and not logged as a rule change), carried to every occurrence and
+  clamped per month only: 31 Jan → 28 Feb (29 in a leap year) → 31 Mar. "After done" rules count from the completion
+  day instead.
 - **Next occurrence** (`server/services/tasks/recurrence.ts`), in the transaction that moves a task into Done (PATCH or
   board move), under the space lock the write already holds:
   - The due date moves on from the due date, or from the completion date for "after done" rules and tasks without
@@ -250,7 +253,7 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
   lock (a task assigned after the scan reminds only its assignees; an unassigned one only people still following) and
   re-checks the follower's access.
 
-## Open questions (05B)
+## Questions (05B, decided 2026-12-07)
 
-3. **Monthly drift** after short months (picked: clamp and drift). Alternative: store the anchor day.
-4. **Who is told about a new occurrence** (picked: nobody; it appears on boards). Alternative: tell the assignees.
+3. **Monthly repeats** keep their original day of month (stored anchor day, clamped per month).
+4. **No notification** when the next occurrence is created; it appears on boards through `tasks.changed`.
