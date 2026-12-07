@@ -527,29 +527,6 @@ export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promis
   })
 }
 
-/** The live task named by `KEY-N` among the organization's projects, or null. Callers still check project access. */
-export async function findTaskByKey(
-  organizationId: string,
-  ref: string
-): Promise<{ projectId: string; taskId: string; key: string } | null> {
-  const parsed = parseTaskRef(ref)
-  if (!parsed) return null
-  const [row] = await db
-    .select({ projectId: task.projectId, taskId: task.id })
-    .from(task)
-    .innerJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
-    .where(
-      and(
-        eq(taskProjectSettings.organizationId, organizationId),
-        eq(taskProjectSettings.key, parsed.key),
-        eq(task.number, parsed.number),
-        isNull(task.deletedAt)
-      )
-    )
-  // The inner join on project settings means the task is a project task.
-  return row ? { projectId: row.projectId!, taskId: row.taskId, key: formatTaskKey(parsed.key, parsed.number) } : null
-}
-
 /** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */
 export type AcrossFilters = {
   status?: TaskStatus[]
