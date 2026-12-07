@@ -232,6 +232,8 @@ export default {
         const response = await $fetch('/api/tasks/mine', { query: myTaskListParams(this.filters, 0) })
         if (request !== this.request) return
         this.apply(response.data)
+        // The list is fresh again, so an earlier refresh failure no longer applies.
+        this.refreshError = null
       } catch (err) {
         if (request === this.request) this.error = apiErrorMessage(err, 'Could not load your tasks')
       } finally {
