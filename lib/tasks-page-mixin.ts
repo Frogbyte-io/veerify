@@ -106,6 +106,21 @@ const tasksPageMixin = {
         }
         let context = await loadActiveProject()
         if (stale()) return
+        // Opened from All projects or My tasks: show the task in its own project and leave the session where
+        // it is, so Back returns to the combined list. Only for projects of the active workspace (they are
+        // listed in the context); others still switch.
+        const visited = wanted ? this.visitedProject(context, wanted) : null
+        if (visited) {
+          this.project = visited
+          this.organizationRole = String(context?.organization?.role || '')
+          if (visited.modules && visited.modules.tasksEnabled === false) {
+            this.gate = 'disabled'
+            return
+          }
+          this.startTasksRealtime()
+          await this.loadTasksData()
+          return
+        }
         if (wanted && (wanted !== context?.project?.id || context?.scope === 'all')) {
           await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
           clearDashboardBootstrapCache()
@@ -155,6 +170,18 @@ const tasksPageMixin = {
 
     tasksApi(this: Host, path = ''): string {
       return `/api/tasks/projects/${this.project.id}${path}`
+    },
+
+    /**
+     * The project to show without switching to it: when the session is in All projects, or the page was opened
+     * from My tasks, and the project is one the active workspace lists. Null means switch as usual.
+     */
+    visitedProject(this: Host, context: any, wanted: string) {
+      const from = this.$route?.query?.from
+      const fromMyTasks = typeof from === 'string' && /^\/tasks\/mine(\?|$)/.test(from)
+      if (context?.scope !== 'all' && !fromMyTasks) return null
+      if (context?.scope !== 'all' && context?.project?.id === wanted) return null
+      return (context?.projects || []).find((project: { id: string }) => project.id === wanted) || null
     },
 
     /** The signed-in user, once per page. */
