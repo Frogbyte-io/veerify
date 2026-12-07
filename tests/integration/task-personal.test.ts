@@ -83,6 +83,9 @@ describe('personal tasks (real Postgres)', () => {
     await expect(
       updateTask(personalSpace(f.ownerId), t.id, f.ownerId, { epicId: projectEpic!.id })
     ).rejects.toMatchObject({ statusCode: 400 })
+    await expect(
+      updateTask(personalSpace(f.ownerId), t.id, f.ownerId, { title: 'x', feedbackId: 'f1' } as never)
+    ).rejects.toMatchObject({ statusCode: 400 })
     const ok = await updateTask(personalSpace(f.ownerId), t.id, f.ownerId, {
       assigneeIds: [],
       epicId: null,

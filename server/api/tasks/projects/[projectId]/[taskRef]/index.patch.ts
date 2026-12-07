@@ -48,13 +48,13 @@
 import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTaskSpace } from '~/server/utils/task-access'
-import { updateTaskSchema } from '~/server/utils/task-input'
+import { updatePersonalTaskSchema, updateTaskSchema } from '~/server/utils/task-input'
 import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
   const { session, project, space } = await requireTaskSpace(event)
-  const body = await validateBody(event, updateTaskSchema)
+  const body = await validateBody(event, project ? updateTaskSchema : updatePersonalTaskSchema)
   const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!existing) {
     throw createError({
