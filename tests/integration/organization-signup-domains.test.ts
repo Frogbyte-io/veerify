@@ -98,16 +98,14 @@ async function newWorkspace(specs: SeatSpec[], settings: Record<string, unknown>
       }))
     )
     userIds.push(...seats.map((seat) => seat.userId))
-    await db
-      .insert(member)
-      .values(
-        seats.map((seat, index) => ({
-          id: seat.memberId,
-          organizationId: orgId,
-          userId: seat.userId,
-          role: specs[index]!.role,
-        }))
-      )
+    await db.insert(member).values(
+      seats.map((seat, index) => ({
+        id: seat.memberId,
+        organizationId: orgId,
+        userId: seat.userId,
+        role: specs[index]!.role,
+      }))
+    )
   }
   return { orgId, seats }
 }
