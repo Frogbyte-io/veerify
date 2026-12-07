@@ -248,6 +248,8 @@ export default {
       drag: null,
       // Dates written but not yet confirmed, by task id.
       overrides: {},
+      // Tasks with a date save in flight; they can't be dragged until it settles.
+      saving: {},
       writes: 0,
       epoch: 0,
       labelWidth: 220,
@@ -331,6 +333,7 @@ export default {
     resetKey() {
       this.epoch++
       this.overrides = {}
+      this.saving = {}
       this.endDrag()
     },
   },
@@ -361,13 +364,16 @@ export default {
       if (!canvas) return null
       const rect = canvas.getBoundingClientRect()
       if (event.clientY < rect.top || event.clientY > rect.bottom) return null
+      // The Task column is sticky: over it, the days behind it are hidden.
+      const visibleLeft = canvas.parentElement ? canvas.parentElement.getBoundingClientRect().left : rect.left
+      if (event.clientX < visibleLeft + this.labelWidth) return null
       const x = event.clientX - rect.left - this.labelWidth
       if (x < 0) return null
       return this.range.days[dayFromOffset(x, this.dayWidth)] ?? null
     },
 
     startDrag(event, task, mode) {
-      if (event.button !== 0 || this.drag) return
+      if (event.button !== 0 || this.drag || this.saving[task.id]) return
       // No text selection or native drag while the pointer is down.
       event.preventDefault()
       this.drag = { task, mode, x0: event.clientX, y0: event.clientY, moved: false, delta: 0, day: null }
@@ -403,7 +409,12 @@ export default {
       const delta = dayDelta(event.clientX - drag.x0, this.dayWidth)
       const dates = dragDates(drag.task, delta, drag.mode)
       if (dates.startDate !== drag.task.startDate || dates.dueDate !== drag.task.dueDate) {
-        this.commit(drag.task, dates)
+        // Resizing a task with both dates sends only the edge that moved, so a concurrent change to the other stays.
+        const both = drag.task.startDate && drag.task.dueDate
+        let patch = dates
+        if (both && drag.mode === 'start') patch = { startDate: dates.startDate }
+        if (both && drag.mode === 'end') patch = { dueDate: dates.dueDate }
+        this.commit(drag.task, dates, patch)
       }
     },
 
@@ -415,16 +426,20 @@ export default {
     },
 
     /** Shows `dates` at once and saves them; the bar goes back with a toast when the save fails. */
-    async commit(task, dates) {
+    async commit(task, dates, patch = dates) {
       const epoch = this.epoch
       // A later write of the same task replaces this one; only the latest clears the override.
       const write = ++this.writes
       this.overrides = { ...this.overrides, [task.id]: { ...dates, write } }
+      this.saving = { ...this.saving, [task.id]: true }
       try {
-        await this.save(task, dates)
+        await this.save(task, patch)
       } catch (err) {
         if (epoch === this.epoch) toast.error(apiErrorMessage(err, 'Could not change the dates'))
       } finally {
+        if (epoch === this.epoch) {
+          this.saving = Object.fromEntries(Object.entries(this.saving).filter(([id]) => id !== task.id))
+        }
         if (epoch === this.epoch && this.overrides[task.id]?.write === write) {
           this.overrides = Object.fromEntries(Object.entries(this.overrides).filter(([id]) => id !== task.id))
         }

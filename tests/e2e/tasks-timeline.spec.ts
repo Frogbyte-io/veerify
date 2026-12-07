@@ -234,6 +234,14 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
   await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId(`task-timeline-bar-${datedKey}`)).toBeVisible()
+
+  // Clear filters clears only the filters, not the timeline's scale and lanes.
+  await page.getByTestId('tasks-filter-type').selectOption('bug')
+  await expect(page).toHaveURL(/type=bug/)
+  await page.getByTestId('tasks-filter-clear').click()
+  await expect(page).not.toHaveURL(/type=bug/)
+  await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('task-timeline-lanes')).toHaveValue('assignee')
 })
 
 test('My tasks shows the timeline with rows by project', async ({ page }) => {

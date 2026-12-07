@@ -9,7 +9,6 @@ import {
   dragDates,
   dropDates,
   groupTimeline,
-  isCalendarDate,
   mondayOf,
   rangeLabel,
   shiftAnchor,
@@ -51,13 +50,6 @@ describe('calendar arithmetic', () => {
     expect(addMonths('2024-01-31', 1)).toBe('2024-02-29')
     expect(addMonths('2026-12-15', 1)).toBe('2027-01-15')
     expect(addMonths('2026-01-15', -1)).toBe('2025-12-15')
-  })
-
-  it('knows a real calendar date', () => {
-    expect(isCalendarDate('2024-02-29')).toBe(true)
-    expect(isCalendarDate('2025-02-29')).toBe(false)
-    expect(isCalendarDate('2025-2-1')).toBe(false)
-    expect(isCalendarDate(null)).toBe(false)
   })
 
   it('reads today in a timezone west of UTC as the local calendar day', () => {

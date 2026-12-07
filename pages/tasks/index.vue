@@ -622,7 +622,9 @@ export default {
     },
 
     clearFilters() {
-      this.writeViewState({ ...parseTaskFilters({}), layout: this.filters.layout })
+      // Only the filters: layout, scale and lanes are how the tasks are shown.
+      const { layout, scale, lanes } = this.filters
+      this.writeViewState({ ...parseTaskFilters({}), layout, scale, lanes })
     },
 
     toggleSort(key) {

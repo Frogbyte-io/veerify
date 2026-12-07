@@ -19913,7 +19913,7 @@ export const openapiPaths = {
                   "properties": {
                     "layout": {
                       "type": "string",
-                      "description": "project: board or list; all and mine: list"
+                      "description": "project: board, list or timeline; all and mine: list or timeline"
                     },
                     "grouping": {
                       "type": "string",
@@ -19926,6 +19926,24 @@ export const openapiPaths = {
                         "maxLength": 200
                       },
                       "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+                    },
+                    "timeline": {
+                      "type": "object",
+                      "description": "Used by the timeline layout",
+                      "properties": {
+                        "scale": {
+                          "type": "string",
+                          "enum": [
+                            "week",
+                            "month"
+                          ],
+                          "default": "week"
+                        },
+                        "lanes": {
+                          "type": "string",
+                          "description": "project: epic or assignee (default epic); all and mine: project or assignee (default project)"
+                        }
+                      }
                     },
                     "properties": {
                       "type": "array",

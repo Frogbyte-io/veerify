@@ -27,11 +27,6 @@ function fromUtc(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10)
 }
 
-export function isCalendarDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !DATE_PATTERN.test(value)) return false
-  return fromUtc(toUtc(value)) === value
-}
-
 export function addDays(date: string, days: number): string {
   return fromUtc(toUtc(date) + days * DAY_MS)
 }
