@@ -3,10 +3,11 @@ import { createError } from 'h3'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { taskComment, taskMention, type TaskCommentRow } from '~/server/database/schema/tasks'
+import { task, taskComment, taskMention, type TaskCommentRow } from '~/server/database/schema/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
+import { lockProjectTasks } from './counter'
 import { syncTaskMentions } from './mentions'
 
 export type TaskCommentDto = {
@@ -85,6 +86,13 @@ export async function createTaskComment(
   input: CreateTaskCommentInput
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
   const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+    // Same lock as softDeleteTask, so a comment never lands on a task deleted after the route loaded it.
+    await lockProjectTasks(tx, projectId)
+    const [live] = await tx
+      .select({ id: task.id })
+      .from(task)
+      .where(and(eq(task.id, taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
+    if (!live) fail(404, 'Task not found')
     const [inserted] = await tx
       .insert(taskComment)
       .values({

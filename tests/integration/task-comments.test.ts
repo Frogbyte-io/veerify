@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { project } from '../../server/database/schema/feedback'
+import { project, projectMember } from '../../server/database/schema/feedback'
 import { taskComment, taskMention } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import {
@@ -11,7 +12,8 @@ import {
   listTaskComments,
   updateTaskComment,
 } from '../../server/services/tasks/comments'
-import { createTask, createTaskDetailed, updateTask } from '../../server/services/tasks/tasks'
+import { createTask, createTaskDetailed, softDeleteTask, updateTask } from '../../server/services/tasks/tasks'
+import { filterProjectAccess } from '../../server/utils/project-access'
 import { formatMention } from '../../lib/task-mentions'
 import { taskFixture } from './task-fixtures'
 
@@ -125,6 +127,32 @@ describe('task comments and mentions (real Postgres)', () => {
     })
     const activity = await listTaskActivity(t.id)
     expect(activity.at(-1)).toMatchObject({ kind: 'comment_deleted', data: { commentId: comment.id } })
+  })
+
+  it('commenting on a task deleted after the route loaded it is 404 and stores nothing', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Gone' })
+    await softDeleteTask(f.proj.id, t.id)
+    await expect(createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' })).rejects.toMatchObject({
+      statusCode: 404,
+    })
+    expect(await listTaskComments(t.id)).toEqual([])
+  })
+
+  it('filterProjectAccess keeps only people who can open the project', async () => {
+    const all = [f.outsiderId, f.memberId, f.ownerId, 'nobody']
+    expect(await filterProjectAccess(f.other.id, all)).toEqual([f.memberId, f.ownerId])
+    await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.other.id))
+    try {
+      expect(await filterProjectAccess(f.other.id, all)).toEqual([f.ownerId])
+      await db
+        .insert(projectMember)
+        .values({ id: randomUUID(), projectId: f.other.id, userId: f.memberId, role: 'member' })
+      expect(await filterProjectAccess(f.other.id, all)).toEqual([f.memberId, f.ownerId])
+    } finally {
+      await db.delete(projectMember).where(eq(projectMember.projectId, f.other.id))
+      await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.other.id))
+    }
+    expect(await filterProjectAccess('missing-project', all)).toEqual([])
   })
 
   it('a comment id from another task is 404', async () => {
