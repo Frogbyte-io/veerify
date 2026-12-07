@@ -1,0 +1,191 @@
+import { randomInt } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { githubInstallation } from '../../server/database/schema/github'
+import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
+import { newInstallState, type InstallState } from '../../server/services/github/install-state'
+import { completeInstall, listInstallations, unlinkInstallation } from '../../server/services/github/installations'
+import { mockGithubFetch, TEST_GITHUB_APP_ID, TEST_GITHUB_ENV } from '../helpers/github-mock'
+import { taskFixture } from './task-fixtures'
+
+const config = readGithubAppConfig(TEST_GITHUB_ENV) as GithubAppConfig
+const REDIRECT = 'http://localhost:3000/api/github/app/authorize'
+const APP_ID = Number(TEST_GITHUB_APP_ID)
+
+/** Fake GitHub: the user can access `userInstallations`; `/app/installations/:id` knows `appInstallations`. */
+function fakeGithub(options: {
+  userInstallations: number[]
+  appInstallations?: Record<number, object>
+  code?: string
+}) {
+  const raw = (id: number) => ({
+    id,
+    app_id: APP_ID,
+    account: { id: id + 1, login: `acct-${id}`, type: 'Organization' },
+    repository_selection: 'selected',
+    suspended_at: null,
+  })
+  const routes: Parameters<typeof mockGithubFetch>[0] = {
+    'POST /login/oauth/access_token': (call) => ({
+      body: call.body.code === (options.code ?? 'good-code') ? { access_token: 'ghu_user' } : { error: 'bad_code' },
+    }),
+    'GET /user/installations': (call) =>
+      call.headers.Authorization === 'Bearer ghu_user'
+        ? { body: { total_count: 1, installations: options.userInstallations.map(raw) } }
+        : { status: 401 },
+    'DELETE /applications/Iv23liTEST/token': { status: 204 },
+  }
+  for (const id of options.userInstallations) {
+    routes[`GET /app/installations/${id}`] = { body: { ...raw(id), ...(options.appInstallations?.[id] ?? {}) } }
+  }
+  return mockGithubFetch(routes)
+}
+
+describe('GitHub App installations (real Postgres, fake GitHub)', () => {
+  const fx = taskFixture('gh_install')
+  const ids = Array.from({ length: 6 }, () => randomInt(1e12, 2 ** 47))
+
+  function pending(userId: string, installationId?: number, organizationId = fx.orgId): InstallState {
+    return { ...newInstallState({ userId, organizationId }), installationId }
+  }
+
+  async function rows(installationId: number) {
+    return db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationId))
+  }
+
+  beforeAll(fx.setup)
+  afterAll(fx.teardown)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('links an installation the workspace admin can access on GitHub, and revokes the OAuth token', async () => {
+    const { calls } = fakeGithub({ userInstallations: [ids[0]] })
+    const state = pending(fx.ownerId, ids[0])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+
+    const [row] = await rows(ids[0])
+    expect(row).toMatchObject({
+      organizationId: fx.orgId,
+      accountLogin: `acct-${ids[0]}`,
+      accountType: 'Organization',
+      repositorySelection: 'selected',
+      suspendedAt: null,
+      linkedByUserId: fx.ownerId,
+    })
+    expect(calls.find((c) => c.url.pathname === '/login/oauth/access_token')?.body).toMatchObject({
+      client_id: 'Iv23liTEST',
+      redirect_uri: REDIRECT,
+    })
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', body: { access_token: 'ghu_user' } })
+
+    const listed = await listInstallations(fx.orgId, config)
+    expect(listed).toContainEqual(
+      expect.objectContaining({
+        installationId: ids[0],
+        suspended: false,
+        settingsUrl: `https://github.com/organizations/acct-${ids[0]}/settings/installations/${ids[0]}`,
+      })
+    )
+  })
+
+  it('refuses an installation GitHub does not list for the user, and writes nothing', async () => {
+    fakeGithub({ userInstallations: [ids[2]] })
+    const state = pending(fx.ownerId, ids[1])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('denied')
+    expect(await rows(ids[1])).toHaveLength(0)
+  })
+
+  it('refuses an installation of another App', async () => {
+    fakeGithub({ userInstallations: [ids[1]], appInstallations: { [ids[1]]: { app_id: 1 } } })
+    const state = pending(fx.ownerId, ids[1])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('denied')
+    expect(await rows(ids[1])).toHaveLength(0)
+  })
+
+  it('refuses a wrong state, another user, no pending install, a cancelled or bad code', async () => {
+    const { calls } = fakeGithub({ userInstallations: [ids[1]] })
+    const state = pending(fx.ownerId, ids[1])
+    const good = { code: 'good-code', state: state.nonce }
+    await expect(completeInstall(config, state, fx.ownerId, { ...good, state: 'x' }, REDIRECT)).resolves.toBe('expired')
+    await expect(completeInstall(config, state, fx.memberId, good, REDIRECT)).resolves.toBe('expired')
+    await expect(completeInstall(config, null, fx.ownerId, good, REDIRECT)).resolves.toBe('expired')
+    await expect(completeInstall(config, state, null, good, REDIRECT)).resolves.toBe('expired')
+    await expect(
+      completeInstall(config, state, fx.ownerId, { state: state.nonce, error: 'access_denied' }, REDIRECT)
+    ).resolves.toBe('cancelled')
+    const noCandidate = pending(fx.ownerId)
+    await expect(
+      completeInstall(config, noCandidate, fx.ownerId, { code: 'good-code', state: noCandidate.nonce }, REDIRECT)
+    ).resolves.toBe('cancelled')
+    expect(calls).toHaveLength(0)
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'stolen', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('failed')
+    expect(await rows(ids[1])).toHaveLength(0)
+  })
+
+  it('refuses a user who is no longer a workspace admin before calling GitHub', async () => {
+    const { calls } = fakeGithub({ userInstallations: [ids[1]] })
+    const state = pending(fx.memberId, ids[1])
+    await expect(
+      completeInstall(config, state, fx.memberId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('denied')
+    expect(calls).toHaveLength(0)
+    const foreign = pending(fx.outsiderId, ids[1], fx.orgId)
+    await expect(
+      completeInstall(config, foreign, fx.outsiderId, { code: 'good-code', state: foreign.nonce }, REDIRECT)
+    ).resolves.toBe('denied')
+  })
+
+  it('reports an installation of another workspace as taken, and relinking updates details', async () => {
+    fakeGithub({ userInstallations: [ids[0]] })
+    const other = pending(fx.outsiderId, ids[0], fx.otherOrgId)
+    await expect(
+      completeInstall(config, other, fx.outsiderId, { code: 'good-code', state: other.nonce }, REDIRECT)
+    ).resolves.toBe('taken')
+    expect((await rows(ids[0]))[0].organizationId).toBe(fx.orgId)
+
+    fakeGithub({
+      userInstallations: [ids[0]],
+      appInstallations: {
+        [ids[0]]: { account: { id: 5, login: 'renamed', type: 'User' }, suspended_at: '2026-12-01T00:00:00Z' },
+      },
+    })
+    const again = pending(fx.ownerId, ids[0])
+    await expect(
+      completeInstall(config, again, fx.ownerId, { code: 'good-code', state: again.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    const [row] = await rows(ids[0])
+    expect(row).toMatchObject({ accountLogin: 'renamed', accountType: 'User' })
+    expect(row.suspendedAt).not.toBeNull()
+    expect((await listInstallations(fx.orgId, config)).find((i) => i.installationId === ids[0])).toMatchObject({
+      suspended: true,
+      settingsUrl: `https://github.com/settings/installations/${ids[0]}`,
+    })
+  })
+
+  it('reports GitHub errors as failed', async () => {
+    mockGithubFetch({ 'POST /login/oauth/access_token': { status: 502 } })
+    const state = pending(fx.ownerId, ids[3])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('failed')
+  })
+
+  it('unlinks only an installation of the given workspace', async () => {
+    const [row] = await rows(ids[0])
+    await expect(unlinkInstallation(fx.otherOrgId, row.id)).rejects.toMatchObject({ statusCode: 404 })
+    await unlinkInstallation(fx.orgId, row.id)
+    expect(await rows(ids[0])).toHaveLength(0)
+    await expect(unlinkInstallation(fx.orgId, row.id)).rejects.toMatchObject({ statusCode: 404 })
+  })
+})

@@ -2931,6 +2931,88 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/github/app/authorize": {
+    "get": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "GitHub App install check (OAuth callback)",
+      "description": "GitHub's OAuth callback for the install flow. Links the pending installation to the workspace only when the `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub lists the installation among the user's, and it belongs to this App. The OAuth token is only used for that check and then revoked. Ends at `/tasks/settings?github=<outcome>` (connected, cancelled, requested, denied, taken, expired, failed). Not an API for clients.\n",
+      "operationId": "githubAppAuthorize",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "code",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "state",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "error",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "302": {
+          "description": "Back to Tasks settings with the outcome"
+        }
+      }
+    }
+  },
+  "/api/github/app/setup": {
+    "get": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "GitHub App Setup URL",
+      "description": "GitHub sends the browser here after the Veerify GitHub App is installed or its settings are saved. Continues the install started from Tasks settings (it needs that flow's cookie and the same signed-in user): the installation id is kept only as a candidate and the browser goes on to GitHub's OAuth page, so GitHub can confirm the user may access the installation. Otherwise ends at `/tasks/settings?github=<outcome>`. Not an API for clients.\n",
+      "operationId": "githubAppSetup",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "installation_id",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "setup_action",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "install",
+              "update",
+              "request"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "state",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "302": {
+          "description": "To GitHub's OAuth page",
+          "or back to Tasks settings with the outcome": null
+        }
+      }
+    }
+  },
   "/api/github/issues": {
     "get": {
       "tags": [
@@ -20201,6 +20283,143 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or epic not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get the project's GitHub setup",
+      "description": "Whether the GitHub App is set up on this server, and the GitHub App installations linked to the project's workspace (account, type, repository selection, suspended, a link to the installation's settings on GitHub). `canManageInstallations` is true for workspace owners and admins signed in with a browser session. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskGithubSetup",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "configured, appSlug, canManageInstallations, installations[]"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/install": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Start installing the GitHub App",
+      "description": "Starts connecting a GitHub account or organization to the project's workspace: returns the GitHub page that installs the Veerify GitHub App and sets a short-lived cookie for the rest of the flow (GitHub's Setup URL and an OAuth check that the signed-in user can access the installation). Open `url` in the same browser. Workspace owners and admins only, signed in with a browser session (403 for personal API keys); the Tasks tool must be on.\n",
+      "operationId": "startTaskGithubInstall",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ url }: the GitHub install page"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a workspace owner or admin",
+          "an API key": null,
+          "a cross-site request": null,
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/installations/{installationId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Disconnect a GitHub installation",
+      "description": "Removes a GitHub App installation from the project's workspace. The App stays installed on GitHub; uninstall it from the installation's settings page on GitHub. `installationId` is the Veerify id from GET /api/tasks/projects/{projectId}/github. Workspace owners and admins only, signed in with a browser session (403 for personal API keys); the Tasks tool must be on.\n",
+      "operationId": "deleteTaskGithubInstallation",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "installationId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Disconnected"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a workspace owner or admin",
+          "an API key": null,
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project or installation not found in this workspace"
         }
       }
     }

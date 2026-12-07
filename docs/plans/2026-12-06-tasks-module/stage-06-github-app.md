@@ -64,7 +64,7 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
     `github_issue_link` shape is Stage 07's, so the name is free by then).
 - **Install flow (interactive session, workspace owner/admin only):**
   1. `POST /api/tasks/projects/{projectId}/github/install` checks the caller administers the project's workspace,
-     sets a short-lived signed cookie (`veerify_github_install`: user, workspace, project, nonce, 15 minutes,
+     sets a short-lived signed cookie (`veerify_github_install`: user, workspace, nonce, 15 minutes,
      httpOnly, SameSite=Lax) and returns `https://github.com/apps/<slug>/installations/new?state=<nonce>`.
   2. GitHub sends the browser to the **Setup URL** `GET /api/github/app/setup?installation_id&setup_action&state`.
      The handler requires the same signed-in user as the cookie and a matching `state` when GitHub sends one, keeps
