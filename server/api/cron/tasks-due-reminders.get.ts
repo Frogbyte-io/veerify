@@ -3,7 +3,7 @@
  * /api/cron/tasks-due-reminders:
  *   get:
  *     tags: [Internal]
- *     summary: Send due-date reminders for tasks
+ *     summary: Send due-date and custom reminders for tasks
  *     operationId: cronTasksDueReminders
  *     responses:
  *       200: { description: Due-date reminder pass executed }

@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { task, taskAssignee, taskFeedbackLink, taskKeyRedirect, taskMention } from '~/server/database/schema/tasks'
+import {
+  task,
+  taskAssignee,
+  taskFeedbackLink,
+  taskKeyRedirect,
+  taskMention,
+  taskReminder,
+} from '~/server/database/schema/tasks'
 import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
@@ -97,6 +104,10 @@ export async function transferToPersonal(
     await tx.delete(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
     await tx.delete(taskMention).where(eq(taskMention.taskId, taskId))
     await keepOnlyFollower(tx, taskId, actor.id)
+    // Other people's reminders could never be sent any more.
+    await tx
+      .delete(taskReminder)
+      .where(and(eq(taskReminder.taskId, taskId), ne(taskReminder.userId, actor.id), isNull(taskReminder.sentAt)))
     const [updated] = await tx
       .update(task)
       .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: new Date() })

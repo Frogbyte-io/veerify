@@ -194,6 +194,14 @@ export const addTaskLinkSchema = z.object({
   title: z.string().trim().max(200, 'Title must be 200 characters or fewer').optional(),
 })
 
+/** A custom reminder: an instant with its offset, e.g. from a local date and time in the browser. */
+export const createTaskReminderSchema = z.object({
+  remindAt: z
+    .string()
+    .datetime({ offset: true, message: 'Use an ISO date and time' })
+    .transform((value) => new Date(value)),
+})
+
 /** A project view names its project; All projects and My tasks views belong to the active workspace. */
 const viewTarget = <T extends { scope: string; projectId?: string }>(value: T, ctx: z.RefinementCtx) => {
   if (value.scope === 'project' && !value.projectId) {

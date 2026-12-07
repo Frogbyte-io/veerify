@@ -29,6 +29,8 @@ export type NotificationType =
   | 'task_activity'
   /** A task of theirs is due today (`server/services/tasks/reminders.ts`). */
   | 'task_due'
+  /** A reminder the user set on a task (`server/services/tasks/custom-reminders.ts`); no toggle: they asked for it. */
+  | 'task_reminder'
 
 /**
  * Which user preference key gates each notification type.

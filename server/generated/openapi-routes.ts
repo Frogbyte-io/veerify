@@ -872,7 +872,7 @@ export const openapiPaths = {
       "tags": [
         "Internal"
       ],
-      "summary": "Send due-date reminders for tasks",
+      "summary": "Send due-date and custom reminders for tasks",
       "operationId": "cronTasksDueReminders",
       "responses": {
         "200": {
@@ -19568,6 +19568,191 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/reminders": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List my reminders on a task",
+      "description": "The caller's own pending reminders on the task (nobody sees anyone else's), soonest first. Any project member (or the owner of a personal task); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskReminders",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of reminders: id, remindAt (ISO instant)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or reminder not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Remind me about a task",
+      "description": "Adds a reminder for the caller at `remindAt` (in the future; at most 20 pending per person and task). The reminder job sends it as an in-app notification within about 5 minutes of that time, unless the task is Done or deleted by then. Any project member (or the owner of a personal task); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskReminder",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "remindAt"
+              ],
+              "properties": {
+                "remindAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "ISO date and time with offset"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The reminder: id, remindAt"
+        },
+        "400": {
+          "description": "Validation failed, a time in the past, or too many reminders"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or reminder not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/reminders/{reminderId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete my reminder",
+      "description": "Removes one of the caller's pending reminders on the task. Any project member (or the owner of a personal task); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskReminder",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "path",
+          "name": "reminderId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or reminder not found"
         }
       }
     }
