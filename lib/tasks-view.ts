@@ -249,6 +249,16 @@ export function myTaskListParams(filters: MyTaskFilters, offset: number): Record
 
 export type TaskGroup<T> = { id: string; label: string; tasks: T[] }
 
+type ProjectLabelSource = { name: string; organizationName?: string | null }
+
+/** A project's name, with its workspace when `projects` come from more than one workspace. */
+export function projectLabelAmong(project: ProjectLabelSource, projects: readonly ProjectLabelSource[]): string {
+  const workspaces = new Set(projects.map((item) => item.organizationName ?? ''))
+  return workspaces.size > 1 && project.organizationName
+    ? `${project.name} · ${project.organizationName}`
+    : project.name
+}
+
 /**
  * Tasks by project, in the order of `projects`, with personal tasks first; projects without tasks are left
  * out. Labels carry the workspace when the projects come from more than one.
@@ -257,14 +267,11 @@ export function groupTasksByProject<T extends { projectId: string | null }>(
   tasks: readonly T[],
   projects: readonly { id: string; name: string; organizationName?: string | null }[]
 ): TaskGroup<T>[] {
-  const workspaces = new Set(projects.map((project) => project.organizationName ?? ''))
-  const label = (project: { name: string; organizationName?: string | null }) =>
-    workspaces.size > 1 && project.organizationName ? `${project.name} · ${project.organizationName}` : project.name
   const groups: TaskGroup<T>[] = [
     { id: 'personal', label: 'Personal', tasks: tasks.filter((task) => task.projectId === null) },
     ...projects.map((project) => ({
       id: project.id,
-      label: label(project),
+      label: projectLabelAmong(project, projects),
       tasks: tasks.filter((task) => task.projectId === project.id),
     })),
   ]

@@ -243,6 +243,12 @@ describe('grouping tasks across projects', () => {
     expect(oneWorkspace[0]!.label).toBe('App')
   })
 
+  it('labels a project with its workspace only when the projects span workspaces', async () => {
+    const { projectLabelAmong } = await import('~/lib/tasks-view')
+    expect(projectLabelAmong(projects[0]!, projects)).toBe('Veerify · Acme')
+    expect(projectLabelAmong(projects[0]!, projects.slice(0, 1))).toBe('Veerify')
+  })
+
   it('groups by status in board order', async () => {
     const { groupTasksByStatus } = await import('~/lib/tasks-view')
     expect(groupTasksByStatus(tasks).map((g) => [g.id, g.label, g.tasks.map((t) => t.id)])).toEqual([

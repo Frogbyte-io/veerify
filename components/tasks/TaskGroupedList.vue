@@ -36,7 +36,7 @@
 
 <script>
 import { TASK_STATUS_LABELS } from '~/lib/tasks'
-import { taskHref } from '~/lib/tasks-view'
+import { projectLabelAmong, taskHref } from '~/lib/tasks-view'
 
 /**
  * Tasks from several projects (and personal ones) in titled groups. Rows link to the task page in the task's
@@ -59,7 +59,8 @@ export default {
     },
     projectLabel(task) {
       if (!task.projectId) return 'Personal'
-      return this.projects.find((project) => project.id === task.projectId)?.name || ''
+      const project = this.projects.find((item) => item.id === task.projectId)
+      return project ? projectLabelAmong(project, this.projects) : ''
     },
   },
 }
