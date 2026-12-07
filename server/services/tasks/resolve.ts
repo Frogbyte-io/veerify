@@ -3,7 +3,7 @@ import { db } from '~/server/database/drizzle'
 import { task, taskKeyRedirect, taskProjectSettings } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey, parseTaskRef, PERSONAL_SPACE, PERSONAL_TASK_KEY } from '~/lib/tasks'
-import { getProjectById, resolveProjectRole } from '~/server/utils/project-access'
+import { getOrganizationRole, getProjectById, resolveProjectRole } from '~/server/utils/project-access'
 
 export type ResolvedTaskKey = { projectId: string; taskId: string; key: string }
 
@@ -57,9 +57,9 @@ async function taskIdAt(
 
 /**
  * The task a key names for this caller, with its current key. `ME-n` is the caller's own personal task; any
- * other key is looked up among the projects of `organizationId`. A key the task left behind (moved between
- * personal and a project) is followed to the task's current place, but only when the caller can open it there,
- * so an old key never tells anyone else where the task went.
+ * other key is looked up among the projects of `organizationId`, which the caller must still belong to. A key the
+ * task left behind (moved between personal and a project) is followed to the task's current place, but only when
+ * the caller can open it there, so an old key never tells anyone else where the task went.
  */
 export async function resolveTaskKey(
   userId: string,
@@ -73,7 +73,8 @@ export async function resolveTaskKey(
   if (parsed.key === PERSONAL_TASK_KEY) {
     taskId = await taskIdAt({ ownerUserId: userId }, parsed.number)
   } else {
-    if (!organizationId) return null
+    // The session's workspace is only a hint: look in it only while the caller is still a member.
+    if (!organizationId || !(await getOrganizationRole(organizationId, userId))) return null
     const [settings] = await db
       .select({ projectId: taskProjectSettings.projectId })
       .from(taskProjectSettings)
