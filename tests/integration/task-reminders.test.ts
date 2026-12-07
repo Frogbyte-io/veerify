@@ -8,6 +8,7 @@ import { notification } from '../../server/database/schema/notifications'
 import { task as taskTable, taskReminder } from '../../server/database/schema/tasks'
 import { runTaskDueReminders } from '../../server/services/tasks/reminders'
 import { createPersonalTask, createTask, updateTask } from '../../server/services/tasks/tasks'
+import { transferToPersonal } from '../../server/services/tasks/transfer'
 import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_reminders')
@@ -140,6 +141,39 @@ describe('due-date reminders (real Postgres)', () => {
 
     await runTaskDueReminders(NOW)
     expect(await dueNotes(f.memberId)).toEqual([expect.objectContaining({ title: `${t.key} is due today` })])
+  })
+
+  it('re-checks the task at claim time: one moved to personal after the scan reminds no former assignee', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Secret', dueDate: TODAY, assigneeIds: [f.memberId] })
+    let moved = false
+    await runTaskDueReminders(NOW, {
+      beforeClaim: async () => {
+        if (moved) return
+        moved = true
+        await transferToPersonal(f.proj.id, t.id, { id: f.ownerId, canManage: true })
+      },
+    })
+    expect(moved).toBe(true)
+    expect(await dueNotes(f.memberId)).toEqual([])
+    expect(
+      await db
+        .select()
+        .from(taskReminder)
+        .where(and(eq(taskReminder.taskId, t.id), eq(taskReminder.userId, f.memberId)))
+    ).toEqual([])
+  })
+
+  it('re-checks at claim time: an assignee removed after the scan gets nothing', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Reassigned', dueDate: TODAY, assigneeIds: [f.memberId] })
+    let changed = false
+    await runTaskDueReminders(NOW, {
+      beforeClaim: async () => {
+        if (changed) return
+        changed = true
+        await updateTask(f.proj.id, t.id, f.ownerId, { assigneeIds: [] })
+      },
+    })
+    expect(await dueNotes(f.memberId)).toEqual([])
   })
 
   it('reminds the owner of a personal task', async () => {

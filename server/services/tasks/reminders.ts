@@ -15,6 +15,7 @@ import {
   type CreateNotificationParams,
 } from '~/server/utils/notifications'
 import { hasProjectAccess } from '~/server/utils/project-access'
+import { lockTaskSpaces, personalSpace, projectSpace } from './space'
 
 const logger = createLogger('tasks')
 
@@ -61,7 +62,11 @@ export function reminderDueNow(params: { dueDate: string; now: Date; timeZone: s
  * due date) and the notification are stored in one transaction, so a reminder goes out once, also with several
  * instances running the job, and one whose notification failed is tried again on the next run.
  */
-export async function runTaskDueReminders(now: Date = new Date()): Promise<{ sent: number }> {
+export async function runTaskDueReminders(
+  now: Date = new Date(),
+  /** Test seam: runs before each claim, to change a task between the scan and the claim. */
+  options: { beforeClaim?: () => Promise<void> } = {}
+): Promise<{ sent: number }> {
   // Every timezone's today is within a day of the UTC date.
   const utcToday = todayInZone('UTC', now)
   const tasks = await db
@@ -111,32 +116,57 @@ export async function runTaskDueReminders(now: Date = new Date()): Promise<{ sen
     .from(user)
     .where(inArray(user.id, [...new Set(pairs.map((pair) => pair.userId))]))
   const settingsById = new Map(users.map((u) => [u.id, u.settings]))
-  const access = new Map<string, boolean>()
 
   let sent = 0
   for (const { row, userId } of pairs) {
     try {
+      await options.beforeClaim?.()
       if (!settingsById.has(userId)) continue
       const settings = settingsById.get(userId) ?? null
       if (!prefersNotification(settings, 'task_due')) continue
       const { hour, timeZone } = reminderSettings(settings)
       if (!reminderDueNow({ dueDate: row.dueDate!, now, timeZone, hour })) continue
-      if (row.projectId) {
-        const accessKey = `${row.projectId}:${userId}`
-        if (!access.has(accessKey)) access.set(accessKey, await hasProjectAccess(row.projectId, userId))
-        if (!access.get(accessKey)) continue
-      }
-      const key = formatTaskKey(row.projectId ? (row.key ?? '') : PERSONAL_TASK_KEY, row.number)
-      const params: CreateNotificationParams = {
-        userId,
-        type: 'task_due',
-        title: `${key} is due today`,
-        body: row.title,
-        link: `/tasks/${key}`,
-        projectId: row.projectId ?? undefined,
-      }
-      // The claim and the notification commit together: a failed notification leaves the reminder for next time.
+      // Checked again under the task's space lock: the scan above may be stale by now (a transfer, an unassignment,
+      // a new due date, Tasks switched off or access removed), and the notification carries the task's title.
       const created = await db.transaction(async (tx) => {
+        await lockTaskSpaces(tx, [row.projectId ? projectSpace(row.projectId) : personalSpace(row.ownerUserId!)])
+        const [live] = await tx
+          .select({
+            projectId: task.projectId,
+            ownerUserId: task.ownerUserId,
+            number: task.number,
+            title: task.title,
+            status: task.status,
+            dueDate: task.dueDate,
+            deletedAt: task.deletedAt,
+            key: taskProjectSettings.key,
+            projectSettings: project.settings,
+          })
+          .from(task)
+          .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+          .leftJoin(project, eq(project.id, task.projectId))
+          .where(eq(task.id, row.id))
+        if (
+          !live ||
+          live.deletedAt ||
+          live.status === 'done' ||
+          live.dueDate !== row.dueDate ||
+          live.projectId !== row.projectId ||
+          live.ownerUserId !== row.ownerUserId
+        ) {
+          return null
+        }
+        if (live.projectId) {
+          if (!isModuleEnabled(live.projectSettings as Record<string, unknown> | null, 'tasksEnabled')) return null
+          const [assigned] = await tx
+            .select({ userId: taskAssignee.userId })
+            .from(taskAssignee)
+            .where(and(eq(taskAssignee.taskId, row.id), eq(taskAssignee.userId, userId)))
+          if (!assigned || !(await hasProjectAccess(live.projectId, userId, tx))) return null
+        } else if (live.ownerUserId !== userId) {
+          return null
+        }
+
         const claimed = await tx
           .insert(taskReminder)
           .values({
@@ -144,19 +174,29 @@ export async function runTaskDueReminders(now: Date = new Date()): Promise<{ sen
             taskId: row.id,
             userId,
             kind: 'due',
-            dueDate: row.dueDate,
+            dueDate: live.dueDate,
             remindAt: now,
             sentAt: now,
           })
           .onConflictDoNothing()
           .returning({ id: taskReminder.id })
         if (!claimed.length) return null
+        const key = formatTaskKey(live.projectId ? (live.key ?? '') : PERSONAL_TASK_KEY, live.number)
+        const params: CreateNotificationParams = {
+          userId,
+          type: 'task_due',
+          title: `${key} is due today`,
+          body: live.title,
+          link: `/tasks/${key}`,
+          projectId: live.projectId ?? undefined,
+        }
+        // The claim and the notification commit together: a failed notification leaves the reminder for next time.
         const inserted = await insertNotification(params, tx)
         if (!inserted) throw new Error('The notification was not stored')
-        return inserted
+        return { inserted, params }
       })
       if (!created) continue
-      announceNotification(created, params)
+      announceNotification(created.inserted, created.params)
       sent++
     } catch (error) {
       logger.error('Failed to send a task due reminder', {
