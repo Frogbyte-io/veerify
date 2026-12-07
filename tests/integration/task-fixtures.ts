@@ -4,17 +4,20 @@ import { inArray, sql } from 'drizzle-orm'
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
 import { product, project } from '../../server/database/schema/feedback'
+import { resolvePoolMax } from '../../server/database/connection-config'
 import type { Tx } from '../../server/services/tasks/counter'
 
 /**
  * Runs `hold` in a transaction that stays open, starts `contender`, waits until Postgres shows the
  * contender blocked by that transaction, then commits and returns how the contender settled. Fails if the
  * contender finishes or is not seen waiting within 5 s. Always commits and drains both before returning.
+ * Needs three pooled connections (holder, contender, poll); fails at once with fewer instead of hanging.
  */
 export async function settleBlockedBehind<T>(
   hold: (tx: Tx) => Promise<void>,
   contender: () => Promise<T>
 ): Promise<PromiseSettledResult<T>> {
+  if (resolvePoolMax() < 3) throw new Error('settleBlockedBehind needs PG_POOL_MAX of at least 3')
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
   let holderPid!: (pid: number) => void
