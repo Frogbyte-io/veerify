@@ -814,6 +814,7 @@
 import { VueDraggable } from 'vue-draggable-plus'
 import { cn } from '~/lib/utils'
 import { cachedActiveProject, loadActiveProject } from '~/lib/active-project'
+import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import {
   defaultCreateProjectId,
   mergeScopeStatuses,
@@ -1017,9 +1018,28 @@ export default {
         }
       })
     },
+    /** The dialog the "Add feedback" button opens can open now. */
+    createReady() {
+      return !this.isLoading && !this.error && this.isFeedbackView && this.canCreateFeedback
+    },
+    /** The palette's New feedback opens this page's dialog instead of reloading the page. */
+    paletteCommands() {
+      if (!this.createReady) return {}
+      return { handlers: { 'feedback.new': { run: () => this.openCreateDialog() } } }
+    },
   },
 
   watch: {
+    paletteCommands: {
+      handler(commands) {
+        setPageCommands(this, commands)
+      },
+      immediate: true,
+    },
+    // `?new=1` (the palette's New feedback from another page) opens the dialog once the page can.
+    // Immediate: with a warm project cache the page can be ready from its first render.
+    createReady: { handler: 'openCreateFromQuery', immediate: true },
+    '$route.query.new': 'openCreateFromQuery',
     // The sidebar links to /feedback?product=<slug>: react to query changes while mounted
     productFilterId() {
       if (this.project) this.onFilterScopeChange()
@@ -1040,6 +1060,7 @@ export default {
   },
 
   beforeUnmount() {
+    clearPageCommands(this)
     if (import.meta.client) {
       window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.initProjectContext)
     }
@@ -1123,6 +1144,14 @@ export default {
       if (slug) query.product = slug
       else delete query.product
       this.$router.replace({ query }).catch(() => {})
+    },
+
+    openCreateFromQuery() {
+      if (!this.createReady || this.$route.query.new !== '1') return
+      const query = { ...this.$route.query }
+      delete query.new
+      this.$router.replace({ query }).catch(() => {})
+      this.openCreateDialog()
     },
 
     async initProjectContext() {
