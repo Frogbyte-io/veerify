@@ -58,7 +58,7 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
     `Organization`), `repository_selection` (`all` / `selected`), `suspended_at`, `linked_by_user_id` (set null),
     timestamps.
   - `github_webhook_delivery`: `delivery_id` (primary key, GitHub's `X-GitHub-Delivery`), `event`, `action`,
-    `installation_id`, `received_at`, `processed_at`. 06 stores only the events it handles; Stage 07 adds issue
+    `installation_id`, `processed_at`. 06 stores only the events it handles; Stage 07 adds issue
     events and a pruning job.
   - The old `github_integration` / `github_issue_link` stay until 06C drops them in one migration (the new
     `github_issue_link` shape is Stage 07's, so the name is free by then).
@@ -97,8 +97,8 @@ application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, a 15 s timeout
     `installation_repositories` (refreshes repository selection; 06B also marks connections). `installation.created`
     links nothing: only the verified flow links an installation to a workspace. Events for installations no
     workspace has linked are acknowledged and ignored.
-  - **Idempotency:** one transaction inserts the delivery row (`on conflict do update … where processed_at is null`),
-    applies the event, and sets `processed_at`. A delivery already processed answers 200 `{ duplicate: true }`; a
+  - **Idempotency:** one transaction inserts the delivery row (`on conflict do nothing`; a
+    concurrent copy waits on the key and then finds it) and applies the event. A delivery already processed answers 200 `{ duplicate: true }`; a
     failure rolls everything back and answers 500, so a GitHub redelivery (same delivery id) is processed again.
   - Every other event (issues, comments) answers 202 `{ ignored: true }` without storing anything until Stage 07.
 - **Routes** live under `/api/tasks/projects/{projectId}/github/…` (the Tasks settings page works per project, and
