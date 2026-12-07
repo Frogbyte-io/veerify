@@ -44,6 +44,8 @@ describe('task input', () => {
 
   it('limits done retention to 1..365 days', () => {
     expect(updateTaskSettingsSchema.safeParse({ doneRetentionDays: 0 }).success).toBe(false)
+    expect(updateTaskSettingsSchema.safeParse({ doneRetentionDays: 1 }).success).toBe(true)
     expect(updateTaskSettingsSchema.safeParse({ doneRetentionDays: 365 }).success).toBe(true)
+    expect(updateTaskSettingsSchema.safeParse({ doneRetentionDays: 366 }).success).toBe(false)
   })
 })
