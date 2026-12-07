@@ -42,6 +42,12 @@
  *       - in: query
  *         name: board
  *         schema: { type: string, enum: ['1'] }
+ *       - in: query
+ *         name: due
+ *         schema: { type: string, enum: [overdue, today, next7, later, none], description: "Due bucket: overdue (before today, not Done), today, next7 (tomorrow to today + 7), later, none (no due date)" }
+ *       - in: query
+ *         name: today
+ *         schema: { type: string, format: date, description: "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing" }
  *     responses:
  *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }

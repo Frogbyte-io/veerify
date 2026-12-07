@@ -9,6 +9,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lte,
   max,
   ne,
   notExists,
@@ -29,6 +30,8 @@ import {
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
+import { dueRange, type DueFilter } from '~/lib/task-due'
+import { todayInZone } from '~/lib/task-timeline'
 import {
   formatEpicKey,
   formatTaskKey,
@@ -112,6 +115,18 @@ function notFound(): never {
     statusMessage: 'Not Found',
     data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
   })
+}
+
+/** Conditions for a `due` filter measured from `today` (the viewer's calendar date; the UTC date by default). */
+function dueConditions(filter: DueFilter | undefined, today: string | undefined): SQL[] {
+  if (!filter) return []
+  const range = dueRange(filter, today ?? todayInZone('UTC'))
+  if (range.none) return [isNull(task.dueDate)]
+  const conditions: SQL[] = [isNotNull(task.dueDate)]
+  if (range.from) conditions.push(gte(task.dueDate, range.from))
+  if (range.to) conditions.push(lte(task.dueDate, range.to))
+  if (range.open) conditions.push(ne(task.status, 'done'))
+  return conditions
 }
 
 async function getSettings(projectId: string) {
@@ -354,6 +369,7 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
   if (query.status?.length) conditions.push(inArray(task.status, query.status))
   if (query.type) conditions.push(eq(task.type, query.type))
   if (query.priority) conditions.push(eq(task.priority, query.priority))
+  conditions.push(...dueConditions(query.due, query.today))
   if (query.epic === 'none') conditions.push(isNull(task.epicId))
   else if (query.epic) conditions.push(eq(task.epicId, query.epic))
   if (query.feedback) {
@@ -563,6 +579,9 @@ export type AcrossFilters = {
   assignee?: string
   /** Hide Done tasks older than each project's own Done retention (14 days for personal tasks). */
   board?: boolean
+  /** A due bucket, measured from `today` (the viewer's calendar date). */
+  due?: DueFilter
+  today?: string
 }
 
 /**
@@ -595,6 +614,7 @@ export async function listTasksAcross(params: {
   if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))
+  conditions.push(...dueConditions(filters.due, filters.today))
   if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
   else if (filters.assignee === 'none') {
     conditions.push(

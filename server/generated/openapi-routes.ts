@@ -17779,6 +17779,30 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "due",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "overdue",
+              "today",
+              "next7",
+              "later",
+              "none"
+            ],
+            "description": "Due bucket: overdue (before today, not Done), today, next7 (tomorrow to today + 7), later, none (no due date)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing"
+          }
+        },
+        {
+          "in": "query",
           "name": "limit",
           "schema": {
             "type": "integer",
@@ -17872,6 +17896,30 @@ export const openapiPaths = {
               "story",
               "task"
             ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "due",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "overdue",
+              "today",
+              "next7",
+              "later",
+              "none"
+            ],
+            "description": "Due bucket: overdue (before today, not Done), today, next7 (tomorrow to today + 7), later, none (no due date)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing"
           }
         },
         {
@@ -18002,6 +18050,30 @@ export const openapiPaths = {
             "enum": [
               "1"
             ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "due",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "overdue",
+              "today",
+              "next7",
+              "later",
+              "none"
+            ],
+            "description": "Due bucket: overdue (before today, not Done), today, next7 (tomorrow to today + 7), later, none (no due date)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing"
           }
         }
       ],

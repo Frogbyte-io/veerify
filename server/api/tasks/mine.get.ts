@@ -30,6 +30,12 @@
  *         name: type
  *         schema: { type: string, enum: [bug, story, task] }
  *       - in: query
+ *         name: due
+ *         schema: { type: string, enum: [overdue, today, next7, later, none], description: "Due bucket: overdue (before today, not Done), today, next7 (tomorrow to today + 7), later, none (no due date)" }
+ *       - in: query
+ *         name: today
+ *         schema: { type: string, format: date, description: "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing" }
+ *       - in: query
  *         name: limit
  *         schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
  *       - in: query
@@ -78,7 +84,13 @@ export default defineEventHandler(async (event) => {
     projectIds: inView,
     personalOwnerId,
     actorUserId: userId,
-    filters: { assignee: query.assignee, status: query.status, type: query.type },
+    filters: {
+      assignee: query.assignee,
+      status: query.status,
+      type: query.type,
+      due: query.due,
+      today: query.today,
+    },
     limit: query.limit,
     offset: query.offset,
   })
