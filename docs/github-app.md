@@ -79,6 +79,17 @@ Known limitation: on the confirmation page path, GitHub checks the user's admin 
 press Continue. If those rights are removed on GitHub in the few minutes before they press Connect, the link still
 goes through (the install flow expires after 15 minutes).
 
+## Repositories and routing
+
+Project admins connect repositories in **Tasks settings → GitHub repositories**. The picker lists the repositories
+the workspace's connected GitHub accounts give the app access to (read from GitHub with each installation's token);
+Veerify connects a repository only if GitHub lists it for the workspace. The first project that connects a repository
+is its default; another project can take the default over.
+
+A new issue goes to the project whose label filter (one label name, any case) it carries, the oldest connection
+first; otherwise to the repository's default project; otherwise nowhere. Repositories removed from the app's access
+on GitHub show "Access lost" and route nothing until they are added back.
+
 ## Webhooks
 
 `POST /api/github/app/webhook` checks `X-Hub-Signature-256` on the raw body (HMAC-SHA256, constant-time) before
