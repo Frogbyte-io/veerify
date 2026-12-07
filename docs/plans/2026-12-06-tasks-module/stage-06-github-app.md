@@ -343,6 +343,8 @@ test `tests/github-app-config.test.ts`.
   linked to the **project's** workspace (not suspended) with that installation's token
   (`GET /installation/repositories`, 100 per page, at most 10 pages per installation) and connects the repository
   only if one of them lists it, recording that installation. A repository GitHub does not list for the workspace is 404. The repository picker shows exactly that list.
+  An installation already suspended when the repositories are listed is skipped, so connecting one of its
+  repositories is 404; a suspension detected only under the installation lock, after the listing, is 409.
 - **Locking:** every connection write (connect, label filter, make default, disconnect) runs in one transaction that
   first locks the `github_installation` row (`for update`; all writes for that installation's repositories
   serialize, which keeps the one-default rule under concurrency), checks the installation still exists and is not
