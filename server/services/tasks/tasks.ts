@@ -56,6 +56,7 @@ import {
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
+import { addTaskFollowers } from './followers'
 import { linkTaskFeedback } from './feedback-links'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
@@ -309,6 +310,8 @@ export async function createTaskDetailed(
     if (input.assigneeIds?.length) {
       await tx.insert(taskAssignee).values(input.assigneeIds.map((userId) => ({ taskId: inserted!.id, userId })))
     }
+    // The creator and the assignees follow the task.
+    await addTaskFollowers(tx, inserted!.id, [actorUserId, ...(input.assigneeIds ?? [])])
     await recordTaskActivity(tx, inserted!.id, actorUserId, [{ kind: 'created', data: {} }])
     if (input.feedbackId) await linkTaskFeedback(project.id, inserted!.id, input.feedbackId, actorUserId, tx)
     if (inserted!.description) {
@@ -355,6 +358,8 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
       })
       .returning()
     await recordTaskActivity(tx, inserted!.id, userId, [{ kind: 'created', data: {} }])
+    // The owner follows, so the task keeps them informed once it moves into a project.
+    await addTaskFollowers(tx, inserted!.id, [userId])
     return inserted!
   })
   return taskToDto(space, row)
@@ -431,7 +436,13 @@ export async function updateTask(
   taskId: string,
   actorUserId: string,
   patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string }
-): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
+): Promise<{
+  task: TaskDto
+  addedAssigneeIds: string[]
+  mentionedUserIds: string[]
+  /** What this write changed, as seen under the lock (for follower notifications). */
+  changed: { status: boolean; assignees: boolean }
+}> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null
   if (projectId) await assertAssignable(projectId, patch.assigneeIds)
@@ -440,6 +451,7 @@ export async function updateTask(
   const { assigneeIds, feedbackId: _feedbackId, ...fields } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
+  const changed = { status: false, assignees: false }
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -463,9 +475,11 @@ export async function updateTask(
       })
       .where(eq(task.id, taskId))
       .returning()
+    changed.status = updated!.status !== existing.status
     if (assigneeIds) {
       addedAssigneeIds = assigneeIds.filter((id) => !current.includes(id))
       const removed = current.filter((id) => !assigneeIds.includes(id))
+      changed.assignees = addedAssigneeIds.length > 0 || removed.length > 0
       if (removed.length) {
         await tx.delete(taskAssignee).where(and(eq(taskAssignee.taskId, taskId), inArray(taskAssignee.userId, removed)))
       }
@@ -474,6 +488,7 @@ export async function updateTask(
           .insert(taskAssignee)
           .values(addedAssigneeIds.map((userId) => ({ taskId, userId })))
           .onConflictDoNothing()
+        await addTaskFollowers(tx, taskId, addedAssigneeIds)
       }
     }
     await recordTaskActivity(
@@ -494,7 +509,7 @@ export async function updateTask(
     return updated!
   })
 
-  return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds }
+  return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds, changed }
 }
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */
@@ -504,7 +519,18 @@ export async function moveTask(
   input: MoveTaskInput,
   actorUserId: string | null = null
 ): Promise<TaskDto> {
+  return (await moveTaskDetailed(spaceRef, taskId, input, actorUserId)).task
+}
+
+/** `moveTask`, also telling whether the status changed (seen under the lock). */
+export async function moveTaskDetailed(
+  spaceRef: SpaceRef,
+  taskId: string,
+  input: MoveTaskInput,
+  actorUserId: string | null = null
+): Promise<{ task: TaskDto; statusChanged: boolean }> {
   const space = toSpace(spaceRef)
+  let statusChanged = false
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -546,7 +572,8 @@ export async function moveTask(
       })
       .where(eq(task.id, taskId))
       .returning()
-    if (existing.status !== input.status) {
+    statusChanged = existing.status !== input.status
+    if (statusChanged) {
       await recordTaskActivity(tx, taskId, actorUserId, [
         { kind: 'status_changed', data: { from: existing.status, to: input.status } },
       ])
@@ -554,7 +581,7 @@ export async function moveTask(
     return updated!
   })
 
-  return taskToDto(space, row)
+  return { task: await taskToDto(space, row), statusChanged }
 }
 
 export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {

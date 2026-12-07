@@ -4,17 +4,20 @@ const mocks = vi.hoisted(() => ({
   notifyUser: vi.fn(async () => null as unknown),
   publishRealtime: vi.fn(async () => {}),
   filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
+  followersToNotify: vi.fn(async () => [] as string[]),
 }))
 
 vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))
+vi.mock('~/server/services/tasks/followers', () => ({ followersToNotify: mocks.followersToNotify }))
 vi.mock('~/server/services/realtime', () => ({
   publishRealtime: mocks.publishRealtime,
   projectChannel: (projectId: string) => `project:${projectId}`,
 }))
 
-const { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } = await import('~/server/utils/task-realtime')
+const { notifyTaskAssigned, notifyTaskFollowers, notifyTaskMentioned, publishTasksChanged } =
+  await import('~/server/utils/task-realtime')
 
 const task = { id: 't3', key: 'VEER-3', title: 'Fix the login page' } as never
 const actor = { id: 'u-actor', name: 'Mara' }
@@ -25,6 +28,8 @@ beforeEach(() => {
   mocks.publishRealtime.mockReset()
   mocks.filterProjectAccess.mockReset()
   mocks.filterProjectAccess.mockImplementation(async (_projectId: string, userIds: string[]) => userIds)
+  mocks.followersToNotify.mockReset()
+  mocks.followersToNotify.mockResolvedValue([])
 })
 
 describe('notifyTaskAssigned', () => {
@@ -111,6 +116,46 @@ describe('notifyTaskMentioned', () => {
     mocks.notifyUser.mockRejectedValue(new Error('db down'))
     await expect(
       notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'hi' })
+    ).resolves.toBeUndefined()
+  })
+})
+
+describe('notifyTaskFollowers', () => {
+  it('asks for followers without the actor and the excluded people, and tells each of them', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1', 'u2'])
+    await notifyTaskFollowers({
+      task,
+      projectId: 'p1',
+      actor,
+      event: { kind: 'status', statusLabel: 'Done' },
+      exclude: ['u3'],
+    })
+    expect(mocks.followersToNotify).toHaveBeenCalledWith({ taskId: 't3', projectId: 'p1', exclude: ['u-actor', 'u3'] })
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(2)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u1', {
+      type: 'task_activity',
+      title: 'Mara moved VEER-3 to Done',
+      body: 'Fix the login page',
+      link: '/tasks/VEER-3',
+      projectId: 'p1',
+      actorUserId: 'u-actor',
+      actorName: 'Mara',
+    })
+  })
+
+  it('words comments and assignee changes', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1'])
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'comment', body: '@[Ann](user:u9) hi' } })
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
+    const calls = mocks.notifyUser.mock.calls as unknown as [string, { title: string; body: string }][]
+    expect(calls[0]![1]).toMatchObject({ title: 'Mara commented on VEER-3', body: '@Ann hi' })
+    expect(calls[1]![1]).toMatchObject({ title: 'Mara changed the assignees of VEER-3', body: 'Fix the login page' })
+  })
+
+  it('does not reject when looking up followers fails', async () => {
+    mocks.followersToNotify.mockRejectedValue(new Error('db down'))
+    await expect(
+      notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
     ).resolves.toBeUndefined()
   })
 })

@@ -11,7 +11,7 @@
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, marketingDigest" }
+ *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)" }
  *       401: { description: "Not authenticated" }
  */
 import { eq } from 'drizzle-orm'
@@ -37,6 +37,13 @@ const DEFAULT_PREFERENCES = {
   taskAssigned: true,
   // Being mentioned in a task description or comment.
   taskMentions: true,
+  // Status changes, comments and assignee changes on tasks the user follows.
+  taskFollowing: true,
+  // A reminder on the due date of tasks assigned to the user (and their personal tasks).
+  taskDueReminders: true,
+  // The local hour (0-23) due-date reminders are sent at, in `taskReminderTimeZone` (UTC until a browser sets it).
+  taskReminderHour: 9,
+  taskReminderTimeZone: null as string | null,
   // Daily Marketing mentions digest email (team admins only receive it)
   marketingDigest: true,
 }

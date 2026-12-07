@@ -27,6 +27,10 @@
  *               conversationMentions: { type: boolean }
  *               taskAssigned: { type: boolean }
  *               taskMentions: { type: boolean, description: "Being mentioned in a task description or comment" }
+ *               taskFollowing: { type: boolean, description: "Status changes, comments and assignee changes on tasks you follow" }
+ *               taskDueReminders: { type: boolean, description: "A reminder on the due date of your tasks" }
+ *               taskReminderHour: { type: integer, minimum: 0, maximum: 23, description: "Local hour due-date reminders are sent at (default 9)" }
+ *               taskReminderTimeZone: { type: string, description: "IANA timezone of due-date reminders, e.g. Europe/Oslo" }
  *               marketingDigest: { type: boolean, description: "Daily Marketing mentions digest email (team admins only receive it)" }
  *     responses:
  *       200: { description: "The full stored preferences object after the merge" }
@@ -38,6 +42,7 @@ import { eq, sql } from 'drizzle-orm'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { validateBody } from '~/server/utils/validation'
+import { isValidReportingTimezone } from '~/server/utils/support-reporting-calendar'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 
@@ -56,6 +61,14 @@ const preferencesSchema = z.object({
   conversationMentions: z.boolean().optional(),
   taskAssigned: z.boolean().optional(),
   taskMentions: z.boolean().optional(),
+  taskFollowing: z.boolean().optional(),
+  taskDueReminders: z.boolean().optional(),
+  taskReminderHour: z.number().int().min(0).max(23).optional(),
+  taskReminderTimeZone: z
+    .string()
+    .max(100)
+    .refine(isValidReportingTimezone, 'Unknown timezone')
+    .optional(),
   marketingDigest: z.boolean().optional(),
 })
 

@@ -7001,7 +7001,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, marketingDigest"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7061,6 +7061,24 @@ export const openapiPaths = {
                 "taskMentions": {
                   "type": "boolean",
                   "description": "Being mentioned in a task description or comment"
+                },
+                "taskFollowing": {
+                  "type": "boolean",
+                  "description": "Status changes, comments and assignee changes on tasks you follow"
+                },
+                "taskDueReminders": {
+                  "type": "boolean",
+                  "description": "A reminder on the due date of your tasks"
+                },
+                "taskReminderHour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 23,
+                  "description": "Local hour due-date reminders are sent at (default 9)"
+                },
+                "taskReminderTimeZone": {
+                  "type": "string",
+                  "description": "IANA timezone of due-date reminders, e.g. Europe/Oslo"
                 },
                 "marketingDigest": {
                   "type": "boolean",
@@ -19010,6 +19028,160 @@ export const openapiPaths = {
         },
         "400": {
           "description": "The project's feedback statuses have no completed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/follow": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Unfollow a task",
+      "description": "The caller stops following the task. Unfollowing a task they do not follow changes nothing. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "unfollowTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ following, followers }`: whether the caller follows the task, and every follower (id, name, image)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Follow a task",
+      "description": "The caller follows the task: they are notified of its status changes, comments (internal ones too) and assignee changes. Following again changes nothing. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "followTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ following, followers }`: whether the caller follows the task, and every follower (id, name, image)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/followers": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List task followers",
+      "description": "Who follows the task (they are notified of its status changes, comments and assignee changes), and whether the caller does. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskFollowers",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ following, followers }`: whether the caller follows the task, and every follower (id, name, image)"
         },
         "401": {
           "description": "Not authenticated"

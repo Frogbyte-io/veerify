@@ -14,12 +14,13 @@ const mocks = vi.hoisted(() => ({
   listTasks: vi.fn(),
   getTask: vi.fn(),
   updateTask: vi.fn(),
-  moveTask: vi.fn(),
+  moveTaskDetailed: vi.fn(),
   softDeleteTask: vi.fn(),
   resolveTaskKey: vi.fn(),
   ensureTaskSettings: vi.fn(),
   updateTaskSettings: vi.fn(),
   notifyTaskAssigned: vi.fn(),
+  notifyTaskFollowers: vi.fn(),
   publishTasksChanged: vi.fn(),
   requireAuth: vi.fn(),
   getProjectById: vi.fn(),
@@ -53,7 +54,7 @@ vi.mock('~/server/services/tasks/tasks', () => ({
   listTasks: mocks.listTasks,
   getTask: mocks.getTask,
   updateTask: mocks.updateTask,
-  moveTask: mocks.moveTask,
+  moveTaskDetailed: mocks.moveTaskDetailed,
   softDeleteTask: mocks.softDeleteTask,
 }))
 vi.mock('~/server/services/tasks/settings', () => ({
@@ -62,6 +63,7 @@ vi.mock('~/server/services/tasks/settings', () => ({
 }))
 vi.mock('~/server/utils/task-realtime', () => ({
   notifyTaskAssigned: mocks.notifyTaskAssigned,
+  notifyTaskFollowers: mocks.notifyTaskFollowers,
   publishTasksChanged: mocks.publishTasksChanged,
 }))
 vi.mock('~/server/utils/auth-middleware', () => ({
@@ -127,7 +129,12 @@ describe('task routes', () => {
   it('patch with new assignees notifies only the added ids', async () => {
     state.body = { assigneeIds: ['u2', 'u3'] }
     mocks.getTask.mockResolvedValue(dto)
-    mocks.updateTask.mockResolvedValue({ task: dto, addedAssigneeIds: ['u3'], mentionedUserIds: [] })
+    mocks.updateTask.mockResolvedValue({
+      task: dto,
+      addedAssigneeIds: ['u3'],
+      mentionedUserIds: [],
+      changed: { status: false, assignees: true },
+    })
     const handler = await route('projects/[projectId]/[taskRef]/index.patch')
     await expect(handler(event)).resolves.toEqual({ success: true, data: dto })
     expect(mocks.updateTask).toHaveBeenCalledWith('p1', 't1', 'u1', state.body)
@@ -136,6 +143,15 @@ describe('task routes', () => {
       projectId: 'p1',
       assigneeIds: ['u3'],
       actor: { id: 'u1', name: 'Mara' },
+    })
+    // Followers hear about the assignee change; the new assignee already got task_assigned.
+    expect(mocks.notifyTaskFollowers).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyTaskFollowers).toHaveBeenCalledWith({
+      task: dto,
+      projectId: 'p1',
+      actor: { id: 'u1', name: 'Mara' },
+      exclude: ['u3'],
+      event: { kind: 'assignees' },
     })
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
   })
@@ -162,12 +178,15 @@ describe('task routes', () => {
 
   it('move and delete publish', async () => {
     mocks.getTask.mockResolvedValue(dto)
-    mocks.moveTask.mockResolvedValue(dto)
+    mocks.moveTaskDetailed.mockResolvedValue({ task: { ...dto, status: 'todo' }, statusChanged: true })
     state.body = { status: 'todo', beforeId: 't0' }
     await (
       await route('projects/[projectId]/[taskRef]/move.post')
     )(event)
-    expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body, 'u1')
+    expect(mocks.moveTaskDetailed).toHaveBeenCalledWith('p1', 't1', state.body, 'u1')
+    expect(mocks.notifyTaskFollowers).toHaveBeenCalledWith(
+      expect.objectContaining({ event: { kind: 'status', statusLabel: 'Todo' } })
+    )
     await (
       await route('projects/[projectId]/[taskRef]/index.delete')
     )(event)

@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   removeTaskLink: vi.fn(),
   notifyTaskAssigned: vi.fn(),
   notifyTaskMentioned: vi.fn(),
+  notifyTaskFollowers: vi.fn(),
   publishTasksChanged: vi.fn(),
 }))
 
@@ -87,6 +88,7 @@ vi.mock('~/server/services/tasks/links', () => ({
 vi.mock('~/server/utils/task-realtime', () => ({
   notifyTaskAssigned: mocks.notifyTaskAssigned,
   notifyTaskMentioned: mocks.notifyTaskMentioned,
+  notifyTaskFollowers: mocks.notifyTaskFollowers,
   publishTasksChanged: mocks.publishTasksChanged,
 }))
 vi.mock('~/server/utils/validation', () => ({
@@ -184,6 +186,14 @@ describe('routes under a task', () => {
       actor,
       excerpt: comment.body,
     })
+    // Followers hear about the comment (internal too), except the people it mentions.
+    expect(mocks.notifyTaskFollowers).toHaveBeenCalledWith({
+      task,
+      projectId: 'p1',
+      actor,
+      event: { kind: 'comment', body: comment.body },
+      exclude: ['u2'],
+    })
   })
 
   it('a comment edit without new mentions notifies nobody', async () => {
@@ -269,7 +279,12 @@ describe('routes under a task', () => {
   it('task patch with a description notifies the newly mentioned ids', async () => {
     state.body = { description: '@[Ann](user:u2)' }
     const updated = { ...task, description: '@[Ann](user:u2)' }
-    mocks.updateTask.mockResolvedValue({ task: updated, addedAssigneeIds: [], mentionedUserIds: ['u2'] })
+    mocks.updateTask.mockResolvedValue({
+      task: updated,
+      addedAssigneeIds: [],
+      mentionedUserIds: ['u2'],
+      changed: { status: false, assignees: false },
+    })
     await (
       await route('projects/[projectId]/[taskRef]/index.patch')
     )(event)

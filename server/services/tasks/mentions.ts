@@ -7,6 +7,7 @@ import { parseMentions } from '~/lib/task-mentions'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
+import { addTaskFollowers } from './followers'
 
 const MAX_MENTIONS = 50
 
@@ -58,6 +59,12 @@ export async function syncTaskMentions(
     .values(added.map((userId) => ({ id: randomUUID(), taskId, commentId, kind: 'user', mentionedUserId: userId })))
     .onConflictDoNothing()
     .returning({ userId: taskMention.mentionedUserId })
+  // People mentioned for the first time follow the task from now on.
+  await addTaskFollowers(
+    tx,
+    taskId,
+    inserted.map((row) => row.userId)
+  )
   return inserted.map((row) => row.userId)
 }
 

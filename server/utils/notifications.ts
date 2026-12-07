@@ -25,6 +25,10 @@ export type NotificationType =
   | 'task_assigned'
   /** Mentioned in a task description or comment (`notifyTaskMentioned`). */
   | 'task_mention'
+  /** Status, comment or assignee change on a task the user follows (`notifyTaskFollowers`). */
+  | 'task_activity'
+  /** A task of theirs is due today (`server/services/tasks/reminders.ts`). */
+  | 'task_due'
 
 /**
  * Which user preference key gates each notification type.
@@ -46,15 +50,17 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   conversation_mention: 'conversationMentions',
   task_assigned: 'taskAssigned',
   task_mention: 'taskMentions',
+  task_activity: 'taskFollowing',
+  task_due: 'taskDueReminders',
 }
 
 /** The slice of `user.settings` this module reads. */
 interface NotificationSettings {
-  notificationPreferences?: Record<string, boolean | undefined> | null
+  notificationPreferences?: Record<string, unknown> | null
 }
 
 /** Does this user's settings blob permit an in-app notification of this type? */
-function prefersNotification(settings: NotificationSettings | null | undefined, type: NotificationType): boolean {
+export function prefersNotification(settings: NotificationSettings | null | undefined, type: NotificationType): boolean {
   const prefs = settings?.notificationPreferences
   // No preferences saved yet - default to enabled, matching the API defaults.
   if (!prefs) return true

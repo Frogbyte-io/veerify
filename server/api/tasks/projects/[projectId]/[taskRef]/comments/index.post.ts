@@ -43,7 +43,7 @@
 import { createTaskComment } from '~/server/services/tasks/comments'
 import { createSuccessResponse } from '~/server/utils/response'
 import { createTaskCommentSchema } from '~/server/utils/task-input'
-import { notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { notifyTaskFollowers, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { loadSpaceRouteTask } from '~/server/utils/task-route'
 import { validateBody } from '~/server/utils/validation'
 
@@ -59,6 +59,16 @@ export default defineEventHandler(async (event) => {
       userIds: mentionedUserIds,
       actor: { id: session.user.id, name: session.user.name },
       excerpt: comment.body,
+    })
+  }
+  if (project) {
+    // Internal comments too: everyone who can open the task reads them; they only never leave Veerify.
+    await notifyTaskFollowers({
+      task,
+      projectId: project.id,
+      actor: { id: session.user.id, name: session.user.name },
+      event: { kind: 'comment', body: comment.body },
+      exclude: mentionedUserIds,
     })
   }
   setResponseStatus(event, 201)

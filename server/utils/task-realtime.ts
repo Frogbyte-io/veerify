@@ -3,6 +3,7 @@ import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { projectChannel, publishRealtime, userChannel } from '~/server/services/realtime'
+import { followersToNotify } from '~/server/services/tasks/followers'
 import { toSpace, type SpaceRef } from '~/server/services/tasks/space'
 import type { TaskDto } from '~/server/services/tasks/tasks'
 
@@ -39,6 +40,12 @@ export async function notifyTaskAssigned(params: {
 
 const EXCERPT_LENGTH = 200
 
+/** Plain text of a description or comment, cut to 200 characters. */
+function excerptOf(markdown: string): string {
+  const text = mentionsToPlainText(markdown).trim()
+  return text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH - 1)}…` : text
+}
+
 /**
  * Tells people newly mentioned in a description or comment (except whoever wrote it). Access is checked
  * again right before sending, so someone who lost access after the save is skipped. Never throws.
@@ -51,8 +58,7 @@ export async function notifyTaskMentioned(params: {
   excerpt: string
 }): Promise<void> {
   const { task, projectId, actor } = params
-  const text = mentionsToPlainText(params.excerpt).trim()
-  const body = text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH - 1)}…` : text
+  const body = excerptOf(params.excerpt)
   let recipients: string[]
   try {
     recipients = await filterProjectAccess(
@@ -83,6 +89,57 @@ export async function notifyTaskMentioned(params: {
         error: error instanceof Error ? error.message : String(error),
       })
     }
+  }
+}
+
+/** What happened to a followed task, as its notification says it. */
+export type TaskFollowEvent =
+  | { kind: 'status'; statusLabel: string }
+  | { kind: 'comment'; body: string }
+  | { kind: 'assignees' }
+
+/**
+ * Tells the followers of a project task about a change: never the actor, nobody in `exclude` (people who got
+ * `task_assigned` or `task_mention` for the same write) and only followers who can still open the project.
+ * Never throws.
+ */
+export async function notifyTaskFollowers(params: {
+  task: Pick<TaskDto, 'id' | 'key' | 'title'>
+  projectId: string
+  actor: { id: string; name: string }
+  event: TaskFollowEvent
+  exclude?: string[]
+}): Promise<void> {
+  const { task, projectId, actor, event } = params
+  try {
+    const recipients = await followersToNotify({
+      taskId: task.id,
+      projectId,
+      exclude: [actor.id, ...(params.exclude ?? [])],
+    })
+    const title =
+      event.kind === 'status'
+        ? `${actor.name} moved ${task.key} to ${event.statusLabel}`
+        : event.kind === 'comment'
+          ? `${actor.name} commented on ${task.key}`
+          : `${actor.name} changed the assignees of ${task.key}`
+    const body = (event.kind === 'comment' && excerptOf(event.body)) || task.title
+    for (const userId of recipients) {
+      await notifyUser(userId, {
+        type: 'task_activity',
+        title,
+        body,
+        link: `/tasks/${task.key}`,
+        projectId,
+        actorUserId: actor.id,
+        actorName: actor.name,
+      })
+    }
+  } catch (error) {
+    logger.error('Failed to notify task followers', {
+      taskId: task.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
   }
 }
 
