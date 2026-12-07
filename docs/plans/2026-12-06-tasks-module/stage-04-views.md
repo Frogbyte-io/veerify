@@ -267,6 +267,42 @@ is not null)`. Index `(organization_id, scope, project_id)`.
 
 Written against the 04A code; refine file details when 04B starts.
 
+## 04B decisions (builder's call, recorded here)
+
+- **Dates are plain calendar dates.** `start_date` / `due_date` are Postgres `date` (mode string, `YYYY-MM-DD`), never
+  converted through a timestamp; the DB check `start_date <= due_date` (when both are set) backs the API check. A
+  patch with only one side is checked against the stored other side inside the task space lock. `null` clears a
+  side. Transfers between personal and a project keep both dates (they never touch them). Dates are allowed on
+  personal tasks.
+- **Activity:** one `dates_changed` entry per write that changes either date, `data: { from: { startDate, dueDate }, to:
+  { startDate, dueDate } }`, shown as "set the dates to 3 Dec – 9 Dec" / "set the due date to 9 Dec" / "cleared the
+  dates".
+- **Not in 04B:** dates on cards, in the list layout and in quick-create, and anything about overdue (all Stage 05
+  with due grouping).
+- **View state.** Every scope gets `layout` with `timeline` (project `board | list | timeline`, All projects and My
+  tasks `list | timeline`; their layout was fixed before). Two new keys, saved with the view under
+  `config.timeline = { scale, lanes }` and carried in the URL as `scale` (`week` default, `month`) and `lanes`
+  (project `epic` default or `assignee`; All projects and My tasks `project` default or `assignee`). My tasks' list
+  `group` (project/status) stays for the list layout only. The visible date window is not view state: the timeline
+  opens on the week (or month) of today and previous/next/today only move it locally.
+- **Ranges.** Week: 14 days from the Monday of the anchor's week. Month: 42 days (6 weeks) from the Monday on or
+  before the 1st of the anchor's month; previous/next move a week (week scale) or a calendar month (month scale).
+  Today is the viewer's browser timezone (`todayInZone`).
+- **Bars.** One row per task inside its lane; a task with only a start or only a due date is a one-day bar. Only
+  tasks overlapping the window are drawn ("N scheduled outside this range" below). Grouped by assignee, a task with
+  two assignees has a row in each lane; "Unassigned" / "No epic" lanes come last, "Personal" first for projects.
+  On the Personal page (no epics or assignees) the timeline has a single lane and no lane picker.
+- **Dragging** is plain pointer events (no drag library, no HTML5 drag and drop): a bar body moves both dates set
+  on it by whole days; an edge handle changes that side only, never past the other side, and a one-sided task gets
+  both dates from an edge drag (its single day becomes the fixed side). Releasing PATCHes `startDate` / `dueDate`;
+  the bar keeps the new place until the answer comes (rolled back with a toast on error). A press without movement
+  opens the task. Dropping an Unscheduled row on any day of the grid sets start = due = that day; the lane it is
+  dropped on does not change epic, assignee or project.
+- **Which tasks.** The project timeline reads the board's list (`board=1`: Done past retention left out); All
+  projects and My tasks reuse their list layout's paged lists (Load more stays). Writes go through the existing
+  task PATCH route (task space lock, `tasks.changed` realtime); the project page holds refetches while a date write
+  is in flight, like a card move.
+
 - **B1 Dates.** `task.start_date`, `task.due_date` (`date`, nullable, mode string) and a check
   `start_date <= due_date` when both are set (migration `0085`). `TaskDto.startDate` / `dueDate`; `createTaskSchema` /
   `updateTaskSchema` take `startDate` / `dueDate` (`calendarDate` or null) with a refine start ≤ due, and the service
