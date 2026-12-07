@@ -3,7 +3,8 @@
  * notification preferences). That timezone is the browser's: the Tasks pages and Settings → Notifications send it
  * once per app load, so it follows the user when they travel.
  */
-let sent = false
+// The save of this app load; a second caller waits for the same one.
+let saving: Promise<void> | null = null
 
 export function browserTimeZone(): string | null {
   try {
@@ -13,16 +14,18 @@ export function browserTimeZone(): string | null {
   }
 }
 
-/** Saves the browser timezone for reminders, once per app load. Never throws. */
-export async function rememberReminderTimeZone(): Promise<void> {
-  if (sent || !import.meta.client) return
+/** Saves the browser timezone for reminders, once per app load; callers share the one save. Never throws. */
+export function rememberReminderTimeZone(): Promise<void> {
+  if (!import.meta.client) return Promise.resolve()
+  if (saving) return saving
   const timeZone = browserTimeZone()
-  if (!timeZone) return
-  sent = true
-  try {
-    await $fetch('/api/notifications/preferences', { method: 'PUT', body: { taskReminderTimeZone: timeZone } })
-  } catch {
-    // Next app load tries again.
-    sent = false
-  }
+  if (!timeZone) return Promise.resolve()
+  saving = $fetch('/api/notifications/preferences', { method: 'PUT', body: { taskReminderTimeZone: timeZone } }).then(
+    () => undefined,
+    () => {
+      // Next caller tries again.
+      saving = null
+    }
+  )
+  return saving
 }
