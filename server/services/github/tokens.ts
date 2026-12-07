@@ -19,6 +19,10 @@ function cacheKey(rowId: string, repositoryIds?: number[]) {
   return `${rowId}:${repos}`
 }
 
+function pruneExpired(now: number) {
+  for (const [key, entry] of tokenCache) if (entry.expiresAt <= now) tokenCache.delete(key)
+}
+
 async function activeRow(rowId: string): Promise<GithubInstallationRow> {
   const [row] = await db.select().from(githubInstallation).where(eq(githubInstallation.id, rowId))
   if (!row) throw new GithubApiError(404, 'The GitHub installation is not connected')
@@ -36,6 +40,10 @@ export async function installationToken(
   rowId: string,
   options: { repositoryIds?: number[]; now?: number } = {}
 ): Promise<string> {
+  // An empty selection must never fall back to an installation-wide token.
+  if (options.repositoryIds && options.repositoryIds.length === 0) {
+    throw new GithubApiError(400, 'No repositories were named for the installation token')
+  }
   const row = await activeRow(rowId)
   const now = options.now ?? Date.now()
   const key = cacheKey(row.id, options.repositoryIds)
@@ -51,10 +59,17 @@ export async function installationToken(
   const expiresAt = Date.parse(data?.expires_at ?? '')
   if (!data?.token || !Number.isFinite(expiresAt)) throw new GithubApiError(502, 'GitHub sent no installation token')
 
-  // Disconnected, uninstalled or suspended while the token was minted: drop it.
-  const still = await activeRow(rowId)
-  if (still.installationId !== row.installationId) throw new GithubApiError(404, 'The GitHub installation changed')
+  // Cached before the row is read again, so a disconnect or suspend that commits meanwhile (and forgets this row's
+  // tokens) either runs after this set or is seen by the re-read; either way the token does not stay cached.
+  pruneExpired(now)
   tokenCache.set(key, { token: data.token, expiresAt })
+  try {
+    const still = await activeRow(rowId)
+    if (still.installationId !== row.installationId) throw new GithubApiError(404, 'The GitHub installation changed')
+  } catch (error) {
+    tokenCache.delete(key)
+    throw error
+  }
   return data.token
 }
 

@@ -75,6 +75,18 @@ describe('installation tokens (real Postgres, fake GitHub)', () => {
     expect(calls).toHaveLength(3)
   })
 
+  it('refuses an empty repository list instead of minting an installation-wide token', async () => {
+    const { calls } = mockGithubFetch({
+      [mintPath]: {
+        status: 201,
+        body: { token: 'ghs_all', expires_at: new Date(Date.now() + 3_600_000).toISOString() },
+      },
+    })
+    expect(await installationToken(config, rowId)).toBe('ghs_all')
+    await expect(installationToken(config, rowId, { repositoryIds: [] })).rejects.toMatchObject({ status: 400 })
+    expect(calls).toHaveLength(1)
+  })
+
   it('refuses an unknown or suspended row without calling GitHub', async () => {
     const { calls } = mockGithubFetch({})
     await expect(installationToken(config, randomUUID())).rejects.toMatchObject({ status: 404 })
