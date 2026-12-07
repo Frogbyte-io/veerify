@@ -65,6 +65,7 @@ export default {
     },
     async toggle() {
       const api = this.api
+      const started = this.request
       this.busy = true
       try {
         const response = await $fetch(`${api}/follow`, { method: this.following ? 'DELETE' : 'POST' })
@@ -72,6 +73,8 @@ export default {
           // Newer than any load still in flight, which may have read the followers before this change.
           this.request++
           this.apply(response.data)
+          // A reload asked for meanwhile (an assignment or mention) may follow this change: read again.
+          if (this.request !== started + 1) this.load()
         }
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change following'))
