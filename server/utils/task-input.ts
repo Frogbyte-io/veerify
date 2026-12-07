@@ -10,7 +10,7 @@ const assigneeIds = z
 /** A calendar date `YYYY-MM-DD` that exists. */
 const calendarDate = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
+  .regex(/^(?!0000-)\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
   .refine((value) => {
     const date = new Date(`${value}T00:00:00Z`)
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)

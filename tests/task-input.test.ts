@@ -39,6 +39,8 @@ describe('task input', () => {
     })
     expect(createTaskSchema.safeParse({ title: 'x', dueDate: '2025-02-29' }).success).toBe(false)
     expect(createTaskSchema.safeParse({ title: 'x', dueDate: '2025-3-1' }).success).toBe(false)
+    // Postgres has no year 0.
+    expect(createTaskSchema.safeParse({ title: 'x', dueDate: '0000-01-01' }).success).toBe(false)
     expect(createTaskSchema.safeParse({ title: 'x', startDate: '2025-03-02', dueDate: '2025-03-01' }).success).toBe(
       false
     )
