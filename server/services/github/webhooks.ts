@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import {
   githubInstallation,
@@ -182,6 +182,17 @@ export async function handleWebhookDelivery(input: {
       .set({ ...update, updatedAt: new Date() })
       .where(eq(githubInstallation.id, row.id))
     await markRepositoryAccess(tx, row.id, row.repositorySelection, input.event, action, input.payload)
+    // Repository access changed (or may have): a repository connection listed before this must list again.
+    const selection = (installation as InstallationPayload).repository_selection
+    if (
+      input.event === 'installation_repositories' ||
+      (typeof selection === 'string' && selection !== row.repositorySelection)
+    ) {
+      await tx
+        .update(githubInstallation)
+        .set({ repositoryAccessRevision: sql`${githubInstallation.repositoryAccessRevision} + 1` })
+        .where(eq(githubInstallation.id, row.id))
+    }
     return action === 'suspend' ? row.id : false
   })
 

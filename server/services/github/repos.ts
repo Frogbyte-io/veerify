@@ -222,7 +222,28 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
  * Connects repository `repoId` to the project. Only a repository an installation of the project's own workspace lists
  * on GitHub (404 otherwise); the first connection of a repository becomes its default.
  */
+class AccessChanged extends Error {}
+
 export async function connectRepository(
+  config: GithubAppConfig,
+  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
+): Promise<ConnectionDto> {
+  // GitHub's answer is only as current as the installation's repository access revision read before it (the rows
+  // listWorkspaceRepositories loads first). A webhook changing access since then (a removal committing between the
+  // listing and the lock) bumps it: list again once, then give up with a retryable 409.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await connectListedRepository(config, input)
+    } catch (error) {
+      if (!(error instanceof AccessChanged)) throw error
+      if (attempt >= 2) {
+        fail(409, ErrorCode.CONFLICT, 'The GitHub app’s repository access just changed. Please try again.')
+      }
+    }
+  }
+}
+
+async function connectListedRepository(
   config: GithubAppConfig,
   input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
 ): Promise<ConnectionDto> {
@@ -231,7 +252,8 @@ export async function connectRepository(
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
-    await lockInstallation(tx, repo.installation.id, input.project.organizationId)
+    const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
+    if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
     await lockProjectAdmin(tx, input.project.id, input.userId)
     const [existing] = await tx
       .select({ id: githubRepoConnection.id })

@@ -1,10 +1,10 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { project, projectMember } from '../../server/database/schema/feedback'
-import { githubInstallation, githubRepoConnection } from '../../server/database/schema/github'
+import { githubInstallation, githubRepoConnection, githubWebhookDelivery } from '../../server/database/schema/github'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import {
   connectRepository,
@@ -15,6 +15,7 @@ import {
   updateConnection,
 } from '../../server/services/github/repos'
 import { resolveIssueProject } from '../../server/services/github/routing'
+import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { forgetInstallationTokens } from '../../server/services/github/tokens'
 import { mockGithubFetch, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { taskFixture } from './task-fixtures'
@@ -83,7 +84,13 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
         installation(rows.theirs, fx.otherOrgId, inst.theirs),
       ])
   })
-  afterAll(fx.teardown)
+  const deliveries: string[] = []
+  afterAll(async () => {
+    if (deliveries.length) {
+      await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
+    }
+    await fx.teardown()
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
     for (const id of Object.values(rows)) forgetInstallationTokens(id)
@@ -181,6 +188,74 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     ).rejects.toMatchObject({ statusCode: 409 })
     expect(await connectionsOf(base + 15)).toHaveLength(0)
     forgetInstallationTokens(tempRow)
+  })
+
+  /**
+   * GitHub lists the installation's repositories as they were; while that answer is on its way, a webhook (committed
+   * before the connect transaction locks the installation) changes access. The webhook runs during the first
+   * listing (or every listing).
+   */
+  function listingRacesWebhook(webhook: () => Promise<unknown>, options: { everyListing?: boolean } = {}) {
+    let listings = 0
+    const routes: Parameters<typeof mockGithubFetch>[0] = {
+      'GET /installation/repositories': async (call) => {
+        const id = Number(call.headers.Authorization?.replace('Bearer tok-', ''))
+        const snapshot = [...(repos[id] ?? [])]
+        listings += 1
+        if (id === inst.mine && (listings === 1 || options.everyListing)) await webhook()
+        return { body: { repositories: snapshot } }
+      },
+    }
+    for (const id of Object.values(inst)) {
+      routes[`POST /app/installations/${id}/access_tokens`] = {
+        status: 201,
+        body: { token: `tok-${id}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() },
+      }
+    }
+    return mockGithubFetch(routes)
+  }
+
+  function accessWebhook(action: 'removed' | 'added', repoId: number) {
+    const deliveryId = randomUUID()
+    deliveries.push(deliveryId)
+    return handleWebhookDelivery({
+      deliveryId,
+      event: 'installation_repositories',
+      payload: {
+        action,
+        installation: { id: inst.mine, repository_selection: 'selected' },
+        [action === 'removed' ? 'repositories_removed' : 'repositories_added']: [{ id: repoId }],
+      },
+    })
+  }
+
+  it('does not connect a repository removed on GitHub between the listing and the connect', async () => {
+    const lateRepo = { id: base + 20, full_name: 'acme/late' }
+    repos[inst.mine].push(lateRepo)
+    // The removal commits while GitHub's (stale) list is on its way; the re-list no longer has the repository.
+    listingRacesWebhook(async () => {
+      repos[inst.mine] = repos[inst.mine].filter((item) => item.id !== lateRepo.id)
+      await accessWebhook('removed', lateRepo.id)
+    })
+    await expect(
+      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: lateRepo.id })
+    ).rejects.toMatchObject({ statusCode: 404 })
+    expect(await connectionsOf(lateRepo.id)).toHaveLength(0)
+  })
+
+  it('gives up with a retryable 409 when repository access keeps changing during the connect', async () => {
+    listingRacesWebhook(() => accessWebhook('added', base + 21), { everyListing: true })
+    await expect(
+      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.extra })
+    ).rejects.toMatchObject({ statusCode: 409 })
+    expect(await connectionsOf(repo.extra)).toHaveLength(0)
+
+    // Once access settles, the same connect goes through on the first try.
+    fakeGithub()
+    await expect(
+      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.extra })
+    ).resolves.toMatchObject({ repoId: repo.extra })
+    await disconnectRepository(proj(), fx.ownerId, (await connectionsOf(repo.extra))[0].id)
   })
 
   it('answers 502 and writes nothing when GitHub is down', async () => {

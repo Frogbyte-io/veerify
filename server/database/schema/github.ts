@@ -1,4 +1,4 @@
-import { bigint, boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
 import { project } from './feedback'
@@ -27,6 +27,11 @@ export const githubInstallation = pgTable(
     accountType: text('account_type').notNull(),
     /** `all` or `selected`. */
     repositorySelection: text('repository_selection').notNull(),
+    /**
+     * Bumped by every webhook that changes which repositories the installation can access. A repository connection
+     * compares it, under this row's lock, with the value read before GitHub listed the repositories.
+     */
+    repositoryAccessRevision: integer('repository_access_revision').notNull().default(0),
     suspendedAt: timestamp('suspended_at'),
     linkedByUserId: text('linked_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')

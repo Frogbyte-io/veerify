@@ -349,6 +349,11 @@ test `tests/github-app-config.test.ts`.
   suspended, then locks the caller's `member` and `project_member` rows and the project (`for share`) and re-checks
   that the caller is a project admin and Tasks is on. A demotion or a disconnected installation during the GitHub
   listing therefore never writes.
+- **Repository access revision:** `github_installation.repository_access_revision` (migration `0088`) is bumped by
+  every `installation_repositories` delivery and by an `installation` delivery that changes the repository selection.
+  Connecting reads it before GitHub lists the repositories and compares it under the installation lock; if a webhook
+  changed access in between, it lists again once (so a repository removed meanwhile is 404), and a second change gives
+  a retryable 409.
 - **Suspended installations:** connecting, label filters and "Make default" are refused (409) while the installation
   is suspended on GitHub; disconnecting is allowed, so a project can still clean up. Each check runs under the
   installation lock, together with the check that the installation still belongs to the project's workspace.
