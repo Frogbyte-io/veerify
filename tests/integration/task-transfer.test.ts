@@ -24,7 +24,7 @@ import {
 import { addTaskLink, listTaskLinks, removeTaskLink } from '../../server/services/tasks/links'
 import { linkTaskFeedback, listTaskFeedback, unlinkTaskFeedback } from '../../server/services/tasks/feedback-links'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
-import { lockTaskSpaces, personalSpace, projectSpace } from '../../server/services/tasks/space'
+import { lockTaskSpaces, personalSpace, projectSpace, spaceLockKey } from '../../server/services/tasks/space'
 import { createPersonalTask, createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal, transferToProject } from '../../server/services/tasks/transfer'
 import { formatMention } from '../../lib/task-mentions'
@@ -32,17 +32,31 @@ import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_transfer')
 
-/** Advisory-lock waiters right now (other than granted holders). */
-async function advisoryWaiters(): Promise<number> {
-  const result = await db.execute(
-    sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`
-  )
+/**
+ * Requests queued (not granted) on this project's task lock. The key is built like the app's
+ * (`spaceLockKey`, `pg_advisory_xact_lock(hashtext(key))`); Postgres shows a bigint advisory key as its high
+ * and low 32 bits in `classid` / `objid`, with `objsubid` 1.
+ */
+async function projectLockWaiters(projectId: string): Promise<number> {
+  const key = spaceLockKey(projectSpace(projectId))
+  const result = await db.execute(sql`
+    select count(*)::int as n
+    from pg_locks
+    where locktype = 'advisory'
+      and not granted
+      and objsubid = 1
+      and classid = ((hashtext(${key})::bigint >> 32) & 4294967295)::oid
+      and objid = (hashtext(${key})::bigint & 4294967295)::oid
+  `)
   return Number((result.rows[0] as { n: number }).n)
 }
 
+const QUEUE_TIMEOUT_MS = 5000
+
 /**
  * Holds the project's task lock, starts each job only once the previous one is queued behind it, then releases
- * it. Postgres grants queued advisory locks in arrival order, so the jobs run in the order given.
+ * it. Postgres grants queued advisory locks in arrival order, so the jobs run in the order given. Fails if a job
+ * settles before it queues or does not queue within 5 s; the lock is always released.
  */
 async function raceBehindLock(
   projectId: string,
@@ -57,16 +71,31 @@ async function raceBehindLock(
     locked()
     await released
   })
-  await isLocked
   const running: Promise<unknown>[] = []
-  for (const [index, job] of jobs.entries()) {
-    running.push(job())
-    while ((await advisoryWaiters()) < index + 1) await new Promise((resolve) => setTimeout(resolve, 10))
+  try {
+    await Promise.race([isLocked, holder.then(() => Promise.reject(new Error('lock holder ended early')))])
+    for (const [index, job] of jobs.entries()) {
+      let settled = false
+      const promise = job()
+      promise.then(
+        () => (settled = true),
+        () => (settled = true)
+      )
+      running.push(promise)
+      const deadline = Date.now() + QUEUE_TIMEOUT_MS
+      while ((await projectLockWaiters(projectId)) < index + 1) {
+        if (settled) throw new Error(`job ${index} settled before it queued on the project lock`)
+        if (Date.now() > deadline) throw new Error(`job ${index} did not queue on the project lock within 5 s`)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+  } finally {
+    release()
+    await holder
   }
-  release()
-  await holder
   return Promise.allSettled(running)
 }
+
 const mention = (id: string) => formatMention({ kind: 'user', id, name: id })
 
 describe('moving tasks between personal and projects (real Postgres)', () => {
