@@ -135,6 +135,7 @@ export default {
       // A refresh asked for while the first page loads runs once it is in (that answer may predate the change).
       refreshQueued: false,
       request: 0,
+      left: false,
       filters: applyViewQuery('all', defaultViewState('all'), this.$route.query),
       unsubscribe: null,
       unregisterReconnect: null,
@@ -181,6 +182,7 @@ export default {
     await this.load()
   },
   beforeUnmount() {
+    this.left = true
     this.request++
     this.stopRealtime()
     if (this.unregisterReconnect) this.unregisterReconnect()
@@ -209,6 +211,7 @@ export default {
         body: dates,
       })
       const updated = response.data
+      if (this.left) return
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
       // A list load started before this write may answer with the old dates: restart it instead of waiting.
       if (this.loading) this.load()

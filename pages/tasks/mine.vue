@@ -443,6 +443,7 @@ export default {
         body: dates,
       })
       const updated = response.data
+      if (this.left) return
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
       // A list load started before this write may answer with the old dates: restart it instead of waiting.
       if (this.loading) this.load()
