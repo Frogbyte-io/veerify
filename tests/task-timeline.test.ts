@@ -244,7 +244,9 @@ describe('groupTimeline', () => {
       { id: 'p9', name: 'Veerify', organizationName: 'Globex' },
     ]
     const lanes = groupTimeline(tasks, 'project', projects)
-    expect(lanes.map((lane) => lane.label)).toContain('Veerify · Acme')
+    const label = (id: string) => lanes.find((lane) => lane.id === id)?.label
+    expect(label('project:p1')).toBe('Veerify · Acme')
+    expect(label('project:p9')).toBe('Veerify · Globex')
     expect(groupTimeline(tasks, 'project', [projects[0]!]).map((lane) => lane.label)).toContain('Veerify')
   })
 
