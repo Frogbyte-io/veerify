@@ -44,7 +44,10 @@ async function advisoryWaiters(): Promise<number> {
  * Holds the project's task lock, starts each job only once the previous one is queued behind it, then releases
  * it. Postgres grants queued advisory locks in arrival order, so the jobs run in the order given.
  */
-async function raceBehindLock<T>(projectId: string, jobs: (() => Promise<T>)[]): Promise<PromiseSettledResult<T>[]> {
+async function raceBehindLock(
+  projectId: string,
+  jobs: (() => Promise<unknown>)[]
+): Promise<PromiseSettledResult<unknown>[]> {
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
   let locked!: () => void
@@ -55,7 +58,7 @@ async function raceBehindLock<T>(projectId: string, jobs: (() => Promise<T>)[]):
     await released
   })
   await isLocked
-  const running: Promise<T>[] = []
+  const running: Promise<unknown>[] = []
   for (const [index, job] of jobs.entries()) {
     running.push(job())
     while ((await advisoryWaiters()) < index + 1) await new Promise((resolve) => setTimeout(resolve, 10))
