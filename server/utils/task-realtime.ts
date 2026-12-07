@@ -122,17 +122,24 @@ export async function notifyTaskFollowers(params: {
           : `${actor.name} changed the assignees of ${task.key}`
     const body = (event.kind === 'comment' && excerptOf(event.body)) || task.title
     for (const userId of recipients) {
-      // Right before each one: the task may have left the project, Tasks may be off, access may be gone.
-      if (!(await mayNotifyAboutTask(task.id, projectId, userId))) continue
-      await notifyUser(userId, {
-        type: 'task_activity',
-        title,
-        body,
-        link: `/tasks/${task.key}?project=${encodeURIComponent(projectId)}`,
-        projectId,
-        actorUserId: actor.id,
-        actorName: actor.name,
-      })
+      try {
+        // Right before each one: the task may have left the project, Tasks may be off, access may be gone.
+        if (!(await mayNotifyAboutTask(task.id, projectId, userId))) continue
+        await notifyUser(userId, {
+          type: 'task_activity',
+          title,
+          body,
+          link: `/tasks/${task.key}?project=${encodeURIComponent(projectId)}`,
+          projectId,
+          actorUserId: actor.id,
+          actorName: actor.name,
+        })
+      } catch (error) {
+        logger.error('Failed to notify task follower', {
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
     }
   } catch (error) {
     logger.error('Failed to notify task followers', {
