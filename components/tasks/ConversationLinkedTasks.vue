@@ -28,7 +28,7 @@
       :project-id="createIn ? createIn.id : 'personal'"
       :project-name="createIn ? createIn.name : ''"
       :allow-personal="Boolean(createIn)"
-      :default-title="subject"
+      :personal-title="subject"
       :inbox-conversation-id="conversationId"
       @created="load"
     />
@@ -40,8 +40,9 @@ import { TASK_STATUS_LABELS } from '~/lib/tasks'
 import { taskHref } from '~/lib/tasks-view'
 
 /**
- * Tasks created from an Inbox conversation that the viewer can open, and "Create task": quick-create titled from the
- * subject, in the conversation's project when the viewer can create tasks there, else in their personal tasks.
+ * Tasks created from an Inbox conversation that the viewer can open, and "Create task": quick-create in the
+ * conversation's project when the viewer can create tasks there, else in their personal tasks. The subject is offered
+ * as the title only for a personal task: a project task's title is read by members who may not open the inbox.
  */
 export default {
   name: 'ConversationLinkedTasks',

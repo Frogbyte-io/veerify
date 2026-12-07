@@ -212,15 +212,27 @@ test('Create task from an Inbox conversation links both ways', async ({ page }) 
   await panel.getByTestId('conversation-create-task').click()
   const dialog = page.getByTestId('task-create-dialog')
   await expect(dialog).toBeVisible()
-  await expect(page.getByTestId('task-create-title')).toHaveValue(SUBJECT)
-  // The conversation's project, with Personal offered beside it.
+  // The conversation's project, with Personal offered beside it. A project task starts without the subject (its
+  // members may not open the inbox); Personal offers it, and switching back clears it again.
+  const title = page.getByTestId('task-create-title')
   await expect(page.getByTestId('task-create-destination')).toHaveValue(projectId)
+  await expect(title).toHaveValue('')
+  await page.getByTestId('task-create-destination').selectOption('personal')
+  await expect(title).toHaveValue(SUBJECT)
+  await page.getByTestId('task-create-destination').selectOption(projectId)
+  await expect(title).toHaveValue('')
+  // A title the user typed stays when they switch.
+  await title.fill(`Fix the login page ${RUN}`)
+  await page.getByTestId('task-create-destination').selectOption('personal')
+  await expect(title).toHaveValue(`Fix the login page ${RUN}`)
+  await page.getByTestId('task-create-destination').selectOption(projectId)
   const posted = page.waitForResponse(
     (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST'
   )
   await page.getByTestId('task-create-submit').click()
-  const created = (await (await posted).json()).data as { key: string; inboxConversationId: string }
+  const created = (await (await posted).json()).data as { key: string; title: string; inboxConversationId: string }
   expect(created.inboxConversationId).toBe(conversationId)
+  expect(created.title).toBe(`Fix the login page ${RUN}`)
 
   const linked = panel.getByTestId(`conversation-linked-task-${created.key}`)
   await expect(linked).toBeVisible()

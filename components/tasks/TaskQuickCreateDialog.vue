@@ -143,8 +143,11 @@ export default {
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
     allowPersonal: { type: Boolean, default: false },
-    /** Title the dialog opens with (e.g. an Inbox conversation's subject). */
-    defaultTitle: { type: String, default: '' },
+    /**
+     * Title offered only while the destination is Personal (an Inbox conversation's subject: project members who
+     * cannot open the inbox must not read it on the board). Cleared on switching to a project unless edited.
+     */
+    personalTitle: { type: String, default: '' },
     /** Links the new task to this Inbox conversation. */
     inboxConversationId: { type: String, default: '' },
   },
@@ -174,10 +177,16 @@ export default {
     },
   },
   watch: {
+    destination(value) {
+      const offered = this.personalTitle.slice(0, 300)
+      if (!offered) return
+      if (value === 'personal' && !this.title.trim()) this.title = offered
+      else if (value !== 'personal' && this.title === offered) this.title = ''
+    },
     open(value) {
       if (!value) return
       this.destination = this.projectId
-      this.title = this.defaultTitle.slice(0, 300)
+      this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
       this.status = this.defaultStatus
