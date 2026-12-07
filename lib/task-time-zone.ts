@@ -14,7 +14,7 @@ export function browserTimeZone(): string | null {
   }
 }
 
-/** Forgets this app load's save, so the next user to sign in in this tab saves theirs. Call on sign-out. */
+/** Forgets this app load's save, so the next user to sign in in this tab saves theirs. Call on sign-out and sign-in. */
 export function forgetReminderTimeZone(): void {
   saving = null
 }
@@ -25,12 +25,16 @@ export function rememberReminderTimeZone(): Promise<void> {
   if (saving) return saving
   const timeZone = browserTimeZone()
   if (!timeZone) return Promise.resolve()
-  saving = $fetch('/api/notifications/preferences', { method: 'PUT', body: { taskReminderTimeZone: timeZone } }).then(
+  const save: Promise<void> = $fetch('/api/notifications/preferences', {
+    method: 'PUT',
+    body: { taskReminderTimeZone: timeZone },
+  }).then(
     () => undefined,
     () => {
-      // Next caller tries again.
-      saving = null
+      // Next caller tries again (unless a newer save has taken its place).
+      if (saving === save) saving = null
     }
   )
-  return saving
+  saving = save
+  return save
 }

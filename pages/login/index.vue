@@ -155,6 +155,7 @@
 
 <script>
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
+import { forgetReminderTimeZone } from '~/lib/task-time-zone'
 import { authClient } from '~/lib/auth-client'
 import { resolvePostAuthRedirectTarget, resolveSafeRedirectTarget } from '~/lib/auth-redirect'
 
@@ -235,6 +236,7 @@ export default {
           } else {
             // A different user may have been signed in on this tab before
             clearDashboardBootstrapCache()
+            forgetReminderTimeZone()
             await navigateTo(target)
           }
         }
