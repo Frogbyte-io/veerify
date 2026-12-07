@@ -68,13 +68,13 @@ onboarding.
    accepted that this tells someone signing up with an address on the domain that the team uses Veerify.)*
 8. **Removing a domain** stops future joins only; existing members stay. If the admin who claimed it later leaves or
    changes email, the claim stays (record `createdBy` for audit only). *(My call.)*
-10. **Join notification (optional).** A workspace setting "Notify admins when someone joins"
+9. **Join notification (optional).** A workspace setting "Notify admins when someone joins"
     (`organization.settings.signupDomainNotifyAdmins`, default **on**). When on, a successful domain join sends every
     owner/admin an in-app notification (new `NotificationType` `member_joined`, via `createNotification`, so it also
     goes to push), e.g. "Jane Doe joined Frogbyte" / "Signed up with jane@frogbyte.io", linking to
     `/workspace?tab=members`. Sent after the join commits, fire-and-forget. Not gated by a personal preference key
     beyond the global in-app switch. *(Asked for in review; default on, in-app + push rather than email, is my call.)*
-9. **Pending invitations:** if the user also has a pending invitation to the same workspace, joining marks it
+10. **Pending invitations:** if the user also has a pending invitation to the same workspace, joining marks it
    `accepted`; invitations to other workspaces are left alone (the user can no longer accept them because of the
    one-workspace rule, as today).
 
