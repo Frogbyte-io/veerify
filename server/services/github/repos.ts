@@ -331,6 +331,10 @@ export async function updateConnection(
   }
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
     const now = new Date()
+    if (changes.isDefault && !connection.isDefault && connection.accessLostAt) {
+      // A connection that cannot take issues must not displace a default that can.
+      fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')
+    }
     if (changes.isDefault && !connection.isDefault) {
       // Clear the old default first: the partial unique index allows one per repository.
       await tx
@@ -347,7 +351,13 @@ export async function updateConnection(
       })
       .where(eq(githubRepoConnection.id, connection.id))
       .returning()
-    return toDto(row, true)
+    const [repoDefault] = row.isDefault
+      ? [row]
+      : await tx
+          .select({ id: githubRepoConnection.id })
+          .from(githubRepoConnection)
+          .where(and(eq(githubRepoConnection.repoId, row.repoId), eq(githubRepoConnection.isDefault, true)))
+    return toDto(row, Boolean(repoDefault))
   })
 }
 

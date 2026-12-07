@@ -324,7 +324,23 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
       .set({ accessLostAt: new Date() })
       .where(and(eq(githubRepoConnection.repoId, repo.web), eq(githubRepoConnection.projectId, fx.proj.id)))
     await expect(resolveIssueProject(repo.web, ['area: web'])).resolves.toMatchObject({ reason: 'default' })
+    // A connection without access cannot take the default from one that has it.
+    const [lost] = await listConnections(fx.proj.id)
+    await expect(updateConnection(proj(), fx.ownerId, lost.id, { isDefault: true })).rejects.toMatchObject({
+      statusCode: 409,
+    })
+    expect((await connectionsOf(repo.web)).find((row) => row.isDefault)?.projectId).toBe(fx.other.id)
     await db.update(githubRepoConnection).set({ accessLostAt: null }).where(eq(githubRepoConnection.repoId, repo.web))
+
+    // With no default left for the repository (its default project was deleted), no other project is reported as one.
+    await db.update(githubRepoConnection).set({ isDefault: false }).where(eq(githubRepoConnection.repoId, repo.web))
+    await expect(
+      updateConnection(proj(), fx.ownerId, lost.id, { labelFilter: 'Area: Web' })
+    ).resolves.toMatchObject({ isDefault: false, defaultElsewhere: false })
+    await db
+      .update(githubRepoConnection)
+      .set({ isDefault: true })
+      .where(and(eq(githubRepoConnection.repoId, repo.web), eq(githubRepoConnection.projectId, fx.other.id)))
 
     await db
       .update(project)
