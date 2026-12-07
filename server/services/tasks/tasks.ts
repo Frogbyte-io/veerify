@@ -391,7 +391,7 @@ export async function updateTask(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  patch: UpdateTaskInput & { feedbackId?: string }
+  patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string }
 ): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null

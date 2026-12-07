@@ -35,8 +35,8 @@ const f = taskFixture('task_transfer')
 
 /**
  * Requests queued (not granted) on this project's task lock. The key is built like the app's
- * (`spaceLockKey`, `pg_advisory_xact_lock(hashtext(key))`); Postgres shows a bigint advisory key as its high
- * and low 32 bits in `classid` / `objid`, with `objsubid` 1.
+ * (`spaceLockKey`, `pg_advisory_xact_lock(hashtextextended(key, 0))`); Postgres shows a bigint advisory key as
+ * its high and low 32 bits in `classid` / `objid`, with `objsubid` 1.
  */
 async function projectLockWaiters(projectId: string): Promise<number> {
   const key = spaceLockKey(projectSpace(projectId))
@@ -47,8 +47,8 @@ async function projectLockWaiters(projectId: string): Promise<number> {
       and database = (select oid from pg_database where datname = current_database())
       and not granted
       and objsubid = 1
-      and classid = ((hashtext(${key})::bigint >> 32) & 4294967295)::oid
-      and objid = (hashtext(${key})::bigint & 4294967295)::oid
+      and classid = ((hashtextextended(${key}, 0) >> 32) & 4294967295)::oid
+      and objid = (hashtextextended(${key}, 0) & 4294967295)::oid
   `)
   return Number((result.rows[0] as { n: number }).n)
 }

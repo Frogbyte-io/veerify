@@ -136,7 +136,7 @@ describe('task comments and mentions (real Postgres)', () => {
     await expect(createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' })).rejects.toMatchObject({
       statusCode: 404,
     })
-    expect(await listTaskComments(t.id)).toEqual([])
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
   })
 
   it('a comment started while a delete holds the task lock waits for it and then is 404', async () => {
@@ -149,7 +149,7 @@ describe('task comments and mentions (real Postgres)', () => {
       () => createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' })
     )
     expect(commented).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
-    expect(await listTaskComments(t.id)).toEqual([])
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
   })
 
   it('filterProjectAccess keeps only people who can open the project', async () => {

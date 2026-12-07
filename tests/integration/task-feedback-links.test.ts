@@ -63,7 +63,7 @@ describe('task feedback links and external links (real Postgres)', () => {
     )
     expect(linked).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
     expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.feedbackId, id))).toEqual([])
-    expect((await listTaskActivity(t.id)).filter((a) => a.kind === 'feedback_linked')).toEqual([])
+    expect((await listTaskActivity(f.proj.id, t.id)).filter((a) => a.kind === 'feedback_linked')).toEqual([])
   })
 
   it('linking twice keeps one row and one feedback_linked activity', async () => {
