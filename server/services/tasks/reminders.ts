@@ -106,13 +106,20 @@ export async function runTaskDueReminders(
         .where(inArray(taskAssignee.taskId, projectTaskIds))
     : []
   // Unassigned project tasks remind their followers instead.
-  const unassignedIds = projectTaskIds.filter((id) => !assignees.some((a) => a.taskId === id))
+  const byTask = (rows: { taskId: string; userId: string }[]) => {
+    const map = new Map<string, { taskId: string; userId: string }[]>()
+    for (const row of rows) map.set(row.taskId, [...(map.get(row.taskId) ?? []), row])
+    return map
+  }
+  const assigneesByTask = byTask(assignees)
+  const unassignedIds = projectTaskIds.filter((id) => !assigneesByTask.has(id))
   const followers = unassignedIds.length
     ? await db
         .select({ taskId: taskFollower.taskId, userId: taskFollower.userId })
         .from(taskFollower)
         .where(inArray(taskFollower.taskId, unassignedIds))
     : []
+  const followersByTask = byTask(followers)
   // Reminders already sent for these due dates need no claim (the claim below still guards against races).
   const sentRows = await db
     .select({ taskId: taskReminder.taskId, userId: taskReminder.userId, dueDate: taskReminder.dueDate })
@@ -124,8 +131,7 @@ export async function runTaskDueReminders(
   const pairs = live
     .flatMap((row) => {
       if (!row.projectId) return [{ row, userId: row.ownerUserId! }]
-      const assigned = assignees.filter((a) => a.taskId === row.id)
-      const recipients = assigned.length ? assigned : followers.filter((f) => f.taskId === row.id)
+      const recipients = assigneesByTask.get(row.id) ?? followersByTask.get(row.id) ?? []
       return recipients.map((r) => ({ row, userId: r.userId }))
     })
     .filter(({ row, userId }) => !alreadySent.has(`${row.id}:${userId}:${row.dueDate}`))
