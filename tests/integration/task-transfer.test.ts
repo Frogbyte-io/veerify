@@ -5,12 +5,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { db } from '../../server/database/drizzle'
 import { member, user } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
-import { epic, task, taskAssignee, taskFeedbackLink, taskMention } from '../../server/database/schema/tasks'
+import {
+  epic,
+  task,
+  taskAssignee,
+  taskComment,
+  taskFeedbackLink,
+  taskLink,
+  taskMention,
+} from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import { createTaskComment, listTaskComments, updateTaskComment } from '../../server/services/tasks/comments'
 import { addTaskLink, listTaskLinks, removeTaskLink } from '../../server/services/tasks/links'
 import { linkTaskFeedback, listTaskFeedback, unlinkTaskFeedback } from '../../server/services/tasks/feedback-links'
-import { taskComment, taskLink } from '../../server/database/schema/tasks'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
 import { personalSpace } from '../../server/services/tasks/space'
 import { createPersonalTask, createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
