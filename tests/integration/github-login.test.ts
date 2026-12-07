@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import { eq, inArray } from 'drizzle-orm'
+import { readFileSync } from 'node:fs'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
@@ -156,6 +157,64 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     ).toHaveLength(0)
     expect(await db.select().from(session).where(eq(session.userId, squatterId))).toHaveLength(0)
     expect(cookiesOf(callback)).not.toMatch(/session_token=[^;]/)
+  })
+
+  it('one GitHub identity belongs to one Veerify user, also when two sign-ins race', async () => {
+    const racingId = githubId + 3
+    const racingEmail = `gh-login-race-${randomUUID()}@example.com`
+    const { calls } = fakeGithubLogin({ id: racingId, login: 'racer', email: racingEmail })
+    const results = await Promise.all([signInWithGithub(), signInWithGithub()])
+    expect(results.every(({ callback }) => callback.status === 302)).toBe(true)
+    expect(
+      await db
+        .select()
+        .from(account)
+        .where(eq(account.accountId, String(racingId)))
+    ).toHaveLength(1)
+    const created = await db.select({ id: user.id }).from(user).where(eq(user.email, racingEmail))
+    users.push(...created.map((row) => row.id))
+    expect(calls.length).toBeGreaterThan(0)
+
+    // The database refuses a second GitHub row for the same id, for any user; other providers are unaffected.
+    const insertGithub = (userId: string) =>
+      db.insert(account).values({
+        id: randomUUID(),
+        accountId: String(githubId),
+        providerId: 'github',
+        userId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+    await expect(insertGithub(created[0]?.id ?? existing.id)).rejects.toMatchObject({
+      cause: { code: '23505' },
+    })
+  })
+
+  it('the migration before the unique index stops with an explanation when duplicates exist', async () => {
+    const check = readFileSync(
+      new URL('../../server/database/migrations/0089_github_account_duplicates_check.sql', import.meta.url),
+      'utf8'
+    )
+    // Inside a transaction that is rolled back: drop the index, create a duplicate, run the check.
+    const outcome = await db
+      .transaction(async (tx) => {
+        await tx.execute(sql.raw('DROP INDEX "account_github_account_idx"'))
+        await tx.insert(account).values({
+          id: randomUUID(),
+          accountId: String(githubId),
+          providerId: 'github',
+          userId: existing.id,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })
+        await tx.execute(sql.raw(check))
+        return 'passed'
+      })
+      .catch((error: unknown) => String((error as { cause?: { message?: string } })?.cause?.message ?? error))
+    expect(outcome).toContain('Several account rows share one GitHub account')
+    expect(
+      (await db.execute(sql.raw(`select to_regclass('account_github_account_idx') as idx`))).rows[0]
+    ).toMatchObject({ idx: 'account_github_account_idx' })
   })
 
   it('a new GitHub user gets a Veerify user with the GitHub id and login', async () => {

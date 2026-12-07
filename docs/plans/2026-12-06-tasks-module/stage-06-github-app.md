@@ -434,6 +434,9 @@ test `tests/github-app-config.test.ts`.
   token already encrypted (better-auth's envelope, or its legacy hex format) is skipped. A Nitro plugin runs it once
   at server start, in the background; it logs counts only, never tokens. (Not in `yarn db:migrate`: the auth config
   needs the Nuxt aliases that the migration scripts do not load.)
+- **One GitHub identity, one Veerify user:** a partial unique index on `account (provider_id, account_id) where
+provider_id = 'github'` (migration `0090`), so racing OAuth callbacks cannot link one GitHub id twice. Migration
+  `0089` (custom SQL) runs first and stops with an explanation and a query to list them if duplicates already exist.
 - **No implicit linking** (`accountLinking.disableImplicitLinking`): a GitHub sign-in whose verified email matches a
   Veerify user without a GitHub account is refused, not linked; linking only happens explicitly from Settings. This
   also means a password user who never connected GitHub cannot start using "Sign in with GitHub" without connecting
