@@ -12313,6 +12313,21 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/public/auth/providers": {
+    "get": {
+      "tags": [
+        "Auth"
+      ],
+      "summary": "Sign-in providers available on this server",
+      "description": "Whether \"Sign in with GitHub\" works on this server (it needs the Veerify GitHub App to be set up). The login, signup and settings pages use it to show the GitHub button enabled or disabled. Public, no authentication.\n",
+      "operationId": "getAuthProviders",
+      "responses": {
+        "200": {
+          "description": "{ github: boolean }"
+        }
+      }
+    }
+  },
   "/api/public/csat/{token}": {
     "get": {
       "tags": [

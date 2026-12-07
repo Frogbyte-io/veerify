@@ -7,6 +7,8 @@ import * as schema from '../server/database/schema/index'
 import { isReservedSlug } from '../server/utils/reserved-slugs'
 import { claimImportedActivityInBackground, isVerificationPath } from '../server/services/imports/claim'
 import { restoreLastContext } from '../server/utils/last-context'
+import { readGithubAppConfig } from '../server/services/github/config'
+import { forgetGithubIdentity, recordGithubIdentity } from '../server/services/auth/github-identity'
 import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
@@ -60,6 +62,11 @@ if (!useSecureCookies && process.env.NODE_ENV !== 'development' && process.env.N
 if (!betterAuthSecret) {
   throw new Error('BETTER_AUTH_SECRET is required in production')
 }
+
+// "Sign in with GitHub" runs on the Veerify GitHub App's OAuth client (docs/github-app.md), and only when the whole
+// App config is valid. Existing GitHub users keep their Veerify user: better-auth finds their account row by the
+// numeric GitHub user id (`account.accountId`), which is the same for the App as it was for the old OAuth app.
+const githubApp = readGithubAppConfig()
 
 function resolveInvitationBaseUrl(request?: Request) {
   if (request?.url) {
@@ -159,6 +166,16 @@ export const auth = betterAuth({
     },
     // A new sign-in starts where the user left off: the workspace and project (or All projects) they
     // used last. server/utils/project-context.ts validates and repairs it on first use.
+    // `user.githubId` follows the user's GitHub account row (server/services/auth/github-identity.ts).
+    account: {
+      create: { after: async (account) => recordGithubIdentity(account) },
+      update: {
+        after: async (account) => {
+          if (account.providerId && account.accountId && account.userId) await recordGithubIdentity(account)
+        },
+      },
+      delete: { after: async (account) => forgetGithubIdentity(account) },
+    },
     session: {
       create: {
         before: async (newSession) => {
@@ -166,6 +183,25 @@ export const auth = betterAuth({
           return restored ? { data: restored } : undefined
         },
       },
+    },
+  },
+  user: {
+    additionalFields: {
+      // Filled from the GitHub profile on sign-up with GitHub; never from client input.
+      githubId: { type: 'string', required: false, input: false },
+      githubLogin: { type: 'string', required: false, input: false },
+    },
+  },
+  account: {
+    // OAuth access, refresh and id tokens are stored encrypted with better-auth's versioned secrets (`secrets`
+    // below, from BETTER_AUTH_SECRET); better-auth still reads rows written before this, and
+    // server/plugins/encrypt-oauth-tokens.ts encrypts those at start.
+    encryptOAuthTokens: true,
+    accountLinking: {
+      enabled: true,
+      // Settings → Security links a GitHub account to the signed-in user, who consents on GitHub; its email may
+      // differ from the Veerify email.
+      allowDifferentEmails: true,
     },
   },
   session: {
@@ -203,12 +239,15 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     afterEmailVerification: async (user) => claimImportedActivityInBackground(user),
   },
-  socialProviders: {
-    github: {
-      clientId: process.env.GITHUB_CLIENT_ID as string,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET as string,
-    },
-  },
+  socialProviders: githubApp
+    ? {
+        github: {
+          clientId: githubApp.clientId,
+          clientSecret: githubApp.clientSecret,
+          mapProfileToUser: (profile) => ({ githubId: String(profile.id), githubLogin: profile.login }),
+        },
+      }
+    : {},
   plugins: [
     organization({
       allowUserToCreateOrganization: true,

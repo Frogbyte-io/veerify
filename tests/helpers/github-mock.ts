@@ -46,11 +46,18 @@ type Handler = (call: RecordedCall) => Answer | Promise<Answer>
  */
 export function mockGithubFetch(routes: Record<string, Handler | { status?: number; body?: unknown }>) {
   const calls: RecordedCall[] = []
-  const fetchMock = vi.fn(async (input: URL | string, init: RequestInit = {}) => {
-    const url = new URL(String(input))
-    const method = (init.method ?? 'GET').toUpperCase()
-    const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>))
-    const call: RecordedCall = { method, url, headers, body: init.body ? JSON.parse(String(init.body)) : undefined }
+  const fetchMock = vi.fn(async (input: URL | string | Request, init: RequestInit = {}) => {
+    const request = input instanceof Request ? input : null
+    const url = new URL(request ? request.url : String(input))
+    const method = (init.method ?? request?.method ?? 'GET').toUpperCase()
+    const given = init.headers ?? request?.headers ?? {}
+    // Plain objects keep their casing (existing assertions read `headers.Authorization`); Headers are lower-case.
+    const headers: Record<string, string> =
+      given instanceof Headers || Array.isArray(given)
+        ? Object.fromEntries(new Headers(given).entries())
+        : { ...(given as Record<string, string>) }
+    const rawBody = init.body ?? (request && method !== 'GET' ? await request.clone().text() : undefined)
+    const call: RecordedCall = { method, url, headers, body: parseBody(rawBody) }
     calls.push(call)
     const route = routes[`${method} ${url.pathname}`]
     const answer = typeof route === 'function' ? await route(call) : route
@@ -63,6 +70,16 @@ export function mockGithubFetch(routes: Record<string, Handler | { status?: numb
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
+}
+
+function parseBody(raw: unknown) {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  const text = String(raw)
+  try {
+    return JSON.parse(text)
+  } catch {
+    return Object.fromEntries(new URLSearchParams(text))
+  }
 }
 
 /** `X-Hub-Signature-256` for a payload, as GitHub signs it. */
