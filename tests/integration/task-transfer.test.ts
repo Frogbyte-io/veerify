@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { member } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
 import { epic, task, taskAssignee, taskFeedbackLink, taskMention } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
@@ -231,6 +232,23 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
     const personal = await createPersonalTask(f.ownerId, { title: 'Not yours' })
     await expect(transferToProject(f.memberId, personal.id, f.proj)).rejects.toMatchObject({ statusCode: 404 })
     expect((await getTask(personalSpace(f.ownerId), personal.id))?.key).toBe(personal.key)
+  })
+
+  it('a project key resolves only for a current member of the workspace, even when it redirects to their own task', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Taken along' })
+    const moved = await transferToPersonal(f.proj.id, t.id, { id: f.memberId, canManage: false })
+    expect(await resolveTaskKey(f.memberId, f.orgId, t.key)).toMatchObject({ key: moved.key })
+    const [membership] = await db
+      .delete(member)
+      .where(and(eq(member.organizationId, f.orgId), eq(member.userId, f.memberId)))
+      .returning()
+    try {
+      expect(await resolveTaskKey(f.memberId, f.orgId, t.key)).toBeNull()
+      // Their own ME-n keeps working; it does not depend on a workspace.
+      expect(await resolveTaskKey(f.memberId, f.orgId, moved.key)).toMatchObject({ taskId: t.id })
+    } finally {
+      await db.insert(member).values(membership!)
+    }
   })
 
   it('resolveTaskKey hides a project task when the project is restricted or Tasks is off', async () => {
