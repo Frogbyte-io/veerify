@@ -12,6 +12,7 @@
           class="ml-auto text-xs text-muted-foreground hover:text-destructive"
           :aria-label="`Remove ${link.title || link.url}`"
           :data-testid="`task-link-remove-${link.id}`"
+          :disabled="removing.includes(link.id)"
           @click="remove(link)"
         >
           Remove
@@ -19,6 +20,9 @@
       </li>
     </ul>
     <Skeleton v-else-if="loading" class="h-8 w-full" />
+    <p v-else-if="error" class="text-sm text-destructive">
+      {{ error }} <button type="button" class="underline" @click="load()">Retry</button>
+    </p>
     <p v-else class="text-sm text-muted-foreground">No links.</p>
     <form class="flex flex-wrap gap-2" @submit.prevent="add">
       <Input
@@ -43,11 +47,12 @@ export default {
   name: 'TaskLinks',
   props: { api: { type: String, required: true } },
   data() {
-    return { links: [], loading: true, request: 0, url: '', title: '', busy: false }
+    return { links: [], loading: true, error: null, request: 0, url: '', title: '', busy: false, removing: [] }
   },
   watch: {
     api() {
       this.links = []
+      this.error = null
       this.loading = true
       this.load()
     },
@@ -60,9 +65,12 @@ export default {
       const request = ++this.request
       try {
         const response = await $fetch(`${this.api}/links`)
-        if (request === this.request) this.links = response.data || []
-      } catch {
-        // Keep what is shown; the next change tries again.
+        if (request !== this.request) return
+        this.links = response.data || []
+        this.error = null
+      } catch (err) {
+        // Links already shown stay; with none shown, say the read failed rather than "No links."
+        if (request === this.request) this.error = apiErrorMessage(err, 'Could not load links')
       } finally {
         if (request === this.request) this.loading = false
       }
@@ -84,11 +92,15 @@ export default {
       }
     },
     async remove(link) {
+      if (this.removing.includes(link.id)) return
+      this.removing.push(link.id)
       try {
         await $fetch(`${this.api}/links/${link.id}`, { method: 'DELETE' })
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not remove the link'))
+      } finally {
+        this.removing = this.removing.filter((id) => id !== link.id)
       }
     },
   },
