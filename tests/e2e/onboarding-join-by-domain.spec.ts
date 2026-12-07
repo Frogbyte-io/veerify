@@ -267,6 +267,52 @@ test('"Create a new workspace instead" shows the create-workspace form', async (
   }
 })
 
+test('a full workspace is shown with Join disabled and creating a workspace still available', async ({ page }) => {
+  const fixture = newFixture()
+  try {
+    await signUp(page.request, fixture)
+    await db.update(user).set({ emailVerified: true }).where(eq(user.id, fixture.userId!))
+    await loginViaProgrammaticPage(page, { email: fixture.email, password: PASSWORD })
+
+    // Filling the seeded workspace to 50 members would disturb other tests, so answer the lookup as a full workspace.
+    const workspace = {
+      id: SEEDED_ORG_ID,
+      slug: 'full-workspace',
+      name: 'Full Workspace',
+      logo: null,
+      memberCount: 50,
+      requiresVerification: false,
+      isFull: true,
+    }
+    await page.route('**/api/onboarding/joinable-workspace', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { workspace } }) })
+    )
+    let joinCalls = 0
+    await page.route('**/api/onboarding/join', async (route) => {
+      joinCalls += 1
+      await route.abort()
+    })
+
+    await page.goto('/onboarding')
+    const card = page.getByTestId('onboarding-join-card')
+    await expect(card).toHaveAttribute('data-hydrated', 'true', { timeout: 20_000 })
+    await expect(page.getByTestId('onboarding-join-full')).toHaveText(
+      'Full Workspace has reached its member limit. Ask an admin to make room.'
+    )
+    await expect(card).toContainText('50 members')
+    await expect(card.getByRole('button', { name: 'Join Full Workspace' })).toBeDisabled()
+    await expect(card.getByRole('button', { name: 'Resend verification email' })).toHaveCount(0)
+    expect(joinCalls).toBe(0)
+
+    await card.getByRole('button', { name: 'Create a new workspace instead' }).click()
+    await expect(page.getByTestId('onboarding-join-card')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Create your workspace' })).toBeVisible()
+    await expect(page.getByLabel('Workspace name')).toBeVisible()
+  } finally {
+    await cleanup(fixture)
+  }
+})
+
 test('a user on an unclaimed domain sees only the create-workspace form', async ({ page }) => {
   const fixture = newFixture()
   try {

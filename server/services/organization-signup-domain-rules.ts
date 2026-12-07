@@ -42,6 +42,7 @@ export function emailDomain(email: string): string | null {
   return normalizeSignupDomain(email.slice(at + 1))
 }
 
+/** Public mail providers nobody may claim. Extend this list (and its table test) when a provider is missing. */
 const PUBLIC_EMAIL_DOMAINS = new Set([
   'gmail.com',
   'googlemail.com',
@@ -62,6 +63,10 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
   'zoho.com',
   'hey.com',
   'fastmail.com',
+  'mail.ru',
+  'list.ru',
+  'bk.ru',
+  'inbox.ru',
 ])
 
 export function isPublicEmailDomain(domain: string): boolean {

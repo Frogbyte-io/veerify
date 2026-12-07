@@ -21,6 +21,7 @@ const service = vi.hoisted(() => ({
     logo: null,
     memberCount: 3,
     requiresVerification: false,
+    isFull: false,
   })),
   joinWorkspaceByDomain: vi.fn(async () => ({
     organization: { id: 'org-9', slug: 'acme', name: 'Acme' },
@@ -121,6 +122,7 @@ describe('with a browser session', () => {
           logo: null,
           memberCount: 3,
           requiresVerification: false,
+          isFull: false,
         },
       },
     })

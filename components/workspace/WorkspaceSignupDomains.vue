@@ -29,10 +29,10 @@
           size="icon"
           class="text-destructive hover:bg-destructive/10 hover:text-destructive"
           :aria-label="`Remove ${d.domain}`"
-          :disabled="removingId === d.id"
+          :disabled="removingIds.includes(d.id)"
           @click="removeDomain(d)"
         >
-          <Icon v-if="removingId === d.id" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
+          <Icon v-if="removingIds.includes(d.id)" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
           <Icon v-else name="lucide:trash-2" class="h-4 w-4" />
         </Button>
       </SettingsRow>
@@ -90,7 +90,8 @@ export default {
       newDomain: '',
       isAdding: false,
       addError: '',
-      removingId: null,
+      // Ids being removed, so concurrent removals keep their own pending state
+      removingIds: [],
       isSavingNotify: false,
     }
   },
@@ -151,7 +152,8 @@ export default {
     },
 
     async removeDomain(d) {
-      this.removingId = d.id
+      if (this.removingIds.includes(d.id)) return
+      this.removingIds = [...this.removingIds, d.id]
       try {
         await $fetch(`${this.base}/${encodeURIComponent(d.id)}`, { method: 'DELETE' })
         this.domains = this.domains.filter((x) => x.id !== d.id)
@@ -159,7 +161,7 @@ export default {
       } catch (error) {
         toast.error(this.errorMessage(error, 'Failed to remove domain'))
       } finally {
-        this.removingId = null
+        this.removingIds = this.removingIds.filter((id) => id !== d.id)
       }
     },
 

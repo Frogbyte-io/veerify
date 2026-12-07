@@ -363,6 +363,8 @@ export type JoinableWorkspace = {
   logo: string | null
   memberCount: number
   requiresVerification: boolean
+  /** The workspace is at its member cap: onboarding shows it but cannot join. Joining re-checks under the lock. */
+  isFull: boolean
 }
 
 const NOT_JOINABLE: MembershipDenial = {
@@ -387,9 +389,9 @@ export async function lockWorkspaceForJoin(tx: Tx, key: string | { id: string })
 }
 
 /**
- * One workspace per person: every path that makes someone a member (domain join, invitation accept) takes this lock
- * after the workspace row lock, so two of them for the same user, in the same or different workspaces, run one after
- * the other and the second sees the first one's membership.
+ * Domain join and invitation accept take this lock after the workspace row lock, so two of them for the same user, in
+ * the same or different workspaces, run one after the other and the second sees the first one's membership (both
+ * refuse a user who is already in a workspace). Creating another workspace is not covered and stays allowed.
  */
 async function lockMemberUser(tx: Tx, userId: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`veerify:member-user:${userId}`}, 0))`)
@@ -438,13 +440,15 @@ export async function findJoinableWorkspace(userId: string): Promise<JoinableWor
   if (await isBlocked(db, org.id, userId)) return null
 
   const [members] = await db.select({ value: count() }).from(member).where(eq(member.organizationId, org.id))
+  const memberCount = Number(members?.value ?? 0)
   return {
     id: org.id,
     slug: org.slug,
     name: org.name,
     logo: org.logo ?? null,
-    memberCount: Number(members?.value ?? 0),
+    memberCount,
     requiresVerification: joiner.emailVerified !== true,
+    isFull: checkJoinCapacity(memberCount) !== null,
   }
 }
 

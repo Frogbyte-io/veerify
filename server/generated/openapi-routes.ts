@@ -7212,7 +7212,7 @@ export const openapiPaths = {
         "Organizations"
       ],
       "summary": "Workspace the caller can join by email domain",
-      "description": "Returns the workspace that claims the domain of the caller's own email address, so onboarding can offer to join it. Null (not an error) when the caller is already in a workspace, their domain is not claimed, or they were removed from that workspace. `requiresVerification` is true while the caller's email is not verified; joining needs a verified address. Requires a browser session; personal API keys get 403.\n",
+      "description": "Returns the workspace that claims the domain of the caller's own email address, so onboarding can offer to join it. Null (not an error) when the caller is already in a workspace, their domain is not claimed, or they were removed from that workspace. `requiresVerification` is true while the caller's email is not verified; joining needs a verified address. `isFull` is true when the workspace has reached its member limit; joining then fails until an admin makes room. Requires a browser session; personal API keys get 403.\n",
       "operationId": "getJoinableWorkspace",
       "security": [
         {
@@ -7221,7 +7221,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ workspace: { id, slug, name, logo, memberCount, requiresVerification } | null }"
+          "description": "{ workspace: { id, slug, name, logo, memberCount, requiresVerification, isFull } | null }"
         },
         "401": {
           "description": "Not authenticated"

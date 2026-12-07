@@ -84,7 +84,15 @@
         </p>
 
         <p
-          v-if="joinableWorkspace.requiresVerification"
+          v-if="joinableWorkspace.isFull"
+          class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
+          data-testid="onboarding-join-full"
+        >
+          {{ joinableWorkspace.name }} has reached its member limit. Ask an admin to make room.
+        </p>
+
+        <p
+          v-else-if="joinableWorkspace.requiresVerification"
           class="rounded-md bg-muted/60 px-3 py-2.5 text-sm text-muted-foreground"
           data-testid="onboarding-join-verify"
         >
@@ -117,7 +125,7 @@
 
         <div class="flex flex-col gap-2">
           <Button
-            v-if="joinableWorkspace.requiresVerification"
+            v-if="joinableWorkspace.requiresVerification && !joinableWorkspace.isFull"
             class="w-full"
             data-testid="onboarding-join-resend"
             :disabled="isResending || !userEmail"
@@ -130,7 +138,7 @@
             v-else
             class="w-full"
             data-testid="onboarding-join-button"
-            :disabled="isJoining"
+            :disabled="isJoining || joinableWorkspace.isFull"
             @click="joinWorkspace"
           >
             <Icon v-if="isJoining" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
@@ -297,7 +305,7 @@
 
 <script>
 import { authClient } from '~/lib/auth-client'
-import { clearDashboardBootstrapCache, getCachedDashboardBootstrap } from '~/lib/dashboard-bootstrap-client'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { toast } from 'vue-sonner'
 
 export default {
@@ -473,14 +481,9 @@ export default {
       }
     },
 
-    // The signed-in user's email: from the dashboard bootstrap when cached, otherwise from the session.
+    // The signed-in user's current email, fresh from the session: the dashboard bootstrap can be stale after an
+    // email change, while the lookup and the verification email use the server's current address.
     async loadUserEmail() {
-      const cached = getCachedDashboardBootstrap()?.session?.user?.email
-      if (cached) {
-        this.userEmail = cached
-        this.userEmailError = false
-        return
-      }
       this.isLoadingEmail = true
       try {
         const result = await authClient.getSession()
@@ -556,7 +559,7 @@ export default {
     },
 
     async joinWorkspace() {
-      if (!this.joinableWorkspace || this.isJoining) return
+      if (!this.joinableWorkspace || this.joinableWorkspace.isFull || this.isJoining) return
       this.isJoining = true
       this.joinError = ''
       try {

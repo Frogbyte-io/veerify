@@ -59,6 +59,44 @@ describe('isPublicEmailDomain', () => {
     expect(isPublicEmailDomain('frogbyte.io')).toBe(false)
   })
 
+  // The whole intended list: a provider missing here or in the rules is a claimable public domain.
+  it.each([
+    'gmail.com',
+    'googlemail.com',
+    'outlook.com',
+    'hotmail.com',
+    'live.com',
+    'msn.com',
+    'yahoo.com',
+    'icloud.com',
+    'me.com',
+    'mac.com',
+    'aol.com',
+    'proton.me',
+    'protonmail.com',
+    'protonmail.ch',
+    'pm.me',
+    'mail.com',
+    'zoho.com',
+    'hey.com',
+    'fastmail.com',
+    'mail.ru',
+    'list.ru',
+    'bk.ru',
+    'inbox.ru',
+    'gmx.de',
+    'gmx.net',
+    'gmx.com',
+    'yandex.ru',
+    'yandex.com',
+  ])('treats %s as a public provider', (domain) => {
+    expect(isPublicEmailDomain(domain)).toBe(true)
+  })
+
+  it.each(['frogbyte.io', 'mymail.ru', 'gmail.co', 'company.com'])('does not treat %s as public', (domain) => {
+    expect(isPublicEmailDomain(domain)).toBe(false)
+  })
+
   it.each(['proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me'])('knows Proton domain %s', (domain) => {
     expect(isPublicEmailDomain(domain)).toBe(true)
     expect(

@@ -380,6 +380,7 @@ describe('joining by email domain', () => {
       logo: null,
       memberCount: 2,
       requiresVerification: false,
+      isFull: false,
     })
 
     const joined = await joinWorkspaceByDomain({ userId: jane, slug: ws.slug })
@@ -503,6 +504,7 @@ describe('joining by email domain', () => {
     ])
     const first = await newSignup(`first@${ws.domain}`)
     const second = await newSignup(`second@${ws.domain}`)
+    expect(await findJoinableWorkspace(first)).toMatchObject({ memberCount: 49, isFull: false })
 
     const results = await Promise.allSettled([
       joinWorkspaceByDomain({ userId: first, slug: ws.slug }),
@@ -515,6 +517,14 @@ describe('joining by email domain', () => {
 
     const [seats] = await db.select({ value: count() }).from(member).where(eq(member.organizationId, ws.orgId))
     expect(Number(seats?.value)).toBe(50)
+
+    // The full workspace is still shown to the one who lost, marked full; joining keeps refusing.
+    const loser = results[0]!.status === 'rejected' ? first : second
+    expect(await findJoinableWorkspace(loser)).toMatchObject({ id: ws.orgId, memberCount: 50, isFull: true })
+    expect(await failure(joinWorkspaceByDomain({ userId: loser, slug: ws.slug }))).toEqual({
+      statusCode: 409,
+      code: 'MEMBERSHIP_LIMIT_REACHED',
+    })
   })
 
   it('is not blocked by 100 pending invitations', async () => {

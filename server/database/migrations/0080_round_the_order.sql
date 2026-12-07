@@ -1,0 +1,1 @@
+CREATE INDEX "organization_signup_domain_org_idx" ON "organization_signup_domain" USING btree ("organization_id");
