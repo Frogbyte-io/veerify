@@ -17,6 +17,7 @@ import type { PageCommands } from '~/lib/command-palette'
 import {
   getVisibleNavGroups,
   isNavEntryVisible,
+  showProductSubItems,
   SIDEBAR_NAV_GROUPS,
   type SidebarNavItem,
   type SidebarVisibilityContext,
@@ -89,6 +90,8 @@ export interface CommandContext {
   visibility: SidebarVisibilityContext
   /** Projects of the active workspace in switcher order (`ActiveProjectContext.projects`). */
   projects: CommandProject[]
+  /** Products of the active project (`ActiveProjectContext.products`); several add per-product boards. */
+  products?: { id: string; name: string; slug: string }[]
   /** The active single project (`null` in All projects or while unknown). */
   activeProjectId: string | null
   /** What the open page registered. */
@@ -174,26 +177,33 @@ function visibleDefinitions(definitions: readonly CommandActionDefinition[], ctx
   return definitions.filter((d) => isNavEntryVisible(d, ctx.visibility)).map((d) => fromDefinition(d, ctx))
 }
 
-/** Every page the sidebar shows (sub-items included), titled to stand on their own. */
+/** Every page the sidebar shows (sub-items and per-product boards included), titled to stand on their own. */
 export function gotoItems(ctx: CommandContext): CommandItem[] {
   const items: CommandItem[] = []
   const seen = new Set<string>()
-  const add = (entry: SidebarNavItem, groupLabel: string) => {
+  const add = (entry: Pick<SidebarNavItem, 'url' | 'title' | 'icon' | 'commandTitle'>, keywords: string[]) => {
     if (seen.has(entry.url)) return
     seen.add(entry.url)
     items.push({
       id: `goto:${entry.url}`,
       title: entry.commandTitle ?? entry.title,
       icon: entry.icon,
-      keywords: [groupLabel],
+      keywords,
       shortcut: [],
       run: { kind: 'navigate', to: entry.url },
     })
   }
+  const products = showProductSubItems(ctx.visibility) ? (ctx.products ?? []) : []
   for (const group of getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx.visibility)) {
     for (const item of group.items) {
-      add(item, group.label)
-      for (const sub of item.subItems ?? []) add(sub, item.title)
+      add(item, [group.label])
+      for (const sub of item.subItems ?? []) add(sub, [item.title])
+      // The sidebar's per-product boards (Feedback with several products).
+      if (!item.productSubItems) continue
+      for (const product of products) {
+        const url = `${item.url}?product=${encodeURIComponent(product.slug)}`
+        add({ url, title: `${item.title}: ${product.name}`, icon: item.icon }, [item.title, 'product'])
+      }
     }
   }
   for (const extra of visibleDefinitions(EXTRA_GOTO_ACTIONS, ctx)) {

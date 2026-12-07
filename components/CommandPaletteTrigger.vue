@@ -22,7 +22,7 @@
   >
     <Icon name="lucide:search" class="size-4 shrink-0" />
     <span class="flex-1 truncate text-left">Search or run a command…</span>
-    <kbd class="rounded border border-b-2 px-1 font-mono text-[10px] leading-4">{{ modifier }}K</kbd>
+    <kbd v-if="modifier" class="rounded border border-b-2 px-1 font-mono text-[10px] leading-4">{{ modifier }}K</kbd>
   </button>
 </template>
 
@@ -36,7 +36,8 @@ export default {
     compact: { type: Boolean, default: false },
   },
   data() {
-    return { modifier: 'Ctrl ' }
+    // Known only in the browser: the hint shows once mounted, so Mac users never see Ctrl.
+    return { modifier: '' }
   },
   mounted() {
     const label = paletteModifierLabel(navigator.platform || '')

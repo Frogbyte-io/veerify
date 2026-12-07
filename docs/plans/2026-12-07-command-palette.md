@@ -13,8 +13,9 @@ pages and projects, and runs them. Stacked on the Tasks series (#138), so Tasks 
   builds the visible groups in the issue's order: This page, Create, Go to, Views, Switch project.
   - Create: static entries in `CREATE_ACTIONS`. A tool adds one entry.
   - Go to: derived from `SIDEBAR_NAV_GROUPS` through `getVisibleNavGroups`, so it always matches the sidebar,
-    plus `EXTRA_GOTO_ACTIONS` for settings pages the sidebar doesn't list.
-  - Views: empty group kept in the order; saved task views (Tasks stage 04A) add entries here.
+    including the per-product Feedback boards, plus `EXTRA_GOTO_ACTIONS` for settings pages the sidebar doesn't
+    list.
+  - Views: reserved in the order and left out while empty; saved task views (Tasks stage 04A) add entries here.
   - Switch project: All projects and each project, with the switcher's Alt+0…9 shortcuts.
 - `lib/command-palette.ts`: the shared state (`open`), the ⌘K matcher, and page registration. A page registers
   "This page" actions and handlers for create actions it can run in place (`setPageCommands(owner, …)` /

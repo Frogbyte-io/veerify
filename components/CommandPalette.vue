@@ -84,6 +84,7 @@ export default {
       return getCommandSections({
         visibility: navVisibilityContext(context, this.hasActiveOrganization, tasksPresence.anywhere),
         projects: context?.projects || [],
+        products: context?.products || [],
         activeProjectId: context && !isAllProjects(context) ? context.project?.id || null : null,
         page: commandPalette.page,
         altLabel: this.altLabel,
