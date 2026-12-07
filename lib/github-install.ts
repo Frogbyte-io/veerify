@@ -2,6 +2,13 @@
  * What the GitHub App install flow reports back (`/workspace?tab=github&github=<outcome>`, set by
  * `server/api/github/app/*`), as the message Workspace settings → GitHub shows.
  */
+import { apiErrorCode } from '~/lib/api-error'
+
+/** The GitHub routes answer 503 `GITHUB_NOT_CONFIGURED` while the server has no GitHub App set up. */
+export function isGithubNotConfigured(err: unknown): boolean {
+  return apiErrorCode(err) === 'GITHUB_NOT_CONFIGURED'
+}
+
 export const GITHUB_INSTALL_OUTCOMES: Record<string, string> = {
   connected: 'GitHub connected',
   cancelled: 'Connecting GitHub was cancelled',

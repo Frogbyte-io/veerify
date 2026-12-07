@@ -2964,7 +2964,10 @@ export const openapiPaths = {
       ],
       "responses": {
         "302": {
-          "description": "Back to Tasks settings with the outcome"
+          "description": "Back to Workspace settings with the outcome"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }
@@ -3075,6 +3078,9 @@ export const openapiPaths = {
           "description": "To GitHub's OAuth page",
           "the confirmation page": null,
           "or Workspace settings with the outcome": null
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }
@@ -20428,7 +20434,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Get the project's GitHub status",
-      "description": "Whether the GitHub App is set up on this server and which GitHub accounts the project's workspace has connected (account login and type, suspended). Workspace admins manage them in Workspace settings → GitHub. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Which GitHub accounts the project's workspace has connected (account login and type, suspended). Workspace admins manage them in Workspace settings → GitHub. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getTaskGithubStatus",
       "security": [
         {
@@ -20450,7 +20456,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "configured, accounts[] ({ login, type, suspended })"
+          "description": "accounts[] ({ login, type, suspended })"
         },
         "401": {
           "description": "Not authenticated"
@@ -20461,6 +20467,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project not found"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }
@@ -21840,7 +21849,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "Get the workspace's GitHub installations",
-      "description": "Whether the GitHub App is set up on this server, and the GitHub App installations linked to the active workspace (account, type, repository selection, suspended, a link to the installation's settings on GitHub). `canManage` is true when signed in with a browser session (connecting and disconnecting need one). Workspace owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The GitHub App installations linked to the active workspace (account, type, repository selection, suspended, a link to the installation's settings on GitHub). `canManage` is true when signed in with a browser session (connecting and disconnecting need one). Workspace owners and admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getWorkspaceGithub",
       "security": [
         {
@@ -21852,13 +21861,16 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "configured, appSlug, canManage, installations[]"
+          "description": "appSlug, canManage, installations[]"
         },
         "401": {
           "description": "Not authenticated"
         },
         "403": {
           "description": "Not a workspace owner or admin"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }
@@ -21930,6 +21942,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Installation not found in this workspace"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }

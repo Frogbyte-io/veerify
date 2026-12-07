@@ -22,28 +22,27 @@
  *         name: error
  *         schema: { type: string }
  *     responses:
- *       302: { description: Back to Tasks settings with the outcome }
+ *       302: { description: Back to Workspace settings with the outcome }
+ *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
-import { readGithubAppConfig } from '~/server/services/github/config'
+import { requireGithubApp } from '~/server/services/github/config'
 import { clearInstallCookie, readInstallCookie } from '~/server/services/github/install-cookie'
-import {
-  AUTHORIZE_PATH,
-  completeInstall,
-  installResultPath,
-  type InstallOutcome,
-} from '~/server/services/github/installations'
+import { AUTHORIZE_PATH, completeInstall, installResultPath } from '~/server/services/github/installations'
 import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getPublicBaseUrl } from '~/server/utils/device-http'
 
 export default defineEventHandler(async (event) => {
-  const config = readGithubAppConfig()
+  const config = requireGithubApp()
   const state = readInstallCookie(event)
   clearInstallCookie(event)
-  let outcome: InstallOutcome = 'failed'
-  if (config) {
-    const session = await optionalAuth(event).catch(() => null)
-    const userId = session && !session.credential ? session.user.id : null
-    outcome = await completeInstall(config, state, userId, getQuery(event), `${getPublicBaseUrl()}${AUTHORIZE_PATH}`)
-  }
+  const session = await optionalAuth(event).catch(() => null)
+  const userId = session && !session.credential ? session.user.id : null
+  const outcome = await completeInstall(
+    config,
+    state,
+    userId,
+    getQuery(event),
+    `${getPublicBaseUrl()}${AUTHORIZE_PATH}`
+  )
   return sendRedirect(event, installResultPath(outcome), 302)
 })

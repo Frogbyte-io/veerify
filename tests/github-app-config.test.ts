@@ -1,7 +1,8 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { parsePrivateKey, readGithubAppConfig } from '../server/services/github/config'
+import { isGithubNotConfigured } from '../lib/github-install'
+import { parsePrivateKey, readGithubAppConfig, requireGithubApp } from '../server/services/github/config'
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString()
@@ -17,6 +18,10 @@ function env(overrides: Record<string, string | undefined> = {}): NodeJS.Process
     ...overrides,
   }
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 describe('GitHub App config', () => {
   it('reads all six variables, with the PEM written with \\n escapes', () => {
@@ -49,6 +54,20 @@ describe('GitHub App config', () => {
     expect(readGithubAppConfig(env({ GITHUB_APP_PRIVATE_KEY: 'not-a-key' }))).toBeNull()
     const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' })
     expect(parsePrivateKey(ec.toString())).toBeNull()
+  })
+
+  it('answers 503 GITHUB_NOT_CONFIGURED without the App env, and the client recognises it', () => {
+    vi.stubEnv('GITHUB_APP_ID', '')
+    let error: unknown
+    try {
+      requireGithubApp()
+    } catch (err) {
+      error = err
+    }
+    expect(error).toMatchObject({ statusCode: 503, data: { error: { code: 'GITHUB_NOT_CONFIGURED' } } })
+    // As $fetch reports it: Nitro nests the createError data under data.data.
+    expect(isGithubNotConfigured({ data: { data: (error as { data: unknown }).data } })).toBe(true)
+    expect(isGithubNotConfigured({ data: { data: { error: { code: 'FORBIDDEN' } } } })).toBe(false)
   })
 
   it('takes API and web URLs from env without a trailing slash', () => {

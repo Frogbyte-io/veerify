@@ -30,6 +30,15 @@
         <Skeleton v-for="n in 2" :key="n" class="h-14 w-full" />
       </div>
 
+      <p
+        v-else-if="notConfigured"
+        class="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
+        data-testid="workspace-github-not-configured"
+      >
+        GitHub is not set up on this server. A server admin sets up the Veerify GitHub App first (see
+        docs/github-app.md).
+      </p>
+
       <div v-else-if="error" class="py-6 text-center">
         <p class="mb-2 text-sm text-destructive">{{ error }}</p>
         <Button variant="outline" size="sm" data-testid="workspace-github-retry" @click="load">
@@ -39,16 +48,7 @@
       </div>
 
       <div v-else class="space-y-4">
-        <p
-          v-if="!setup.configured"
-          class="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
-          data-testid="workspace-github-not-configured"
-        >
-          GitHub is not set up on this server. A server admin sets up the Veerify GitHub App first (see
-          docs/github-app.md).
-        </p>
-
-        <p v-else-if="!setup.canManage" class="text-sm text-muted-foreground" data-testid="workspace-github-readonly">
+        <p v-if="!setup.canManage" class="text-sm text-muted-foreground" data-testid="workspace-github-readonly">
           Connecting and disconnecting GitHub needs a browser sign-in.
         </p>
 
@@ -128,7 +128,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { GITHUB_INSTALL_OUTCOMES } from '~/lib/github-install'
+import { GITHUB_INSTALL_OUTCOMES, isGithubNotConfigured } from '~/lib/github-install'
 
 /** Workspace settings → GitHub (workspace owners and admins): the workspace's GitHub App installations. */
 export default {
@@ -138,7 +138,8 @@ export default {
     return {
       isLoading: true,
       error: null,
-      setup: { configured: false, canManage: false, installations: [] },
+      notConfigured: false,
+      setup: { canManage: false, installations: [] },
       connecting: false,
       disconnecting: null,
       removing: false,
@@ -147,7 +148,7 @@ export default {
 
   computed: {
     canConnect() {
-      return !this.isLoading && !this.error && this.setup.configured && this.setup.canManage
+      return !this.isLoading && !this.error && !this.notConfigured && this.setup.canManage
     },
   },
 
@@ -160,11 +161,14 @@ export default {
     async load() {
       this.isLoading = true
       this.error = null
+      this.notConfigured = false
       try {
         const response = await $fetch('/api/workspace/github')
         this.setup = response.data
       } catch (err) {
-        this.error = apiErrorMessage(err, 'Could not load the GitHub settings')
+        // 503 GITHUB_NOT_CONFIGURED: the server has no GitHub App; show that instead of an error.
+        if (isGithubNotConfigured(err)) this.notConfigured = true
+        else this.error = apiErrorMessage(err, 'Could not load the GitHub settings')
       } finally {
         this.isLoading = false
       }

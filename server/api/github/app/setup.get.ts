@@ -24,8 +24,9 @@
  *         schema: { type: string }
  *     responses:
  *       302: { description: To GitHub's OAuth page, the confirmation page, or Workspace settings with the outcome }
+ *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
-import { readGithubAppConfig } from '~/server/services/github/config'
+import { requireGithubApp } from '~/server/services/github/config'
 import { clearInstallCookie, readInstallCookie, writeInstallCookie } from '~/server/services/github/install-cookie'
 import {
   acceptSetup,
@@ -38,11 +39,7 @@ import { optionalAuth } from '~/server/utils/auth-middleware'
 import { getPublicBaseUrl } from '~/server/utils/device-http'
 
 export default defineEventHandler(async (event) => {
-  const config = readGithubAppConfig()
-  if (!config) {
-    clearInstallCookie(event)
-    return sendRedirect(event, installResultPath('failed'), 302)
-  }
+  const config = requireGithubApp()
   const session = await optionalAuth(event).catch(() => null)
   const userId = session && !session.credential ? session.user.id : null
   const result = acceptSetup(readInstallCookie(event), userId, getQuery(event))

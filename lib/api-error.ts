@@ -14,6 +14,11 @@ export function apiErrorDetails(err: any): any {
   return errorBody(err)?.details
 }
 
+export function apiErrorCode(err: any): string | undefined {
+  const code = errorBody(err)?.code
+  return typeof code === 'string' ? code : undefined
+}
+
 export function apiErrorStatus(err: any): number | undefined {
   const status = err?.statusCode ?? err?.status ?? err?.response?.status ?? err?.data?.statusCode
   return typeof status === 'number' ? status : undefined

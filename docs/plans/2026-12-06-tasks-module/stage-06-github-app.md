@@ -42,8 +42,9 @@ Configuration and hosting; Decisions). Base: the stage 01–05 plans.
 - **Env (all six, or GitHub is off):** `GITHUB_APP_ID` (numeric), `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`,
   `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` (the PEM; `\n` escapes or base64 of the file are accepted),
   `GITHUB_APP_WEBHOOK_SECRET`. A partial set logs one warning and counts as not configured: every GitHub route
-  answers 503 `GITHUB_NOT_CONFIGURED`, the webhook route too, and Workspace settings → GitHub says GitHub is not set up on
-  this server. Optional `GITHUB_API_URL` / `GITHUB_WEB_URL` (defaults `https://api.github.com`,
+  answers 503 `GITHUB_NOT_CONFIGURED` (the workspace and project reads, install, disconnect, the Setup URL, the OAuth
+  callback, the confirmation routes and the webhook; nothing redirects or unlinks), and Workspace settings → GitHub and
+  the Tasks settings status line render "not set up on this server" from that answer. Optional `GITHUB_API_URL` / `GITHUB_WEB_URL` (defaults `https://api.github.com`,
   `https://github.com`) exist only for tests and GitHub Enterprise; nothing else reads them.
 - **No new dependency.** The App JWT is RS256 signed with `node:crypto` (`iat` 60 s in the past, `exp` 9 minutes
   ahead, `iss` the App ID). GitHub HTTP goes through one `githubRequest()` (`fetch`, `Accept:

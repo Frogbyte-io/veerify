@@ -22,7 +22,9 @@
  *       401: { description: Not authenticated }
  *       403: { description: Not a workspace owner or admin, or an API key }
  *       404: { description: Installation not found in this workspace }
+ *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
+import { requireGithubApp } from '~/server/services/github/config'
 import { unlinkInstallation } from '~/server/services/github/installations'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
 import { requireOrganizationAdmin } from '~/server/utils/project-access'
@@ -33,6 +35,7 @@ export default defineEventHandler(async (event) => {
   await requireInteractiveSession(event)
   const { session, organizationId } = await requireAuthWithOrganization(event)
   await requireOrganizationAdmin(organizationId, session.user.id)
+  requireGithubApp()
   await unlinkInstallation(organizationId, getRouterParam(event, 'installationId') ?? '')
   return createSuccessResponse({ disconnected: true })
 })
