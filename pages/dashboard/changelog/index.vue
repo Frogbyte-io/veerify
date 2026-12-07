@@ -324,10 +324,15 @@ export default {
 
     openNewEntryFromQuery() {
       if (!this.canCreate || this.$route.query.new !== '1') return
+      // One project: the editor takes this URL's place, so Back doesn't come here and open it again.
+      if (!this.isAll) {
+        navigateTo(this.newEntryLink, { replace: true })
+        return
+      }
       const query = { ...this.$route.query }
       delete query.new
       this.$router.replace({ query }).catch(() => {})
-      this.openNewEntry()
+      this.showNewEntry = true
     },
 
     // The product picker reloads single-project switches itself; this covers every switch from or to All projects.
