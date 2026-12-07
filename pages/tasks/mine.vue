@@ -99,6 +99,7 @@
 
 <script>
 import { apiErrorMessage } from '~/lib/api-error'
+import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import {
@@ -175,6 +176,10 @@ export default {
   },
   async mounted() {
     document.addEventListener('keydown', this.onKeydown)
+    // The palette's New personal task opens this page's quick-create, like N.
+    setPageCommands(this, {
+      handlers: { 'tasks.new-personal': { run: () => (this.showCreate = true), shortcut: ['N'] } },
+    })
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
     $fetch('/api/auth/session')
       .then((session) => {
@@ -189,6 +194,7 @@ export default {
     this.left = true
     this.request++
     document.removeEventListener('keydown', this.onKeydown)
+    clearPageCommands(this)
     this.stopRealtime()
     if (this.unregisterReconnect) this.unregisterReconnect()
   },

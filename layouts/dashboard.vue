@@ -39,6 +39,9 @@
               <SidebarTrigger class="-ml-1" />
               <SidebarSeparator orientation="vertical" />
             </div>
+            <div class="flex min-w-0 flex-1 justify-center px-4">
+              <CommandPaletteTrigger />
+            </div>
             <NotificationBell v-if="isCompact === false" />
           </div>
         </header>
@@ -53,6 +56,10 @@
         />
       </SidebarInset>
       <MobileMoreSheet v-if="isCompact" />
+      <!-- ⌘K / Ctrl+K on every dashboard page; the triggers above and in the phone top bar open it too. -->
+      <ClientOnly>
+        <CommandPalette />
+      </ClientOnly>
     </SidebarProvider>
   </TooltipProvider>
 </template>

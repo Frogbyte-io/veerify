@@ -289,6 +289,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
   PERSONAL_SPACE,
@@ -394,6 +395,73 @@ export default {
       if (!this.task || this.isPersonal) return false
       return this.isAdmin || (Boolean(this.me?.id) && this.task.createdByUserId === this.me.id)
     },
+    /**
+     * The palette's "This page" actions: what this page's own controls do, with the same rules. Its New task
+     * (or New personal task, on a personal task) opens this page's quick-create, like N.
+     */
+    paletteCommands() {
+      if (!this.ready || !this.task || this.notFound) return {}
+      const actions = []
+      const busy = this.busy || this.moving
+      if (this.task.status !== 'done') {
+        actions.push({
+          id: 'task.done',
+          title: 'Mark done',
+          icon: 'lucide:circle-check',
+          keywords: ['complete', 'close', 'status'],
+          run: () => this.save({ status: 'done' }),
+        })
+      }
+      const myId = this.me?.id
+      if (!this.isPersonal && myId) {
+        if (this.isAssigned(myId)) {
+          actions.push({
+            id: 'task.unassign-me',
+            title: 'Unassign me',
+            icon: 'lucide:user-minus',
+            keywords: ['assignee'],
+            run: () => this.toggleAssignee(myId),
+          })
+        } else if (this.members.some((member) => member.userId === myId)) {
+          actions.push({
+            id: 'task.assign-me',
+            title: 'Assign to me',
+            icon: 'lucide:user-plus',
+            keywords: ['assignee', 'take'],
+            run: () => this.toggleAssignee(myId),
+          })
+        }
+      }
+      if (this.isPersonal && !busy) {
+        actions.push({
+          id: 'task.move-to-project',
+          title: 'Move to project',
+          icon: 'lucide:folder-input',
+          opensDialog: true,
+          run: () => this.openMoveToProject(),
+        })
+      }
+      if (this.canMoveToPersonal && !busy) {
+        actions.push({
+          id: 'task.move-to-personal',
+          title: 'Move to personal',
+          icon: 'lucide:user-check',
+          opensDialog: true,
+          run: () => this.openMoveToPersonal(),
+        })
+      }
+      if (!this.busy) {
+        actions.push({
+          id: 'task.delete',
+          title: 'Delete task',
+          icon: 'lucide:trash-2',
+          opensDialog: true,
+          run: () => this.openDelete(),
+        })
+      }
+      const handler = { run: () => (this.showCreate = true), shortcut: ['N'] }
+      return { actions, handlers: { [this.isPersonal ? 'tasks.new-personal' : 'tasks.new']: handler } }
+    },
     /** Members, plus assignees who are no longer listed so they can still be removed. */
     assigneeChoices() {
       const choices = this.members.map((m) => ({ userId: m.userId, name: m.name }))
@@ -405,6 +473,12 @@ export default {
   },
 
   watch: {
+    paletteCommands: {
+      handler(commands) {
+        setPageCommands(this, commands)
+      },
+      immediate: true,
+    },
     /**
      * Same path, other `?project=`: the page is not remounted (pages are keyed by path), so drop the old
      * task and load the one the URL now names.
@@ -444,6 +518,7 @@ export default {
 
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
+    clearPageCommands(this)
     // Leaving the page: a delete or save still in flight must not toast, navigate or touch state.
     this.detachTask()
   },

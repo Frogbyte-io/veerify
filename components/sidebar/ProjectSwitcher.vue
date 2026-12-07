@@ -250,8 +250,16 @@
 <script>
 import { mobileShell } from '~/lib/mobile-shell'
 import { authClient } from '~/lib/auth-client'
-import { isProjectOnlyRoute, projectShortcutIndex } from '~/lib/project-scope'
+import { projectShortcutIndex } from '~/lib/project-scope'
 import { shouldLeaveRouteOnOrgSwitch } from '~/lib/org-switch'
+import {
+  ACTIVE_PROJECT_CHANGED_EVENT,
+  announceActiveProjectChanged,
+  pathAfterProjectSwitch,
+  readLastProjectId,
+  switchActiveProject,
+  writeLastProjectId,
+} from '~/lib/project-switch'
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,
@@ -272,27 +280,7 @@ function slugifyProjectName(value) {
     .slice(0, 100)
 }
 
-const ACTIVE_PROJECT_CHANGED_EVENT = 'veerify:active-project-changed'
 const CACHE_MAX_AGE_MS = 5 * 60 * 1000
-const LAST_PROJECT_STORAGE_PREFIX = 'veerify:last-project:'
-
-function readLastProjectId(organizationId) {
-  if (!import.meta.client || !organizationId) return null
-  try {
-    return window.localStorage.getItem(`${LAST_PROJECT_STORAGE_PREFIX}${organizationId}`)
-  } catch {
-    return null
-  }
-}
-
-function writeLastProjectId(organizationId, projectId) {
-  if (!import.meta.client || !organizationId || !projectId) return
-  try {
-    window.localStorage.setItem(`${LAST_PROJECT_STORAGE_PREFIX}${organizationId}`, projectId)
-  } catch {
-    // Storage unavailable (private mode / quota) — last-used is only a hint.
-  }
-}
 
 const switcherCache = {
   projects: [],
@@ -589,12 +577,7 @@ export default {
     },
 
     emitActiveProjectChanged() {
-      if (!import.meta.client) return
-      window.dispatchEvent(
-        new CustomEvent(ACTIVE_PROJECT_CHANGED_EVENT, {
-          detail: { projectId: this.activeProject?.id || null },
-        })
-      )
+      announceActiveProjectChanged(this.activeProject?.id || null)
     },
 
     // Dispatching the event makes every listener (including this component) refetch.
@@ -612,12 +595,11 @@ export default {
       try {
         this.loadError = null
         this.scope = 'all'
-        await $fetch('/api/projects/active', { method: 'POST', body: { scope: 'all' } })
-        await this.refreshAfterChange()
+        clearSwitcherCache()
+        await switchActiveProject('all')
 
-        if (isProjectOnlyRoute(this.$route.path) || shouldLeaveRouteOnOrgSwitch(this.$route.path)) {
-          await navigateTo('/dashboard')
-        }
+        const next = pathAfterProjectSwitch(this.$route.path, 'all')
+        if (next) await navigateTo(next)
       } catch (error) {
         this.scope = previousScope
         this.loadError = 'Failed to switch to All projects'
@@ -637,13 +619,11 @@ export default {
         this.loadError = null
         this.activeProject = project
         this.scope = 'project'
-        await $fetch('/api/projects/active', { method: 'POST', body: { projectId: project.id } })
-        writeLastProjectId(project.organizationId, project.id)
-        await this.refreshAfterChange()
+        clearSwitcherCache()
+        await switchActiveProject({ projectId: project.id, organizationId: project.organizationId })
 
-        if (shouldLeaveRouteOnOrgSwitch(this.$route.path)) {
-          await navigateTo('/dashboard')
-        }
+        const next = pathAfterProjectSwitch(this.$route.path, 'project')
+        if (next) await navigateTo(next)
       } catch (error) {
         this.activeProject = previous
         this.scope = previousScope

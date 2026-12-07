@@ -262,6 +262,7 @@
 import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
   TASK_PRIORITIES,
@@ -347,9 +348,24 @@ export default {
     sortedTasks() {
       return sortTasks(this.tasks, this.sort.key, this.sort.direction)
     },
+    /** The palette's New task (or New personal task here) opens this board's quick-create, like N. */
+    paletteCommands() {
+      if (!this.ready) return {}
+      const handler = { run: () => this.openCreate('backlog'), shortcut: ['N'] }
+      return { handlers: { [this.isPersonal ? 'tasks.new-personal' : 'tasks.new']: handler } }
+    },
   },
 
   watch: {
+    paletteCommands: {
+      handler(commands) {
+        setPageCommands(this, commands)
+      },
+      immediate: true,
+    },
+    // `?new=1` (the palette's New task from another page) opens the quick-create once the board is ready.
+    ready: 'openCreateFromQuery',
+    '$route.query.new': 'openCreateFromQuery',
     'project.id'(id, previous) {
       this.resetBoardMoves()
       // Epics belong to one project: an epic filter from the old one would empty the new board.
@@ -382,6 +398,7 @@ export default {
 
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
+    clearPageCommands(this)
   },
 
   methods: {
@@ -510,6 +527,14 @@ export default {
       if (!this.ready) return
       this.createStatus = status
       this.showCreate = true
+    },
+
+    openCreateFromQuery() {
+      if (!this.ready || this.$route.query.new !== '1' || this.$route.path !== this.boardPath) return
+      const query = { ...this.$route.query }
+      delete query.new
+      this.$router.replace({ query })
+      this.openCreate('backlog')
     },
 
     onKeydown(event) {
