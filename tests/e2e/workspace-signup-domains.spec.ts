@@ -8,7 +8,7 @@ import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixt
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 const ORG_SLUG = 'preview-org'
-const OWN_DOMAIN = TEST_EMAIL.split('@')[1]
+const OWN_DOMAIN = TEST_EMAIL.split('@')[1].trim().toLowerCase()
 const BASE = `/api/orgs/${ORG_SLUG}/signup-domains`
 
 test.setTimeout(90_000)
@@ -36,6 +36,7 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
     `${OWN_DOMAIN} is already claimed by ${ORG_SLUG}; not touching an existing claim`
   )
 
+  let createdId: string | null = null
   try {
     await openMembers(page)
     const section = page.getByTestId('workspace-signup-domains')
@@ -50,7 +51,14 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
 
     // Own domain is added
     await page.getByTestId('workspace-signup-domain-input').fill(OWN_DOMAIN)
+    const created = page.waitForResponse((r) => r.url().endsWith(BASE) && r.request().method() === 'POST')
     await section.getByRole('button', { name: 'Add' }).click()
+    const createdResponse = await created
+    expect(createdResponse.status()).toBe(201)
+    const createdRecord = (await createdResponse.json())?.data
+    createdId = createdRecord?.id || null
+    expect(createdId).toBeTruthy()
+    expect(createdRecord.domain).toBe(OWN_DOMAIN)
     await expect(page.getByTestId('workspace-signup-domain-row')).toHaveCount(initial.domains.length + 1)
     await expect(page.getByTestId('workspace-signup-domain-row').filter({ hasText: OWN_DOMAIN })).toHaveCount(1)
 
@@ -73,11 +81,12 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
     if (flipped) await expect(page.getByTestId('workspace-signup-domain-notify')).toBeChecked()
     else await expect(page.getByTestId('workspace-signup-domain-notify')).not.toBeChecked()
   } finally {
-    const current = await readState(page.request)
-    for (const d of current.domains) {
-      if (d.domain === OWN_DOMAIN) await page.request.delete(`${BASE}/${d.id}`)
+    if (createdId) {
+      const removed = await page.request.delete(`${BASE}/${createdId}`)
+      expect(removed.ok(), `cleanup DELETE ${createdId}`).toBeTruthy()
     }
-    await page.request.put(`${BASE}/settings`, { data: { notifyAdmins: initial.notifyAdmins } })
+    const restored = await page.request.put(`${BASE}/settings`, { data: { notifyAdmins: initial.notifyAdmins } })
+    expect(restored.ok(), 'cleanup PUT settings').toBeTruthy()
   }
 })
 
