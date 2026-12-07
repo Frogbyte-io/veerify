@@ -75,13 +75,18 @@ export function mentionQueryAt(text: string, caret: number): { start: number; qu
   return { start: caret - match[2]!.length - 1, query: match[2]! }
 }
 
-/** Replaces the `@query` from `start` to `caret` with the mention and a space; the caret goes after both. */
+/**
+ * Replaces the `@query` from `start` to `caret` with the mention and a space (unless whitespace already
+ * follows); the caret goes after both.
+ */
 export function insertMention(
   text: string,
   start: number,
   caret: number,
   mention: Mention
 ): { text: string; caret: number } {
-  const inserted = `${formatMention(mention)} `
-  return { text: text.slice(0, start) + inserted + text.slice(caret), caret: start + inserted.length }
+  const rest = text.slice(caret)
+  const spaced = /^\s/.test(rest)
+  const inserted = spaced ? formatMention(mention) : `${formatMention(mention)} `
+  return { text: text.slice(0, start) + inserted + rest, caret: start + inserted.length + (spaced ? 1 : 0) }
 }

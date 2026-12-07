@@ -46,4 +46,12 @@ describe('mention picker helpers', () => {
     const result = insertMention('hi @an!', 3, 6, { kind: 'user', id: 'u1', name: 'Ann' })
     expect(result).toEqual({ text: 'hi @[Ann](user:u1) !', caret: 19 })
   })
+
+  it('does not add a second space before existing whitespace', async () => {
+    const { insertMention } = await import('~/lib/task-mentions')
+    expect(insertMention('hi @an there', 3, 6, { kind: 'user', id: 'u1', name: 'Ann' })).toEqual({
+      text: 'hi @[Ann](user:u1) there',
+      caret: 19,
+    })
+  })
 })
