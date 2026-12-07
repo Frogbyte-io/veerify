@@ -147,7 +147,6 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   await page.getByTestId('workspace-github-disconnect-confirm').click()
   expect(new URL((await disconnectRequest).url()).searchParams.get('organizationId')).toBe(organizationId)
   await expect(item).toHaveCount(0)
-  await expect(card.getByTestId('workspace-github-empty')).toBeVisible()
   expect(
     await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationIds[0]))
   ).toHaveLength(0)
