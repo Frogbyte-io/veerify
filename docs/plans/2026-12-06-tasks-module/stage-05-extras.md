@@ -61,7 +61,8 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
     only never leave Veerify): "Mara commented on VEER-3" with the plain-text excerpt;
   - assignee changes: "Mara changed the assignees of VEER-3".
   - Never to the actor, never to someone who gets the more specific `task_assigned` or `task_mention` for the same
-    write, and only to followers who can still open the project. Personal tasks send none (only the owner acts).
+    write, and only while the task is still in the project with Tasks on and the follower can open it (checked
+    right before each notification). Links carry `?project=`. Personal tasks send none (only the owner acts).
 - **Reminders** (`task_reminder`: `id`, `task_id`, `user_id`, `kind` (`due` now, `custom` in 05B), `due_date`
   (for `due`), `remind_at`, `sent_at`, `created_at`; unique `(task_id, user_id, due_date)` for `kind = 'due'`):
   - A due reminder goes to each assignee of a project task (who can still open the project, with Tasks on) and to
@@ -69,12 +70,15 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
     deleted tasks never remind. Unassigned project tasks remind nobody (**open question 1**).
   - The job `tasks:due-reminders` runs every 15 minutes (`*/15 * * * *`, plus `/api/cron/tasks-due-reminders` for
     external schedulers, like the other jobs). It reads open tasks due within a day of the UTC date, and for each
-    recipient whose local date is the due date and whose local hour has reached their reminder hour, inserts the
-    `due` row (`on conflict do nothing`) and notifies only when the insert won, so a reminder is sent once per
-    person and due date, also with several app instances. Moving the due date to another day reminds again on the
+    recipient whose local date is the due date and whose local hour has reached their reminder hour, opens one
+    transaction that takes the task's space lock, re-reads the task (same space, not Done or deleted, same due
+    date), the recipient's assignment, Tasks on and their access, then inserts the `due` row (`on conflict do
+nothing`) and the notification together; realtime and push go out after the commit. So a reminder is sent
+    once per person and due date, also with several app instances, a failed notification is retried on the next
+    run, and a task changed after the scan never reminds someone it no longer concerns. Moving the due date to another day reminds again on the
     new day. A due date set for today after the reminder hour reminds at the next run.
   - Notification type `task_due`, preference `taskDueReminders` ("Due-date reminders", on by default), title
-    "VEER-3 is due today", the task title as body. Web push follows from `createNotification`.
+    "VEER-3 is due today", the task title as body, a link with `?project=` for project tasks. Web push follows.
   - **Reminder hour and timezone:** Settings → Notifications gets an hour select (`taskReminderHour`, 0–23) next to the
     toggle. The timezone (`taskReminderTimeZone`) is the browser's, sent once per app load by the Tasks pages and the
     notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**open question 2**). Without a recorded timezone, UTC.
