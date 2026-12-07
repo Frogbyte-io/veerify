@@ -512,7 +512,6 @@ export async function updateTask(
       .where(eq(task.id, taskId))
       .returning()
     changed.status = updated!.status !== existing.status
-    if (changed.status && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     if (assigneeIds) {
       addedAssigneeIds = assigneeIds.filter((id) => !current.includes(id))
       const removed = current.filter((id) => !assigneeIds.includes(id))
@@ -543,6 +542,8 @@ export async function updateTask(
         previousBody: existing.description,
       })
     }
+    // Last, so the next occurrence copies the assignees and followers this same write set.
+    if (changed.status && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     return updated!
   })
 

@@ -16,6 +16,7 @@ import {
   updateTask,
 } from '../../server/services/tasks/tasks'
 import { createTaskSchema } from '../../server/utils/task-input'
+import { formatMention } from '../../lib/task-mentions'
 import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_recurrence')
@@ -73,6 +74,26 @@ describe('recurring tasks (real Postgres)', () => {
     )
     const activity = await listTaskActivity(f.proj.id, next!.id)
     expect(activity.at(-1)).toMatchObject({ kind: 'created', data: { from: created.key } })
+  })
+
+  it('completing and reassigning in one patch: the next occurrence gets the new assignees and followers', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Hand over',
+      dueDate: '2026-12-07',
+      assigneeIds: [f.ownerId],
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+    })
+    await updateTask(f.proj.id, created.id, f.ownerId, {
+      status: 'done',
+      assigneeIds: [f.memberId],
+      description: `${formatMention({ kind: 'user', id: f.memberId, name: 'Member' })} over to you`,
+    })
+    const [next] = await nextOf(created.id)
+    expect((await getTask(f.proj.id, next!.id))?.assignees.map((person) => person.id)).toEqual([f.memberId])
+    expect((await getTaskFollowState(next!.id, f.ownerId)).followers.map((p) => p.id).sort()).toEqual(
+      [f.memberId, f.ownerId].sort()
+    )
+    expect(next!.description).toContain('over to you')
   })
 
   it('moving out of Done and back never creates a second occurrence', async () => {
