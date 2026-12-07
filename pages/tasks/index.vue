@@ -295,11 +295,11 @@ export default {
 
   watch: {
     'project.id'() {
-      this.moveEpoch++
-      this.movesInFlight = 0
-      this.refreshPending = false
-      // A drag in progress when the board unmounted never reaches onDragEnd.
-      this.dragging = false
+      this.resetBoardMoves()
+    },
+    // All projects or a switched-off tool hides the board, even when the project stays the same.
+    gate(value) {
+      if (value) this.resetBoardMoves()
     },
     '$route.query'(query) {
       if (this.$route.path !== '/tasks') return
@@ -323,6 +323,15 @@ export default {
   },
 
   methods: {
+    /** Moves started on a board the page has left no longer count. */
+    resetBoardMoves() {
+      this.moveEpoch++
+      this.movesInFlight = 0
+      this.refreshPending = false
+      // A drag in progress when the board unmounted never reaches onDragEnd.
+      this.dragging = false
+    },
+
     async loadTasksData() {
       await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers()])
       // Filters changed while members were still loading (controls work before the page is ready).
