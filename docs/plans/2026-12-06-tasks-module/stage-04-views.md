@@ -36,7 +36,7 @@ Decisions). Base: `stage-01a-core-api.md`, `stage-01b-core-ui.md`, `stage-02-col
   workspace active when it was made. Tabs list the active workspace's views (`GET /api/tasks/views?scope=…`), so My
   tasks shows other views after a workspace switch. A shared `mine` view shows each viewer their own tasks.
 - **Who sees a view:** a member of its workspace, and either its owner or it is `workspace`-visible, and for a project
-  view someone who can open the project now. Anyone else gets **404** (private views and other workspaces are not
+  view someone who can open the project now with Tasks on. Anyone else gets **404** (private views and other workspaces are not
   revealed). Who edits (save config, rename, change visibility, delete): the owner, or a workspace owner/admin for a
   shared view; anyone else who can see it gets **403** "Only the view's creator or a workspace admin can change it".
   Admins never see someone's private view.
@@ -51,7 +51,8 @@ Decisions). Base: `stage-01a-core-api.md`, `stage-01b-core-ui.md`, `stage-02-col
 - **URL:** `?view=<id>` names the view; every other key is an override of the view (`''` clears a value the view set).
   The board's layout key is renamed from `view` to `layout` (`?layout=list`) so `view` can name saved views (the
   module is not on `main`, so no stored links break). An unknown or invisible view id is dropped from the URL with a
-  "This view is not available" toast and the default tab shows.
+  "This view is not available" toast and the default tab shows. A link to a project view opens the view's own
+  project (the link carries none); switching project or All projects drops the open view quietly.
 - **All projects** filters move into the URL (they were local state), the same way as the board, so views and deep
   links work there.
 - **Tabs:** the first tab is the default ("All tasks", "All projects", "Assigned to me"), then views by `position`
@@ -200,22 +201,23 @@ is not null)`. Index `(organization_id, scope, project_id)`.
 
 **Files:**
 
-- Create: `components/tasks/TaskViewTabs.vue`, `components/tasks/TaskViewDialog.vue`, `lib/task-views-mixin.ts`
+- Create: `components/tasks/TaskViewTabs.vue` (tab bar and its save / duplicate / edit dialog), `lib/task-views-mixin.ts`
 - Modify: `pages/tasks/index.vue`
 
 **Interfaces:**
 
-- `task-views-mixin.ts` (host supplies `viewScope()`, `viewProjectId()`, `viewPath()`, `onViewStateChanged()`):
-  data `taskViews`, `taskViewsLoaded`, `taskViewsRequest`; computed `activeViewId` (`$route.query.view`),
-  `activeTaskView`, `viewBase`, `viewChanged`; methods `loadTaskViews()` (request counter + target key guard; drops an
-  unknown `view` from the URL with a toast), `viewStateFromRoute()`, `replaceViewQuery(state)`, `selectTaskView(id)`,
-  `resetTaskView()`, `onTaskViewSaved(view)`, `onTaskViewDeleted(id)`.
-- `TaskViewTabs` props `scope`, `projectId`, `views`, `activeViewId`, `state`, `changed`, `defaultLabel`; emits
-  `select`, `reset`, `saved`, `deleted`. Testids `task-view-tabs`, `task-view-tab-default`, `task-view-tab-<id>`,
-  `task-view-add`, `task-view-reset`, `task-view-save`, `task-view-duplicate`, `task-view-menu`,
-  `task-view-readonly` ("Duplicate to save your own").
-- `TaskViewDialog` (create, duplicate, rename/share): name, visibility radios "Only me" / "Everyone in the workspace";
-  testids `task-view-dialog`, `task-view-name`, `task-view-visibility-private|workspace`, `task-view-submit`.
+- `task-views-mixin.ts` (host supplies `taskViewTarget()` → `{ scope, projectId? }` or null, and
+  `syncViewState()`): data `taskViews`, `taskViewsLoaded`, `taskViewsRequest`; computed `activeViewId`
+  (`$route.query.view`), `activeTaskView`, `viewBase`; methods `loadTaskViews({ quiet })` (request counter + target
+  guard; drops an unknown `view` from the URL, with a toast unless quiet), `viewStateFromRoute()`, `viewChanged(state)`,
+  `writeViewState(state)`, `selectTaskView(id)`, `resetTaskView()`, `onTaskViewSaved(view, { keepQuery })`,
+  `onTaskViewDeleted(id)`.
+- `TaskViewTabs` props `scope`, `projectId`, `views`, `activeView`, `state`, `changed`; emits `select`, `reset`,
+  `saved`, `deleted`, `stale`. Testids `task-view-tabs`, `task-view-tab-default`, `task-view-tab-<id>`,
+  `task-view-add`, `task-view-reset`, `task-view-save`, `task-view-duplicate`, `task-view-edit`,
+  `task-view-readonly` ("Duplicate to save your own"); dialog (create, duplicate, rename/share, delete): name,
+  visibility radios "Only me" / "Everyone in the workspace"; testids `task-view-dialog`, `task-view-name`,
+  `task-view-visibility-private|workspace`, `task-view-submit`, `task-view-delete`, `task-view-delete-confirm`.
 - `index.vue`: filters come from `applyViewQuery('project', viewBase, query)`; the first load waits for the views
   when `?view=` is set; `project.id` changes reload the views; tab bar above the filters (not in All projects mode,
   where `TaskAllProjects` shows its own).
