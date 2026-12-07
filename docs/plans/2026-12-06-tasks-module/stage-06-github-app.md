@@ -143,8 +143,9 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     stored token with the App's user-to-server token on that sign-in.
   - The App needs the **Email addresses (read)** account permission, so better-auth can still read the primary
     email for new sign-ups (`/user/emails`).
-  - If a deployment ships 06C without the App env, the GitHub button is hidden (`runtimeConfig.public.githubLogin`)
-    and GitHub users sign in with a magic link or password reset on the same email; no account is lost. The deploy
+  - If a deployment ships 06C without the App env, the GitHub button is shown **disabled** with the note "GitHub
+    sign-in isn't available on this server" (`runtimeConfig.public.githubLogin`, decided 2026-12-07), and GitHub
+    users sign in with a magic link or password reset on the same email; no account is lost. The deploy
     note in `docs/github-app.md` says to set the App env first.
   - `account.encryptOAuthTokens: true`; better-auth still reads plaintext rows, and a backfill
     (`scripts/encrypt-oauth-tokens.ts`, run by `yarn db:migrate` like the domain backfill, idempotent) encrypts
@@ -156,20 +157,19 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   "Create GitHub issue" action and the GitHub column of the feedback CSV export go away until Stage 07 brings back
   "Create task + issue" through `task_feedback_link` → `github_issue_link`.
 
-## Open questions (picked the simplest option; please confirm)
+## Decisions on the open questions (2026-12-07)
 
 1. **Where installations are managed — decided 2026-12-07:** Workspace settings → GitHub, one section for the
    workspace, workspace admins only. Project Tasks settings shows a one-line status linking there.
-2. **Disconnect does not uninstall the App on GitHub.** Picked: Veerify only forgets the installation; the card links
-   to GitHub to uninstall. Alternative: also uninstall through the App API (affects the GitHub account for good).
-3. **One workspace per installation.** Picked: an installation linked to one workspace cannot be linked to a second;
-   the second admin is told it is in use. Alternative: share an installation across workspaces (routing would then
-   need a workspace per repository).
-4. **An issue with no label match and no default** goes nowhere (06B, used by 07). Picked: nothing is created; the
-   pick-and-import page (07) still lists it. The first connection of a repository is its default automatically, so
+2. **Disconnect does not uninstall the App on GitHub — decided:** Veerify only forgets the installation; the card
+   links to GitHub to uninstall.
+3. **One workspace per installation** (builder's pick, not questioned): an installation linked to one workspace
+   cannot be linked to a second; the second admin is told it is in use.
+4. **An issue with no label match and no default goes nowhere — decided** (06B, used by 07): nothing is created;
+   the pick-and-import page (07) still lists it. The first connection of a repository is its default automatically, so
    this only happens after the default is removed with no other connection left.
-5. **GitHub login hidden when the App is not configured** (06C). Picked: hide the button instead of showing a
-   button that fails.
+5. **GitHub login without the App (06C) — decided:** the button stays on login and signup but is disabled, with
+   the note "GitHub sign-in isn't available on this server".
 
 ## Setup the user must do
 
@@ -321,11 +321,11 @@ Outline; detailed when 06A is reviewed.
 Outline; detailed when 06B is reviewed.
 
 - `lib/auth.ts`: GitHub provider on `GITHUB_APP_CLIENT_*`, `account.encryptOAuthTokens`, `mapProfileToUser` filling
-  `githubId` / `githubLogin`; `scripts/encrypt-oauth-tokens.ts` in `db:migrate`; login and signup show the button only
-  when configured.
+  `githubId` / `githubLogin`; `scripts/encrypt-oauth-tokens.ts` in `db:migrate`; without the App env, login and signup
+  show the button disabled with "GitHub sign-in isn't available on this server".
 - Settings → Security: Connected accounts (Connect / Disconnect GitHub through better-auth account linking).
 - Webhook: `github_app_authorization.revoked`.
 - Remove the old integration (tables, routes, utils, tests, Feedback settings GitHub tab, Create GitHub issue,
   export column, `GITHUB_CLIENT_*`, docs).
 - Tests: an existing GitHub account row signs in to the same user (mocked GitHub), the backfill encrypts and is
-  idempotent, Playwright for Connected accounts and the hidden button.
+  idempotent, Playwright for Connected accounts and the disabled button with its note.
