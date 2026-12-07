@@ -96,9 +96,9 @@ Decisions). Base: `stage-01a-core-api.md`, `stage-01b-core-ui.md`, `stage-02-col
 **Files:**
 
 - Create: `lib/task-views.ts`
-- Modify: `lib/tasks-view.ts` (`TaskFilters.view` → `layout`; `parseTaskFilters`, `taskFiltersToQuery`,
-  `parseMyTaskFilters`, `myTaskFiltersToQuery` become wrappers over `lib/task-views.ts`), `pages/tasks/index.vue`,
-  `tests/e2e/tasks.spec.ts` (`?layout=list`)
+- Modify: `lib/tasks-view.ts` (`TaskFilters.view` → `layout`; `parseTaskFilters` and `parseMyTaskFilters` become
+  wrappers over `lib/task-views.ts`; `taskFiltersToQuery` and `myTaskFiltersToQuery` are removed, pages write the URL
+  with `viewQuery`), `pages/tasks/index.vue`, `tests/e2e/tasks.spec.ts` (`?layout=list`)
 - Test: `tests/task-views.test.ts`, update `tests/tasks-view.test.ts`
 
 **Interfaces:**
