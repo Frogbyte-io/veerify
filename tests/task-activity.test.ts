@@ -55,6 +55,9 @@ describe('describeTaskActivity', () => {
     expect(describeTaskActivity({ kind: 'assignees_changed', data: { added: ['u2'], removed: ['u3'] } }, names)).toBe(
       'assigned Ann and unassigned someone'
     )
+    expect(describeTaskActivity({ kind: 'type_changed', data: { from: 'task', to: 'bug' } }, names)).toBe(
+      'changed type to Bug'
+    )
     expect(describeTaskActivity({ kind: 'title_changed', data: { from: 'a', to: 'b' } }, names)).toBe(
       'renamed it to "b"'
     )
@@ -63,6 +66,9 @@ describe('describeTaskActivity', () => {
     )
     expect(describeTaskActivity({ kind: 'feedback_linked', data: { title: 'Dark mode' } }, names)).toBe(
       'linked feedback "Dark mode"'
+    )
+    expect(describeTaskActivity({ kind: 'feedback_unlinked', data: { title: 'Dark mode' } }, names)).toBe(
+      'unlinked feedback "Dark mode"'
     )
     expect(describeTaskActivity({ kind: 'comment_deleted', data: {} }, names)).toBe('deleted a comment')
   })
