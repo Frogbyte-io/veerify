@@ -222,7 +222,7 @@
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="showMoveToProject" @update:open="showMoveToProject = $event">
+    <Dialog :open="showMoveToProject" @update:open="!moving && (showMoveToProject = $event)">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>Move to a project</DialogTitle>
@@ -241,7 +241,7 @@
           </option>
         </select>
         <DialogFooter>
-          <Button variant="outline" @click="showMoveToProject = false">Cancel</Button>
+          <Button variant="outline" :disabled="moving" @click="showMoveToProject = false">Cancel</Button>
           <Button
             :disabled="moving || busy || !moveProjectId"
             data-testid="task-move-confirm"
@@ -254,7 +254,7 @@
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="showMoveToPersonal" @update:open="showMoveToPersonal = $event">
+    <Dialog :open="showMoveToPersonal" @update:open="!moving && (showMoveToPersonal = $event)">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>Move to your personal tasks</DialogTitle>
@@ -264,7 +264,7 @@
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" @click="showMoveToPersonal = false">Cancel</Button>
+          <Button variant="outline" :disabled="moving" @click="showMoveToPersonal = false">Cancel</Button>
           <Button :disabled="moving || busy" data-testid="task-move-confirm" @click="moveTo('personal')">
             <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
             Move to personal
