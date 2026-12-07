@@ -1,5 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { loginViaProgrammaticPage } from './helpers/auth'
+import { eq, inArray } from 'drizzle-orm'
+import { member, organization } from '../../server/database/schema/auth'
+import { taskCounter } from '../../server/database/schema/tasks'
+import { getPlaywrightBaseURL, loginViaProgrammaticPage } from './helpers/auth'
+import { db } from './helpers/db'
 import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
 
@@ -18,7 +22,10 @@ let projectA = ''
 let projectB = ''
 let myId = ''
 const personalTaskIds: string[] = []
-let member: WorkspaceMemberFixture | null = null
+let otherMember: WorkspaceMemberFixture | null = null
+let phoneUser: WorkspaceMemberFixture | null = null
+let otherOrgId = ''
+let phoneOrgId = ''
 
 test.describe.configure({ mode: 'serial' })
 
@@ -61,7 +68,11 @@ test.afterAll(async ({ browser }) => {
     if (projectB) await deleteProjectViaApi(page.request, SLUG_B)
   } finally {
     await page.close()
-    if (member) await cleanupWorkspaceMember(member)
+    if (otherMember) await cleanupWorkspaceMember(otherMember)
+    if (phoneUser) await cleanupWorkspaceMember(phoneUser)
+    // Workspaces made here go with their projects and tasks.
+    const orgs = [otherOrgId, phoneOrgId].filter(Boolean)
+    if (orgs.length) await db.delete(organization).where(inArray(organization.id, orgs))
   }
 })
 
@@ -126,8 +137,8 @@ test('another workspace member and an admin cannot open each other personal task
   const memberPage = await memberContext.newPage()
   try {
     // Signing up signs that context in, so it happens in the member's own browser context.
-    member = await createWorkspaceMember(memberPage.request)
-    await loginViaProgrammaticPage(memberPage, { email: member.email, password: member.password })
+    otherMember = await createWorkspaceMember(memberPage.request)
+    await loginViaProgrammaticPage(memberPage, { email: otherMember.email, password: otherMember.password })
     // By id in the personal space: the member's own space never holds it.
     await memberPage.goto(`/tasks/${mine.id}?project=personal`, { waitUntil: 'domcontentloaded' })
     await expect(memberPage.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
@@ -266,4 +277,102 @@ test('a personal task moves into a project (old key redirects) and back', async 
   await page.goto(`/tasks/${projectKey}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
   await expect(page).toHaveURL(new RegExp(`/tasks/${backKey}$`), { timeout: 30_000 })
   await expect(page.getByTestId('task-title')).toHaveValue(`Round trip ${RUN}`, { timeout: 30_000 })
+})
+
+test('a link naming the old project follows a task that moved to the same key in another workspace', async ({
+  page,
+}) => {
+  await login(page)
+  const keyA = (await (await page.request.get(`/api/tasks/projects/${projectA}/settings`)).json()).data.key as string
+  const task = await createTask(page.request, projectA, { title: `Travels ${RUN}` })
+  const number = Number(task.key.split('-').pop())
+
+  // Workspace B (the seeded user owns it) with a Tasks project using the same key.
+  const org = await page.request.post('/api/orgs', {
+    data: { name: `E2E Tasks B ${RUN}`, slug: `e2e-tasks-ws-${RUN}` },
+  })
+  expect(org.status(), await org.text()).toBe(201)
+  otherOrgId = (await org.json()).data.id as string
+  const projectInB = await createProject(page.request, `E2E Elsewhere ${RUN}`, `e2e-elsewhere-${RUN}`)
+  const keyed = await page.request.put(`/api/tasks/projects/${projectInB}/settings`, { data: { key: keyA } })
+  expect(keyed.ok(), await keyed.text()).toBeTruthy()
+  // The task takes the same number there, so only the project tells the two keys apart.
+  await db.insert(taskCounter).values({ projectId: projectInB, nextNumber: number })
+
+  const toPersonal = await page.request.post(`/api/tasks/projects/${projectA}/${task.id}/transfer`, {
+    data: { to: 'personal' },
+  })
+  expect(toPersonal.ok(), await toPersonal.text()).toBeTruthy()
+  const toB = await page.request.post(`/api/tasks/projects/personal/${task.id}/transfer`, { data: { to: projectInB } })
+  expect(toB.ok(), await toB.text()).toBeTruthy()
+  expect((await toB.json()).data.key).toBe(task.key)
+
+  // Back in workspace A, the link from before the move (key and project A) leads to the task in B.
+  await login(page)
+  await page.goto(`/tasks/${task.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}\\?project=${projectInB}$`), { timeout: 30_000 })
+  await expect(page.getByTestId('task-title')).toHaveValue(`Travels ${RUN}`, { timeout: 30_000 })
+  const active = await (await page.request.get('/api/projects/active')).json()
+  expect(active.data.organization.id).toBe(otherOrgId)
+  expect(active.data.project.id).toBe(projectInB)
+  await login(page)
+})
+
+test('on a phone, My tasks and Personal tasks follow the Tasks tool switch', async ({ browser }) => {
+  // A new user whose only workspace and project are their own, so nothing else has Tasks on.
+  const context = await browser.newContext({ baseURL: getPlaywrightBaseURL(), viewport: { width: 390, height: 844 } })
+  const page = await context.newPage()
+  try {
+    phoneUser = await createWorkspaceMember(page.request)
+    await db.delete(member).where(eq(member.id, phoneUser.memberId))
+    await loginViaProgrammaticPage(page, { email: phoneUser.email, password: phoneUser.password })
+    const org = await page.request.post('/api/orgs', { data: { name: `E2E Phone ${RUN}`, slug: `e2e-phone-${RUN}` } })
+    expect(org.status(), await org.text()).toBe(201)
+    phoneOrgId = (await org.json()).data.id as string
+    const created = await page.request.post('/api/projects', {
+      data: { name: `Phone ${RUN}`, slug: `e2e-phone-p-${RUN}` },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const phoneProject = (await created.json()).data.project.id as string
+    await page.request.post('/api/projects/active', { data: { projectId: phoneProject } })
+
+    const more = page.getByTestId('mobile-more-sheet')
+    const myTasks = more.getByTestId('mobile-more-link-/tasks/mine')
+    const personal = more.getByTestId('mobile-more-link-/tasks/personal')
+    const tasksSwitch = page.getByRole('switch', { name: 'Tasks', exact: true })
+    const openMore = async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('mobile-tab-more').click()
+      await expect(more).toBeVisible()
+    }
+
+    await page.goto('/project/settings?tab=tools', { waitUntil: 'domcontentloaded' })
+    await expect(tasksSwitch).toBeVisible({ timeout: 60_000 })
+    await openMore()
+    await expect(myTasks).toHaveCount(0)
+
+    await page.keyboard.press('Escape')
+    await tasksSwitch.click()
+    await expect(tasksSwitch).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
+    await openMore()
+    await expect(myTasks).toBeVisible({ timeout: 15_000 })
+    await expect(personal).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await tasksSwitch.click()
+    await page.getByRole('button', { name: 'Disable' }).click()
+    await expect(tasksSwitch).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 })
+    await openMore()
+    await expect(myTasks).toHaveCount(0, { timeout: 15_000 })
+    await expect(personal).toHaveCount(0)
+
+    await page.keyboard.press('Escape')
+    await tasksSwitch.click()
+    await expect(tasksSwitch).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
+    await openMore()
+    await expect(myTasks).toBeVisible({ timeout: 15_000 })
+    await expect(personal).toBeVisible()
+  } finally {
+    await context.close()
+  }
 })
