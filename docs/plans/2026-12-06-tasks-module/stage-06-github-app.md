@@ -375,7 +375,9 @@ test `tests/github-app-config.test.ts`.
   `access_lost_at`; `added` clears it; the installation switching from selected repositories to `all` clears it for the whole
   installation once, on that transition (deliveries that only keep reporting `all` change nothing). Every change of the
   selection goes through one helper (`applyRepositorySelection`, under the installation lock) that bumps the access
-  revision and, on selected → `all`, clears the markers, whether a webhook or a verified relink sees the change first. Lost connections stay (with a warning) so the project's setup survives a mistaken removal on GitHub.
+  revision and, on selected → `all`, clears the markers, whether a webhook or a verified relink sees the change first. A relink applies GitHub's selection only if the
+  access revision under the lock is the one read before GitHub was asked; otherwise a webhook changed access in
+  between and its newer state wins. Lost connections stay (with a warning) so the project's setup survives a mistaken removal on GitHub.
 - **GitHub errors** while listing answer 502 `GITHUB_UNAVAILABLE` ("GitHub could not be reached"); nothing is written.
 
 ### Task 1: Table, routing and the connection service

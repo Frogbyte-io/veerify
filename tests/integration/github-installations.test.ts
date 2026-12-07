@@ -412,6 +412,59 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     expect((await connection()).accessLostAt).toBeNull()
   })
 
+  it('a relink keeps a newer webhook’s removal when GitHub’s answer (all repositories) is older', async () => {
+    const installationId = randomInt(1e12, 2 ** 47)
+    ids.push(installationId)
+    fakeGithub({
+      userInstallations: [installationId],
+      appInstallations: { [installationId]: { repository_selection: 'all' } },
+    })
+    const first = pending(fx.ownerId, installationId)
+    await expect(
+      completeInstall(config, first, fx.ownerId, { code: 'good-code', state: first.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    const [linkedRow] = await rows(installationId)
+    expect(linkedRow.repositorySelection).toBe('all')
+    const repoId = installationId + 1
+    const connectionId = randomUUID()
+    await db.insert(githubRepoConnection).values({
+      id: connectionId,
+      projectId: fx.proj.id,
+      installationRowId: linkedRow.id,
+      repoId,
+      repoFullName: 'acme/narrowed',
+      isDefault: true,
+    })
+
+    // The relink reads `all` from GitHub; before it takes the lock, a webhook narrows the installation to selected
+    // repositories and removes this one.
+    const deliveryId = randomUUID()
+    deliveries.push(deliveryId)
+    fakeGithub({
+      userInstallations: [installationId],
+      appInstallations: { [installationId]: { repository_selection: 'all' } },
+      duringGithubCheck: () =>
+        handleWebhookDelivery({
+          deliveryId,
+          event: 'installation_repositories',
+          payload: {
+            action: 'removed',
+            installation: { id: installationId, repository_selection: 'selected' },
+            repositories_removed: [{ id: repoId }],
+          },
+        }).then(() => undefined),
+    })
+    const again = pending(fx.ownerId, installationId)
+    await expect(
+      completeInstall(config, again, fx.ownerId, { code: 'good-code', state: again.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+
+    const [relinked] = await rows(installationId)
+    expect(relinked.repositorySelection).toBe('selected')
+    const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+    expect(connection.accessLostAt).not.toBeNull()
+  })
+
   it('refuses an installation of another App', async () => {
     fakeGithub({ userInstallations: [ids[1]], appInstallations: { [ids[1]]: { app_id: 1 } } })
     const state = pending(fx.ownerId, ids[1])

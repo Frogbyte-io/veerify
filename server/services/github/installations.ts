@@ -183,10 +183,10 @@ export async function finishVerifiedInstall(
   if (!state || !userId || state.userId !== userId || !state.installationId) return 'expired'
   if (state.stage !== 'verified' || !state.account || !flowIdMatches(state, flowId)) return 'expired'
   try {
-    const checkedAt = new Date()
+    const checked = await checkpoint(state.installationId)
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation || installation.accountId !== state.account.id) return 'denied'
-    return await linkInstallation(state.organizationId, userId, installation, checkedAt)
+    return await linkInstallation(state.organizationId, userId, installation, checked)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
@@ -264,7 +264,7 @@ export async function completeInstall(
       })
       return 'denied'
     }
-    const checkedAt = new Date()
+    const checked = await checkpoint(state.installationId)
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation) return 'denied'
     if (!(await userAdministersAccount(config, userToken, installation))) {
@@ -279,7 +279,7 @@ export async function completeInstall(
       const account = { id: installation.accountId, login: installation.accountLogin, type: installation.accountType }
       return { verified: { ...state, stage: 'verified', account, flowId: randomToken() } }
     }
-    return await linkInstallation(state.organizationId, userId, installation, checkedAt)
+    return await linkInstallation(state.organizationId, userId, installation, checked)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
@@ -314,13 +314,32 @@ function detailsOf(installation: AppInstallation): {
  * GitHub either commits first (seen here: refused, or linked as suspended) or waits for this link and then applies
  * to the linked row.
  */
+/**
+ * What Veerify knew just before reading an installation from GitHub: the time, and the linked row's repository access
+ * revision (`null` when not linked). The link compares them under the lock to tell whether webhooks changed the
+ * installation while GitHub was being read; their state is newer than that read and wins.
+ */
+interface Checkpoint {
+  checkedAt: Date
+  accessRevision: number | null
+}
+
+async function checkpoint(installationId: number): Promise<Checkpoint> {
+  const checkedAt = new Date()
+  const [row] = await db
+    .select({ accessRevision: githubInstallation.repositoryAccessRevision })
+    .from(githubInstallation)
+    .where(eq(githubInstallation.installationId, installationId))
+  return { checkedAt, accessRevision: row?.accessRevision ?? null }
+}
+
 async function linkInstallation(
   organizationId: string,
   userId: string,
   installation: AppInstallation,
-  /** When `installation` was read from GitHub. */
-  checkedAt: Date
+  checked: Checkpoint
 ): Promise<InstallOutcome> {
+  const { checkedAt } = checked
   return db.transaction(async (tx) => {
     const [membership] = await tx
       .select({ role: member.role })
@@ -388,7 +407,11 @@ async function linkInstallation(
       })
       .where(eq(githubInstallation.id, existing.id))
     // A switch to all repositories seen here first (before its webhook) restores lost connections, like the webhook.
-    await applyRepositorySelection(tx, existing, repositorySelection)
+    // But only if no webhook changed repository access since GitHub was read: then GitHub's answer is older than the
+    // webhook's state, which wins (a stale `all` must not clear a newer removal).
+    if (existing.repositoryAccessRevision === checked.accessRevision) {
+      await applyRepositorySelection(tx, existing, repositorySelection)
+    }
     return 'connected'
   })
 }
