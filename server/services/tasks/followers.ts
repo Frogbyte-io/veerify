@@ -73,4 +73,3 @@ export async function followersToNotify(params: {
   }
   return allowed
 }
-

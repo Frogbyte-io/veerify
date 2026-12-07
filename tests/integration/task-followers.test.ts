@@ -44,9 +44,7 @@ describe('following tasks (real Postgres)', () => {
   it('follow and unfollow are idempotent', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Toggle' })
     expect((await setTaskFollowing(f.proj.id, created.id, f.memberId, true)).following).toBe(true)
-    expect(ids(await setTaskFollowing(f.proj.id, created.id, f.memberId, true))).toEqual(
-      [f.memberId, f.ownerId].sort()
-    )
+    expect(ids(await setTaskFollowing(f.proj.id, created.id, f.memberId, true))).toEqual([f.memberId, f.ownerId].sort())
     expect((await setTaskFollowing(f.proj.id, created.id, f.memberId, false)).following).toBe(false)
     expect((await setTaskFollowing(f.proj.id, created.id, f.memberId, false)).following).toBe(false)
     // A task of another space is not found.

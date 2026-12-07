@@ -60,7 +60,10 @@ interface NotificationSettings {
 }
 
 /** Does this user's settings blob permit an in-app notification of this type? */
-export function prefersNotification(settings: NotificationSettings | null | undefined, type: NotificationType): boolean {
+export function prefersNotification(
+  settings: NotificationSettings | null | undefined,
+  type: NotificationType
+): boolean {
   const prefs = settings?.notificationPreferences
   // No preferences saved yet - default to enabled, matching the API defaults.
   if (!prefs) return true

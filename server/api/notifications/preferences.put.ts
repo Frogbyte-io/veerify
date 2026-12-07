@@ -64,11 +64,7 @@ const preferencesSchema = z.object({
   taskFollowing: z.boolean().optional(),
   taskDueReminders: z.boolean().optional(),
   taskReminderHour: z.number().int().min(0).max(23).optional(),
-  taskReminderTimeZone: z
-    .string()
-    .max(100)
-    .refine(isValidReportingTimezone, 'Unknown timezone')
-    .optional(),
+  taskReminderTimeZone: z.string().max(100).refine(isValidReportingTimezone, 'Unknown timezone').optional(),
   marketingDigest: z.boolean().optional(),
 })
 
