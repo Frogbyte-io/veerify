@@ -51,6 +51,7 @@
 <script>
 import { cn } from '~/lib/utils'
 import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
+import { loadTasksPresence, tasksPresence } from '~/lib/tasks-presence'
 import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups } from '~/lib/sidebar-nav'
 import { activeTabUrl, mobileShell, navPaths, navVisibilityContext, pickMobileTabs } from '~/lib/mobile-shell'
 
@@ -70,7 +71,7 @@ export default {
   },
   computed: {
     visibleGroups() {
-      const ctx = navVisibilityContext(activeProjectStore.context, this.hasActiveOrganization)
+      const ctx = navVisibilityContext(activeProjectStore.context, this.hasActiveOrganization, tasksPresence.anywhere)
       return getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx)
     },
     tabs() {
@@ -87,6 +88,7 @@ export default {
   mounted() {
     // The app sidebar loads the active project on desktop; below 1024px it is not mounted, so the tabs do.
     this.refreshActiveProject()
+    loadTasksPresence()
     for (const name of PROJECT_EVENTS) window.addEventListener(name, this.refreshActiveProject)
   },
   beforeUnmount() {

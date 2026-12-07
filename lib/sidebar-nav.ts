@@ -34,6 +34,8 @@ export interface SidebarVisibilityRule {
   requiresDisabledModule?: boolean
   /** Hidden in All projects (Marketing, project settings: they belong to one project). */
   hideInAllProjects?: boolean
+  /** Hidden unless Tasks is on in some project the user can open, in any workspace (or they have personal tasks). */
+  requiresTasksAnywhere?: boolean
 }
 
 export interface SidebarNavItem extends SidebarVisibilityRule {
@@ -67,6 +69,8 @@ export interface SidebarVisibilityContext {
   isProjectAdmin: boolean
   /** Working in All projects. */
   isAllProjects?: boolean
+  /** Tasks is on in some project the user can open, in any workspace, or they have personal tasks. */
+  tasksAnywhere?: boolean
 }
 
 export function isNavEntryVisible(rule: SidebarVisibilityRule, ctx: SidebarVisibilityContext): boolean {
@@ -78,6 +82,7 @@ export function isNavEntryVisible(rule: SidebarVisibilityRule, ctx: SidebarVisib
   if (rule.hideInAllProjects && ctx.isAllProjects) return false
   if (rule.module && !ctx.modules[rule.module]) return false
   if (rule.requiresProjectAdmin && !ctx.isProjectAdmin) return false
+  if (rule.requiresTasksAnywhere && !ctx.tasksAnywhere) return false
   if (rule.requiresDisabledModule && !MODULE_KEYS.some((key) => !ctx.modules[key])) return false
   return true
 }
@@ -219,9 +224,9 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     id: 'you',
     label: 'You',
     items: [
-      // Tasks across every project the user can open, and their own personal tasks (no project needed).
-      { title: 'My tasks', url: '/tasks/mine', icon: 'lucide:list-checks' },
-      { title: 'Personal tasks', url: '/tasks/personal', icon: 'lucide:user-check' },
+      // Tasks across every project the user can open, and their own personal tasks.
+      { title: 'My tasks', url: '/tasks/mine', icon: 'lucide:list-checks', requiresTasksAnywhere: true },
+      { title: 'Personal tasks', url: '/tasks/personal', icon: 'lucide:user-check', requiresTasksAnywhere: true },
       { title: 'My submissions', url: '/submissions', icon: 'lucide:list' },
       { title: 'Notifications', url: '/settings?tab=notifications', icon: 'lucide:bell' },
       { title: 'Settings', url: '/settings', icon: 'lucide:settings' },

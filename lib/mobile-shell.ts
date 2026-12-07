@@ -103,7 +103,8 @@ export function clearMobileHeader(owner: unknown) {
 /** Inputs for `getVisibleNavGroups`, shared by the sidebar and the phone shell. */
 export function navVisibilityContext(
   context: ActiveProjectContext | null | undefined,
-  hasActiveOrganization: OrgState
+  hasActiveOrganization: OrgState,
+  tasksAnywhere = false
 ): SidebarVisibilityContext {
   const orgRole = context?.organization?.role
   return {
@@ -112,6 +113,7 @@ export function navVisibilityContext(
     productCount: context?.products?.length || 0,
     isProjectAdmin: context?.project?.role === 'admin' || orgRole === 'owner' || orgRole === 'admin',
     isAllProjects: isAllProjects(context),
+    tasksAnywhere,
   }
 }
 

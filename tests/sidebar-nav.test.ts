@@ -5,7 +5,7 @@ import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, showProductSubItems, type OrgS
 function visible(
   org: OrgState,
   modules: Partial<ModuleSettings> = {},
-  extra: { productCount?: number; isProjectAdmin?: boolean; isAllProjects?: boolean } = {}
+  extra: { productCount?: number; isProjectAdmin?: boolean; isAllProjects?: boolean; tasksAnywhere?: boolean } = {}
 ) {
   const groups = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, {
     hasActiveOrganization: org,
@@ -13,20 +13,30 @@ function visible(
     productCount: extra.productCount ?? 1,
     isProjectAdmin: extra.isProjectAdmin ?? false,
     isAllProjects: extra.isAllProjects ?? false,
+    tasksAnywhere: extra.tasksAnywhere ?? false,
   })
   return Object.fromEntries(groups.map((g) => [g.id, g.items.map((i) => i.title)]))
 }
 
 describe('sidebar nav visibility', () => {
+  it('lists My tasks and Personal tasks under You only when Tasks is on in some project the user can open', () => {
+    const tasksOn = ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings']
+    expect(visible(true, {}, { tasksAnywhere: true }).you).toEqual(tasksOn)
+    // Any workspace counts, not only the active project: the active one may have Tasks off.
+    expect(visible(true, { tasksEnabled: false }, { tasksAnywhere: true }).you).toEqual(tasksOn)
+    expect(visible(false, {}, { tasksAnywhere: true }).you).toEqual(tasksOn)
+    expect(visible(true, { tasksEnabled: true }).you).toEqual(['My submissions', 'Notifications', 'Settings'])
+  })
+
   it('shows only the personal group for an account without a workspace', () => {
     expect(visible(false)).toEqual({
-      you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'],
+      you: ['My submissions', 'Notifications', 'Settings'],
     })
   })
 
   it('hides workspace groups while the org is loading', () => {
     expect(visible(null)).toEqual({
-      you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'],
+      you: ['My submissions', 'Notifications', 'Settings'],
     })
   })
 
@@ -35,7 +45,7 @@ describe('sidebar nav visibility', () => {
       project: ['Overview', 'Feedback'],
       manage: ['Project settings'],
       workspace: ['Workspace settings'],
-      you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'],
+      you: ['My submissions', 'Notifications', 'Settings'],
     })
   })
 
@@ -99,7 +109,7 @@ describe('All projects', () => {
       project: ['Overview', 'Feedback', 'Roadmap', 'Changelog', 'Status'],
       support: ['Inbox'],
       workspace: ['Workspace settings'],
-      you: ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings'],
+      you: ['My submissions', 'Notifications', 'Settings'],
     })
   })
 
