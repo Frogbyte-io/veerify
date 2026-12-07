@@ -255,13 +255,16 @@ export default {
      * is among the tabs. An unknown view is left to the tabs load, which drops it.
      */
     async followViewWorkspace() {
+      const viewId = this.activeViewId
       try {
         const [response, context] = await Promise.all([
-          $fetch(`/api/tasks/views/${encodeURIComponent(this.activeViewId)}`),
+          $fetch(`/api/tasks/views/${encodeURIComponent(viewId)}`),
           loadActiveProject(),
         ])
         const organizationId = response?.data?.scope === 'mine' ? response.data.organizationId : ''
-        if (!organizationId || organizationId === context?.organization?.id || this.left) return
+        // Left, or another tab picked meanwhile: the link no longer asks for that workspace.
+        if (!organizationId || organizationId === context?.organization?.id) return
+        if (this.left || this.activeViewId !== viewId) return
         await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
         clearDashboardBootstrapCache()
         window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { organizationId } }))
