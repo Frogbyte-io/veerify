@@ -212,11 +212,15 @@ export default {
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save the epic'))
       } finally {
-        this.busy = false
-        if (this.refreshPending) {
-          this.refreshPending = false
-          this.onTasksRealtimeChange()
-        }
+        this.finishBusy()
+      }
+    },
+    /** Ends a save or delete and runs a realtime refresh that arrived meanwhile. */
+    finishBusy() {
+      this.busy = false
+      if (this.refreshPending) {
+        this.refreshPending = false
+        this.onTasksRealtimeChange()
       }
     },
     async remove() {
@@ -228,7 +232,7 @@ export default {
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not delete the epic'))
       } finally {
-        this.busy = false
+        this.finishBusy()
       }
     },
     /** Another project was picked: this epic belongs to the old one. */

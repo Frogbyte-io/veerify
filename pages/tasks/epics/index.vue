@@ -81,14 +81,16 @@ export default {
     },
     async create() {
       this.creating = true
+      const sent = { title: this.title, targetDate: this.targetDate }
       try {
         const response = await $fetch(this.tasksApi('/epics'), {
           method: 'POST',
-          body: { title: this.title.trim(), ...(this.targetDate ? { targetDate: this.targetDate } : {}) },
+          body: { title: sent.title.trim(), ...(sent.targetDate ? { targetDate: sent.targetDate } : {}) },
         })
         toast.success(`Created ${response.data.key}`)
-        this.title = ''
-        this.targetDate = ''
+        // Keep a next epic typed while this one was being created.
+        if (this.title === sent.title) this.title = ''
+        if (this.targetDate === sent.targetDate) this.targetDate = ''
         await this.loadEpics()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not create the epic'))
