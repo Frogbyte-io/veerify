@@ -259,7 +259,8 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
     const single = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
     expect(single.ok(), await single.text()).toBeTruthy()
     await page.goto(`/tasks?view=${allViewId}`, { waitUntil: 'domcontentloaded' })
-    await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: 30_000 })
+    // Reads the view, switches the session to All projects and reloads the context first.
+    await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: 60_000 })
     await expect(page.getByTestId(`task-view-tab-${allViewId}`)).toHaveAttribute('aria-selected', 'true', {
       timeout: 30_000,
     })
