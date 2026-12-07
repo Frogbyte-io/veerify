@@ -1,0 +1,289 @@
+<template>
+  <PageContainer width="full" data-testid="my-tasks-page">
+    <PageHeader title="My tasks" description="Tasks from every project you can open, and your personal tasks">
+      <template #actions>
+        <Button data-testid="my-tasks-new" @click="showCreate = true">
+          <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+          New personal task
+        </Button>
+      </template>
+    </PageHeader>
+
+    <div class="flex min-w-0 flex-col gap-4">
+      <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
+        <select
+          :value="filters.assignee"
+          :class="selectClass"
+          aria-label="Assignee"
+          data-testid="my-tasks-filter-assignee"
+          @change="setFilter('assignee', $event.target.value)"
+        >
+          <option value="me">Assigned to me</option>
+          <option value="anyone">Anyone</option>
+          <option value="none">Unassigned</option>
+        </select>
+        <select
+          :value="filters.project"
+          :class="selectClass"
+          aria-label="Project"
+          data-testid="my-tasks-filter-project"
+          @change="setFilter('project', $event.target.value)"
+        >
+          <option value="">All projects</option>
+          <option value="personal">Personal</option>
+          <option v-if="filters.project && filters.project !== 'personal' && !projectChoice" :value="filters.project">
+            Unknown project
+          </option>
+          <option v-for="option in projects" :key="option.id" :value="option.id">{{ projectLabel(option) }}</option>
+        </select>
+        <select
+          :value="filters.status"
+          :class="selectClass"
+          aria-label="Status"
+          data-testid="my-tasks-filter-status"
+          @change="setFilter('status', $event.target.value)"
+        >
+          <option value="">Any status</option>
+          <option v-for="option in statuses" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+        <select
+          :value="filters.type"
+          :class="selectClass"
+          aria-label="Type"
+          data-testid="my-tasks-filter-type"
+          @change="setFilter('type', $event.target.value)"
+        >
+          <option value="">All types</option>
+          <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+        <select
+          :value="filters.group"
+          :class="selectClass"
+          aria-label="Group by"
+          data-testid="my-tasks-group"
+          @change="setFilter('group', $event.target.value)"
+        >
+          <option value="project">Group by project</option>
+          <option value="status">Group by status</option>
+        </select>
+        <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
+      </div>
+
+      <div v-if="loading" class="space-y-3">
+        <Skeleton v-for="n in 3" :key="n" class="h-32 w-full rounded-xl" />
+      </div>
+      <Card v-else-if="error" data-testid="my-tasks-error">
+        <CardContent class="py-8 text-center">
+          <p class="mb-3 text-sm text-destructive">{{ error }}</p>
+          <Button variant="outline" size="sm" @click="load()">Retry</Button>
+        </CardContent>
+      </Card>
+      <Card v-else-if="!groups.length">
+        <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="my-tasks-empty">
+          {{ emptyText }}
+        </CardContent>
+      </Card>
+      <template v-else>
+        <TaskGroupedList :groups="groups" :projects="projects" :show-project="filters.group === 'status'" />
+        <div v-if="hasMore" class="flex justify-center">
+          <Button variant="outline" :disabled="loadingMore" data-testid="my-tasks-more" @click="loadMore">
+            Load more
+          </Button>
+        </div>
+      </template>
+    </div>
+
+    <TaskQuickCreateDialog v-model:open="showCreate" project-id="personal" @created="onCreated" />
+  </PageContainer>
+</template>
+
+<script>
+import { apiErrorMessage } from '~/lib/api-error'
+import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
+import { subscribeTaskChannels } from '~/lib/tasks-realtime'
+import {
+  appendTasks,
+  groupTasksByProject,
+  groupTasksByStatus,
+  isQuickCreateKey,
+  myTaskFiltersToQuery,
+  myTaskListParams,
+  parseMyTaskFilters,
+} from '~/lib/tasks-view'
+
+const SELECT_CLASS =
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+/**
+ * My tasks: every task the user can open in all their workspaces (projects with Tasks on) plus their personal
+ * tasks, starting with the ones assigned to them. Filters live in the URL; pages load 100 at a time.
+ */
+export default {
+  name: 'MyTasksPage',
+  data() {
+    return {
+      filters: parseMyTaskFilters(this.$route.query),
+      tasks: [],
+      projects: [],
+      hasMore: false,
+      loading: true,
+      loadingMore: false,
+      error: null,
+      refreshError: null,
+      request: 0,
+      userId: null,
+      showCreate: false,
+      unsubscribe: null,
+      subscribedKey: '',
+      unregisterReconnect: null,
+      selectClass: SELECT_CLASS,
+      statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+      types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
+    }
+  },
+  computed: {
+    groups() {
+      return this.filters.group === 'status'
+        ? groupTasksByStatus(this.tasks)
+        : groupTasksByProject(this.tasks, this.projects)
+    },
+    projectChoice() {
+      return this.projects.find((option) => option.id === this.filters.project) || null
+    },
+    emptyText() {
+      return this.filters.assignee === 'me' && !this.filters.project && !this.filters.status && !this.filters.type
+        ? 'Nothing assigned to you, and no personal tasks yet. Press N to add one.'
+        : 'No tasks match these filters.'
+    },
+  },
+  watch: {
+    '$route.query'(query) {
+      if (this.$route.path !== '/tasks/mine') return
+      const next = parseMyTaskFilters(query)
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })
+      this.filters = next
+      // Grouping is only how the list is shown.
+      if (reload) this.load()
+    },
+  },
+  created() {
+    useHead({ title: 'My tasks' })
+  },
+  async mounted() {
+    document.addEventListener('keydown', this.onKeydown)
+    if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
+    $fetch('/api/auth/session')
+      .then((session) => {
+        this.userId = session?.data?.user?.id || null
+        this.startRealtime()
+      })
+      .catch(() => {})
+    await this.load()
+  },
+  beforeUnmount() {
+    this.request++
+    document.removeEventListener('keydown', this.onKeydown)
+    this.stopRealtime()
+    if (this.unregisterReconnect) this.unregisterReconnect()
+  },
+  methods: {
+    setFilter(name, value) {
+      this.$router.replace({ query: myTaskFiltersToQuery({ ...this.filters, [name]: value }) })
+    },
+
+    projectLabel(option) {
+      const workspaces = new Set(this.projects.map((item) => item.organizationName))
+      return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
+    },
+
+    /** First page for the current filters; older answers still in flight are dropped. */
+    async load() {
+      const request = ++this.request
+      this.loading = true
+      this.loadingMore = false
+      this.error = null
+      try {
+        const response = await $fetch('/api/tasks/mine', { query: myTaskListParams(this.filters, 0) })
+        if (request !== this.request) return
+        this.apply(response.data)
+      } catch (err) {
+        if (request === this.request) this.error = apiErrorMessage(err, 'Could not load your tasks')
+      } finally {
+        if (request === this.request) this.loading = false
+      }
+    },
+
+    async loadMore() {
+      const request = this.request
+      this.loadingMore = true
+      try {
+        const response = await $fetch('/api/tasks/mine', {
+          query: myTaskListParams(this.filters, this.tasks.length),
+        })
+        if (request !== this.request) return
+        this.tasks = appendTasks(this.tasks, response.data.tasks || [])
+        this.hasMore = Boolean(response.data.hasMore)
+      } catch (err) {
+        if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not load more tasks')
+      } finally {
+        if (request === this.request) this.loadingMore = false
+      }
+    },
+
+    /** Realtime: re-read everything shown so far, quietly; the list stays on errors. */
+    async refresh() {
+      if (this.loading) return
+      const request = ++this.request
+      this.loadingMore = false
+      const limit = Math.min(500, Math.max(100, this.tasks.length))
+      try {
+        const response = await $fetch('/api/tasks/mine', {
+          query: { ...myTaskListParams(this.filters, 0), limit: String(limit) },
+        })
+        if (request !== this.request) return
+        this.apply(response.data)
+        this.refreshError = null
+      } catch (err) {
+        if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not refresh your tasks')
+      }
+    },
+
+    apply(data) {
+      this.tasks = data?.tasks || []
+      this.projects = data?.projects || []
+      this.hasMore = Boolean(data?.hasMore)
+      this.startRealtime()
+    },
+
+    startRealtime() {
+      if (!import.meta.client) return
+      const ids = this.projects.map((option) => option.id)
+      const key = `${this.userId || ''}|${ids.join(',')}`
+      if (key === this.subscribedKey) return
+      this.stopRealtime()
+      this.subscribedKey = key
+      this.unsubscribe = subscribeTaskChannels(this.$realtime, { projectIds: ids, userId: this.userId }, () =>
+        this.refresh()
+      )
+    },
+
+    stopRealtime() {
+      if (this.unsubscribe) this.unsubscribe()
+      this.unsubscribe = null
+      this.subscribedKey = ''
+    },
+
+    onKeydown(event) {
+      if (this.showCreate || !isQuickCreateKey(event)) return
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return
+      event.preventDefault()
+      this.showCreate = true
+    },
+
+    onCreated() {
+      this.refresh()
+    },
+  },
+}
+</script>
