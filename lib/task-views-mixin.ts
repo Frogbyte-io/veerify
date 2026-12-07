@@ -77,7 +77,8 @@ const taskViewsMixin = {
       this.$router.replace({ query: viewQuery(this.taskViewScope, state, this.viewBase, this.activeViewId) })
     },
 
-    async loadTaskViews(this: Host) {
+    /** `quiet`: a view of the URL that is gone leaves without a toast (the caller already said why). */
+    async loadTaskViews(this: Host, options: { quiet?: boolean } = {}) {
       const target: ViewTarget | null = this.taskViewTarget()
       const request = ++this.taskViewsRequest
       if (!target) {
@@ -85,25 +86,26 @@ const taskViewsMixin = {
         this.taskViewsLoaded = false
         return
       }
-      let views: Array<Record<string, any>> = []
+      let views: Array<Record<string, any>>
       try {
         const response: any = await $fetch('/api/tasks/views', { query: target })
         views = response?.data || []
       } catch {
-        // Tabs are extra: the page works without them.
+        // Tabs are extra: the page works without them, and a view in the URL stays until the list is known.
+        return
       }
       if (request !== this.taskViewsRequest) return
       const current: ViewTarget | null = this.taskViewTarget()
       if (!current || JSON.stringify(current) !== JSON.stringify(target)) return
       this.taskViews = views
       this.taskViewsLoaded = true
-      this.dropUnknownView()
+      this.dropUnknownView(options.quiet)
     },
 
     /** A `view` in the URL that is not one of this page's views (deleted, private, elsewhere) is dropped. */
-    dropUnknownView(this: Host) {
+    dropUnknownView(this: Host, quiet = false) {
       if (!this.taskViewsLoaded || !this.activeViewId || this.activeTaskView) return
-      toast.error('This view is not available')
+      if (!quiet) toast.error('This view is not available')
       const query = { ...this.$route.query }
       delete query.view
       this.$router.replace({ query })
@@ -117,7 +119,8 @@ const taskViewsMixin = {
       this.selectTaskView(this.activeViewId)
     },
 
-    onTaskViewSaved(this: Host, view: Record<string, any>) {
+    /** `keepQuery`: only the name or visibility changed, so unsaved changes in the URL still apply. */
+    onTaskViewSaved(this: Host, view: Record<string, any>, options: { keepQuery?: boolean } = {}) {
       // An admin made someone else's view private: it is theirs alone now.
       if (view.visibility === 'private' && !view.canEdit) {
         this.onTaskViewDeleted(view.id)
@@ -126,7 +129,7 @@ const taskViewsMixin = {
       const index = this.taskViews.findIndex((item: { id: string }) => item.id === view.id)
       if (index === -1) this.taskViews = [...this.taskViews, view]
       else this.taskViews = this.taskViews.map((item: { id: string }) => (item.id === view.id ? view : item))
-      this.selectTaskView(view.id)
+      if (!options.keepQuery || this.activeViewId !== view.id) this.selectTaskView(view.id)
     },
 
     onTaskViewDeleted(this: Host, id: string) {

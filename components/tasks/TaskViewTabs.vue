@@ -166,6 +166,8 @@ export default {
   data() {
     return {
       dialog: null,
+      // The view the open edit or duplicate dialog is about, fixed when it opened.
+      dialogView: null,
       name: '',
       visibility: 'private',
       error: null,
@@ -206,13 +208,14 @@ export default {
 
     openDialog(kind) {
       this.dialog = kind
+      this.dialogView = kind === 'create' ? null : this.activeView
       this.error = null
       this.confirmDelete = false
       if (kind === 'edit') {
-        this.name = this.activeView.name
-        this.visibility = this.activeView.visibility
+        this.name = this.dialogView.name
+        this.visibility = this.dialogView.visibility
       } else if (kind === 'duplicate') {
-        this.name = `Copy of ${this.activeView.name}`.slice(0, TASK_VIEW_NAME_MAX)
+        this.name = `Copy of ${this.dialogView.name}`.slice(0, TASK_VIEW_NAME_MAX)
         this.visibility = 'private'
       } else {
         this.name = ''
@@ -231,10 +234,12 @@ export default {
     async submitDialog() {
       if (this.busy || !this.name.trim()) return
       if (this.dialog === 'edit') {
-        await this.request(`/api/tasks/views/${this.activeView.id}`, 'PATCH', {
-          name: this.name,
-          visibility: this.visibility,
-        })
+        await this.request(
+          `/api/tasks/views/${this.dialogView.id}`,
+          'PATCH',
+          { name: this.name, visibility: this.visibility },
+          { keepQuery: true }
+        )
         return
       }
       const body = { scope: this.scope, name: this.name, visibility: this.visibility, config: this.config() }
@@ -248,8 +253,8 @@ export default {
     },
 
     async remove() {
-      if (this.busy || !this.activeView) return
-      const id = this.activeView.id
+      if (this.busy || !this.dialogView) return
+      const id = this.dialogView.id
       const projectId = this.projectId
       this.busy = true
       try {
@@ -266,7 +271,7 @@ export default {
     },
 
     /** Sends a create or change; the answer is dropped when the page moved to another tab set meanwhile. */
-    async request(url, method, body) {
+    async request(url, method, body, savedOptions = {}) {
       const projectId = this.projectId
       this.busy = true
       this.error = null
@@ -274,7 +279,7 @@ export default {
         const response = await $fetch(url, { method, body })
         if (projectId !== this.projectId) return
         this.dialog = null
-        this.$emit('saved', response.data)
+        this.$emit('saved', response.data, savedOptions)
         toast.success(method === 'POST' ? 'View saved' : 'View updated')
       } catch (err) {
         this.fail(err, 'Could not save the view')

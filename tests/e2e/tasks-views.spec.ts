@@ -207,6 +207,17 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
   await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId(`task-card-${lowKey}`)).toHaveCount(0)
 
+  // The link carries no project: from another project it opens the view's own.
+  const toB = await page.request.post('/api/projects/active', { data: { projectId: projectB } })
+  expect(toB.ok(), await toB.text()).toBeTruthy()
+  await page.goto(`/tasks?view=${sharedViewId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveAttribute('aria-selected', 'true', {
+    timeout: 30_000,
+  })
+  await expect(page.getByTestId(`task-card-${bugKey}`)).toBeVisible({ timeout: 30_000 })
+  const active = await (await page.request.get('/api/projects/active')).json()
+  expect(active.data.project?.id ?? active.data.projectId).toBe(projectA)
+
   const mine = await page.request.post('/api/tasks/views', {
     data: {
       scope: 'mine',
@@ -264,14 +275,20 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await expect(page.getByTestId('tasks-list')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByTestId(`tasks-list-row-${bugKey}`)).toBeVisible({ timeout: 30_000 })
 
+  // Renaming keeps an unsaved change in place; it is still unsaved afterwards.
+  await page.getByTestId('tasks-filter-priority').selectOption('low')
+  await expect(page.getByTestId('task-view-reset')).toBeVisible()
   await page.getByTestId('task-view-edit').click()
   await expect(page.getByTestId('task-view-visibility-workspace')).toBeChecked()
   await page.getByTestId('task-view-name').fill(`Renamed bugs ${RUN}`)
   await page.getByTestId('task-view-visibility-private').check()
   await page.getByTestId('task-view-submit').click()
   await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveText(`Renamed bugs ${RUN}`)
+  expect(viewParams(page)).toEqual({ view: sharedViewId, priority: 'low' })
+  await expect(page.getByTestId('tasks-filter-priority')).toHaveValue('low')
   const renamed = (await (await page.request.get(`/api/tasks/views/${sharedViewId}`)).json()).data
   expect(renamed).toMatchObject({ name: `Renamed bugs ${RUN}`, visibility: 'private' })
+  expect(renamed.config.filters.priority).toBe('')
 
   await page.getByTestId('task-view-edit').click()
   await page.getByTestId('task-view-delete').click()

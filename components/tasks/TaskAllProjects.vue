@@ -10,7 +10,7 @@
       @reset="resetTaskView"
       @saved="onTaskViewSaved"
       @deleted="onTaskViewDeleted"
-      @stale="loadTaskViews"
+      @stale="loadTaskViews({ quiet: true })"
     />
     <div class="flex flex-wrap items-center gap-2" data-testid="tasks-all-filters">
       <select
@@ -113,6 +113,8 @@ export default {
       unsubscribe: null,
       unregisterReconnect: null,
       subscribedKey: '',
+      // Set once the first load starts: URL changes before that are read by it.
+      started: false,
       selectClass: SELECT_CLASS,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
@@ -139,6 +141,7 @@ export default {
       await views
       this.filters = this.viewStateFromRoute()
     }
+    this.started = true
     await this.load()
   },
   beforeUnmount() {
@@ -153,7 +156,7 @@ export default {
 
     /** Filters from the URL on top of the open view; reloads when they changed. */
     syncViewState() {
-      if (this.$route.path !== '/tasks') return
+      if (this.$route.path !== '/tasks' || !this.started) return
       const next = this.viewStateFromRoute()
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
       this.filters = next

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
+import { isModuleEnabled } from '~/lib/modules'
 import { and, asc, count, eq, isNull, max, or, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -107,7 +108,8 @@ async function loadVisibleView(userId: string, viewId: string) {
   if (!organizationRole) return null
   if (row.projectId) {
     const proj = await getProjectById(row.projectId)
-    if (!proj || !(await resolveProjectRole(proj, userId))) return null
+    if (!proj || !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) return null
+    if (!(await resolveProjectRole(proj, userId))) return null
   }
   return { row, ownerName: found.ownerName, canEdit: canEditView(row, userId, organizationRole) }
 }

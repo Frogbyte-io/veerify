@@ -172,7 +172,10 @@ export const taskViewListQuerySchema = z
 const viewConfig = z.object({
   layout: z.string().max(20).optional(),
   grouping: z.string().max(20).optional(),
-  filters: z.record(z.string(), z.string().max(200)).optional(),
+  filters: z
+    .record(z.string().max(40), z.string().max(200))
+    .refine((filters) => Object.keys(filters).length <= 20, 'Too many filters')
+    .optional(),
   properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),
 })
 

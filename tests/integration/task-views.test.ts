@@ -132,6 +132,25 @@ describe('saved task views (real Postgres)', () => {
     expect(await getTaskView(f.memberId, view.id)).toBeNull()
   })
 
+  it('a project view is hidden while Tasks is off for its project', async () => {
+    const view = await createTaskView(f.memberId, { project: other }, shared)
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: false } })
+      .where(eq(project.id, f.other.id))
+    try {
+      expect(await getTaskView(f.memberId, view.id)).toBeNull()
+      expect(await statusOf(updateTaskView(f.memberId, view.id, { name: 'x' }))).toBe(404)
+    } finally {
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: true } })
+        .where(eq(project.id, f.other.id))
+    }
+    expect((await getTaskView(f.memberId, view.id))?.name).toBe('Bugs')
+    await deleteTaskView(f.memberId, view.id)
+  })
+
   it('lists per workspace, scope and project', async () => {
     const all = await createTaskView(f.memberId, { organizationId: f.orgId, scope: 'all' }, mine)
     const myTasks = await createTaskView(f.memberId, { organizationId: f.orgId, scope: 'mine' }, shared)

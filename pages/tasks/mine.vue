@@ -20,7 +20,7 @@
         @reset="resetTaskView"
         @saved="onTaskViewSaved"
         @deleted="onTaskViewDeleted"
-        @stale="loadTaskViews"
+        @stale="loadTaskViews({ quiet: true })"
       />
       <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
         <select
@@ -159,6 +159,8 @@ export default {
       unregisterReconnect: null,
       // Set on unmount: a late answer (the session) must not subscribe anything.
       left: false,
+      // Set once the first load starts: URL changes before that are read by it.
+      started: false,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
@@ -193,6 +195,7 @@ export default {
     setPageCommands(this, {
       handlers: { 'tasks.new-personal': { run: () => (this.showCreate = true), shortcut: ['N'] } },
     })
+    window.addEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
     $fetch('/api/auth/session')
       .then((session) => {
@@ -208,6 +211,7 @@ export default {
       if (this.left) return
       this.filters = this.viewStateFromRoute()
     }
+    this.started = true
     await this.load()
   },
   beforeUnmount() {
@@ -215,6 +219,7 @@ export default {
     this.request++
     document.removeEventListener('keydown', this.onKeydown)
     clearPageCommands(this)
+    window.removeEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     this.stopRealtime()
     if (this.unregisterReconnect) this.unregisterReconnect()
   },
@@ -236,9 +241,14 @@ export default {
       return { scope: 'mine' }
     },
 
+    /** My tasks views belong to the active workspace: another one brings its own tabs. */
+    onWorkspaceChanged() {
+      this.loadTaskViews({ quiet: true })
+    },
+
     /** Filters from the URL on top of the open view; reloads unless only the grouping changed. */
     syncViewState() {
-      if (this.$route.path !== '/tasks/mine') return
+      if (this.$route.path !== '/tasks/mine' || !this.started) return
       const next = this.viewStateFromRoute()
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
       const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })

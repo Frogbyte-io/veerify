@@ -79,7 +79,7 @@
         @reset="resetTaskView"
         @saved="onTaskViewSaved"
         @deleted="onTaskViewDeleted"
-        @stale="loadTaskViews"
+        @stale="loadTaskViews({ quiet: true })"
       />
       <div class="flex flex-wrap items-center gap-2" data-testid="tasks-filters">
         <select
@@ -436,6 +436,36 @@ export default {
     /** List query; personal tasks have no assignees or epics, so those filters never apply there. */
     listParams() {
       return taskListParams(this.isPersonal ? { ...this.filters, assignee: '', epic: '' } : this.filters)
+    },
+
+    /**
+     * A link to a project view opens that view's project (it carries no project of its own). Anything else, or a
+     * view the caller cannot see, stays where the session is (the view is then dropped with a toast).
+     */
+    async resolveWantedProjectId() {
+      if (this.personalPage || !this.activeViewId) return null
+      try {
+        const response = await $fetch(`/api/tasks/views/${encodeURIComponent(this.activeViewId)}`)
+        return response?.data?.scope === 'project' ? response.data.projectId : null
+      } catch {
+        return null
+      }
+    },
+
+    /** The board always switches to the project it shows (no visiting from All projects). */
+    visitedProject() {
+      return null
+    },
+
+    /** Another project or All projects was chosen: the open view belongs to the old one and leaves quietly. */
+    async onTasksProjectChanged() {
+      if (this.ignoreProjectEvent || this.personalPage) return
+      if (this.activeViewId) {
+        const query = { ...this.$route.query }
+        delete query.view
+        await this.$router.replace({ query })
+      }
+      await this.bootstrap()
     },
 
     /** The project's view tabs; none on the Personal page, in All projects or behind a gate. */
