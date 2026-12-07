@@ -1,8 +1,8 @@
 <template>
   <span class="inline-flex items-center gap-2 text-xs text-muted-foreground">
     <span v-if="only !== 'priority'" class="inline-flex items-center gap-1" :title="typeLabel" :data-type="type">
-      <Icon :name="typeStyle.icon" :class="['h-3.5 w-3.5', typeStyle.color]" />
-      <span v-if="labels">{{ typeLabel }}</span>
+      <Icon :name="typeStyle.icon" :class="['h-3.5 w-3.5', typeStyle.color]" aria-hidden="true" />
+      <span :class="{ 'sr-only': !labels }">{{ typeLabel }}</span>
     </span>
     <span
       v-if="only !== 'type' && (priority !== 'none' || labels)"
@@ -10,8 +10,8 @@
       :title="priorityLabel"
       :data-priority="priority"
     >
-      <Icon :name="priorityStyle.icon" :class="['h-3.5 w-3.5', priorityStyle.color]" />
-      <span v-if="labels">{{ priorityLabel }}</span>
+      <Icon :name="priorityStyle.icon" :class="['h-3.5 w-3.5', priorityStyle.color]" aria-hidden="true" />
+      <span :class="{ 'sr-only': !labels }">{{ priorityLabel }}</span>
     </span>
   </span>
 </template>

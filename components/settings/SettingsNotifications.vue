@@ -78,6 +78,7 @@
         <SettingsRow label="Task Assigned" description="When someone assigns you a task">
           <Switch
             :model-value="preferences.taskAssigned"
+            aria-label="Task assignment notifications"
             data-testid="pref-task-assigned"
             @update:model-value="updatePreference('taskAssigned', $event)"
           />

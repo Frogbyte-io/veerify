@@ -6,6 +6,8 @@
       :key="person.id"
       class="-ml-1.5 h-6 w-6 border-2 border-card first:ml-0"
       :title="person.name"
+      role="img"
+      :aria-label="person.name"
       :data-testid="`task-assignee-avatar-${person.id}`"
     >
       <AvatarImage v-if="person.image" :src="person.image" :alt="person.name" />
