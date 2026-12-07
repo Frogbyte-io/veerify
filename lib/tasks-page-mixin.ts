@@ -3,6 +3,9 @@ import { loadActiveProject } from '~/lib/active-project'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
+/** What `resolveWantedProjectId()` answers to ask for All projects instead of one project. */
+export const ALL_PROJECTS = 'all'
+
 /**
  * Shared bootstrap for the Tasks pages (board, task, settings), following the Status page:
  * load the active project (switching to `resolveWantedProjectId()` when the page asks for another
@@ -121,12 +124,21 @@ const tasksPageMixin = {
           await this.loadTasksData()
           return
         }
-        if (wanted && (wanted !== context?.project?.id || context?.scope === 'all')) {
-          await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
+        // `all`: the page asks for All projects (a link to an All projects view).
+        const switchTo =
+          wanted === ALL_PROJECTS
+            ? context?.scope === 'all'
+              ? null
+              : { scope: 'all' }
+            : wanted && (wanted !== context?.project?.id || context?.scope === 'all')
+              ? { projectId: wanted }
+              : null
+        if (switchTo) {
+          await $fetch('/api/projects/active', { method: 'POST', body: switchTo })
           clearDashboardBootstrapCache()
           this.ignoreProjectEvent = true
           try {
-            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId: wanted } }))
+            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: switchTo }))
           } finally {
             this.ignoreProjectEvent = false
           }

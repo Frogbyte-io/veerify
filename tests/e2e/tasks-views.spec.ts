@@ -255,13 +255,19 @@ test('?view= deep links open the view on the board, All projects and My tasks', 
     const allViewId = await saveView(page, `All high ${RUN}`, 'private')
     workspaceViewIds.push(allViewId)
 
+    // From a single project, a link to an All projects view opens All projects with that view.
+    const single = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(single.ok(), await single.text()).toBeTruthy()
     await page.goto(`/tasks?view=${allViewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId(`task-view-tab-${allViewId}`)).toHaveAttribute('aria-selected', 'true', {
       timeout: 30_000,
     })
     await expect(page.getByTestId('tasks-all-filter-priority')).toHaveValue('high')
     await expect(page.getByTestId(`task-row-${highKey}`)).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId(`task-row-${lowKey}`)).toHaveCount(0)
+    expect(new URL(page.url()).searchParams.get('view')).toBe(allViewId)
+    expect((await (await page.request.get('/api/projects/active')).json()).data.scope).toBe('all')
   } finally {
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
   }

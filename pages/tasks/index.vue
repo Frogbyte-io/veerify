@@ -282,7 +282,7 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
-import tasksPageMixin from '~/lib/tasks-page-mixin'
+import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import {
   TASK_PRIORITIES,
@@ -439,13 +439,15 @@ export default {
     },
 
     /**
-     * A link to a project view opens that view's project (it carries no project of its own). Anything else, or a
-     * view the caller cannot see, stays where the session is (the view is then dropped with a toast).
+     * A link to a project view opens that view's project (it carries no project of its own), and a link to an All
+     * projects view opens All projects. Anything else, or a view the caller cannot see, stays where the session is
+     * (the view is then dropped with a toast).
      */
     async resolveWantedProjectId() {
       if (this.personalPage || !this.activeViewId) return null
       try {
         const response = await $fetch(`/api/tasks/views/${encodeURIComponent(this.activeViewId)}`)
+        if (response?.data?.scope === 'all') return ALL_PROJECTS
         return response?.data?.scope === 'project' ? response.data.projectId : null
       } catch {
         return null
