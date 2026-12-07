@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { project, projectMember } from '../../server/database/schema/feedback'
-import { taskComment, taskMention } from '../../server/database/schema/tasks'
+import { task, taskComment, taskMention } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import {
   createTaskComment,
@@ -12,6 +12,7 @@ import {
   listTaskComments,
   updateTaskComment,
 } from '../../server/services/tasks/comments'
+import { lockProjectTasks } from '../../server/services/tasks/counter'
 import { createTask, createTaskDetailed, softDeleteTask, updateTask } from '../../server/services/tasks/tasks'
 import { filterProjectAccess } from '../../server/utils/project-access'
 import { formatMention } from '../../lib/task-mentions'
@@ -135,6 +136,31 @@ describe('task comments and mentions (real Postgres)', () => {
     await expect(createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' })).rejects.toMatchObject({
       statusCode: 404,
     })
+    expect(await listTaskComments(t.id)).toEqual([])
+  })
+
+  it('a comment started while a delete holds the task lock waits for it and then is 404', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Racing delete' })
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    let locked!: () => void
+    const isLocked = new Promise<void>((resolve) => (locked = resolve))
+    const deleting = db.transaction(async (tx) => {
+      await lockProjectTasks(tx, f.proj.id)
+      await tx.update(task).set({ deletedAt: new Date() }).where(eq(task.id, t.id))
+      locked()
+      await released
+    })
+    await isLocked
+    let settled = false
+    const commenting = createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' }).finally(() => {
+      settled = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(settled).toBe(false)
+    release()
+    await deleting
+    await expect(commenting).rejects.toMatchObject({ statusCode: 404 })
     expect(await listTaskComments(t.id)).toEqual([])
   })
 
