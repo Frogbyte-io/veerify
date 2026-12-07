@@ -5,12 +5,16 @@ const mocks = vi.hoisted(() => ({
   publishRealtime: vi.fn(async () => {}),
   filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
   followersToNotify: vi.fn(async () => [] as string[]),
+  mayNotifyAboutTask: vi.fn(async (_taskId: string, _projectId: string, _userId: string) => true),
 }))
 
 vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))
-vi.mock('~/server/services/tasks/followers', () => ({ followersToNotify: mocks.followersToNotify }))
+vi.mock('~/server/services/tasks/followers', () => ({
+  followersToNotify: mocks.followersToNotify,
+  mayNotifyAboutTask: mocks.mayNotifyAboutTask,
+}))
 vi.mock('~/server/services/realtime', () => ({
   publishRealtime: mocks.publishRealtime,
   projectChannel: (projectId: string) => `project:${projectId}`,
@@ -30,6 +34,8 @@ beforeEach(() => {
   mocks.filterProjectAccess.mockImplementation(async (_projectId: string, userIds: string[]) => userIds)
   mocks.followersToNotify.mockReset()
   mocks.followersToNotify.mockResolvedValue([])
+  mocks.mayNotifyAboutTask.mockReset()
+  mocks.mayNotifyAboutTask.mockResolvedValue(true)
 })
 
 describe('notifyTaskAssigned', () => {
@@ -130,7 +136,7 @@ describe('notifyTaskFollowers', () => {
       event: { kind: 'status', statusLabel: 'Done' },
       exclude: ['u3'],
     })
-    expect(mocks.followersToNotify).toHaveBeenCalledWith({ taskId: 't3', projectId: 'p1', exclude: ['u-actor', 'u3'] })
+    expect(mocks.followersToNotify).toHaveBeenCalledWith({ taskId: 't3', exclude: ['u-actor', 'u3'] })
     expect(mocks.notifyUser).toHaveBeenCalledTimes(2)
     expect(mocks.notifyUser).toHaveBeenCalledWith('u1', {
       type: 'task_activity',
@@ -141,6 +147,17 @@ describe('notifyTaskFollowers', () => {
       actorUserId: 'u-actor',
       actorName: 'Mara',
     })
+  })
+
+  it('skips a follower who may no longer hear about the task, checked right before each notification', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1', 'u2'])
+    mocks.mayNotifyAboutTask.mockImplementation(
+      async (_taskId: string, _projectId: string, userId: string) => userId === 'u2'
+    )
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
+    expect(mocks.mayNotifyAboutTask).toHaveBeenCalledWith('t3', 'p1', 'u1')
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ type: 'task_activity' }))
   })
 
   it('words comments and assignee changes', async () => {

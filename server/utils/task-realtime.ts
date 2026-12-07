@@ -3,7 +3,7 @@ import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { projectChannel, publishRealtime, userChannel } from '~/server/services/realtime'
-import { followersToNotify } from '~/server/services/tasks/followers'
+import { followersToNotify, mayNotifyAboutTask } from '~/server/services/tasks/followers'
 import { toSpace, type SpaceRef } from '~/server/services/tasks/space'
 import type { TaskDto } from '~/server/services/tasks/tasks'
 
@@ -100,7 +100,8 @@ export type TaskFollowEvent =
 
 /**
  * Tells the followers of a project task about a change: never the actor, nobody in `exclude` (people who got
- * `task_assigned` or `task_mention` for the same write) and only followers who can still open the project.
+ * `task_assigned` or `task_mention` for the same write) and only while the task is still in the project with Tasks
+ * on and the follower can open it.
  * Never throws.
  */
 export async function notifyTaskFollowers(params: {
@@ -112,11 +113,7 @@ export async function notifyTaskFollowers(params: {
 }): Promise<void> {
   const { task, projectId, actor, event } = params
   try {
-    const recipients = await followersToNotify({
-      taskId: task.id,
-      projectId,
-      exclude: [actor.id, ...(params.exclude ?? [])],
-    })
+    const recipients = await followersToNotify({ taskId: task.id, exclude: [actor.id, ...(params.exclude ?? [])] })
     const title =
       event.kind === 'status'
         ? `${actor.name} moved ${task.key} to ${event.statusLabel}`
@@ -125,6 +122,8 @@ export async function notifyTaskFollowers(params: {
           : `${actor.name} changed the assignees of ${task.key}`
     const body = (event.kind === 'comment' && excerptOf(event.body)) || task.title
     for (const userId of recipients) {
+      // Right before each one: the task may have left the project, Tasks may be off, access may be gone.
+      if (!(await mayNotifyAboutTask(task.id, projectId, userId))) continue
       await notifyUser(userId, {
         type: 'task_activity',
         title,

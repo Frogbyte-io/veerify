@@ -1,7 +1,9 @@
 import { and, asc, eq, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { taskFollower } from '~/server/database/schema/tasks'
+import { project } from '~/server/database/schema/feedback'
+import { task, taskFollower } from '~/server/database/schema/tasks'
+import { isModuleEnabled } from '~/lib/modules'
 import { hasProjectAccess } from '~/server/utils/project-access'
 import type { Tx } from './counter'
 import { lockLiveTask, type SpaceRef } from './space'
@@ -53,23 +55,29 @@ export async function setTaskFollowing(
 }
 
 /**
- * Followers of a project task to notify about a change: not anyone in `exclude` (the actor, people told more
- * specifically about the same write) and only people who can still open the project.
+ * Followers of a project task to notify about a change: everyone but the people in `exclude` (the actor, people
+ * told more specifically about the same write). Check `mayNotifyAboutTask` for each right before notifying.
  */
-export async function followersToNotify(params: {
-  taskId: string
-  projectId: string
-  exclude: string[]
-}): Promise<string[]> {
+export async function followersToNotify(params: { taskId: string; exclude: string[] }): Promise<string[]> {
   const excluded = new Set(params.exclude)
   const rows = await db
     .select({ userId: taskFollower.userId })
     .from(taskFollower)
     .where(eq(taskFollower.taskId, params.taskId))
-  const candidates = rows.map((row) => row.userId).filter((id) => !excluded.has(id))
-  const allowed: string[] = []
-  for (const userId of candidates) {
-    if (await hasProjectAccess(params.projectId, userId)) allowed.push(userId)
-  }
-  return allowed
+  return rows.map((row) => row.userId).filter((id) => !excluded.has(id))
+}
+
+/**
+ * Whether `userId` may be told about the task now: it is still a live task of `projectId`, Tasks is on there, and
+ * they can open the project (the access check the task routes use).
+ */
+export async function mayNotifyAboutTask(taskId: string, projectId: string, userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ projectId: task.projectId, deletedAt: task.deletedAt, settings: project.settings })
+    .from(task)
+    .leftJoin(project, eq(project.id, task.projectId))
+    .where(eq(task.id, taskId))
+  if (!row || row.deletedAt || row.projectId !== projectId) return false
+  if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) return false
+  return hasProjectAccess(projectId, userId)
 }

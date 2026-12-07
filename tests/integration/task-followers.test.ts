@@ -1,10 +1,17 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { project } from '../../server/database/schema/feedback'
+import { notification } from '../../server/database/schema/notifications'
 import { createTaskComment } from '../../server/services/tasks/comments'
-import { followersToNotify, getTaskFollowState, setTaskFollowing } from '../../server/services/tasks/followers'
+import {
+  followersToNotify,
+  getTaskFollowState,
+  mayNotifyAboutTask,
+  setTaskFollowing,
+} from '../../server/services/tasks/followers'
+import { notifyTaskFollowers } from '../../server/utils/task-realtime'
 import { personalSpace } from '../../server/services/tasks/space'
 import { createPersonalTask, createTask, moveTaskDetailed, updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal, transferToProject } from '../../server/services/tasks/transfer'
@@ -61,22 +68,58 @@ describe('following tasks (real Postgres)', () => {
     expect((await moveTaskDetailed(f.proj.id, created.id, { status: 'review' })).statusChanged).toBe(false)
   })
 
-  it('notifies followers except the excluded ones and those who lost access', async () => {
+  it('lists followers except the excluded ones', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Recipients', assigneeIds: [f.memberId] })
-    expect(await followersToNotify({ taskId: created.id, projectId: f.proj.id, exclude: [f.ownerId] })).toEqual([
-      f.memberId,
-    ])
-    expect(
-      await followersToNotify({ taskId: created.id, projectId: f.proj.id, exclude: [f.ownerId, f.memberId] })
-    ).toEqual([])
+    expect(await followersToNotify({ taskId: created.id, exclude: [f.ownerId] })).toEqual([f.memberId])
+    expect(await followersToNotify({ taskId: created.id, exclude: [f.ownerId, f.memberId] })).toEqual([])
+  })
 
-    // The plain member loses access when the project becomes restricted; the workspace owner keeps it.
+  it('notifies a follower only while the task is in the project, Tasks is on and they can open it', async () => {
+    const created = await createTask(f.proj, f.ownerId, { title: 'Delivery', assigneeIds: [f.memberId] })
+    const actor = { id: f.ownerId, name: 'Owner' }
+    const notes = async () =>
+      (
+        await db
+          .select({ id: notification.id })
+          .from(notification)
+          .where(and(eq(notification.userId, f.memberId), eq(notification.type, 'task_activity')))
+      ).length
+    const notify = () =>
+      notifyTaskFollowers({ task: created, projectId: f.proj.id, actor, event: { kind: 'assignees' } })
+
+    await notify()
+    expect(await notes()).toBe(1)
+
+    // The plain member loses access when the project becomes restricted.
     await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.proj.id))
     try {
-      expect(await followersToNotify({ taskId: created.id, projectId: f.proj.id, exclude: [] })).toEqual([f.ownerId])
+      expect(await mayNotifyAboutTask(created.id, f.proj.id, f.memberId)).toBe(false)
+      expect(await mayNotifyAboutTask(created.id, f.proj.id, f.ownerId)).toBe(true)
+      await notify()
+      expect(await notes()).toBe(1)
     } finally {
       await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.proj.id))
     }
+
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: false } })
+      .where(eq(project.id, f.proj.id))
+    try {
+      await notify()
+      expect(await notes()).toBe(1)
+    } finally {
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: true } })
+        .where(eq(project.id, f.proj.id))
+    }
+
+    // A task that left the project is not the project's any more.
+    expect(await mayNotifyAboutTask(created.id, f.other.id, f.memberId)).toBe(false)
+    await notify()
+    expect(await notes()).toBe(2)
+    await db.delete(notification).where(eq(notification.userId, f.memberId))
   })
 
   it('a task moved to personal keeps only its new owner; moved back, the owner still follows', async () => {
