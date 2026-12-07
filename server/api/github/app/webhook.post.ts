@@ -1,0 +1,100 @@
+/**
+ * @openapi
+ * /api/github/app/webhook:
+ *   post:
+ *     tags: [GitHub]
+ *     summary: GitHub App webhook receiver
+ *     description: >
+ *       Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid
+ *       `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check.
+ *       Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers
+ *       `duplicate`. Handles `ping`, `installation` and `installation_repositories`; other events answer 202 and
+ *       are not stored yet. Bodies above 25 MiB are refused. Called by GitHub, not by clients.
+ *     operationId: githubAppWebhook
+ *     parameters:
+ *       - in: header
+ *         name: X-GitHub-Event
+ *         required: true
+ *         schema: { type: string, example: installation }
+ *       - in: header
+ *         name: X-GitHub-Delivery
+ *         required: true
+ *         schema: { type: string }
+ *       - in: header
+ *         name: X-Hub-Signature-256
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema: { type: object, description: GitHub webhook payload (varies by event) }
+ *     responses:
+ *       200: { description: "{ result: processed | duplicate }" }
+ *       202: { description: "{ result: ignored }: an event Veerify does not handle yet" }
+ *       400: { description: Missing delivery or event header, or a body that is not JSON }
+ *       401: { description: Missing or invalid signature }
+ *       413: { description: Body too large }
+ *       503: { description: GitHub is not set up on this server }
+ */
+import { createConsola } from 'consola'
+import { requireGithubApp } from '~/server/services/github/config'
+import { handleWebhookDelivery, verifyWebhookSignature } from '~/server/services/github/webhooks'
+import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
+import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+
+const logger = createConsola().withTag('veerify').withTag('github')
+
+/** GitHub caps webhook payloads at 25 MB. */
+const MAX_BODY_BYTES = 25 * 1024 * 1024
+
+function badRequest(message: string): never {
+  throw createError({
+    statusCode: 400,
+    statusMessage: 'Bad Request',
+    data: createErrorResponse(ErrorCode.VALIDATION_ERROR, message),
+  })
+}
+
+export default defineEventHandler(async (event) => {
+  const config = requireGithubApp()
+  const raw = await readRawBodyWithLimit(event, MAX_BODY_BYTES)
+
+  if (!verifyWebhookSignature(raw, getHeader(event, 'x-hub-signature-256'), config.webhookSecret)) {
+    throw createError({
+      statusCode: 401,
+      statusMessage: 'Unauthorized',
+      data: createErrorResponse(ErrorCode.UNAUTHORIZED, 'Invalid webhook signature'),
+    })
+  }
+
+  const deliveryId = getHeader(event, 'x-github-delivery')?.trim() ?? ''
+  const name = getHeader(event, 'x-github-event')?.trim() ?? ''
+  if (!/^[A-Za-z0-9-]{1,100}$/.test(deliveryId)) badRequest('Missing or invalid X-GitHub-Delivery header')
+  if (!/^[a-z_]{1,64}$/.test(name)) badRequest('Missing or invalid X-GitHub-Event header')
+
+  let payload: unknown
+  try {
+    payload = JSON.parse(raw.toString('utf8'))
+  } catch {
+    badRequest('The body is not JSON')
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) badRequest('The body is not a JSON object')
+
+  try {
+    const result = await handleWebhookDelivery({ deliveryId, event: name, payload: payload as Record<string, any> })
+    if (result === 'ignored') setResponseStatus(event, 202)
+    return createSuccessResponse({ result })
+  } catch (error) {
+    logger.error('GitHub webhook delivery failed', {
+      deliveryId,
+      event: name,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw createError({
+      statusCode: 500,
+      statusMessage: 'Internal Server Error',
+      data: createErrorResponse(ErrorCode.INTERNAL_ERROR, 'The delivery could not be processed'),
+    })
+  }
+})

@@ -1,0 +1,107 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { githubInstallation, githubWebhookDelivery } from '~/server/database/schema/github'
+import { forgetInstallationTokens } from './app'
+
+/**
+ * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
+ * module applies a delivery once (by `X-GitHub-Delivery`). Stage 06 handles the installation lifecycle; issue and
+ * comment events are acknowledged without being stored until Stage 07 processes them.
+ */
+
+const SIGNATURE_PATTERN = /^sha256=([0-9a-f]{64})$/i
+
+/** `X-Hub-Signature-256` against HMAC-SHA256 of the raw body, compared in constant time. */
+export function verifyWebhookSignature(rawBody: Buffer, header: string | undefined | null, secret: string): boolean {
+  if (!secret || !header) return false
+  const match = SIGNATURE_PATTERN.exec(header.trim())
+  if (!match) return false
+  const expected = createHmac('sha256', secret).update(rawBody).digest()
+  const given = Buffer.from(match[1], 'hex')
+  return given.length === expected.length && timingSafeEqual(given, expected)
+}
+
+export const HANDLED_EVENTS = new Set(['ping', 'installation', 'installation_repositories'])
+
+export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
+
+interface InstallationPayload {
+  id?: unknown
+  account?: { id?: unknown; login?: unknown; type?: unknown } | null
+  repository_selection?: unknown
+  suspended_at?: unknown
+}
+
+function safeId(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+function accountDetails(installation: InstallationPayload) {
+  const details: Partial<typeof githubInstallation.$inferInsert> = {}
+  const account = installation.account
+  if (account && typeof account.login === 'string' && account.login) details.accountLogin = account.login
+  if (account && (account.type === 'User' || account.type === 'Organization')) details.accountType = account.type
+  if (account && safeId(account.id)) details.accountId = safeId(account.id)!
+  if (installation.repository_selection === 'all' || installation.repository_selection === 'selected') {
+    details.repositorySelection = installation.repository_selection
+  }
+  return details
+}
+
+/**
+ * Applies a verified delivery once. The delivery row is written in the same transaction as its effect: a
+ * concurrent copy waits on the primary key and then sees it (`duplicate`); a failure rolls back both, so GitHub's
+ * redelivery (same id) is applied again.
+ */
+export async function handleWebhookDelivery(input: {
+  deliveryId: string
+  event: string
+  payload: Record<string, any>
+}): Promise<DeliveryResult> {
+  if (!HANDLED_EVENTS.has(input.event)) return 'ignored'
+
+  const action = typeof input.payload.action === 'string' ? input.payload.action : null
+  const installation = (input.payload.installation ?? {}) as InstallationPayload
+  const installationId = safeId(installation.id)
+
+  const forget = await db.transaction(async (tx) => {
+    const [recorded] = await tx
+      .insert(githubWebhookDelivery)
+      .values({ deliveryId: input.deliveryId, event: input.event, action, installationId })
+      .onConflictDoNothing({ target: githubWebhookDelivery.deliveryId })
+      .returning({ deliveryId: githubWebhookDelivery.deliveryId })
+    if (!recorded) return null
+    if (input.event === 'ping' || !installationId) return false
+
+    const [row] = await tx
+      .select()
+      .from(githubInstallation)
+      .where(eq(githubInstallation.installationId, installationId))
+      .for('update')
+    // Only the verified install flow links an installation; events for unlinked ones change nothing.
+    if (!row) return false
+
+    if (input.event === 'installation' && action === 'deleted') {
+      await tx.delete(githubInstallation).where(eq(githubInstallation.id, row.id))
+      return true
+    }
+
+    const update: Partial<typeof githubInstallation.$inferInsert> = { ...accountDetails(installation) }
+    if (input.event === 'installation' && action === 'suspend') {
+      const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : new Date()
+      update.suspendedAt = Number.isNaN(at.getTime()) ? new Date() : at
+    } else if (input.event === 'installation' && action === 'unsuspend') {
+      update.suspendedAt = null
+    }
+    await tx
+      .update(githubInstallation)
+      .set({ ...update, updatedAt: new Date() })
+      .where(eq(githubInstallation.id, row.id))
+    return action === 'suspend'
+  })
+
+  if (forget === null) return 'duplicate'
+  if (forget && installationId) forgetInstallationTokens(installationId)
+  return 'processed'
+}

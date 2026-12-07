@@ -3013,6 +3013,75 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/github/app/webhook": {
+    "post": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "GitHub App webhook receiver",
+      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation` and `installation_repositories`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused. Called by GitHub, not by clients.\n",
+      "operationId": "githubAppWebhook",
+      "parameters": [
+        {
+          "in": "header",
+          "name": "X-GitHub-Event",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "example": "installation"
+          }
+        },
+        {
+          "in": "header",
+          "name": "X-GitHub-Delivery",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "header",
+          "name": "X-Hub-Signature-256",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "description": "GitHub webhook payload (varies by event)"
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "{ result: processed | duplicate }"
+        },
+        "202": {
+          "description": "{ result: ignored }: an event Veerify does not handle yet"
+        },
+        "400": {
+          "description": "Missing delivery or event header",
+          "or a body that is not JSON": null
+        },
+        "401": {
+          "description": "Missing or invalid signature"
+        },
+        "413": {
+          "description": "Body too large"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server"
+        }
+      }
+    }
+  },
   "/api/github/issues": {
     "get": {
       "tags": [
