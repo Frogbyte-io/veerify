@@ -219,6 +219,9 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     id: 'you',
     label: 'You',
     items: [
+      // Tasks across every project the user can open, and their own personal tasks (no project needed).
+      { title: 'My tasks', url: '/tasks/mine', icon: 'lucide:list-checks' },
+      { title: 'Personal tasks', url: '/tasks/personal', icon: 'lucide:user-check' },
       { title: 'My submissions', url: '/submissions', icon: 'lucide:list' },
       { title: 'Notifications', url: '/settings?tab=notifications', icon: 'lucide:bell' },
       { title: 'Settings', url: '/settings', icon: 'lucide:settings' },

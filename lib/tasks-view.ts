@@ -5,6 +5,7 @@
 import {
   TASK_PRIORITIES,
   TASK_STATUSES,
+  TASK_STATUS_LABELS,
   TASK_TYPES,
   type TaskPriority,
   type TaskStatus,
@@ -199,4 +200,109 @@ export function finishFieldSave(state: FieldSave): { state: FieldSave; send: str
 /** A draft takes the saved value only while it still holds what the request sent. */
 export function reconcileDraftField(draft: string, sent: string, saved: string): string {
   return draft === sent ? saved : draft
+}
+
+/** My tasks (`/tasks/mine`): who, where, what and how it is grouped. */
+export type MyTaskFilters = {
+  assignee: 'me' | 'anyone' | 'none'
+  /** '' (everything), a project id or `personal` */
+  project: string
+  status: TaskStatus | ''
+  type: TaskType | ''
+  group: 'project' | 'status'
+}
+
+const MY_TASKS_PAGE = 100
+
+export function parseMyTaskFilters(query: Record<string, unknown>): MyTaskFilters {
+  return {
+    assignee: oneOf(query.assignee, ['me', 'anyone', 'none'] as const) || 'me',
+    project: stringParam(query.project).slice(0, 200),
+    status: oneOf(query.status, TASK_STATUSES),
+    type: oneOf(query.type, TASK_TYPES),
+    group: oneOf(query.group, ['project', 'status'] as const) || 'project',
+  }
+}
+
+/** The `/tasks/mine` query for these filters; defaults (assigned to me, by project) are left out. */
+export function myTaskFiltersToQuery(filters: MyTaskFilters): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (filters.assignee !== 'me') query.assignee = filters.assignee
+  if (filters.project) query.project = filters.project
+  if (filters.status) query.status = filters.status
+  if (filters.type) query.type = filters.type
+  if (filters.group !== 'project') query.group = filters.group
+  return query
+}
+
+/** Query for `GET /api/tasks/mine`, one page of 100 from `offset`. */
+export function myTaskListParams(filters: MyTaskFilters, offset: number): Record<string, string> {
+  const params: Record<string, string> = { assignee: filters.assignee }
+  if (filters.project) params.project = filters.project
+  if (filters.status) params.status = filters.status
+  if (filters.type) params.type = filters.type
+  params.limit = String(MY_TASKS_PAGE)
+  params.offset = String(offset)
+  return params
+}
+
+export type TaskGroup<T> = { id: string; label: string; tasks: T[] }
+
+/**
+ * Tasks by project, in the order of `projects`, with personal tasks first; projects without tasks are left
+ * out. Labels carry the workspace when the projects come from more than one.
+ */
+export function groupTasksByProject<T extends { projectId: string | null }>(
+  tasks: readonly T[],
+  projects: readonly { id: string; name: string; organizationName?: string | null }[]
+): TaskGroup<T>[] {
+  const workspaces = new Set(projects.map((project) => project.organizationName ?? ''))
+  const label = (project: { name: string; organizationName?: string | null }) =>
+    workspaces.size > 1 && project.organizationName ? `${project.name} · ${project.organizationName}` : project.name
+  const groups: TaskGroup<T>[] = [
+    { id: 'personal', label: 'Personal', tasks: tasks.filter((task) => task.projectId === null) },
+    ...projects.map((project) => ({
+      id: project.id,
+      label: label(project),
+      tasks: tasks.filter((task) => task.projectId === project.id),
+    })),
+  ]
+  const known = new Set(projects.map((project) => project.id))
+  const orphans = tasks.filter((task) => task.projectId !== null && !known.has(task.projectId))
+  if (orphans.length) groups.push({ id: 'other', label: 'Other projects', tasks: orphans })
+  return groups.filter((group) => group.tasks.length > 0)
+}
+
+/** Tasks by status, in board order; empty statuses are left out. */
+export function groupTasksByStatus<T extends { status: string }>(tasks: readonly T[]): TaskGroup<T>[] {
+  return TASK_STATUSES.map((status) => ({
+    id: status,
+    label: TASK_STATUS_LABELS[status],
+    tasks: tasks.filter((task) => task.status === status),
+  })).filter((group) => group.tasks.length > 0)
+}
+
+/** `existing` followed by the tasks of `next` it does not have yet (a page may overlap after edits). */
+export function appendTasks<T extends { id: string }>(existing: readonly T[], next: readonly T[]): T[] {
+  const seen = new Set(existing.map((task) => task.id))
+  return [...existing, ...next.filter((task) => !seen.has(task.id))]
+}
+
+/**
+ * The task page of a task from a cross-project list. A project task names its project, so the key is looked up
+ * there even when it is in another workspace; a personal key always means the viewer's own task.
+ */
+export function taskHref(
+  task: { key: string; projectId: string | null },
+  from: string
+): { path: string; query: Record<string, string> } {
+  return {
+    path: `/tasks/${task.key}`,
+    query: task.projectId ? { project: task.projectId, from } : { from },
+  }
+}
+
+/** Whether a task page's Back may return to `path`: the board, the Personal page or My tasks, with filters. */
+export function isTasksViewPath(path: string): boolean {
+  return /^\/tasks(\/(personal|mine))?(\?|$)/.test(path)
 }
