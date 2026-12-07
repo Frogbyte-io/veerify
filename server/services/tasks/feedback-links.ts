@@ -61,6 +61,8 @@ export async function linkTaskFeedback(
       .select({ id: feedback.id, title: feedback.title })
       .from(feedback)
       .where(and(eq(feedback.id, feedbackId), eq(feedback.projectId, projectId)))
+      // Holds off a concurrent delete of the post until the link is inserted (else the FK fails with a 500).
+      .for('key share')
     if (!post) fail(404, 'Feedback not found')
     const inserted = await t
       .insert(taskFeedbackLink)
@@ -92,7 +94,7 @@ export async function unlinkTaskFeedback(taskId: string, feedbackId: string, act
 
 /**
  * Marks every linked post of the task's project that is not completed as `completed`, through the
- * feedback status flow (voters and subscribers are notified as when the status is changed by hand).
+ * feedback status flow, which notifies as when the status is changed by hand.
  * Returns the posts it changed. 400 when the project has no `completed` status.
  */
 export async function completeLinkedFeedback(

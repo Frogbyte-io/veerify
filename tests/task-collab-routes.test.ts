@@ -199,11 +199,22 @@ describe('routes under a task', () => {
 
   it('feedback link returns 201 with the linked posts', async () => {
     state.body = { feedbackId: 'f1' }
+    mocks.linkTaskFeedback.mockResolvedValue(true)
     mocks.listTaskFeedback.mockResolvedValue([{ id: 'f1' }])
     const handler = await route('projects/[projectId]/[taskRef]/feedback/index.post')
     await expect(handler(event)).resolves.toEqual({ success: true, data: [{ id: 'f1' }] })
     expect(state.status).toBe(201)
     expect(mocks.linkTaskFeedback).toHaveBeenCalledWith('p1', 't1', 'f1', 'u1')
+    expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+  })
+
+  it('linking an already linked post publishes nothing', async () => {
+    state.body = { feedbackId: 'f1' }
+    mocks.linkTaskFeedback.mockResolvedValue(false)
+    mocks.listTaskFeedback.mockResolvedValue([{ id: 'f1' }])
+    const handler = await route('projects/[projectId]/[taskRef]/feedback/index.post')
+    await expect(handler(event)).resolves.toEqual({ success: true, data: [{ id: 'f1' }] })
+    expect(mocks.publishTasksChanged).not.toHaveBeenCalled()
   })
 
   it('feedback unlink passes the task and the post', async () => {
