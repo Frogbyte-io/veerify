@@ -37,12 +37,14 @@ removal block) so every membership change keeps using the workspace row lock. Th
 ### Task 1: Schema and pure rules
 
 **Files:**
+
 - Modify: `server/database/schema/auth.ts` (two tables after `organization`)
 - Create: `server/database/migrations/<generated>.sql` (via `yarn db:generate`)
 - Create: `server/services/organization-signup-domain-rules.ts`
 - Test: `tests/organization-signup-domain-rules.test.ts`
 
 **Interfaces:**
+
 - Produces tables `organizationSignupDomain` (`organization_signup_domain`: `id`, `organizationId` FK cascade, `domain` **unique**, `createdBy` FK user set null, `createdAt`) and `organizationSignupBlock` (`organization_signup_block`: `id`, `organizationId` FK cascade, `userId` FK cascade, `createdBy` FK user set null, `createdAt`; unique index on `(organizationId, userId)`).
 - Produces from the rules file:
   - `SIGNUP_DOMAIN_LIMIT = 10`
@@ -70,11 +72,13 @@ removal block) so every membership change keeps using the workspace row lock. Th
 ### Task 2: Claiming domains (service + routes)
 
 **Files:**
+
 - Create: `server/services/organization-signup-domains.ts`
 - Create: `server/api/orgs/[slug]/signup-domains.get.ts`, `signup-domains.post.ts`, `signup-domains/[domainId].delete.ts`, `signup-domains/settings.put.ts`
 - Test: `tests/organization-signup-domain-routes.test.ts` (mocked, style of `tests/organization-membership-routes.test.ts`), `tests/integration/organization-signup-domains.test.ts` (real Postgres, style of `tests/integration/organization-membership.test.ts`)
 
 **Interfaces:**
+
 - Consumes: Task 1 tables and rules.
 - Produces (all take the workspace row `FOR UPDATE` and require the actor to be owner/admin, else 403 `FORBIDDEN`; non-member 403):
   - `type SignupDomainRecord = { id: string; domain: string; createdAt: Date; createdBy: { id: string; name: string | null } | null }`
@@ -94,6 +98,7 @@ removal block) so every membership change keeps using the workspace row lock. Th
 ### Task 3: Joining, removal block, notification
 
 **Files:**
+
 - Modify: `server/services/organization-membership.ts` (add join functions; block in `removeOrganizationMember`)
 - Modify: `lib/auth.ts` (`organizationHooks.afterAcceptInvitation` and `afterAddMember` clear the block — confirm hook names in `node_modules/better-auth` organization types; if absent, clear the block in `POST /api/organizations/active` is **not** acceptable — report back instead)
 - Modify: `server/utils/notifications.ts` (`NotificationType` gains `'member_joined'`, ungated)
@@ -101,6 +106,7 @@ removal block) so every membership change keeps using the workspace row lock. Th
 - Test: extend `tests/integration/organization-signup-domains.test.ts`; `tests/onboarding-join-routes.test.ts` (mocked)
 
 **Interfaces:**
+
 - Consumes: Task 1 rules/tables; `setActiveOrganizationForSession` from `server/utils/project-context.ts` (as used by `server/api/organizations/active.post.ts`); `createNotification`.
 - Produces:
   - `type JoinableWorkspace = { id: string; slug: string; name: string; logo: string | null; memberCount: number; requiresVerification: boolean }`
@@ -120,10 +126,12 @@ removal block) so every membership change keeps using the workspace row lock. Th
 ### Task 4: Workspace settings section
 
 **Files:**
+
 - Create: `components/workspace/WorkspaceSignupDomains.vue`
 - Modify: `components/workspace/WorkspaceMembers.vue` (render it after the Pending Invitations `SettingsSection`, owners/admins only — use the same role check the invitations section uses)
 
 **Interfaces:**
+
 - Consumes: Task 2 routes. Props: `organizationSlug: string`, `currentUserEmail: string`.
 
 - [ ] **Step 1:** Build the component: one `SettingsSection` (title/explainer from Global Constraints); `SettingsRow` per domain with a ghost remove button; an `Input` + `Button` "Add" row whose placeholder is the domain of `currentUserEmail`; a `Switch` row "Notify admins when someone joins" that PUTs settings; `Skeleton` rows while loading; error state with a Retry button; server `statusMessage` shown inline on add failure; `toast` on success. No nested cards.
@@ -134,9 +142,11 @@ removal block) so every membership change keeps using the workspace row lock. Th
 ### Task 5: Onboarding join card
 
 **Files:**
+
 - Modify: `pages/onboarding/index.vue`
 
 **Interfaces:**
+
 - Consumes: Task 3 routes; `authClient.sendVerificationEmail({ email, callbackURL: '/onboarding' })` from `~/lib/auth-client`; `clearDashboardBootstrapCache` (as in `pages/accept-invitation/index.vue`).
 
 - [ ] **Step 1:** In the existing context load, also `$fetch('/api/onboarding/joinable-workspace')` (ignore failures → treat as null). Skip it when `projectOnly` (user already in a workspace).
@@ -147,6 +157,7 @@ removal block) so every membership change keeps using the workspace row lock. Th
 ### Task 6: Docs
 
 **Files:**
+
 - Modify: `.agents/CLAUDE.md` (Endpoint Authorization table rows for `/api/orgs/[slug]/signup-domains` (+ `/[domainId]`, `/settings`) and `/api/onboarding/joinable-workspace`, `/api/onboarding/join`; Database table note for the two new tables)
 - Modify: `docs/mcp.md` only if it lists workspace membership routes
 

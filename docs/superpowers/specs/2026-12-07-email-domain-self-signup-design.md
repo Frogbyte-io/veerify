@@ -42,53 +42,53 @@ onboarding.
 
 1. **Who can claim a domain:** an organization `owner` or `admin` whose own account email is verified and on that
    exact domain (`user.email` domain === domain, `emailVerified = true`). With a personal API key the key owner is
-   the actor. *(Decided in conversation.)*
+   the actor. _(Decided in conversation.)_
 2. **Public mail domains are refused** (400 `PUBLIC_EMAIL_DOMAIN`) from a built-in list (gmail.com, googlemail.com,
    outlook.com, hotmail.com, live.com, msn.com, yahoo.com, icloud.com, me.com, mac.com, aol.com, proton.me,
-   protonmail.com, gmx.*, mail.com, yandex.*, zoho.com, hey.com, fastmail.com and similar). Rule 1 alone would let a
-   gmail user claim gmail.com. *(My call.)*
+   protonmail.com, gmx._, mail.com, yandex._, zoho.com, hey.com, fastmail.com and similar). Rule 1 alone would let a
+   gmail user claim gmail.com. _(My call.)_
 3. **A domain belongs to at most one workspace** (unique on the domain). A second workspace gets 409
-   `DOMAIN_ALREADY_CLAIMED`. This keeps onboarding to a single match. *(My call.)*
+   `DOMAIN_ALREADY_CLAIMED`. This keeps onboarding to a single match. _(My call.)_
 4. **Matching is exact** on the lower-cased domain after the last `@`; no subdomain wildcard (`eu.acme.com` does not
    match `acme.com`). Domains are normalised (trim, lower-case, punycode via `URL`/`domainToASCII`) and validated as
-   hostnames with a dot. Max 10 domains per workspace. *(My call.)*
+   hostnames with a dot. Max 10 domains per workspace. _(My call.)_
 5. **Who can join:** a browser session (not a personal key) whose user has `emailVerified = true`, an email on a
    claimed domain, and no `member` row anywhere. Joining runs under the existing per-workspace lock and applies
    the 50-member cap only (409 `MEMBERSHIP_LIMIT_REACHED`); the 100-pending-invitations limit does not apply to
    joining, so use a join-specific capacity check rather than `checkMembershipCapacity` as-is. Re-check everything
-   inside the lock. `lockWorkspace` 403s non-members, so the join path needs its own lock entry point. *(My call.)*
+   inside the lock. `lockWorkspace` 403s non-members, so the join path needs its own lock entry point. _(My call.)_
 6. **Removal blocks re-joining.** When an owner/admin removes a member, record a block (`organizationId`, `userId`)
    so that user cannot join that workspace through a domain again; `joinable-workspace` returns null for them. An
    admin invitation still works, and accepting it (or a direct re-add) clears the block. Leaving voluntarily does
-   not block. *(Decided in conversation.)*
+   not block. _(Decided in conversation.)_
 7. **Unverified users are asked to verify.** If the user's email is on a claimed domain but not yet verified,
    `joinable-workspace` returns the workspace with `requiresVerification: true`; onboarding shows "Verify your email
    to join <name>" with a resend button (existing Better-Auth `sendVerificationEmail`, `callbackURL: '/onboarding'`)
-   and the create-workspace link below. Joining itself still requires verification. *(Decided in conversation;
-   accepted that this tells someone signing up with an address on the domain that the team uses Veerify.)*
+   and the create-workspace link below. Joining itself still requires verification. _(Decided in conversation;
+   accepted that this tells someone signing up with an address on the domain that the team uses Veerify.)_
 8. **Removing a domain** stops future joins only; existing members stay. If the admin who claimed it later leaves or
-   changes email, the claim stays (record `createdBy` for audit only). *(My call.)*
+   changes email, the claim stays (record `createdBy` for audit only). _(My call.)_
 9. **Join notification (optional).** A workspace setting "Notify admins when someone joins"
-    (`organization.settings.signupDomainNotifyAdmins`, default **on**). When on, a successful domain join sends every
-    owner/admin an in-app notification (new `NotificationType` `member_joined`, via `createNotification`, so it also
-    goes to push), e.g. "Jane Doe joined Frogbyte" / "Signed up with jane@frogbyte.io", linking to
-    `/workspace?tab=members`. Sent after the join commits, fire-and-forget. Not gated by a personal preference key
-    beyond the global in-app switch. *(Asked for in review; default on, in-app + push rather than email, is my call.)*
+   (`organization.settings.signupDomainNotifyAdmins`, default **on**). When on, a successful domain join sends every
+   owner/admin an in-app notification (new `NotificationType` `member_joined`, via `createNotification`, so it also
+   goes to push), e.g. "Jane Doe joined Frogbyte" / "Signed up with jane@frogbyte.io", linking to
+   `/workspace?tab=members`. Sent after the join commits, fire-and-forget. Not gated by a personal preference key
+   beyond the global in-app switch. _(Asked for in review; default on, in-app + push rather than email, is my call.)_
 10. **Pending invitations:** if the user also has a pending invitation to the same workspace, joining marks it
-   `accepted`; invitations to other workspaces are left alone (the user can no longer accept them because of the
-   one-workspace rule, as today).
+    `accepted`; invitations to other workspaces are left alone (the user can no longer accept them because of the
+    one-workspace rule, as today).
 
 ## Data
 
 New table `organization_signup_domain` in `server/database/schema/auth.ts` (next to `organization`):
 
-| column           | type      | notes                                   |
-| ---------------- | --------- | --------------------------------------- |
-| `id`             | text PK   |                                         |
-| `organizationId` | text FK   | → organization, cascade delete          |
-| `domain`         | text      | normalised, **unique**                  |
-| `createdBy`      | text FK   | → user, set null on delete              |
-| `createdAt`      | timestamp |                                         |
+| column           | type      | notes                          |
+| ---------------- | --------- | ------------------------------ |
+| `id`             | text PK   |                                |
+| `organizationId` | text FK   | → organization, cascade delete |
+| `domain`         | text      | normalised, **unique**         |
+| `createdBy`      | text FK   | → user, set null on delete     |
+| `createdAt`      | timestamp |                                |
 
 New table `organization_signup_block` (`organizationId` FK cascade, `userId` FK cascade, `createdBy`, `createdAt`,
 unique on `organizationId + userId`): written by `removeOrganizationMember` when the removal is by another member
@@ -106,14 +106,14 @@ unit-testable): `listSignupDomains`, `addSignupDomain`, `removeSignupDomain`, `f
 
 Routes (OpenAPI blocks like the invitation routes, `createSuccessResponse`, `createError`, rate limited):
 
-| Route                                              | Auth                             | Does                                             |
-| -------------------------------------------------- | -------------------------------- | ------------------------------------------------ |
-| `GET /api/orgs/[slug]/signup-domains`              | owner/admin, session or key      | List domains                                     |
-| `POST /api/orgs/[slug]/signup-domains`             | owner/admin, session or key      | `{ domain }` → add (rules 1–4)                   |
-| `DELETE /api/orgs/[slug]/signup-domains/[domainId]`| owner/admin, session or key      | Remove                                           |
-| `PUT /api/orgs/[slug]/signup-domains/settings`     | owner/admin, session or key      | `{ notifyAdmins: boolean }`; GET list returns it too |
-| `GET /api/onboarding/joinable-workspace`           | session (`requireInteractiveSession`) | `{ workspace: { slug, name, logo, memberCount } \| null }` |
-| `POST /api/onboarding/join`                        | session (`requireInteractiveSession`) | `{ slug }` → join (rule 5), set the session's active organization (and active project as the invitation flow does), return the workspace |
+| Route                                               | Auth                                  | Does                                                                                                                                     |
+| --------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/orgs/[slug]/signup-domains`               | owner/admin, session or key           | List domains                                                                                                                             |
+| `POST /api/orgs/[slug]/signup-domains`              | owner/admin, session or key           | `{ domain }` → add (rules 1–4)                                                                                                           |
+| `DELETE /api/orgs/[slug]/signup-domains/[domainId]` | owner/admin, session or key           | Remove                                                                                                                                   |
+| `PUT /api/orgs/[slug]/signup-domains/settings`      | owner/admin, session or key           | `{ notifyAdmins: boolean }`; GET list returns it too                                                                                     |
+| `GET /api/onboarding/joinable-workspace`            | session (`requireInteractiveSession`) | `{ workspace: { slug, name, logo, memberCount } \| null }`                                                                               |
+| `POST /api/onboarding/join`                         | session (`requireInteractiveSession`) | `{ slug }` → join (rule 5), set the session's active organization (and active project as the invitation flow does), return the workspace |
 
 `joinable-workspace` returns `{ workspace, requiresVerification }` or null; null (not 4xx) for users already in a
 workspace, blocked users or no match, so onboarding can
@@ -125,8 +125,8 @@ ever uses the caller's own email.
 - **Workspace settings** (`components/workspace/`, new `WorkspaceSignupDomains.vue` as a `SettingsSection` on the
   Members tab, below Pending Invitations): title "Join by email domain", one-line explainer ("People who sign up with
   a verified address on these domains can join this workspace as members."), list of domains with remove, an input
-  + Add button, and a switch "Notify admins when someone joins". Owners/admins only; the input's hint names the domain of the admin's own email, and errors show the
-  server message. Options API, skeleton while loading, error with retry.
+  - Add button, and a switch "Notify admins when someone joins". Owners/admins only; the input's hint names the domain of the admin's own email, and errors show the
+    server message. Options API, skeleton while loading, error with retry.
 - **Onboarding**: with `requiresVerification`, the card shows "Verify your email to join <name>" and a resend button
   instead of Join.
 - **Onboarding** (`pages/onboarding/index.vue`): before step 0, call `joinable-workspace`. If a workspace is
@@ -151,7 +151,7 @@ ever uses the caller's own email.
 - Tests (repo's existing `tests/` style): rules (normalisation, public-domain refusal, owner-of-domain check), API
   (claim conflicts, non-admin 403, key can manage domains but cannot join, unverified user gets null/403, member of
   another workspace refused, capacity 409 with many pending invitations not blocking, pending invitation marked accepted, removed member blocked
-until re-invited, self-leave not blocked, unverified user gets `requiresVerification`, admins notified only when the setting is on).
+  until re-invited, self-leave not blocked, unverified user gets `requiresVerification`, admins notified only when the setting is on).
 
 ## Left to the builder
 

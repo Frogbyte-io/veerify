@@ -109,7 +109,7 @@ export const organizationSignupBlock = pgTable(
       .$defaultFn(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (t) => [uniqueIndex('organization_signup_block_org_user_idx').on(t.organizationId, t.userId)],
+  (t) => [uniqueIndex('organization_signup_block_org_user_idx').on(t.organizationId, t.userId)]
 )
 
 export const member = pgTable('member', {
