@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { account } from '~/server/database/schema/auth'
 import {
   githubInstallation,
   githubInstallationState,
@@ -12,7 +13,8 @@ import { forgetInstallationTokens } from './tokens'
 
 /**
  * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
- * module applies a delivery once (by `X-GitHub-Delivery`). Stage 06 handles the installation lifecycle; issue and
+ * module applies a delivery once (by `X-GitHub-Delivery`). Stage 06 handles the installation lifecycle, repository
+ * access and revoked user authorizations; issue and
  * comment events are acknowledged without being stored until Stage 07 processes them.
  */
 
@@ -28,7 +30,7 @@ export function verifyWebhookSignature(rawBody: Buffer, header: string | undefin
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-export const HANDLED_EVENTS = new Set(['ping', 'installation', 'installation_repositories'])
+export const HANDLED_EVENTS = new Set(['ping', 'installation', 'installation_repositories', 'github_app_authorization'])
 
 export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
 
@@ -129,6 +131,24 @@ export async function handleWebhookDelivery(input: {
       .onConflictDoNothing({ target: githubWebhookDelivery.deliveryId })
       .returning({ deliveryId: githubWebhookDelivery.deliveryId })
     if (!recorded) return null
+    if (input.event === 'github_app_authorization') {
+      // A user revoked the App's authorization on GitHub: drop the tokens Veerify stored for them. They can still
+      // sign in (GitHub asks them to authorize again); until then Stage 07 acts through the installation token.
+      const githubUserId = safeId((input.payload.sender as { id?: unknown } | undefined)?.id)
+      if (action === 'revoked' && githubUserId) {
+        await tx
+          .update(account)
+          .set({
+            accessToken: null,
+            refreshToken: null,
+            idToken: null,
+            accessTokenExpiresAt: null,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(account.providerId, 'github'), eq(account.accountId, String(githubUserId))))
+      }
+      return false
+    }
     if (input.event === 'ping' || !installationId) return false
 
     // Remember the lifecycle state also for installations no workspace has linked yet: an install flow that is
