@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = Number(process.env.PLAYWRIGHT_PORT || 4173)
@@ -24,6 +26,11 @@ export default defineConfig({
   },
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : [['list']],
   globalSetup: './tests/e2e/global.setup.ts',
+  // Locally the app runs as `nuxt dev`, whose file watcher covers the repository: screenshots, videos and traces
+  // written into the worktree during parallel runs made it regenerate its templates mid-run (pages then stalled for
+  // a minute). Keep them outside the worktree there; CI (a built preview, artifacts uploaded from test-results)
+  // keeps the default.
+  outputDir: process.env.CI ? 'test-results' : join(tmpdir(), 'veerify-e2e', basename(process.cwd()), 'test-results'),
   use: {
     baseURL,
     trace: process.env.CI ? 'retain-on-failure' : 'on-first-retry',
