@@ -37,7 +37,7 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)         | Active  |
 | 06A   | GitHub App: config, installations (verified install flow), webhook receiver | 05B        | [stage-06-github-app.md](stage-06-github-app.md) | PR #145 |
 | 06B   | GitHub App: repo connections per project, issue routing                     | 06A        | [stage-06-github-app.md](stage-06-github-app.md) | PR #146 |
-| 06C   | GitHub App: login on the App, encrypted tokens, old integration removed     | 06B        | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
+| 06C   | GitHub App: login on the App, encrypted tokens, Connected accounts          | 06B        | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
 | 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                          | Blocked |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
@@ -81,8 +81,10 @@ occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and fol
 **06 — GitHub App.** Move GitHub sign-in and the project repo-connect flow (both use `GITHUB_CLIENT_*` today) onto the
 App's OAuth client with encrypted tokens; App env and `docs/github-app.md`;
 installation and `githubRepoConnection` settings in `/tasks/settings`. Ships as 06A (config, verified installs,
-webhook receiver), 06B (repo connections, routing) and 06C (login on the App, old integration removed).
+webhook receiver), 06B (repo connections, routing) and 06C (login on the App, encrypted tokens).
 
 **07 — Sync.** HMAC webhook route, idempotent processing, routing, auto-import, outbound pushes as the
 acting user, conflict detection and resolve dialog, comment sync, the efficient reconcile job from
-`design.md` ("Efficient reads, borrowed from T3 Code's PR sync"), pick-and-import page.
+`design.md` ("Efficient reads, borrowed from T3 Code's PR sync"), pick-and-import page. Also (user decision
+2026-12-08): auto-create GitHub issues from feedback on the App, migrate the old feedback integration's settings,
+and only then remove the old integration and `GITHUB_CLIENT_*` (see the end of `stage-06-github-app.md`).

@@ -257,7 +257,9 @@ Projects post events to Discord through incoming webhooks (Project settings → 
 
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
 `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code in `server/services/github/`, tables in
-`server/database/schema/github.ts`. GitHub sign-in uses the same App (`lib/auth.ts`).
+`server/database/schema/github.ts`. GitHub sign-in uses the same App (`lib/auth.ts`). The older feedback GitHub
+integration (`github_integration`, `GITHUB_CLIENT_*`, Feedback settings → GitHub) stays until Stage 07 moves issue
+creation from feedback onto the App.
 
 - Env `GITHUB_APP_*` (six variables): all set and valid, or GitHub is off (`requireGithubApp()` answers 503).
 - An installation is linked to a workspace only by the verified install flow (`installations.ts`): never from an id

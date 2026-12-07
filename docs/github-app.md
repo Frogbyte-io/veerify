@@ -92,17 +92,19 @@ with "GitHub sign-in isn't available on this server".
 - Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
   `github_app_authorization`).
 
-### Moving from the old GitHub OAuth app
+### Moving sign-in off the old GitHub OAuth app
 
-Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`). To switch:
+Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`). That app also
+runs the feedback GitHub integration (Feedback settings → GitHub, issues created from feedback), which stays on it
+until Stage 07 moves it onto the App. To switch sign-in:
 
 1. Register the App and set the six `GITHUB_APP_*` variables (above), with `/api/auth/callback/github` among its
-   Callback URLs. Do this before or together with deploying the version that removes the old OAuth app.
+   Callback URLs. Do this before or together with deploying the version where sign-in uses the App.
 2. Deploy. GitHub users sign in through the App; GitHub asks each of them once to authorize it. Their account rows are
    found by GitHub user id, so nobody gets a second Veerify user.
-3. Remove `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` from the deployment; nothing reads them anymore.
-4. Delete the old OAuth app on GitHub once sign-in through the App works (deleting it revokes the tokens it issued,
-   which Veerify no longer uses).
+3. **Keep** `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and **do not delete the old OAuth app**: the feedback
+   integration still uses them (its callback is `/api/auth/callback/github/integration`). Only Stage 07, once issue
+   creation from feedback runs on the App and the old settings are migrated, retires the old app.
 
 If the deploy happens without the App variables, GitHub sign-in is disabled until they are set; GitHub users can sign
 in with a magic link or "Forgot password" on the same email in the meantime.

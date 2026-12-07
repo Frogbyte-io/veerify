@@ -23,13 +23,13 @@ feature:
   - `routeIssue()` (label filter, default, Tasks on) and the DB resolver Stage 07 calls;
   - `installation_repositories` events mark connections whose repo was removed;
   - the repositories section of the GitHub card.
-- **06C — login on the App, old integration removed** (`agent/TASKS-06C-github-login`, stacked on 06B):
+- **06C — login on the App** (`agent/TASKS-06C-github-login`, stacked on 06B):
   - "Sign in with GitHub" on the App's client (`GITHUB_APP_CLIENT_*`), better-auth OAuth token encryption and a
     backfill that encrypts existing plaintext tokens;
   - Connect / Disconnect GitHub in Settings, `user.githubId` / `githubLogin` filled in, the
     `github_app_authorization` revoke event;
-  - the old integration removed: `github_integration`, the old `github_issue_link`, its routes, utils, tests, the
-    Feedback settings GitHub tab, the feedback "Create GitHub issue" action, and `GITHUB_CLIENT_*`.
+  - the old feedback GitHub integration (`github_integration`, `GITHUB_CLIENT_*`) stays (user decision); Stage 07
+    ports issue creation from feedback onto the App and then removes it.
 
 **Tech Stack:** Nuxt 3 server (h3), Drizzle ORM + Postgres 17, zod v4, better-auth 1.5, vitest (unit +
 `tests/integration` with a mocked `fetch`), Playwright, Options API pages and components.
@@ -170,9 +170,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   - The `github_app_authorization` `revoked` event deletes the stored tokens of that GitHub user (they stay able to
     sign in; Stage 07 falls back to the installation token).
   - Old OAuth-app tokens are not migrated: they belong to another client and are replaced on next sign-in.
-- **Old integration removal (06C):** design.md says it has no users; one migration drops both tables. The feedback
-  "Create GitHub issue" action and the GitHub column of the feedback CSV export go away until Stage 07 brings back
-  "Create task + issue" through `task_feedback_link` → `github_issue_link`.
+- **Old integration (feedback → GitHub issues):** kept by 06C (user decision); Stage 07 ports it onto the App and
+  then removes it (see Stage 07 below).
 
 ## Decisions on the open questions (2026-12-07)
 
@@ -231,8 +230,8 @@ development if you want to try it locally). Never commit any of these values.
    - `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`;
    - `GITHUB_APP_PRIVATE_KEY` — the `.pem` content with newlines written as `\n`, or `base64 -w0 key.pem`;
    - `GITHUB_APP_WEBHOOK_SECRET` — the webhook secret from step 1.
-4. **When 06C deploys:** remove `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, and delete the old OAuth app on GitHub
-   once GitHub sign-in works on the App.
+4. **When 06C deploys:** keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: only sign-in moves
+   to the App; the feedback GitHub integration keeps using the old app until Stage 07 retires it.
 5. **Local development:** a dev App with `http://localhost:3000/...` callback and setup URLs, and a tunnel for the
    webhook (for example `smee.io` or Tailscale Funnel) pointing at `/api/github/app/webhook`.
 
@@ -411,7 +410,7 @@ test `tests/github-app-config.test.ts`.
 - [ ] Admin connects a repository from the picker (search), sets a label filter, makes another default, disconnects;
       a member sees the list read-only; a repository removed on GitHub (signed webhook) shows "Access lost".
 
-# Part 06C — login on the App, old integration removed (`agent/TASKS-06C-github-login`, stacked on 06B)
+# Part 06C — login on the App (`agent/TASKS-06C-github-login`, stacked on 06B)
 
 ## 06C decisions (builder's call, recorded here)
 
@@ -444,16 +443,30 @@ test `tests/github-app-config.test.ts`.
   of users who already had a GitHub account is filled later (Stage 07 reads GitHub profiles anyway).
 - **`github_app_authorization` `revoked`:** the webhook clears the stored tokens of that GitHub user's account rows
   (the user can still sign in; Stage 07 falls back to the installation token).
-- **Old integration removed:** `github_integration` and the old `github_issue_link` (migration `0089`), the routes
-  (`/api/github/issues`, `/api/github/webhook`, `/api/projects/{slug}/github*`, the nested OAuth callback), their utils
-  and tests, the Feedback settings GitHub tab, the GitHub column and "Create GitHub issue" on the feedback list, and
-  the GitHub Issue column of the feedback CSV export. Stage 07 brings issue links back through tasks.
+- **Old feedback integration kept (user decision 2026-12-08):** "We still want to be able to automatically create GitHub
+  issues from feedback." 06C does not remove `github_integration` / the old `github_issue_link`, their routes, the
+  Feedback settings GitHub tab, the feedback list and CSV GitHub column or auto-created issues. That integration keeps
+  using the old OAuth app (`GITHUB_CLIENT_*`, callback `/api/auth/callback/github/integration`); only sign-in moves to
+  the App. Stage 07 ports it (below) and only then removes it.
 
 ### Deploy steps (also in `docs/github-app.md`)
 
 1. Register the App and set the six `GITHUB_APP_*` variables (06A) — before or with the 06C deploy.
 2. Add the App's sign-in callback (`/api/auth/callback/github`) to its Callback URLs.
 3. Deploy 06C. GitHub users sign in on the App; GitHub asks them to authorize once. Tokens are encrypted at start.
-4. Remove `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` from the deployment.
-5. Delete the old OAuth app on GitHub only after GitHub sign-in works on the App (its tokens are no longer used;
-   deleting it revokes them).
+4. Keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: the feedback GitHub integration still uses
+   them. Stage 07 retires them.
+
+# Stage 07 — what it inherits from Stage 06 (user decision 2026-12-08)
+
+The old feedback GitHub integration stays until Stage 07 has replaced it:
+
+1. **Auto-create a GitHub issue from feedback on the App:** a per-project setting next to the 06B repository
+   connections (which connected repository new feedback goes to, and whether to create issues automatically), issues
+   created with the installation token (or the acting user's token), linked through `task_feedback_link` →
+   `github_issue_link` or an equivalent feedback link.
+2. **Migrate the old settings:** for each `github_integration` row, find the matching repository among the
+   workspace's installations, create the connection and the auto-create setting, and carry the existing feedback ↔
+   issue links over; projects whose repository the App cannot reach are reported, not dropped.
+3. **Only then remove** the old integration: `github_integration`, the old `github_issue_link`, its routes and UI,
+   `GITHUB_CLIENT_*`, and tell deployments to delete the old OAuth app.
