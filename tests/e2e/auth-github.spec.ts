@@ -1,0 +1,124 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { and, eq } from 'drizzle-orm'
+import { account, user } from '../../server/database/schema/auth'
+import { db } from './helpers/db'
+import { E2E_GITHUB, requireFakeGithubApp } from './helpers/github-app'
+import { loginViaProgrammaticPage } from './helpers/auth'
+
+/**
+ * Stage 06C: "Sign in with GitHub" on the fake GitHub App (login and signup, enabled and disabled), and Settings →
+ * Security → Connected accounts (connect, disconnect). GitHub is never reached: better-auth sends the browser to
+ * github.com's authorize page, which is intercepted here.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+test.describe.configure({ mode: 'serial' })
+requireFakeGithubApp()
+
+/** Answers every navigation to github.com with a stub page and records the URLs (never reaches GitHub). */
+async function stubGithubCom(page: Page) {
+  const urls: URL[] = []
+  await page.route('https://github.com/**', async (route) => {
+    urls.push(new URL(route.request().url()))
+    await route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>GitHub stub</h1>' })
+  })
+  return urls
+}
+
+/** Makes the pages believe the server has no GitHub App. */
+async function githubUnavailable(page: Page) {
+  await page.route('**/api/public/auth/providers', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: true, data: { github: false } }),
+    })
+  )
+}
+
+let testUserId = ''
+
+test.afterAll(async () => {
+  if (testUserId) {
+    await db.delete(account).where(and(eq(account.userId, testUserId), eq(account.providerId, 'github')))
+  }
+})
+
+test('Continue with GitHub goes to GitHub’s authorize page with the App’s client', async ({ page }) => {
+  test.slow()
+  const github = await stubGithubCom(page)
+  await page.goto('/login', { waitUntil: 'domcontentloaded' })
+  const button = page.getByTestId('auth-github-button')
+  await expect(button).toBeEnabled({ timeout: 90_000 })
+  await expect(page.getByTestId('auth-github-unavailable')).toHaveCount(0)
+  await button.click()
+  await expect.poll(() => github.length, { timeout: 30_000 }).toBeGreaterThan(0)
+  expect(github[0].origin + github[0].pathname).toBe('https://github.com/login/oauth/authorize')
+  expect(github[0].searchParams.get('client_id')).toBe(E2E_GITHUB.clientId)
+  expect(github[0].searchParams.get('redirect_uri')).toMatch(/\/api\/auth\/callback\/github$/)
+})
+
+test('without the GitHub App, login and signup show the GitHub button disabled with a note', async ({ page }) => {
+  await githubUnavailable(page)
+  for (const path of ['/login', '/signup']) {
+    await page.goto(path, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('auth-github-unavailable')).toHaveText(
+      "GitHub sign-in isn't available on this server.",
+      {
+        timeout: 90_000,
+      }
+    )
+    await expect(page.getByTestId('auth-github-button')).toBeDisabled()
+  }
+})
+
+test('Settings → Security connects and disconnects GitHub', async ({ page }) => {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const [me] = await db.select({ id: user.id }).from(user).where(eq(user.email, TEST_EMAIL))
+  testUserId = me.id
+  await db.delete(account).where(and(eq(account.userId, testUserId), eq(account.providerId, 'github')))
+
+  const github = await stubGithubCom(page)
+  await page.goto('/settings?tab=security', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('settings-connected-accounts')
+  await expect(card.getByTestId('settings-github-status')).toHaveText('Not connected', { timeout: 90_000 })
+  await card.getByTestId('settings-github-connect').click()
+  await expect.poll(() => github.length, { timeout: 30_000 }).toBeGreaterThan(0)
+  expect(github[0].searchParams.get('client_id')).toBe(E2E_GITHUB.clientId)
+
+  // As if GitHub came back: the account is linked (the OAuth callback itself is covered by integration tests).
+  await db.insert(account).values({
+    id: randomUUID(),
+    accountId: String(randomInt(1e8, 2 ** 40)),
+    providerId: 'github',
+    userId: testUserId,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  })
+  await page.goto('/settings?tab=security', { waitUntil: 'domcontentloaded' })
+  await expect(card.getByTestId('settings-github-status')).toHaveText(/Connected/, { timeout: 90_000 })
+  await card.getByTestId('settings-github-disconnect').click()
+  await expect(card.getByTestId('settings-github-status')).toHaveText('Not connected')
+  expect(
+    await db
+      .select()
+      .from(account)
+      .where(and(eq(account.userId, testUserId), eq(account.providerId, 'github')))
+  ).toHaveLength(0)
+})
+
+test('without the GitHub App, Connect GitHub is disabled with a note', async ({ page }) => {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await githubUnavailable(page)
+  await page.goto('/settings?tab=security', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('settings-connected-accounts')
+  await expect(card.getByTestId('settings-github-status')).toHaveText(
+    "GitHub sign-in isn't available on this server.",
+    {
+      timeout: 90_000,
+    }
+  )
+  await expect(card.getByTestId('settings-github-connect')).toBeDisabled()
+})
