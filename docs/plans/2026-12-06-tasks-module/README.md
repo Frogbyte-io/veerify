@@ -29,8 +29,9 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | PR #132                       |
 | 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B        | [stage-02-collab.md](stage-02-collab.md)       | PRs #134 (02A) and #136 (02B) |
 | 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A        | [stage-02-collab.md](stage-02-collab.md)       | PRs #134 (02A) and #136 (02B) |
-| 03    | Personal space, My tasks, All projects, moving tasks (03A server, 03B UI)   | 02         | [stage-03-personal.md](stage-03-personal.md)   | Active                        |
-| 04    | Saved views and Timeline                                                    | 03         | outline                                        | Blocked                       |
+| 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02         | [stage-03-personal.md](stage-03-personal.md)   | PR #137                       |
+| 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A        | [stage-03-personal.md](stage-03-personal.md)   | Active                        |
+| 04    | Saved views and Timeline                                                    | 03B        | outline                                        | Blocked                       |
 | 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02, 03     | outline                                        | Blocked                       |
 | 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked                       |
 | 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02, 06     | outline                                        | Blocked                       |
