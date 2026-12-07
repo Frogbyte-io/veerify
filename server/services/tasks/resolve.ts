@@ -73,6 +73,8 @@ export async function resolveTaskKey(
 
   let taskId: string | null
   if (parsed.key === PERSONAL_TASK_KEY) {
+    // A personal key is never in a project, so a link that names one leads nowhere.
+    if (options.projectId) return null
     taskId = await taskIdAt({ ownerUserId: userId }, parsed.number)
   } else {
     // A named project (a link that carries `?project=`) replaces the session's workspace: the key is looked up
@@ -89,7 +91,6 @@ export async function resolveTaskKey(
       .where(and(scope, eq(taskProjectSettings.key, parsed.key)))
     // The workspace is only a hint: look in it only while the caller is still a member.
     if (!settings || !(await getOrganizationRole(settings.organizationId, userId))) return null
-    if (!settings) return null
     taskId = await taskIdAt({ projectId: settings.projectId }, parsed.number)
   }
   return taskId ? locateTaskFor(userId, taskId) : null

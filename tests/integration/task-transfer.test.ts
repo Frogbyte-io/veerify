@@ -382,6 +382,10 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
       key: there.key,
     })
     expect(await resolveTaskKey(f.ownerId, f.otherOrgId, t.key, scoped)).toMatchObject({ key: there.key })
+    // A personal key never belongs to a project: naming one finds nothing, not the caller's own ME-n.
+    const mine = await createPersonalTask(f.memberId, { title: 'Personal, not in a project' })
+    expect(await resolveTaskKey(f.memberId, null, mine.key, scoped)).toBeNull()
+    expect(await resolveTaskKey(f.memberId, null, mine.key)).toMatchObject({ taskId: mine.id })
     // Outside the project's workspace, or a key that is not the project's, leads nowhere.
     expect(await resolveTaskKey(f.outsiderId, f.otherOrgId, t.key, scoped)).toBeNull()
     expect(await resolveTaskKey(f.memberId, null, there.key, scoped)).toBeNull()
