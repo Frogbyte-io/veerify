@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { workspaceTabSelector } from './helpers/selectors'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
@@ -14,6 +14,13 @@ const OWN_DOMAIN = emailDomain(TEST_EMAIL) as string
 const BASE = `/api/orgs/${ORG_SLUG}/signup-domains`
 
 test.setTimeout(90_000)
+
+// Exact match on the row's remove button: a substring match on the row text would also hit `foo.gmail.com`.
+function domainRow(page: Page, domain: string) {
+  return page
+    .getByTestId('workspace-signup-domain-row')
+    .filter({ has: page.getByRole('button', { name: `Remove ${domain}`, exact: true }) })
+}
 
 async function readState(request: APIRequestContext) {
   const response = await request.get(BASE)
@@ -55,7 +62,7 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
     await section.getByRole('button', { name: 'Add' }).click()
     await expect(page.getByTestId('workspace-signup-domain-error')).toContainText('Public mail domains')
     // Other spec files claim domains on the same seeded workspace in parallel, so check rows by domain, not by count.
-    await expect(page.getByTestId('workspace-signup-domain-row').filter({ hasText: 'gmail.com' })).toHaveCount(0)
+    await expect(domainRow(page, 'gmail.com')).toHaveCount(0)
 
     // Own domain is added
     await page.getByTestId('workspace-signup-domain-input').fill(OWN_DOMAIN)
@@ -67,7 +74,7 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
     createdId = createdRecord?.id || null
     expect(createdId).toBeTruthy()
     expect(createdRecord.domain).toBe(OWN_DOMAIN)
-    await expect(page.getByTestId('workspace-signup-domain-row').filter({ hasText: OWN_DOMAIN })).toHaveCount(1)
+    await expect(domainRow(page, OWN_DOMAIN)).toHaveCount(1)
 
     // Notification setting survives a reload
     const notify = page.getByTestId('workspace-signup-domain-notify')
@@ -82,7 +89,7 @@ test('owner adds a domain, sees the public-domain error and keeps the notificati
       .toBe(flipped)
 
     await openMembers(page)
-    await expect(page.getByTestId('workspace-signup-domain-row').filter({ hasText: OWN_DOMAIN })).toHaveCount(1, {
+    await expect(domainRow(page, OWN_DOMAIN)).toHaveCount(1, {
       timeout: 20_000,
     })
     if (flipped) await expect(page.getByTestId('workspace-signup-domain-notify')).toBeChecked()
