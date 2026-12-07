@@ -197,8 +197,8 @@ development if you want to try it locally). Never commit any of these values.
 
 ## Global Constraints
 
-- `createError()` for every server error with `data: createErrorResponse(code, msg)`; new codes
-  `GITHUB_NOT_CONFIGURED`, `GITHUB_UNAVAILABLE` in `ErrorCode`; success via `createSuccessResponse(data)`.
+- `createError()` for every server error with `data: createErrorResponse(code, msg)`; new code
+  `GITHUB_NOT_CONFIGURED` in `ErrorCode` (06B adds `GITHUB_UNAVAILABLE` for GitHub outages); success via `createSuccessResponse(data)`.
 - Every route file has an `@openapi` block (tags `[Tasks]` for project routes, `[GitHub]` for the App endpoints),
   then `yarn openapi:generate`; `yarn openapi:check` passes.
 - Schema changes only via `yarn db:generate` (06A: `0085`), then `yarn db:migrate`. Never hand-edit SQL.
@@ -227,7 +227,7 @@ development if you want to try it locally). Never commit any of these values.
 ### Task 1: Config, schema and errors
 
 **Files:** `server/services/github/config.ts`, `server/database/schema/github.ts` (+ `index.ts`; migration `0085`),
-`server/utils/response.ts` (`GITHUB_NOT_CONFIGURED`, `GITHUB_UNAVAILABLE`), `.env.example`;
+`server/utils/response.ts` (`GITHUB_NOT_CONFIGURED`), `.env.example`;
 test `tests/github-app-config.test.ts`.
 
 - [ ] Tests: all six → config with the parsed key (both `\n`-escaped PEM and base64); one missing → `null`;
