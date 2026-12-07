@@ -42,6 +42,8 @@ export interface SidebarNavItem extends SidebarVisibilityRule {
   title: string
   url: string
   icon: string
+  /** Title in the command palette's Go to, where the entry stands without its group (`Inbox settings`). */
+  commandTitle?: string
   /** Renders one sub-item per product (`<url>?product=<slug>`), only when the project has more than one. */
   productSubItems?: boolean
   /** Entries shown under this one (Tasks → Settings), filtered by the same visibility rules. */
@@ -149,7 +151,15 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
         url: '/tasks',
         icon: 'lucide:square-check-big',
         module: 'tasksEnabled',
-        subItems: [{ title: 'Settings', url: '/tasks/settings', icon: 'lucide:settings', hideInAllProjects: true }],
+        subItems: [
+          {
+            title: 'Settings',
+            commandTitle: 'Tasks settings',
+            url: '/tasks/settings',
+            icon: 'lucide:settings',
+            hideInAllProjects: true,
+          },
+        ],
       },
     ],
   },
@@ -163,17 +173,22 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     collapsible: true,
     testId: 'sidebar-marketing-group',
     items: [
-      { title: 'Overview', url: '/marketing', icon: 'lucide:megaphone' },
+      { title: 'Overview', commandTitle: 'Marketing overview', url: '/marketing', icon: 'lucide:megaphone' },
       { title: 'Site audit', url: '/marketing/audit', icon: 'lucide:search-check' },
       { title: 'AI visibility', url: '/marketing/ai-visibility', icon: 'lucide:sparkles' },
-      { title: 'Search', url: '/marketing/search', icon: 'lucide:chart-line' },
+      { title: 'Search', commandTitle: 'Search performance', url: '/marketing/search', icon: 'lucide:chart-line' },
       { title: 'Mentions', url: '/marketing/mentions', icon: 'lucide:at-sign' },
       { title: 'Announcements', url: '/marketing/announcements', icon: 'lucide:send' },
       { title: 'Reviews', url: '/marketing/reviews', icon: 'lucide:star' },
       { title: 'Competitors', url: '/marketing/competitors', icon: 'lucide:binoculars' },
       { title: 'Launch kit', url: '/marketing/launch', icon: 'lucide:rocket' },
       { title: 'Customer language', url: '/marketing/language', icon: 'lucide:message-square-quote' },
-      { title: 'Settings', url: '/marketing/settings', icon: 'lucide:sliders-horizontal' },
+      {
+        title: 'Settings',
+        commandTitle: 'Marketing settings',
+        url: '/marketing/settings',
+        icon: 'lucide:sliders-horizontal',
+      },
     ],
   },
   {
@@ -183,8 +198,20 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     module: 'supportEnabled',
     items: [
       { title: 'Inbox', url: '/inbox', icon: 'lucide:inbox' },
-      { title: 'Contacts', url: '/inbox/contacts', icon: 'lucide:contact', hideInAllProjects: true },
-      { title: 'Settings', url: '/inbox/settings', icon: 'lucide:settings', hideInAllProjects: true },
+      {
+        title: 'Contacts',
+        commandTitle: 'Inbox contacts',
+        url: '/inbox/contacts',
+        icon: 'lucide:contact',
+        hideInAllProjects: true,
+      },
+      {
+        title: 'Settings',
+        commandTitle: 'Inbox settings',
+        url: '/inbox/settings',
+        icon: 'lucide:settings',
+        hideInAllProjects: true,
+      },
     ],
   },
   {
@@ -218,7 +245,7 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
       { title: 'Personal tasks', url: '/tasks/personal', icon: 'lucide:user-check', requiresTasksAnywhere: true },
       { title: 'My submissions', url: '/submissions', icon: 'lucide:list' },
       { title: 'Notifications', url: '/settings?tab=notifications', icon: 'lucide:bell' },
-      { title: 'Settings', url: '/settings', icon: 'lucide:settings' },
+      { title: 'Settings', commandTitle: 'Account settings', url: '/settings', icon: 'lucide:settings' },
     ],
   },
 ]

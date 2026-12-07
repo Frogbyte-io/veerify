@@ -30,6 +30,7 @@
         <span v-if="header.count" class="shrink-0 text-sm tabular-nums text-muted-foreground">{{ header.count }}</span>
         <span class="flex-1" />
       </template>
+      <CommandPaletteTrigger compact />
       <NotificationBell class="shrink-0" />
     </template>
     <template v-else>

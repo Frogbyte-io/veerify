@@ -1,0 +1,214 @@
+import { expect, test, type Page } from '@playwright/test'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import { deleteProjectViaApi, getActiveProjectViaApi } from './helpers/projects'
+
+/**
+ * Command palette (issue #125, phase 1): the shortcut, keyboard use and focus, filtering, a create action,
+ * a "This page" action, switching project, and a switched-off tool's actions missing.
+ * Two projects: one with Tasks on, one with Tasks off. The tests share them and run serially.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+const RUN = Date.now()
+const ON_SLUG = `e2e-palette-${RUN}`
+const OFF_SLUG = `e2e-palette-off-${RUN}`
+const OFF_NAME = `E2E Palette Off ${RUN}`
+
+let onProjectId = ''
+let offProjectId = ''
+
+test.describe.configure({ mode: 'serial' })
+
+async function login(page: Page, projectId = onProjectId) {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  if (projectId) {
+    const response = await page.request.post('/api/projects/active', { data: { projectId } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+}
+
+async function createProject(page: Page, name: string, slug: string, settings: Record<string, boolean>) {
+  const created = await page.request.post('/api/projects', { data: { name, slug } })
+  expect(created.status(), await created.text()).toBe(201)
+  const id = (await created.json()).data.project.id as string
+  const updated = await page.request.put(`/api/projects/${slug}`, { data: { settings } })
+  expect(updated.ok(), await updated.text()).toBeTruthy()
+  return id
+}
+
+function palette(page: Page) {
+  return page.getByTestId('command-palette')
+}
+
+function item(page: Page, id: string) {
+  return palette(page).getByTestId(`command-item-${id}`)
+}
+
+/** The sidebar and the palette are client-only: once the sidebar shows, the shortcut listener is there too. */
+async function waitForApp(page: Page) {
+  await expect(page.getByTestId('app-sidebar')).toBeVisible({ timeout: 30_000 })
+}
+
+async function openWithShortcut(page: Page) {
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect(palette(page)).toBeVisible()
+  await expect(page.getByTestId('command-palette-input')).toBeFocused()
+}
+
+test.afterAll(async ({ browser }) => {
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    if (onProjectId) await deleteProjectViaApi(page.request, ON_SLUG)
+    if (offProjectId) await deleteProjectViaApi(page.request, OFF_SLUG)
+  } finally {
+    await page.close()
+  }
+})
+
+test('the shortcut opens and closes the palette and focus returns', async ({ page }) => {
+  await login(page, '')
+  offProjectId = await createProject(page, OFF_NAME, OFF_SLUG, { tasksEnabled: false })
+  onProjectId = await createProject(page, `E2E Palette ${RUN}`, ON_SLUG, { tasksEnabled: true })
+  const activate = await page.request.post('/api/projects/active', { data: { projectId: onProjectId } })
+  expect(activate.ok(), await activate.text()).toBeTruthy()
+
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  // The first page of a fresh dev server can wait for Vite's dependency optimisation.
+  const trigger = page.getByTestId('dashboard-header').getByTestId('command-palette-trigger')
+  await expect(trigger).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('app-sidebar').getByRole('link', { name: 'Tasks', exact: true })).toBeVisible({
+    timeout: 90_000,
+  })
+
+  await trigger.focus()
+  await openWithShortcut(page)
+  // Pressing it again closes it, and focus goes back to where it was.
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect(palette(page)).toBeHidden()
+  await expect(trigger).toBeFocused()
+
+  // Clicking the header field opens it too; Esc closes it.
+  await trigger.click()
+  await expect(page.getByTestId('command-palette-input')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(palette(page)).toBeHidden()
+  await expect(trigger).toBeFocused()
+})
+
+test('typing filters, arrows move and Enter runs', async ({ page }) => {
+  await login(page)
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  await waitForApp(page)
+  await page.locator('body').click()
+  await openWithShortcut(page)
+
+  // Groups in the issue's order.
+  const headings = palette(page).locator('[data-slot="command-group-heading"]')
+  await expect(headings.first()).toHaveText('Create')
+  await expect(headings).toContainText(['Create', 'Go to', 'Switch project'])
+  await expect(item(page, 'tasks.new')).toBeVisible()
+
+  await page.getByTestId('command-palette-input').fill('settings')
+  await expect(item(page, 'tasks.new')).toHaveCount(0)
+  await expect(item(page, 'goto:/tasks/settings')).toBeVisible()
+  await expect(item(page, 'goto:/project/settings')).toBeVisible()
+
+  // Arrows move the highlight, from the search field.
+  const highlighted = palette(page).locator('[data-slot="command-item"][data-highlighted]')
+  await page.keyboard.press('ArrowDown')
+  await expect(highlighted).toHaveCount(1)
+  const first = await highlighted.getAttribute('data-testid')
+  await page.keyboard.press('ArrowDown')
+  await expect(highlighted).not.toHaveAttribute('data-testid', first!)
+  await page.keyboard.press('ArrowUp')
+  await expect(highlighted).toHaveAttribute('data-testid', first!)
+  await expect(page.getByTestId('command-palette-input')).toBeFocused()
+
+  await page.getByTestId('command-palette-input').fill('tasks settings')
+  await expect(palette(page).locator('[data-slot="command-item"]')).toHaveCount(1)
+  await page.keyboard.press('ArrowDown')
+  await expect(item(page, 'goto:/tasks/settings')).toHaveAttribute('data-highlighted', '')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/tasks\/settings/)
+  await expect(palette(page)).toBeHidden()
+})
+
+test('New task opens the Tasks quick-create from any page', async ({ page }) => {
+  await login(page)
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  await waitForApp(page)
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await page.getByTestId('command-palette-input').fill('new task')
+  await item(page, 'tasks.new').click()
+
+  // A cold dev server compiles the Tasks page first.
+  await expect(page).toHaveURL(/\/tasks(\?|$)/, { timeout: 60_000 })
+  const dialog = page.getByTestId('task-create-dialog')
+  await expect(dialog).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-create-title')).toBeFocused()
+  await expect(page).not.toHaveURL(/new=1/)
+  await page.getByTestId('task-create-title').fill('Made from the palette')
+  await page.getByTestId('task-create-submit').click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByTestId('tasks-board')).toContainText('Made from the palette')
+
+  // On the board the palette runs it in place and shows the page's N shortcut.
+  await openWithShortcut(page)
+  await expect(item(page, 'tasks.new').locator('kbd')).toHaveText('N')
+  await item(page, 'tasks.new').click()
+  await expect(dialog).toBeVisible()
+  await expect(page.getByTestId('task-create-title')).toBeFocused()
+  await page.keyboard.press('Escape')
+})
+
+test('a task page offers its own actions', async ({ page }) => {
+  await login(page)
+  const created = await page.request.post(`/api/tasks/projects/${onProjectId}`, { data: { title: 'Palette task' } })
+  expect(created.status(), await created.text()).toBe(201)
+  const task = (await created.json()).data as { key: string }
+
+  await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-status')).toBeVisible({ timeout: 30_000 })
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await expect(palette(page).locator('[data-slot="command-group-heading"]').first()).toHaveText('This page')
+  await expect(item(page, 'page:task.delete')).toBeVisible()
+  await item(page, 'page:task.done').click()
+  await expect(page.getByTestId('task-status')).toHaveValue('done')
+
+  await openWithShortcut(page)
+  await expect(item(page, 'page:task.done')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+})
+
+test('switching project from the palette, and a switched-off tool has no actions', async ({ page }) => {
+  await login(page)
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+  await waitForApp(page)
+  await page.locator('body').click()
+  await openWithShortcut(page)
+  await expect(item(page, `project:${onProjectId}`)).toContainText('Alt')
+  await page.getByTestId('command-palette-input').fill(OFF_NAME)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(palette(page)).toBeHidden()
+  await expect.poll(async () => (await getActiveProjectViaApi(page.request)).id, { timeout: 15_000 }).toBe(offProjectId)
+  await expect(page.getByTestId('app-sidebar').getByRole('link', { name: 'Tasks', exact: true })).toHaveCount(0, {
+    timeout: 15_000,
+  })
+
+  await openWithShortcut(page)
+  await expect(item(page, 'feedback.new')).toBeVisible()
+  await expect(item(page, 'tasks.new')).toHaveCount(0)
+  await expect(item(page, 'goto:/tasks')).toHaveCount(0)
+  await expect(item(page, 'goto:/tasks/settings')).toHaveCount(0)
+  await page.getByTestId('command-palette-input').fill('task')
+  // Tasks is on in another project, so personal tasks stay; nothing for this project's Tasks.
+  await expect(item(page, 'tasks.new-personal')).toBeVisible()
+  await expect(item(page, 'goto:/tasks/mine')).toBeVisible()
+  await expect(item(page, 'tasks.new')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+})
