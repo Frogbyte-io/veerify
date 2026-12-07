@@ -66,6 +66,8 @@ test.afterAll(async ({ browser }) => {
 })
 
 test('N creates a personal task that shows on Personal tasks and My tasks', async ({ page }) => {
+  // Often the first test on a cold dev server: it compiles the Personal, board and My tasks pages on first visit.
+  test.slow()
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   projectA = await createProject(page.request, `E2E Personal A ${RUN}`, SLUG_A)
   projectB = await createProject(page.request, `E2E Personal B ${RUN}`, SLUG_B)
