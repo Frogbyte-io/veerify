@@ -130,6 +130,17 @@ describe('command palette sections', () => {
     )
   })
 
+  it('lists the per-product Feedback boards when the project has several, as the sidebar does', () => {
+    const products = [
+      { id: 'a', name: 'Dot', slug: 'dot' },
+      { id: 'b', name: 'Deck', slug: 'deck' },
+    ]
+    const many = section(getCommandSections(context({ products, visibility: { productCount: 2 } })), 'goto')!
+    const board = many.items.find((item) => item.id === 'goto:/feedback?product=deck')
+    expect(board?.title).toBe('Feedback: Deck')
+    expect(ids(getCommandSections(context({ products })), 'goto')).not.toContain('goto:/feedback?product=deck')
+  })
+
   it('numbers only the first nine projects', () => {
     const many = Array.from({ length: 11 }, (_, index) => ({ id: `p${index}`, name: `P${index}` }))
     const items = section(getCommandSections(context({ projects: many })), 'projects')!.items
@@ -142,15 +153,18 @@ describe('command palette page registration', () => {
   it('keeps the latest owner, so a page unmounting late does not clear the next one', () => {
     // Pages register in the browser only.
     vi.stubGlobal('window', {})
-    const first = {}
-    const second = {}
-    setPageCommands(first, { actions: [{ id: 'a', title: 'A', icon: 'x', run: () => {} }] })
-    setPageCommands(second, { actions: [{ id: 'b', title: 'B', icon: 'x', run: () => {} }] })
-    clearPageCommands(first)
-    expect(commandPalette.page.actions.map((a) => a.id)).toEqual(['b'])
-    clearPageCommands(second)
-    expect(commandPalette.page.actions).toEqual([])
-    vi.unstubAllGlobals()
+    try {
+      const first = {}
+      const second = {}
+      setPageCommands(first, { actions: [{ id: 'a', title: 'A', icon: 'x', run: () => {} }] })
+      setPageCommands(second, { actions: [{ id: 'b', title: 'B', icon: 'x', run: () => {} }] })
+      clearPageCommands(first)
+      expect(commandPalette.page.actions.map((a) => a.id)).toEqual(['b'])
+      clearPageCommands(second)
+      expect(commandPalette.page.actions).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('registers nothing on the server, where module state is shared by every request', () => {

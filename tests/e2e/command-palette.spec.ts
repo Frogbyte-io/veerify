@@ -60,8 +60,8 @@ test.afterAll(async ({ browser }) => {
   const page = await browser.newPage()
   try {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    if (onProjectId) await deleteProjectViaApi(page.request, ON_SLUG)
-    if (offProjectId) await deleteProjectViaApi(page.request, OFF_SLUG)
+    if (onProjectId) await deleteProjectViaApi(page.request, ON_SLUG).catch(() => undefined)
+    if (offProjectId) await deleteProjectViaApi(page.request, OFF_SLUG).catch(() => undefined)
   } finally {
     await page.close()
   }
