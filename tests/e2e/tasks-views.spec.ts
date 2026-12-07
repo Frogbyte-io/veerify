@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { inArray } from 'drizzle-orm'
+import { organization } from '../../server/database/schema/auth'
 import { taskView } from '../../server/database/schema/tasks'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { db } from './helpers/db'
@@ -27,6 +28,8 @@ let lowKey = ''
 // Views outside the two projects (All projects, My tasks) are removed by id; project views go with the projects.
 const workspaceViewIds: string[] = []
 let otherMember: WorkspaceMemberFixture | null = null
+// Workspaces made here go with their projects and views.
+const orgIds: string[] = []
 
 test.describe.configure({ mode: 'serial' })
 
@@ -79,6 +82,7 @@ test.afterAll(async ({ browser }) => {
     await page.close()
     if (workspaceViewIds.length) await db.delete(taskView).where(inArray(taskView.id, workspaceViewIds))
     if (otherMember) await cleanupWorkspaceMember(otherMember)
+    if (orgIds.length) await db.delete(organization).where(inArray(organization.id, orgIds))
   }
 })
 
@@ -310,4 +314,44 @@ test('the creator saves changes, renames, re-shares and deletes a view', async (
   await expect(page.getByTestId(`task-view-tab-${sharedViewId}`)).toHaveCount(0)
   await expect(page.getByTestId('task-view-tab-default')).toHaveAttribute('aria-selected', 'true')
   expect((await page.request.get(`/api/tasks/views/${sharedViewId}`)).status()).toBe(404)
+})
+
+test('a link to an All projects view of another workspace opens All projects there', async ({ page }) => {
+  test.slow()
+  await login(page)
+  // Workspace W2 (the seeded user owns it) with two Tasks projects and an All projects view.
+  const org = await page.request.post('/api/orgs', {
+    data: { name: `E2E Views W2 ${RUN}`, slug: `e2e-views-w2-${RUN}` },
+  })
+  expect(org.status(), await org.text()).toBe(201)
+  const orgId = (await org.json()).data.id as string
+  orgIds.push(orgId)
+  try {
+    const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
+    expect(toW2.ok(), await toW2.text()).toBeTruthy()
+    const first = await createProject(page.request, `E2E W2 one ${RUN}`, `e2e-views-w2a-${RUN}`)
+    await createProject(page.request, `E2E W2 two ${RUN}`, `e2e-views-w2b-${RUN}`)
+    const inW2 = await createTask(page.request, first, { title: `In W2 ${RUN}`, priority: 'urgent' })
+    const created = await page.request.post('/api/tasks/views', {
+      data: { scope: 'all', name: `W2 urgent ${RUN}`, config: { filters: { priority: 'urgent' } } },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const viewId = (await created.json()).data.id as string
+
+    // Back in the seeded workspace on one project, the link moves to W2's All projects with the view open.
+    const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(back.ok(), await back.text()).toBeTruthy()
+    await page.goto(`/tasks?view=${viewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByTestId(`task-view-tab-${viewId}`)).toHaveAttribute('aria-selected', 'true', {
+      timeout: 30_000,
+    })
+    await expect(page.getByTestId(`task-row-${inW2.key}`)).toBeVisible({ timeout: 30_000 })
+    expect(new URL(page.url()).searchParams.get('view')).toBe(viewId)
+    const active = (await (await page.request.get('/api/projects/active')).json()).data
+    expect(active.organization.id).toBe(orgId)
+    expect(active.scope).toBe('all')
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
 })

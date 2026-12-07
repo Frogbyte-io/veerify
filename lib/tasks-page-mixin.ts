@@ -124,17 +124,15 @@ const tasksPageMixin = {
           await this.loadTasksData()
           return
         }
-        // `all`: the page asks for All projects (a link to an All projects view).
+        // `all`: the page asks for All projects, in `wantedOrganizationId` when set (a link to an All projects view).
         const switchTo =
           wanted === ALL_PROJECTS
-            ? context?.scope === 'all'
-              ? null
-              : { scope: 'all' }
+            ? await this.switchToAllProjects(context)
             : wanted && (wanted !== context?.project?.id || context?.scope === 'all')
               ? { projectId: wanted }
               : null
         if (switchTo) {
-          await $fetch('/api/projects/active', { method: 'POST', body: switchTo })
+          if (wanted !== ALL_PROJECTS) await $fetch('/api/projects/active', { method: 'POST', body: switchTo })
           clearDashboardBootstrapCache()
           this.ignoreProjectEvent = true
           try {
@@ -168,6 +166,24 @@ const tasksPageMixin = {
         // A page on its way to another URL (an old key) keeps its skeleton until it is replaced.
         if (!stale() && !this.redirecting) this.isLoading = false
       }
+    },
+
+    /**
+     * Moves the session to All projects of `wantedOrganizationId` (else the active workspace), switching workspace
+     * first when needed. Returns what changed (null: nothing).
+     */
+    async switchToAllProjects(this: Host, context: any): Promise<Record<string, string> | null> {
+      const organizationId: string = this.wantedOrganizationId || context?.organization?.id || ''
+      let changed: Record<string, string> | null = null
+      if (organizationId && organizationId !== context?.organization?.id) {
+        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
+        changed = { organizationId }
+      }
+      if (changed || context?.scope !== 'all') {
+        await $fetch('/api/projects/active', { method: 'POST', body: { scope: 'all' } })
+        changed = { ...changed, scope: 'all' }
+      }
+      return changed
     },
 
     /** A 403 "not enabled" turns into the switched-off state; anything else is an error with Retry. */

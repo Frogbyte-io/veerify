@@ -312,6 +312,8 @@ export default {
   data() {
     return {
       tasks: [],
+      // The workspace of an All projects view named in the URL (`resolveWantedProjectId`).
+      wantedOrganizationId: '',
       columns: groupBoardColumns([]),
       filters: parseTaskFilters(this.$route.query),
       sort: { key: 'key', direction: 'desc' },
@@ -444,10 +446,15 @@ export default {
      * (the view is then dropped with a toast).
      */
     async resolveWantedProjectId() {
+      this.wantedOrganizationId = ''
       if (this.personalPage || !this.activeViewId) return null
       try {
         const response = await $fetch(`/api/tasks/views/${encodeURIComponent(this.activeViewId)}`)
-        if (response?.data?.scope === 'all') return ALL_PROJECTS
+        if (response?.data?.scope === 'all') {
+          // All projects of the view's own workspace.
+          this.wantedOrganizationId = response.data.organizationId
+          return ALL_PROJECTS
+        }
         return response?.data?.scope === 'project' ? response.data.projectId : null
       } catch {
         return null
