@@ -484,13 +484,14 @@ export default {
     },
 
     async loadTasksData() {
+      // The tabs fill in when they arrive; only a view named in the URL holds the first load back.
       const views = this.loadTaskViews()
       // A view named in the URL: its filters decide the first load.
       if (this.activeViewId) {
         await views
         this.filters = this.viewStateFromRoute()
       }
-      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics(), views])
+      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics()])
       // Filters changed while members were still loading (controls work before the page is ready).
       if (this.loadedParams !== JSON.stringify(this.listParams())) await this.fetchTasks()
     },
