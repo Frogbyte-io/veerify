@@ -1,5 +1,5 @@
 <template>
-  <Dialog :open="open" @update:open="$emit('update:open', $event)">
+  <Dialog :open="open" @update:open="onOpenChange">
     <DialogContent class="sm:max-w-[520px]">
       <div class="space-y-4" data-testid="task-create-dialog">
         <DialogHeader>
@@ -67,7 +67,7 @@
           <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
 
           <DialogFooter>
-            <Button type="button" variant="outline" @click="$emit('update:open', false)">Cancel</Button>
+            <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
             <Button type="submit" :disabled="!title.trim() || saving" data-testid="task-create-submit">
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
@@ -132,6 +132,11 @@ export default {
     },
   },
   methods: {
+    /** The dialog stays open while a create is in flight, so its result always lands in this dialog. */
+    onOpenChange(value) {
+      if (!value && this.saving) return
+      this.$emit('update:open', value)
+    },
     toggleAssignee(userId) {
       this.assigneeIds = this.assigneeIds.includes(userId)
         ? this.assigneeIds.filter((id) => id !== userId)
