@@ -1,5 +1,7 @@
-import { bigint, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
+import { project } from './feedback'
 
 /**
  * The Veerify GitHub App (Stage 06, `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code lives in
@@ -74,3 +76,45 @@ export const githubInstallationState = pgTable('github_installation_state', {
     .$defaultFn(() => new Date())
     .notNull(),
 })
+
+/**
+ * A GitHub repository connected to a project (Stage 06B, `server/services/github/repos.ts`). Found through the
+ * installation row it came from; one default project per repository (the partial unique index). Routing of issues
+ * to projects: `server/services/github/routing.ts`.
+ */
+export const githubRepoConnection = pgTable(
+  'github_repo_connection',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    installationRowId: text('installation_row_id')
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: 'cascade' }),
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    repoFullName: text('repo_full_name').notNull(),
+    /** One label name; issues with it route here. Matched case-insensitively. */
+    labelFilter: text('label_filter'),
+    isDefault: boolean('is_default').notNull().default(false),
+    /** Set while the repository is removed from the installation on GitHub. */
+    accessLostAt: timestamp('access_lost_at'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectRepoIdx: uniqueIndex('github_repo_connection_project_repo_idx').on(table.projectId, table.repoId),
+    defaultIdx: uniqueIndex('github_repo_connection_default_idx')
+      .on(table.repoId)
+      .where(sql`${table.isDefault}`),
+    repoIdx: index('github_repo_connection_repo_idx').on(table.repoId),
+    installationIdx: index('github_repo_connection_installation_idx').on(table.installationRowId),
+  })
+)
+
+export type GithubRepoConnectionRow = typeof githubRepoConnection.$inferSelect
