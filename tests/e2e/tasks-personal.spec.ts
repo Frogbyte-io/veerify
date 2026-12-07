@@ -246,6 +246,9 @@ test('a personal task moves into a project (old key redirects) and back', async 
   await page.getByTestId('task-description').click()
   await page.getByTestId('task-description').pressSequentially('@an')
   await expect(page.getByTestId('mention-note')).toBeVisible()
+  // Escape closes the note like the picker it stands in for.
+  await page.getByTestId('task-description').press('Escape')
+  await expect(page.getByTestId('mention-note')).toHaveCount(0)
   await page.getByTestId('task-description').fill('')
 
   await page.getByTestId('task-move-to-project').click()

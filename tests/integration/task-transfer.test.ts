@@ -372,6 +372,8 @@ describe('moving tasks between personal and projects (real Postgres)', () => {
   })
 
   it('a project-qualified old key follows the task for whoever can open it now, and only in that project', async () => {
+    // Takes a number first, so the twin's VEER-1 below never shares t's number (also when run alone).
+    await createTask(f.proj, f.memberId, { title: 'Holds a number' })
     const t = await createTask(f.proj, f.memberId, { title: 'Wanders' })
     await transferToPersonal(f.proj.id, t.id, { id: f.memberId, canManage: false })
     const there = await transferToProject(f.memberId, t.id, f.other)
