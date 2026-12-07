@@ -196,7 +196,7 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
   await page.getByTestId('task-status').selectOption('done')
   await page.getByTestId('task-complete-feedback').click()
-  await expect(page.getByTestId(`task-feedback-status-${feedbackId}`)).toHaveText('completed')
+  await expect(page.getByTestId(`task-feedback-status-${feedbackId}`)).toHaveText('Completed')
   await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
 
   const post = await page.request.get(`/api/feedback/${feedbackId}`)

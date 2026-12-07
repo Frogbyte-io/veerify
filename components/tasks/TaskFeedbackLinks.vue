@@ -25,7 +25,7 @@
       >
         <NuxtLink :to="`/feedback/${post.id}`" class="truncate hover:underline">{{ post.title }}</NuxtLink>
         <Badge variant="outline" class="shrink-0" :data-testid="`task-feedback-status-${post.id}`">{{
-          post.status
+          statusName(post.status)
         }}</Badge>
         <button
           type="button"
@@ -38,6 +38,9 @@
       </li>
     </ul>
     <Skeleton v-else-if="loading" class="h-8 w-full" />
+    <p v-else-if="error" class="text-sm text-destructive">
+      {{ error }} <button type="button" class="underline" @click="load()">Retry</button>
+    </p>
     <p v-else class="text-sm text-muted-foreground">No linked feedback.</p>
 
     <!-- Results stay open while focus is anywhere in here, so they can be reached with Tab. -->
@@ -60,6 +63,7 @@
           type="button"
           class="block w-full truncate px-3 py-1.5 text-left text-sm hover:bg-muted/60"
           :data-testid="`task-feedback-result-${result.id}`"
+          @mousedown.prevent
           @click="link(result)"
         >
           {{ result.title }}
@@ -98,6 +102,9 @@ export default {
       busy: false,
       // Whether the project's feedback statuses include `completed`; the prompt is only offered then.
       hasCompletedStatus: false,
+      // The project's feedback status names by value, for the badges.
+      statusNames: {},
+      error: null,
     }
   },
   computed: {
@@ -111,6 +118,7 @@ export default {
   watch: {
     api() {
       this.posts = []
+      this.error = null
       this.loading = true
       this.load()
     },
@@ -132,9 +140,12 @@ export default {
       const request = ++this.request
       try {
         const response = await $fetch(`${this.api}/feedback`)
-        if (request === this.request) this.posts = response.data || []
-      } catch {
-        // Keep what is shown; the next change tries again.
+        if (request !== this.request) return
+        this.posts = response.data || []
+        this.error = null
+      } catch (err) {
+        // Links already shown stay; with none shown, say the read failed rather than "No linked feedback".
+        if (request === this.request) this.error = apiErrorMessage(err, 'Could not load linked feedback')
       } finally {
         if (request === this.request) this.loading = false
       }
@@ -142,14 +153,20 @@ export default {
     async loadStatuses() {
       const slug = this.projectSlug
       this.hasCompletedStatus = false
+      this.statusNames = {}
       try {
         const response = await $fetch(`/api/projects/${encodeURIComponent(slug)}/statuses`)
         if (slug === this.projectSlug) {
-          this.hasCompletedStatus = (response.data || []).some((status) => status.value === 'completed')
+          const statuses = response.data || []
+          this.hasCompletedStatus = statuses.some((status) => status.value === 'completed')
+          this.statusNames = Object.fromEntries(statuses.map((status) => [status.value, status.name]))
         }
       } catch {
         // Unknown statuses: keep the prompt hidden.
       }
+    },
+    statusName(value) {
+      return this.statusNames[value] || value
     },
     /** Any change of the query drops shown results and answers to older queries. */
     queueSearch() {
