@@ -71,6 +71,13 @@ describe('diffTaskActivity dates', () => {
     expect(describeTaskActivity(to(null, '2026-12-09'), names)).toBe('set the due date to 9 Dec 2026')
     expect(describeTaskActivity(to('2026-12-03', null), names)).toBe('set the start date to 3 Dec 2026')
     expect(describeTaskActivity(to(null, null), names)).toBe('cleared the dates')
+    const change = (from: object, next: object) => ({ kind: 'dates_changed' as const, data: { from, to: next } })
+    const both = { startDate: '2026-12-03', dueDate: '2026-12-09' }
+    expect(describeTaskActivity(change(both, { ...both, dueDate: null }), names)).toBe('cleared the due date')
+    expect(describeTaskActivity(change(both, { ...both, startDate: null }), names)).toBe('cleared the start date')
+    expect(describeTaskActivity(change(both, { startDate: '2026-12-04', dueDate: null }), names)).toBe(
+      'set the start date to 4 Dec 2026'
+    )
   })
 })
 

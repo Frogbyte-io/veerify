@@ -70,10 +70,18 @@ export function formatCalendarDate(value: unknown): string {
   return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1] ?? ''} ${match[1]}`
 }
 
-function describeDates(to: unknown): string {
+function describeDates(from: unknown, to: unknown): string {
   const dates = (to && typeof to === 'object' ? to : {}) as { startDate?: unknown; dueDate?: unknown }
+  const before = (from && typeof from === 'object' ? from : {}) as { startDate?: unknown; dueDate?: unknown }
   const start = formatCalendarDate(dates.startDate)
   const due = formatCalendarDate(dates.dueDate)
+  // One side cleared while the other stayed: say which side went.
+  if (start && !due && formatCalendarDate(before.dueDate) && dates.startDate === before.startDate) {
+    return 'cleared the due date'
+  }
+  if (due && !start && formatCalendarDate(before.startDate) && dates.dueDate === before.dueDate) {
+    return 'cleared the start date'
+  }
   if (start && due) return start === due ? `set the dates to ${start}` : `set the dates to ${start} – ${due}`
   if (due) return `set the due date to ${due}`
   if (start) return `set the start date to ${start}`
@@ -106,7 +114,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
     case 'epic_changed':
       return to ? 'changed the epic' : 'removed the epic'
     case 'dates_changed':
-      return describeDates(to)
+      return describeDates(from, to)
     case 'assignees_changed': {
       const added = people(entry.data.added, name)
       const removed = people(entry.data.removed, name)

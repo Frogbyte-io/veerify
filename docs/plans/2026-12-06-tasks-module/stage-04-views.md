@@ -275,8 +275,8 @@ Written against the 04A code; refine file details when 04B starts.
   side. Transfers between personal and a project keep both dates (they never touch them). Dates are allowed on
   personal tasks.
 - **Activity:** one `dates_changed` entry per write that changes either date, `data: { from: { startDate, dueDate }, to:
-{ startDate, dueDate } }`, shown as "set the dates to 3 Dec – 9 Dec" / "set the due date to 9 Dec" / "cleared the
-  dates".
+{ startDate, dueDate } }`, shown as "set the dates to 3 Dec 2026 – 9 Dec 2026" / "set the due date to 9 Dec 2026" /
+  "cleared the due date" / "cleared the dates".
 - **Not in 04B:** dates on cards, in the list layout and in quick-create, and anything about overdue (all Stage 05
   with due grouping).
 - **View state.** Every scope gets `layout` with `timeline` (project `board | list | timeline`, All projects and My
