@@ -102,3 +102,7 @@ Register a separate dev App with `http://localhost:3000/...` callback and setup 
 machine with a tunnel (for example `npx smee-client --url https://smee.io/<channel> --target
 http://localhost:3000/api/github/app/webhook`). Tests never call GitHub: they use a generated key and a stubbed
 `fetch` (`tests/helpers/github-mock.ts`).
+
+The GitHub Playwright specs need a server started by Playwright: only that server gets the fake App (whatever
+`GITHUB_APP_*` your `.env` holds). With `PLAYWRIGHT_BASE_URL`, or another server already listening on
+`PLAYWRIGHT_PORT`, they stop before any GitHub action with an explanation.

@@ -5,7 +5,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { project } from '../../server/database/schema/feedback'
 import { githubInstallation, githubRepoConnection, githubWebhookDelivery } from '../../server/database/schema/github'
 import { db } from './helpers/db'
-import { E2E_GITHUB, startFakeGithubApi, stopFakeGithubApi } from './helpers/github-app'
+import { assertFakeGithubApp, E2E_GITHUB, startFakeGithubApi, stopFakeGithubApi } from './helpers/github-app'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
@@ -89,6 +89,8 @@ test('an admin connects repositories from the picker, sets a label filter, moves
     .from(project)
     .where(eq(project.id, projectId))
   organizationId = row.organizationId
+  // Before anything touches GitHub: the server must run the fake App (never a real one from .env).
+  await assertFakeGithubApp(page.request, organizationId)
   await db.insert(githubInstallation).values({
     id: randomUUID(),
     organizationId,

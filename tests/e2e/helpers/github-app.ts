@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http'
+import type { APIRequestContext } from '@playwright/test'
 
 /**
  * The throwaway GitHub App the e2e server always runs with (playwright.config.ts), whatever GITHUB_APP_* a local
@@ -19,6 +20,27 @@ export const E2E_GITHUB = {
   apiPort: playwrightPort + 6,
   apiUrl: `http://127.0.0.1:${playwrightPort + 6}`,
 } as const
+
+/**
+ * Fails fast unless the server under test runs the fake App above. Playwright gives it that env only when it starts
+ * the server itself; with PLAYWRIGHT_BASE_URL or a reused dev server (`reuseExistingServer`) the env could be a real
+ * App's, and GitHub specs must then stop before any GitHub action. Checks the configured slug and that the App's web
+ * host is the unresolvable one (from the install URL; the flow cookie it sets is harmless).
+ * `request` must be signed in as an admin of `organizationId`.
+ */
+export async function assertFakeGithubApp(request: APIRequestContext, organizationId: string) {
+  const reason =
+    'The server under test does not run the fake GitHub App. GitHub specs need a server started by Playwright ' +
+    '(no PLAYWRIGHT_BASE_URL, and no other server already listening on PLAYWRIGHT_PORT).'
+  const setup = await request.get(`/api/workspace/github?organizationId=${encodeURIComponent(organizationId)}`)
+  const slug = setup.ok() ? (await setup.json())?.data?.appSlug : null
+  if (slug !== E2E_GITHUB.slug) throw new Error(`${reason} (slug: ${slug ?? `HTTP ${setup.status()}`})`)
+  const install = await request.post('/api/workspace/github/install', { data: { organizationId } })
+  const url = install.ok() ? String((await install.json())?.data?.url ?? '') : ''
+  if (!url.startsWith(`${E2E_GITHUB.webUrl}/apps/${E2E_GITHUB.slug}/`)) {
+    throw new Error(`${reason} (install URL: ${url || `HTTP ${install.status()}`})`)
+  }
+}
 
 export interface FakeRepository {
   id: number
