@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
 import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
 const assigneeIds = z
@@ -153,6 +154,53 @@ export const addTaskLinkSchema = z.object({
   title: z.string().trim().max(200, 'Title must be 200 characters or fewer').optional(),
 })
 
+/** A project view names its project; All projects and My tasks views belong to the active workspace. */
+const viewTarget = <T extends { scope: string; projectId?: string }>(value: T, ctx: z.RefinementCtx) => {
+  if (value.scope === 'project' && !value.projectId) {
+    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'A project view needs projectId' })
+  }
+  if (value.scope !== 'project' && value.projectId) {
+    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'Only project views take projectId' })
+  }
+}
+
+export const taskViewListQuerySchema = z
+  .object({ scope: z.enum(TASK_VIEW_SCOPES), projectId: z.string().min(1).optional() })
+  .superRefine(viewTarget)
+
+/** The stored shape is canonicalised per scope by `parseViewConfig`; this only bounds what is sent. */
+const viewConfig = z.object({
+  layout: z.string().max(20).optional(),
+  grouping: z.string().max(20).optional(),
+  filters: z.record(z.string(), z.string().max(200)).optional(),
+  properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),
+})
+
+const viewFields = {
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Name the view')
+    .max(TASK_VIEW_NAME_MAX, `Name must be ${TASK_VIEW_NAME_MAX} characters or fewer`),
+  visibility: z.enum(TASK_VIEW_VISIBILITIES),
+  config: viewConfig,
+}
+
+export const createTaskViewSchema = z
+  .object({
+    scope: z.enum(TASK_VIEW_SCOPES),
+    projectId: z.string().min(1).optional(),
+    name: viewFields.name,
+    visibility: viewFields.visibility.default('private'),
+    config: viewFields.config,
+  })
+  .superRefine(viewTarget)
+
+export const updateTaskViewSchema = z
+  .object(viewFields)
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
@@ -166,3 +214,6 @@ export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
 export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
+export type TaskViewListQuery = z.infer<typeof taskViewListQuerySchema>
+export type CreateTaskViewInput = z.infer<typeof createTaskViewSchema>
+export type UpdateTaskViewInput = z.infer<typeof updateTaskViewSchema>

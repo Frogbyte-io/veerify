@@ -19772,6 +19772,331 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/views": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List saved task views",
+      "description": "The saved views of one page, in tab order: the caller's own views and the views shared with the workspace. `scope=project` with `projectId` lists a project's Tasks page views (project access and Tasks on required); `scope=all` (All projects) and `scope=mine` (My tasks) list the active workspace's views. Private views of other people are never listed. Each view says whether the caller may change it (`canEdit`: its creator, or a workspace owner or admin for a shared view). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskViews",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "scope",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "project",
+              "all",
+              "mine"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "projectId",
+          "schema": {
+            "type": "string",
+            "description": "Required for scope=project, refused otherwise"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Views: id, organizationId, projectId, scope, ownerUserId, ownerName, visibility (private or workspace), name, config { layout, grouping, filters, properties }, position, createdAt, updatedAt, canEdit"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Save a task view",
+      "description": "Saves the current setup of a page as a view owned by the caller, last in its tab set. `scope=project` needs `projectId` (project access and Tasks on); `all` and `mine` views belong to the active workspace. `visibility` is `private` (only the caller; the default) or `workspace` (every member of the workspace who can open the page; each still sees only tasks they can open, and `me` in a filter means whoever looks). `config` is canonicalised for the scope: unknown keys are dropped and invalid values take the default. Up to 50 views per person per page. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "scope",
+                "name",
+                "config"
+              ],
+              "properties": {
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "project",
+                    "all",
+                    "mine"
+                  ]
+                },
+                "projectId": {
+                  "type": "string",
+                  "description": "Required for scope=project, refused otherwise"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "visibility": {
+                  "type": "string",
+                  "enum": [
+                    "private",
+                    "workspace"
+                  ],
+                  "default": "private"
+                },
+                "config": {
+                  "type": "object",
+                  "properties": {
+                    "layout": {
+                      "type": "string",
+                      "description": "project: board or list; all and mine: list"
+                    },
+                    "grouping": {
+                      "type": "string",
+                      "description": "mine: project or status"
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+                    },
+                    "properties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "key",
+                          "type",
+                          "status",
+                          "priority",
+                          "updatedAt",
+                          "epic",
+                          "assignees"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The view, as in the list"
+        },
+        "400": {
+          "description": "Validation failed, or the 50-view limit is reached"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/views/{viewId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete a saved task view",
+      "description": "Deletes a view. Only its creator, or a workspace owner or admin for a shared view (403 for anyone else who can see it; 404 for those who cannot). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "viewId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted: { id }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Only the view's creator or a workspace admin can change it"
+        },
+        "404": {
+          "description": "View not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Get a saved task view",
+      "description": "One view, if the caller may see it: a member of its workspace, and it is theirs or shared, and for a project view they can open the project. Anything else is 404, so private views and other workspaces are not revealed. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "viewId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The view, as in the list"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "View not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Change a saved task view",
+      "description": "Saves changes to a view, renames it or changes who sees it. Only its creator, or a workspace owner or admin for a shared view (403 for anyone else who can see it; 404 for those who cannot). `config` replaces the stored one and is canonicalised for the view's scope. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "viewId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "visibility": {
+                  "type": "string",
+                  "enum": [
+                    "private",
+                    "workspace"
+                  ]
+                },
+                "config": {
+                  "type": "object",
+                  "description": "As on create"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The view, as in the list"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Only the view's creator or a workspace admin can change it"
+        },
+        "404": {
+          "description": "View not found"
+        }
+      }
+    }
+  },
   "/api/user/api-keys": {
     "get": {
       "tags": [
