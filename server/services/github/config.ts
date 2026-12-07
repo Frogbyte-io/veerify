@@ -53,6 +53,14 @@ function trimmedUrl(value: string | undefined, fallback: string): string {
   return (value?.trim() || fallback).replace(/\/+$/, '')
 }
 
+function isHttpUrl(value: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(value).protocol)
+  } catch {
+    return false
+  }
+}
+
 let cached: { signature: string; config: GithubAppConfig | null } | null = null
 
 /** Reads the App config from `env`. `null` when GitHub is not set up (a partial setup is logged once). */
@@ -76,19 +84,16 @@ export function readGithubAppConfig(env: NodeJS.ProcessEnv = process.env): Githu
     problem = 'GITHUB_APP_SLUG must be the slug from github.com/apps/<slug>'
   } else {
     const privateKey = parsePrivateKey(privateKeyRaw)
+    const apiUrl = trimmedUrl(env.GITHUB_API_URL, 'https://api.github.com')
+    const webUrl = trimmedUrl(env.GITHUB_WEB_URL, 'https://github.com')
     if (!privateKey) {
       problem = 'GITHUB_APP_PRIVATE_KEY is not an RSA private key (PEM, or base64 of the .pem file)'
+    } else if (!isHttpUrl(apiUrl)) {
+      problem = 'GITHUB_API_URL must be an absolute http(s) URL'
+    } else if (!isHttpUrl(webUrl)) {
+      problem = 'GITHUB_WEB_URL must be an absolute http(s) URL'
     } else {
-      config = {
-        appId,
-        slug,
-        clientId,
-        clientSecret,
-        privateKey,
-        webhookSecret,
-        apiUrl: trimmedUrl(env.GITHUB_API_URL, 'https://api.github.com'),
-        webUrl: trimmedUrl(env.GITHUB_WEB_URL, 'https://github.com'),
-      }
+      config = { appId, slug, clientId, clientSecret, privateKey, webhookSecret, apiUrl, webUrl }
     }
   }
 

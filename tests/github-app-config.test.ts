@@ -76,4 +76,9 @@ describe('GitHub App config', () => {
     )
     expect(config).toMatchObject({ apiUrl: 'https://ghe.example/api/v3', webUrl: 'https://ghe.example' })
   })
+
+  it('refuses API and web URLs that are not absolute http(s) URLs', () => {
+    expect(readGithubAppConfig(env({ GITHUB_API_URL: 'ghe.example/api/v3' }))).toBeNull()
+    expect(readGithubAppConfig(env({ GITHUB_WEB_URL: 'ftp://ghe.example' }))).toBeNull()
+  })
 })

@@ -91,7 +91,15 @@ export async function githubRequest<T = unknown>(
     throw new GithubApiError(response.status, `GitHub answered ${response.status} (${url.pathname})`)
   }
 
-  const text = response.status === 204 ? '' : await response.text()
+  let text = ''
+  if (response.status !== 204) {
+    try {
+      text = await response.text()
+    } catch {
+      // The connection broke while the body streamed in.
+      throw new GithubApiError(0, `GitHub could not be reached (${request.method ?? 'GET'} ${url.pathname})`)
+    }
+  }
   let data: unknown = null
   if (text) {
     try {
