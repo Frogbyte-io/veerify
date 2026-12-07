@@ -24,6 +24,7 @@
       Create task
     </button>
     <TaskQuickCreateDialog
+      :key="conversationId"
       v-model:open="showCreate"
       :project-id="createIn ? createIn.id : 'personal'"
       :project-name="createIn ? createIn.name : ''"
