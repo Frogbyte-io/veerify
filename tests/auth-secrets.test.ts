@@ -39,7 +39,9 @@ describe('betterAuthSecrets', () => {
   })
 
   it('refuses a previous secret without a current version, and clashing or invalid versions', () => {
-    expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_PREV: OLD })).toThrow(/BETTER_AUTH_SECRET_VERSION/)
+    expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_PREV: OLD })).toThrow(
+      /set BETTER_AUTH_SECRET_VERSION=1 and BETTER_AUTH_SECRET_PREV_VERSION=0/
+    )
     expect(() =>
       betterAuthSecrets(NEW, {
         BETTER_AUTH_SECRET_VERSION: '2',
@@ -48,6 +50,28 @@ describe('betterAuthSecrets', () => {
       })
     ).toThrow()
     expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_VERSION: 'two' })).toThrow()
+  })
+
+  it('an existing pair from before versioned keys keeps reading its data with versions 1 and 0', async () => {
+    // Before this change: the current secret was version 1 and BETTER_AUTH_SECRET_PREV version 0.
+    const legacy = secretConfig([
+      { version: 1, value: NEW },
+      { version: 0, value: OLD },
+    ])
+    const fromCurrent = await symmetricEncrypt({ key: legacy, data: 'gho_current' })
+    const fromPrevious = await symmetricEncrypt({
+      key: secretConfig([{ version: 0, value: OLD }]),
+      data: 'gho_previous',
+    })
+    const upgraded = secretConfig(
+      betterAuthSecrets(NEW, {
+        BETTER_AUTH_SECRET_VERSION: '1',
+        BETTER_AUTH_SECRET_PREV: OLD,
+        BETTER_AUTH_SECRET_PREV_VERSION: '0',
+      })
+    )
+    await expect(symmetricDecrypt({ key: upgraded, data: fromCurrent })).resolves.toBe('gho_current')
+    await expect(symmetricDecrypt({ key: upgraded, data: fromPrevious })).resolves.toBe('gho_previous')
   })
 
   it('a token encrypted before a rotation still decrypts after it', async () => {

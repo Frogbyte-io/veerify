@@ -467,8 +467,11 @@ provider_id = 'github'` (migration `0090`), so racing OAuth callbacks cannot lin
 
 1. Register the App and set the six `GITHUB_APP_*` variables (06A) — before or with the 06C deploy.
 2. Add the App's sign-in callback (`/api/auth/callback/github`) to its Callback URLs.
-3. Deploy 06C. GitHub users sign in on the App; GitHub asks them to authorize once. Tokens are encrypted at start.
-4. Keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: the feedback GitHub integration still uses
+3. If the deployment already sets `BETTER_AUTH_SECRET_PREV`, set `BETTER_AUTH_SECRET_VERSION=1` and
+   `BETTER_AUTH_SECRET_PREV_VERSION=0` before deploying (the app refuses to start otherwise); version 2 is only for
+   actually replacing the current key later.
+4. Deploy 06C. GitHub users sign in on the App; GitHub asks them to authorize once. Tokens are encrypted at start.
+5. Keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: the feedback GitHub integration still uses
    them. Stage 07 retires them.
 
 # Stage 07 — what it inherits from Stage 06 (user decision 2026-12-08)

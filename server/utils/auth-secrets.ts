@@ -9,6 +9,9 @@
  * Rotating: put the old secret in `BETTER_AUTH_SECRET_PREV` with the version it had (`BETTER_AUTH_SECRET_PREV_VERSION`,
  * or leave it to default), set the new `BETTER_AUTH_SECRET` and raise `BETTER_AUTH_SECRET_VERSION` by one. A previous
  * secret without an explicit current version is refused: it would hand the old key's version to the new key.
+ *
+ * Upgrading a deployment that already had both secrets (before explicit versions, the current one was version 1 and
+ * the previous one version 0): keep both and set `BETTER_AUTH_SECRET_VERSION=1`, `BETTER_AUTH_SECRET_PREV_VERSION=0`.
  */
 export interface VersionedSecret {
   version: number
@@ -36,9 +39,10 @@ export function betterAuthSecrets(current: string, env: NodeJS.ProcessEnv = proc
 
   if (!env.BETTER_AUTH_SECRET_VERSION?.trim()) {
     throw new AuthSecretsConfigError(
-      'BETTER_AUTH_SECRET_PREV is set, so BETTER_AUTH_SECRET_VERSION must be set too: the previous secret keeps its ' +
-        'version (BETTER_AUTH_SECRET_PREV_VERSION, default 1 below the current one) and the new secret needs a higher one. ' +
-        'Before the first rotation the version was 1, so a first rotation sets BETTER_AUTH_SECRET_VERSION=2.'
+      'BETTER_AUTH_SECRET_PREV is set, so BETTER_AUTH_SECRET_VERSION must be set too. If this deployment already had ' +
+        'both secrets before versioned keys (an earlier rotation), keep both and set BETTER_AUTH_SECRET_VERSION=1 and ' +
+        'BETTER_AUTH_SECRET_PREV_VERSION=0: those are the versions they already have. Use version 2 only when you ' +
+        'actually replace the current key (the old one then moves to BETTER_AUTH_SECRET_PREV with version 1).'
     )
   }
   const previousVersion = parseVersion(

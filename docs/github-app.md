@@ -88,13 +88,25 @@ with "GitHub sign-in isn't available on this server".
 - A user is matched to GitHub by the numeric GitHub user id, never by email, so people who signed in with the old
   GitHub OAuth app keep their Veerify user (GitHub asks them to authorize the App once).
 - OAuth tokens are stored encrypted with better-auth's versioned secrets (`BETTER_AUTH_SECRET`). Each key keeps its
-  version: to rotate, move the old secret to `BETTER_AUTH_SECRET_PREV` and raise `BETTER_AUTH_SECRET_VERSION` by one
-  (first rotation: `2`); see `.env.example`. Tokens stored in plaintext before are encrypted at server start
+  version (see "Secret key versions" below, also for deployments that already set `BETTER_AUTH_SECRET_PREV`). Tokens stored in plaintext before are encrypted at server start
   (idempotent; logs counts only).
 - A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
   themselves in Settings → Security. One GitHub account belongs to one Veerify user (unique index).
 - Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
   `github_app_authorization`).
+
+### Secret key versions (upgrading)
+
+From this version, `BETTER_AUTH_SECRET` keys carry explicit versions (`BETTER_AUTH_SECRET_VERSION`, default 1, and
+`BETTER_AUTH_SECRET_PREV_VERSION`, default one below), because encrypted data records the version of its key.
+
+- **No `BETTER_AUTH_SECRET_PREV` set today:** nothing to do (the key is version 1).
+- **`BETTER_AUTH_SECRET_PREV` already set** (an earlier rotation): the app refuses to start until versions are set.
+  Keep both secrets and set `BETTER_AUTH_SECRET_VERSION=1` and `BETTER_AUTH_SECRET_PREV_VERSION=0` before deploying:
+  those are the versions their data already carries. Do not apply the rotation recipe to this pair.
+- **Replacing the key later:** move the current secret to `BETTER_AUTH_SECRET_PREV` with its version
+  (`BETTER_AUTH_SECRET_PREV_VERSION`), set the new secret and raise `BETTER_AUTH_SECRET_VERSION` by one (2 the first
+  time).
 
 ### Moving sign-in off the old GitHub OAuth app
 
