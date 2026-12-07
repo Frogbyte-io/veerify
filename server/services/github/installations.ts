@@ -193,6 +193,39 @@ export async function finishVerifiedInstall(
   }
 }
 
+export type ConfirmStep =
+  /** Nothing waits for confirmation for this user: 404, the cookie is left as it is. */
+  | { kind: 'missing' }
+  /** The page showed another candidate or step (a stale tab): 409, the cookie is left as it is. */
+  | { kind: 'stale' }
+  /** First step confirmed: continue to GitHub's OAuth check with this state. */
+  | { kind: 'oauth'; state: InstallState; url: string }
+  /** Final step done: the flow ends with `outcome` and its cookie is cleared. */
+  | { kind: 'done'; outcome: InstallOutcome }
+
+/**
+ * `POST /api/github/app/confirm`. A flow id that is not the cookie's current one (a confirmation tab left open
+ * from an earlier candidate or step) is rejected without touching the flow, so it never ends a newer one.
+ */
+export async function confirmInstallStep(
+  config: GithubAppConfig,
+  state: InstallState | null,
+  userId: string,
+  flowId: unknown,
+  redirectUri: string
+): Promise<ConfirmStep> {
+  if (!state || state.userId !== userId || (state.stage !== 'unconfirmed' && state.stage !== 'verified')) {
+    return { kind: 'missing' }
+  }
+  if (!flowIdMatches(state, flowId)) return { kind: 'stale' }
+  if (state.stage === 'verified') {
+    return { kind: 'done', outcome: await finishVerifiedInstall(config, state, userId, flowId) }
+  }
+  const next = confirmPendingInstall(state, userId, flowId)
+  if (!next) return { kind: 'missing' }
+  return { kind: 'oauth', state: next, url: oauthAuthorizeUrl(config, next.nonce, redirectUri) }
+}
+
 /**
  * The OAuth callback. Verifies `state.installationId` for `state.organizationId`: `state` matches the cookie's
  * nonce and user, the user is still a workspace owner/admin, GitHub lists the installation among the user's

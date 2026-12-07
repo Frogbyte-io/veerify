@@ -10,6 +10,7 @@ import { newInstallState, type InstallState } from '../../server/services/github
 import {
   acceptSetup,
   completeInstall,
+  confirmInstallStep,
   confirmPendingInstall,
   describePendingInstall,
   finishVerifiedInstall,
@@ -244,6 +245,49 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     ).resolves.toBe('denied')
     // The account behind the browser-supplied id was never read.
     expect(calls.some((call) => call.url.pathname === `/app/installations/${ids[1]}`)).toBe(false)
+  })
+
+  it('a stale confirmation tab is rejected without ending the current flow, which then completes', async () => {
+    const installationId = randomInt(1e12, 2 ** 47)
+    ids.push(installationId)
+    fakeGithub({ userInstallations: [installationId] })
+    const started = newInstallState({ userId: fx.ownerId, organizationId: fx.orgId })
+    const setup = acceptSetup(started, fx.ownerId, { installation_id: String(installationId) }) as {
+      state: InstallState
+    }
+    const firstTab = setup.state.flowId
+
+    // Current tab: Continue, then GitHub verifies the user.
+    const step = await confirmInstallStep(config, setup.state, fx.ownerId, firstTab, REDIRECT)
+    expect(step.kind).toBe('oauth')
+    const checking = (step as { state: InstallState }).state
+    const result = await completeInstall(
+      config,
+      checking,
+      fx.ownerId,
+      { code: 'good-code', state: checking.nonce },
+      REDIRECT
+    )
+    const verified = (result as { verified: InstallState }).verified
+
+    // A tab still showing the first step posts its old flow id: rejected, nothing to write or clear.
+    await expect(confirmInstallStep(config, verified, fx.ownerId, firstTab, REDIRECT)).resolves.toEqual({
+      kind: 'stale',
+    })
+    await expect(confirmInstallStep(config, verified, fx.ownerId, 'made-up', REDIRECT)).resolves.toEqual({
+      kind: 'stale',
+    })
+    await expect(confirmInstallStep(config, verified, fx.memberId, verified.flowId, REDIRECT)).resolves.toEqual({
+      kind: 'missing',
+    })
+    expect(await rows(installationId)).toHaveLength(0)
+
+    // The current tab's Connect still works with the unchanged flow.
+    await expect(confirmInstallStep(config, verified, fx.ownerId, verified.flowId, REDIRECT)).resolves.toEqual({
+      kind: 'done',
+      outcome: 'connected',
+    })
+    expect(await rows(installationId)).toHaveLength(1)
   })
 
   it('does not link a verified candidate whose installation now belongs to another account', async () => {

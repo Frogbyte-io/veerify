@@ -159,6 +159,13 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   })
   expect(forged.status()).toBe(302)
   expect(forged.headers().location).toBe('/workspace/github-confirm')
+  // A confirmation tab with a stale flow id is refused with 409 and leaves the flow's cookie as it is.
+  const flowCookie = async () =>
+    (await page.context().cookies()).find((c) => c.name === 'veerify_github_install')?.value
+  const beforeStale = await flowCookie()
+  const stale = await page.request.post('/api/github/app/confirm', { data: { flowId: 'from-an-old-tab' } })
+  expect(stale.status()).toBe(409)
+  expect(await flowCookie()).toBe(beforeStale)
   const callback = await page.request.get(`/api/github/app/authorize?code=from-github&state=${nonce}`, {
     maxRedirects: 0,
   })

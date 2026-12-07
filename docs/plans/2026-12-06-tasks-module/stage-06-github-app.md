@@ -88,7 +88,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
      to the page, whose final step shows the verified account, and only Connect (the same POST) links it. The
      callback refuses an unconfirmed candidate, and the pending endpoint never returns account details for an
      unverified one. Each confirm POST carries the `flowId` the page showed (a new one for every candidate and
-     step), so a candidate another tab swapped in is never confirmed; Continue also rotates the nonce, so the OAuth
+     step), so a candidate another tab swapped in is never confirmed (409, and the flow's cookie is left as it is, so a stale
+     tab never ends a newer flow); Continue also rotates the nonce, so the OAuth
      `state` belongs to the confirmed candidate only.
   3. `GET /api/github/app/authorize?code&state` requires `state` to equal the cookie's nonce (strict) and the same
      user, exchanges the code for a user-to-server token, and links the installation only if

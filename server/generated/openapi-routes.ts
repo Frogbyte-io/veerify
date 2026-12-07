@@ -3020,8 +3020,10 @@ export const openapiPaths = {
           "or a cross-site request": null
         },
         "404": {
-          "description": "Nothing waits for confirmation",
-          "or another candidate replaced the one shown": null
+          "description": "Nothing waits for confirmation"
+        },
+        "409": {
+          "description": "The page showed another candidate or step (a stale tab); the current flow is left as it is"
         },
         "503": {
           "description": "GitHub is not set up on this server"
