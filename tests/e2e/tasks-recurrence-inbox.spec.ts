@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm'
 import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { db } from './helpers/db'
-import { deleteProjectViaApi } from './helpers/projects'
+import { deleteProjectViaApi, getActiveProjectViaApi, listProjectsViaApi } from './helpers/projects'
 import { openThreadDetails } from './helpers/support-details'
 import { enableProjectSupport } from './helpers/support-project'
 
@@ -243,4 +243,33 @@ test('Create task from an Inbox conversation links both ways', async ({ page }) 
   await back.click()
   await expect(page).toHaveURL(new RegExp(`conversationId=${conversationId}`))
   await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: 30_000 })
+})
+
+test("a personal task's link to its conversation opens it while another project is active", async ({ page }) => {
+  await login(page)
+  // A personal task keeps whatever project is active (a project task's page switches to its own project).
+  const created = await page.request.post('/api/tasks/projects/personal', {
+    data: { title: `Backlink ${RUN}`, inboxConversationId: conversationId },
+  })
+  expect(created.status(), await created.text()).toBe(201)
+  const task = (await created.json()).data as { id: string; key: string }
+  // Another project, whose Inbox is off: the Inbox page would boot from it.
+  const other = (await listProjectsViaApi(page.request)).find((item) => item.id !== projectId)
+  expect(other, 'a second project to switch to').toBeTruthy()
+  const switched = await page.request.post('/api/projects/active', { data: { projectId: other!.id } })
+  expect(switched.ok()).toBeTruthy()
+
+  try {
+    await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
+    const back = page.getByTestId('task-inbox-conversation-link')
+    await expect(back).toContainText(SUBJECT, { timeout: 60_000 })
+    expect((await getActiveProjectViaApi(page.request)).id).toBe(other!.id)
+
+    await back.click()
+    await expect(page).toHaveURL(new RegExp(`conversationId=${conversationId}`))
+    await expect(page.getByRole('heading', { name: SUBJECT })).toBeVisible({ timeout: 60_000 })
+    expect((await getActiveProjectViaApi(page.request)).id).toBe(projectId)
+  } finally {
+    await page.request.delete(`/api/tasks/projects/personal/${task.id}`)
+  }
 })
