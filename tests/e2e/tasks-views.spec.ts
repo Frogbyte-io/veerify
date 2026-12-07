@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { inArray } from 'drizzle-orm'
-import { organization } from '../../server/database/schema/auth'
+import { eq, inArray } from 'drizzle-orm'
+import { member, organization } from '../../server/database/schema/auth'
 import { taskView } from '../../server/database/schema/tasks'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { db } from './helpers/db'
@@ -28,6 +28,7 @@ let lowKey = ''
 // Views outside the two projects (All projects, My tasks) are removed by id; project views go with the projects.
 const workspaceViewIds: string[] = []
 let otherMember: WorkspaceMemberFixture | null = null
+let singleUser: WorkspaceMemberFixture | null = null
 // Workspaces made here go with their projects and views.
 const orgIds: string[] = []
 
@@ -82,6 +83,7 @@ test.afterAll(async ({ browser }) => {
     await page.close()
     if (workspaceViewIds.length) await db.delete(taskView).where(inArray(taskView.id, workspaceViewIds))
     if (otherMember) await cleanupWorkspaceMember(otherMember)
+    if (singleUser) await cleanupWorkspaceMember(singleUser)
     if (orgIds.length) await db.delete(organization).where(inArray(organization.id, orgIds))
   }
 })
@@ -353,5 +355,42 @@ test('a link to an All projects view of another workspace opens All projects the
     expect(active.scope).toBe('all')
   } finally {
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
+
+test('an All projects view link for someone with one project drops the view and keeps the board', async ({
+  browser,
+}) => {
+  test.slow()
+  const context = await browser.newContext()
+  const single = await context.newPage()
+  try {
+    // A new user whose only workspace has one project, so All projects is not available to them.
+    singleUser = await createWorkspaceMember(single.request)
+    await db.delete(member).where(eq(member.id, singleUser.memberId))
+    await loginViaProgrammaticPage(single, { email: singleUser.email, password: singleUser.password })
+    const org = await single.request.post('/api/orgs', {
+      data: { name: `E2E Solo ${RUN}`, slug: `e2e-views-solo-${RUN}` },
+    })
+    expect(org.status(), await org.text()).toBe(201)
+    const orgId = (await org.json()).data.id as string
+    orgIds.push(orgId)
+    const toSolo = await single.request.post('/api/organizations/active', { data: { organizationId: orgId } })
+    expect(toSolo.ok(), await toSolo.text()).toBeTruthy()
+    const only = await createProject(single.request, `E2E Solo ${RUN}`, `e2e-views-solo-p-${RUN}`)
+    await single.request.post('/api/projects/active', { data: { projectId: only } })
+    const created = await single.request.post('/api/tasks/views', {
+      data: { scope: 'all', name: `Solo ${RUN}`, config: {} },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const viewId = (await created.json()).data.id as string
+
+    await single.goto(`/tasks?view=${viewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(single.getByText('This view is not available')).toBeVisible({ timeout: 60_000 })
+    await expect(single.getByTestId('tasks-board')).toBeVisible({ timeout: 30_000 })
+    await expect(single.getByTestId('task-view-tab-default')).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(() => new URL(single.url()).searchParams.get('view')).toBeNull()
+  } finally {
+    await context.close()
   }
 })

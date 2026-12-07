@@ -170,18 +170,24 @@ const tasksPageMixin = {
 
     /**
      * Moves the session to All projects of `wantedOrganizationId` (else the active workspace), switching workspace
-     * first when needed. Returns what changed (null: nothing).
+     * first when needed. Returns what changed (null: nothing). When All projects is not available there (409: fewer
+     * than two projects), the page's `onAllProjectsUnavailable()` runs and the page stays where the session now is.
      */
     async switchToAllProjects(this: Host, context: any): Promise<Record<string, string> | null> {
       const organizationId: string = this.wantedOrganizationId || context?.organization?.id || ''
       let changed: Record<string, string> | null = null
-      if (organizationId && organizationId !== context?.organization?.id) {
-        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
-        changed = { organizationId }
-      }
-      if (changed || context?.scope !== 'all') {
-        await $fetch('/api/projects/active', { method: 'POST', body: { scope: 'all' } })
-        changed = { ...changed, scope: 'all' }
+      try {
+        if (organizationId && organizationId !== context?.organization?.id) {
+          await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
+          changed = { organizationId }
+        }
+        if (changed || context?.scope !== 'all') {
+          await $fetch('/api/projects/active', { method: 'POST', body: { scope: 'all' } })
+          changed = { ...changed, scope: 'all' }
+        }
+      } catch (err) {
+        if (apiErrorStatus(err) !== 409) throw err
+        if (this.onAllProjectsUnavailable) this.onAllProjectsUnavailable()
       }
       return changed
     },

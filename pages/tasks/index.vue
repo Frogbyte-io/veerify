@@ -461,6 +461,14 @@ export default {
       }
     },
 
+    /** All projects is not available (fewer than two projects): the view goes, the current project stays. */
+    onAllProjectsUnavailable() {
+      toast.error('This view is not available')
+      const query = { ...this.$route.query }
+      delete query.view
+      this.$router.replace({ query })
+    },
+
     /** The board always switches to the project it shows (no visiting from All projects). */
     visitedProject() {
       return null
