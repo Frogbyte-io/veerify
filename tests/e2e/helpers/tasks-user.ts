@@ -58,9 +58,14 @@ export async function createTasksTestUser(browser: Browser, label: string): Prom
     return { ...credentials, userId, name, organizationId }
   } catch (error) {
     // Whatever was committed before the failure goes, found by this call's exact email and workspace slug.
-    const users = await db.select({ id: user.id }).from(user).where(eq(user.email, credentials.email))
-    const orgs = await db.select({ id: organization.id }).from(organization).where(eq(organization.slug, slug))
-    await cleanupTasksTestUsers({ organizationIds: orgs.map((row) => row.id), userIds: users.map((row) => row.id) })
+    try {
+      const users = await db.select({ id: user.id }).from(user).where(eq(user.email, credentials.email))
+      const orgs = await db.select({ id: organization.id }).from(organization).where(eq(organization.slug, slug))
+      await cleanupTasksTestUsers({ organizationIds: orgs.map((row) => row.id), userIds: users.map((row) => row.id) })
+    } catch (cleanupError) {
+      // Keep the setup failure first; the cleanup failure says what may be left behind.
+      throw new AggregateError([error, cleanupError], `Could not set up ${label}, nor clean up ${credentials.email}`)
+    }
     throw error
   } finally {
     await context.close()
