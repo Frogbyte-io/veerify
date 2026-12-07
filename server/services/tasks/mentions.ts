@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
-import { taskMention } from '~/server/database/schema/tasks'
+import { task, taskComment, taskMention } from '~/server/database/schema/tasks'
 import { parseMentions } from '~/lib/task-mentions'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -66,4 +66,31 @@ export function assertNoNewMentions(previous: string, next: string): void {
   if (parseMentions(next).some((mention) => !before.has(`${mention.kind}:${mention.id}`))) {
     badRequest('Personal tasks cannot mention people')
   }
+}
+
+/**
+ * Stores mention rows for the mentions already in a task's description and live comments, without access checks
+ * or notifications. Used when a personal task moves into a project: its texts may still carry mentions from an
+ * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them.
+ */
+export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void> {
+  const [row] = await tx.select({ description: task.description }).from(task).where(eq(task.id, taskId))
+  const comments = await tx
+    .select({ id: taskComment.id, body: taskComment.body })
+    .from(taskComment)
+    .where(and(eq(taskComment.taskId, taskId), isNull(taskComment.deletedAt)))
+  const texts = [
+    { commentId: null as string | null, body: row?.description ?? '' },
+    ...comments.map((c) => ({ commentId: c.id, body: c.body })),
+  ]
+  const values = texts.flatMap(({ commentId, body }) =>
+    [...new Set(parseMentions(body).map((mention) => mention.id))].map((userId) => ({
+      id: randomUUID(),
+      taskId,
+      commentId,
+      kind: 'user',
+      mentionedUserId: userId,
+    }))
+  )
+  if (values.length) await tx.insert(taskMention).values(values).onConflictDoNothing()
 }

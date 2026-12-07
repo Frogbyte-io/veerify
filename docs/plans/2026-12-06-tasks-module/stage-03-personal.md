@@ -42,7 +42,9 @@ Mentions; Decisions). Base: `stage-01a-core-api.md`, `stage-01b-core-ui.md`, `st
   comment written in a project stays editable).
 - **Moves** (`transfer`): one route, `POST …/{taskRef}/transfer { to: 'personal' | <projectId> }`.
   - Personal → project: owner only; the target needs project access and Tasks on. New number from the project counter,
-    end of its status column; comments, links, activity, priority, status, type, description kept.
+    end of its status column; comments, links, activity, priority, status, type, description kept. Mentions still
+    in its texts (from an earlier project) get their rows back without an access check or notification, so later
+    edits neither re-notify those people nor fail on them.
   - Project → personal: the task's creator or a project admin; it lands in **the mover's** personal space. Refused
     (409 "Unlink the GitHub issue first") when `taskHasGithubLink` (a hook that returns false until Stage 07).
     Clears assignees, epic, feedback links and mention rows; comments by others are kept (03B marks a comment whose
