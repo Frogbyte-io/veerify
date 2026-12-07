@@ -8,11 +8,12 @@
  *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
  *       added assignees are notified), the epic (`epicId`) and the start and due dates (`startDate`, `dueDate`; a
  *       patch with one of them is checked against the stored other). People newly mentioned in the description as
- *       `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder
- *       on the board use the move endpoint. Project tasks: any project member, with the Tasks tool on. With
- *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the
- *       Tasks setting; assignees, epic, feedback link and new mentions are refused with 400 and nobody is notified.
- *       Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       `@[Name](user:<id>)` are notified once. Followers of the task are notified of status and assignee changes.
+ *       Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint.
+ *       Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own
+ *       personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, feedback link
+ *       and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a
+ *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTask
  *     security:
  *       - cookieAuth: []

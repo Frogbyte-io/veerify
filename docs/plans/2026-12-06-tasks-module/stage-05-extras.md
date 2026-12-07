@@ -37,7 +37,7 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
   - `past` — due before today but Done ("Earlier"). A Done task is never overdue; this bucket exists only so
     grouping places it somewhere and is not offered as a filter.
 - **Group order** on My tasks: Overdue, Today, Next 7 days, Later, Earlier, No due date; empty groups are left out.
-  Inside a group, tasks are sorted by due date, then key.
+  Inside a group, tasks are sorted by due date, then task number.
 - **The `due` filter** takes the bucket names except `past` (`overdue | today | next7 | later | none`) on all three
   scopes and is saved with views like the other filters. Lists are filtered on the server, so the client sends its
   calendar date as `today=YYYY-MM-DD` with every list request that carries `due` (the server falls back to the UTC
@@ -135,7 +135,7 @@ nothing`) and the notification together; realtime and push go out after the comm
 
 - `DUE_BUCKETS = ['overdue','today','next7','later','past','none']`, `DUE_FILTERS` (without `past`),
   `DUE_LABELS`, `dueBucket(task: { dueDate; status }, today)`, `dueRange(filter, today)` →
-  `{ before?; from?; to?; after?; none?; open? }` (inclusive calendar dates), `groupTasksByDue(tasks, today)`,
+  `{ from?; to?; open?; none? }` (inclusive calendar dates; `open` also leaves out Done), `groupTasksByDue(tasks, today)`,
   `dueTone(task, today)` → `'overdue' | 'today' | null`, `formatDueDate(date, today)` ("9 Dec", "9 Dec 2027").
 
 - [ ] Write failing tests (buckets around month ends, `past` for Done, group order and sort, `formatDueDate`,
