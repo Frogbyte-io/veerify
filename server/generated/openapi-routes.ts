@@ -21881,22 +21881,43 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "Start installing the GitHub App",
-      "description": "Starts connecting a GitHub account or organization to the active workspace: returns the GitHub page that installs the Veerify GitHub App and sets a short-lived cookie for the rest of the flow (GitHub's Setup URL and an OAuth check that the signed-in user can access the installation). Open `url` in the same browser. Workspace owners and admins only, signed in with a browser session (403 for personal API keys).\n",
+      "description": "Starts connecting a GitHub account or organization to the workspace `organizationId` (the one the page shows, not the session's active workspace; the whole flow stays bound to it): returns the GitHub page that installs the Veerify GitHub App and sets a short-lived cookie for the rest of the flow (GitHub's Setup URL and an OAuth check that the signed-in user can access the installation). Open `url` in the same browser. Workspace owners and admins only, signed in with a browser session (403 for personal API keys).\n",
       "operationId": "startWorkspaceGithubInstall",
       "security": [
         {
           "cookieAuth": []
         }
       ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "organizationId"
+              ],
+              "properties": {
+                "organizationId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "{ url }: the GitHub install page"
+        },
+        "400": {
+          "description": "Missing organizationId"
         },
         "401": {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not a workspace owner or admin",
+          "description": "Not an owner or admin of that workspace",
           "an API key": null,
           "or a cross-site request": null
         },

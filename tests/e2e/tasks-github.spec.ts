@@ -127,12 +127,17 @@ test('Connect GitHub goes to the App’s install page and the Setup URL continue
   await login(page)
   const github = await stubGithub(page)
   await page.goto('/workspace?tab=github', { waitUntil: 'domcontentloaded' })
+  const connectRequest = page.waitForRequest('**/api/workspace/github/install')
   await page.getByTestId('workspace-github-connect').click({ timeout: 90_000 })
+  // Connect names the workspace the page shows; the signed state is bound to it.
+  expect((await connectRequest).postDataJSON()).toEqual({ organizationId })
   await expect(page).toHaveURL(/github\.com\/apps\/veerify-e2e\/installations\/new\?state=/)
   const nonce = github[0].searchParams.get('state')
   expect(nonce).toBeTruthy()
   const cookie = (await page.context().cookies()).find((c) => c.name === 'veerify_github_install')
   expect(cookie).toMatchObject({ httpOnly: true, path: '/api/github/app' })
+  const bound = JSON.parse(Buffer.from(cookie!.value.split('.')[0], 'base64url').toString('utf8'))
+  expect(bound).toMatchObject({ organizationId, nonce })
 
   // GitHub sends the browser to the Setup URL; Veerify continues to OAuth with its own state. The redirects are
   // read without following them (route interception does not cover redirect hops), with the browser's cookies.

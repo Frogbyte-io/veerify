@@ -134,6 +134,11 @@ import { GITHUB_INSTALL_OUTCOMES, isGithubNotConfigured } from '~/lib/github-ins
 export default {
   name: 'WorkspaceGithub',
 
+  props: {
+    /** The workspace the settings page shows. */
+    organizationId: { type: String, required: true },
+  },
+
   data() {
     return {
       isLoading: true,
@@ -191,7 +196,11 @@ export default {
     async connect() {
       this.connecting = true
       try {
-        const response = await $fetch('/api/workspace/github/install', { method: 'POST' })
+        // The workspace this page shows: another tab may have switched the session's active workspace since.
+        const response = await $fetch('/api/workspace/github/install', {
+          method: 'POST',
+          body: { organizationId: this.organizationId },
+        })
         window.location.assign(response.data.url)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not start connecting GitHub'))

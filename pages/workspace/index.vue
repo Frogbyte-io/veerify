@@ -158,8 +158,9 @@ export default {
         case 'integrations':
         case 'privacy':
           return { canManage: this.canManage }
-        case 'keys':
         case 'github':
+          return { organizationId: this.organization.id }
+        case 'keys':
         case 'billing':
         case 'status':
           return {}

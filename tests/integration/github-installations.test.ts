@@ -13,6 +13,7 @@ import {
   confirmPendingInstall,
   describePendingInstall,
   listInstallations,
+  startInstall,
   unlinkInstallation,
 } from '../../server/services/github/installations'
 import { mockGithubFetch, TEST_GITHUB_APP_ID, TEST_GITHUB_ENV } from '../helpers/github-mock'
@@ -276,6 +277,18 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     await expect(
       completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
     ).resolves.toBe('failed')
+  })
+
+  it('binds an install to the workspace the page names, and refuses one the caller does not administer', async () => {
+    // The owner's session may be active in any workspace: only the requested one counts.
+    const { state, url } = await startInstall(config, fx.ownerId, fx.orgId)
+    expect(state).toMatchObject({ userId: fx.ownerId, organizationId: fx.orgId })
+    expect(url).toBe(`https://github.com/apps/veerify-test/installations/new?state=${state.nonce}`)
+    await expect(startInstall(config, fx.ownerId, fx.otherOrgId)).rejects.toMatchObject({ statusCode: 403 })
+    await expect(startInstall(config, fx.memberId, fx.orgId)).rejects.toMatchObject({ statusCode: 403 })
+    await expect(startInstall(config, fx.outsiderId, fx.otherOrgId)).resolves.toMatchObject({
+      state: { organizationId: fx.otherOrgId },
+    })
   })
 
   it('unlinks only an installation of the given workspace', async () => {

@@ -17,7 +17,7 @@ import {
 } from './app'
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
-import { nonceMatches, type InstallState } from './install-state'
+import { newInstallState, nonceMatches, type InstallState } from './install-state'
 import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -39,6 +39,28 @@ export const AUTHORIZE_PATH = '/api/github/app/authorize'
 
 export function installPageUrl(config: GithubAppConfig, nonce: string): string {
   return `${config.webUrl}/apps/${config.slug}/installations/new?state=${encodeURIComponent(nonce)}`
+}
+
+/**
+ * Starts an install for the workspace the caller's page shows (`organizationId` from the request, never the
+ * session's active workspace, which another tab can switch). The caller must administer that exact workspace; it is
+ * bound into the signed install state, and every later step uses the state's workspace.
+ */
+export async function startInstall(
+  config: GithubAppConfig,
+  userId: string,
+  organizationId: string
+): Promise<{ state: InstallState; url: string }> {
+  const role = await getOrganizationRole(organizationId, userId)
+  if (!isOrganizationAdminRole(role)) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Forbidden',
+      data: createErrorResponse(ErrorCode.FORBIDDEN, 'Only workspace owners and admins can connect GitHub'),
+    })
+  }
+  const state = newInstallState({ userId, organizationId })
+  return { state, url: installPageUrl(config, state.nonce) }
 }
 
 export function oauthAuthorizeUrl(config: GithubAppConfig, nonce: string, redirectUri: string): string {

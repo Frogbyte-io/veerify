@@ -67,7 +67,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   - The old `github_integration` / `github_issue_link` stay until 06C drops them in one migration (the new
     `github_issue_link` shape is Stage 07's, so the name is free by then).
 - **Install flow (interactive session, workspace owner/admin only):**
-  1. `POST /api/workspace/github/install` checks the caller administers the active workspace,
+  1. `POST /api/workspace/github/install` takes the `organizationId` the page shows (never the session's active
+     workspace, which another tab can switch), checks the caller administers that workspace, binds it into the state,
      sets a short-lived signed cookie (`veerify_github_install`: user, workspace, nonce, 15 minutes,
      httpOnly, SameSite=Lax) and returns `https://github.com/apps/<slug>/installations/new?state=<nonce>`.
   2. GitHub sends the browser to the **Setup URL** `GET /api/github/app/setup?installation_id&setup_action&state`.
