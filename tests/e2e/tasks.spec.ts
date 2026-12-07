@@ -69,6 +69,8 @@ test.afterAll(async ({ browser }) => {
 })
 
 test('tasks is gated by the project tool switch', async ({ page }) => {
+  // Often the first test on a cold dev server: it compiles the Tasks pages on first visit.
+  test.slow()
   await login(page)
   const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks ${RUN}`, slug: PROJECT_SLUG } })
   expect(created.status()).toBe(201)

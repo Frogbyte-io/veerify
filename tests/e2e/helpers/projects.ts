@@ -19,7 +19,7 @@ type ActiveProjectPayload = {
 
 export async function listProjectsViaApi(request: APIRequestContext): Promise<ProjectSummary[]> {
   const response = await request.get('/api/projects')
-  expect(response.ok()).toBeTruthy()
+  expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy()
   const payload = await response.json()
   return (payload?.data ?? []) as ProjectSummary[]
 }
@@ -37,14 +37,14 @@ export async function ensureProjectContext(request: APIRequestContext) {
 
 export async function setActiveProject(request: APIRequestContext, projectId: string) {
   const response = await request.post('/api/projects/active', { data: { projectId } })
-  expect(response.ok()).toBeTruthy()
+  expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy()
   const payload = await response.json()
   return payload.data as ActiveProjectPayload
 }
 
 export async function getActiveProjectViaApi(request: APIRequestContext): Promise<ActiveProject> {
   const response = await request.get('/api/projects/active')
-  expect(response.ok()).toBeTruthy()
+  expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy()
 
   const payload = await response.json()
   expect(payload?.success).toBeTruthy()
@@ -66,7 +66,7 @@ export async function createProjectViaApi(
 
 export async function deleteProjectViaApi(request: APIRequestContext, slug: string) {
   const response = await request.delete(`/api/projects/${slug}`)
-  expect(response.ok()).toBeTruthy()
+  expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy()
 }
 
 /** Creates a project via the API and makes it the active one. */
