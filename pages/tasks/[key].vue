@@ -3,6 +3,26 @@
     <PageHeader :title="task ? task.key : routeKey" :back-to="backTo" back-label="Back to tasks">
       <template #actions>
         <Button
+          v-if="task && isPersonal"
+          variant="outline"
+          :disabled="busy || moving"
+          data-testid="task-move-to-project"
+          @click="openMoveToProject"
+        >
+          <Icon name="lucide:folder-input" class="mr-2 h-4 w-4" />
+          Move to project
+        </Button>
+        <Button
+          v-if="task && canMoveToPersonal"
+          variant="outline"
+          :disabled="busy || moving"
+          data-testid="task-move-to-personal"
+          @click="openMoveToPersonal"
+        >
+          <Icon name="lucide:user-check" class="mr-2 h-4 w-4" />
+          Move to personal
+        </Button>
+        <Button
           variant="outline"
           class="text-destructive"
           :disabled="!task || busy"
@@ -61,9 +81,14 @@
           <TaskMentionTextarea
             id="task-description"
             v-model="draft.description"
-            :members="members"
+            :members="isPersonal ? [] : members"
+            :mention-note="mentionNote"
             textarea-class="min-h-[240px]"
-            placeholder="Add details, steps or acceptance criteria (markdown). Type @ to mention someone."
+            :placeholder="
+              isPersonal
+                ? 'Add details or steps (markdown).'
+                : 'Add details, steps or acceptance criteria (markdown). Type @ to mention someone.'
+            "
             testid="task-description"
             @blur="saveDescription"
           />
@@ -76,6 +101,7 @@
           />
         </div>
         <TaskFeedbackLinks
+          v-if="!isPersonal"
           ref="feedback"
           :api="taskApi"
           :project-id="project.id"
@@ -84,7 +110,14 @@
           @changed="refreshActivity"
         />
         <TaskLinks ref="links" :api="taskApi" />
-        <TaskComments ref="comments" :api="taskApi" :members="members" :can-manage="isAdmin" />
+        <TaskComments
+          ref="comments"
+          :api="taskApi"
+          :members="isPersonal ? [] : members"
+          :can-manage="isAdmin"
+          :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
+          :mention-note="mentionNote"
+        />
         <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
 
@@ -124,7 +157,7 @@
             </option>
           </select>
         </label>
-        <label class="block space-y-1">
+        <label v-if="!isPersonal" class="block space-y-1">
           <span class="text-xs text-muted-foreground">Epic</span>
           <select
             :value="task.epicId || ''"
@@ -140,7 +173,7 @@
             <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
           </select>
         </label>
-        <div class="space-y-1">
+        <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
             <button
@@ -163,6 +196,9 @@
             <span v-if="!assigneeChoices.length" class="text-xs text-muted-foreground">No members to assign</span>
           </div>
         </div>
+        <p v-if="isPersonal" class="text-xs text-muted-foreground" data-testid="task-personal-note">
+          Personal: only you can see this task.
+        </p>
         <p class="border-t pt-4 text-xs text-muted-foreground" data-testid="task-created">
           Created by {{ memberName(task.createdByUserId) || 'someone' }} · {{ formatDate(task.createdAt) }}
           <span v-if="task.completedAt" class="block">Done {{ formatDate(task.completedAt) }}</span>
@@ -186,11 +222,60 @@
       </DialogContent>
     </Dialog>
 
+    <Dialog :open="showMoveToProject" @update:open="showMoveToProject = $event">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle>Move to a project</DialogTitle>
+          <DialogDescription>
+            {{ moveTarget?.key }} gets the project's next key and its members can open it. Comments, links and activity
+            come along; the old key keeps working for you.
+          </DialogDescription>
+        </DialogHeader>
+        <Skeleton v-if="moveProjectsLoading" class="h-9 w-full" />
+        <p v-else-if="!moveProjects.length" class="text-sm text-muted-foreground">
+          No project with Tasks switched on that you can open.
+        </p>
+        <select v-else v-model="moveProjectId" :class="selectClass" data-testid="task-move-project-select">
+          <option v-for="option in moveProjects" :key="option.id" :value="option.id">
+            {{ moveProjectLabel(option) }}
+          </option>
+        </select>
+        <DialogFooter>
+          <Button variant="outline" @click="showMoveToProject = false">Cancel</Button>
+          <Button :disabled="moving || !moveProjectId" data-testid="task-move-confirm" @click="moveTo(moveProjectId)">
+            <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            Move
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="showMoveToPersonal" @update:open="showMoveToPersonal = $event">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle>Move to your personal tasks</DialogTitle>
+          <DialogDescription data-testid="task-move-personal-warning">
+            Only you will see {{ moveTarget?.key }} afterwards: people in {{ project?.name }} lose access to it. Its
+            assignees, epic and feedback links are removed; comments stay.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="showMoveToPersonal = false">Cancel</Button>
+          <Button :disabled="moving" data-testid="task-move-confirm" @click="moveTo('personal')">
+            <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            Move to personal
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <TaskQuickCreateDialog
       v-if="project && task"
       v-model:open="showCreate"
       :project-id="project.id"
-      :members="members"
+      :project-name="project.name"
+      allow-personal
+      :members="isPersonal ? [] : members"
       :epics="epics"
       @created="onCreated"
     />
@@ -202,6 +287,7 @@ import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
+  PERSONAL_SPACE,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
   TASK_STATUSES,
@@ -212,6 +298,7 @@ import {
 import {
   finishFieldSave,
   isQuickCreateKey,
+  isTasksViewPath,
   mergeTaskDrafts,
   planFieldSave,
   reconcileDraftField,
@@ -244,6 +331,16 @@ export default {
       epicSaving: false,
       // The task the open delete dialog is about, fixed when it opened.
       deleteTarget: null,
+      // Moving between personal tasks and a project: the task the open dialog is about, fixed when it opened.
+      moveTarget: null,
+      moving: false,
+      showMoveToProject: false,
+      showMoveToPersonal: false,
+      moveProjects: [],
+      moveProjectsLoading: false,
+      moveProjectId: '',
+      // The URL named a key the task left behind: the page is going to its current key.
+      redirecting: false,
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
       // Text edits still queued behind a save when the page left their task, by that task's epoch.
@@ -272,7 +369,16 @@ export default {
     /** Back to the view the task was opened from (with its filters), else the board. */
     backTo() {
       const from = this.$route.query.from
-      return typeof from === 'string' && /^\/tasks(\?|$)/.test(from) ? from : '/tasks'
+      if (typeof from === 'string' && isTasksViewPath(from)) return from
+      return this.isPersonal ? '/tasks/personal' : '/tasks'
+    },
+    mentionNote() {
+      return this.isPersonal ? "Personal tasks can't mention people. Move it to a project first." : ''
+    },
+    /** Only the creator or a project admin, and never a personal task. */
+    canMoveToPersonal() {
+      if (!this.task || this.isPersonal) return false
+      return this.isAdmin || (Boolean(this.me?.id) && this.task.createdByUserId === this.me.id)
     },
     /** Members, plus assignees who are no longer listed so they can still be removed. */
     assigneeChoices() {
@@ -303,6 +409,7 @@ export default {
       this.showDelete = false
       this.deleting = false
       this.deleteTarget = null
+      this.closeMoveDialogs()
       this.bootstrap()
     },
   },
@@ -337,10 +444,17 @@ export default {
           const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
           if (epoch !== this.taskEpoch) return null
           this.taskId = response.data.id
-          return response.data.projectId
+          // `?project=personal` names the caller's own personal space.
+          return response.data.projectId ?? PERSONAL_SPACE
         }
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
         if (epoch !== this.taskEpoch) return null
+        if (response.data.key !== this.routeKey) {
+          // A key the task left behind (it moved): show it under its current key.
+          this.redirecting = true
+          await navigateTo({ path: `/tasks/${response.data.key}`, query: this.$route.query }, { replace: true })
+          return null
+        }
         this.taskId = response.data.taskId
         return response.data.projectId
       } catch (err) {
@@ -354,7 +468,9 @@ export default {
     },
 
     async loadTasksData() {
-      if (this.notFound) return
+      if (this.notFound || this.redirecting) return
+      // Who is looking decides whether "Move to personal" shows; the page works without it.
+      if (!this.isPersonal) this.loadMe().catch(() => {})
       await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics()])
     },
 
@@ -410,7 +526,7 @@ export default {
     async onTasksRealtimeChange() {
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
-      for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load()
+      for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
       this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
@@ -570,7 +686,8 @@ export default {
 
     /** Another project was picked in the switcher: this task belongs to the old one, so go to the board. */
     async onTasksProjectChanged() {
-      if (this.ignoreProjectEvent) return
+      // A personal task does not belong to any project.
+      if (this.ignoreProjectEvent || this.isPersonal) return
       // This task belongs to the old project: what is in flight for it is no longer this page's.
       this.detachTask()
       this.showDelete = false
@@ -578,7 +695,70 @@ export default {
     },
 
     onCreated(task) {
-      navigateTo({ path: `/tasks/${task.key}`, query: { from: this.backTo } })
+      const query = task.projectId ? { from: this.backTo, project: task.projectId } : { from: this.backTo }
+      navigateTo({ path: `/tasks/${task.key}`, query })
+    },
+
+    closeMoveDialogs() {
+      this.showMoveToProject = false
+      this.showMoveToPersonal = false
+      this.moving = false
+      this.moveTarget = null
+    },
+
+    async openMoveToProject() {
+      if (!this.task) return
+      this.moveTarget = { id: this.task.id, key: this.task.key }
+      this.showMoveToProject = true
+      this.moveProjectsLoading = true
+      const epoch = this.taskEpoch
+      try {
+        // My tasks lists every project with Tasks on that the caller can open, across workspaces.
+        const response = await $fetch('/api/tasks/mine', { query: { limit: 1 } })
+        if (epoch !== this.taskEpoch) return
+        this.moveProjects = response.data.projects || []
+        if (!this.moveProjects.some((option) => option.id === this.moveProjectId)) {
+          this.moveProjectId = this.moveProjects[0]?.id || ''
+        }
+      } catch (err) {
+        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not load your projects'))
+      } finally {
+        if (epoch === this.taskEpoch) this.moveProjectsLoading = false
+      }
+    },
+
+    moveProjectLabel(option) {
+      const workspaces = new Set(this.moveProjects.map((item) => item.organizationName))
+      return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
+    },
+
+    openMoveToPersonal() {
+      if (!this.task) return
+      this.moveTarget = { id: this.task.id, key: this.task.key }
+      this.showMoveToPersonal = true
+    },
+
+    /** Moves the task (`to`: a project id or `personal`) and opens it under its new key. */
+    async moveTo(to) {
+      const target = this.moveTarget
+      if (!target || !to || this.moving) return
+      const epoch = this.taskEpoch
+      this.moving = true
+      try {
+        const response = await $fetch(this.tasksApi(`/${target.id}/transfer`), { method: 'POST', body: { to } })
+        if (epoch !== this.taskEpoch) return
+        const moved = response.data
+        toast.success(`Moved to ${moved.key}`)
+        // Whatever is still in flight belongs to the task under its old key.
+        this.detachTask()
+        this.closeMoveDialogs()
+        const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: '/tasks/personal' }
+        await navigateTo({ path: `/tasks/${moved.key}`, query }, { replace: true })
+      } catch (err) {
+        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+      } finally {
+        if (epoch === this.taskEpoch) this.moving = false
+      }
     },
   },
 }
