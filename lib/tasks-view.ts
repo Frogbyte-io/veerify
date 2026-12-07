@@ -249,11 +249,11 @@ export function myTaskListParams(filters: MyTaskFilters, offset: number): Record
 
 export type TaskGroup<T> = { id: string; label: string; tasks: T[] }
 
-type ProjectLabelSource = { name: string; organizationName?: string | null }
+type ProjectLabelSource = { name: string; organizationId?: string | null; organizationName?: string | null }
 
-/** A project's name, with its workspace when `projects` come from more than one workspace. */
+/** A project's name, with its workspace when `projects` come from more than one workspace (told apart by id). */
 export function projectLabelAmong(project: ProjectLabelSource, projects: readonly ProjectLabelSource[]): string {
-  const workspaces = new Set(projects.map((item) => item.organizationName ?? ''))
+  const workspaces = new Set(projects.map((item) => item.organizationId ?? item.organizationName ?? ''))
   return workspaces.size > 1 && project.organizationName
     ? `${project.name} · ${project.organizationName}`
     : project.name
@@ -265,7 +265,7 @@ export function projectLabelAmong(project: ProjectLabelSource, projects: readonl
  */
 export function groupTasksByProject<T extends { projectId: string | null }>(
   tasks: readonly T[],
-  projects: readonly { id: string; name: string; organizationName?: string | null }[]
+  projects: readonly { id: string; name: string; organizationId?: string | null; organizationName?: string | null }[]
 ): TaskGroup<T>[] {
   const groups: TaskGroup<T>[] = [
     { id: 'personal', label: 'Personal', tasks: tasks.filter((task) => task.projectId === null) },

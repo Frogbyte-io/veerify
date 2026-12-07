@@ -66,7 +66,7 @@
           <option value="project">Group by project</option>
           <option value="status">Group by status</option>
         </select>
-        <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
+        <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
       </div>
 
       <div v-if="loading" class="space-y-3">
@@ -110,6 +110,7 @@ import {
   myTaskFiltersToQuery,
   myTaskListParams,
   parseMyTaskFilters,
+  projectLabelAmong,
   rereadTaskPages,
 } from '~/lib/tasks-view'
 
@@ -132,6 +133,8 @@ export default {
       loadingMore: false,
       error: null,
       refreshError: null,
+      // Kept apart from refreshError: a Load more that works says nothing about a failed refresh.
+      moreError: null,
       // A refresh asked for while the first page loads runs once it is in (that answer may predate the change).
       refreshQueued: false,
       request: 0,
@@ -215,8 +218,7 @@ export default {
     },
 
     projectLabel(option) {
-      const workspaces = new Set(this.projects.map((item) => item.organizationName))
-      return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
+      return projectLabelAmong(option, this.projects)
     },
 
     /** First page for the current filters; older answers still in flight are dropped. */
@@ -225,6 +227,7 @@ export default {
       this.loading = true
       this.loadingMore = false
       this.error = null
+      this.moreError = null
       try {
         const response = await $fetch('/api/tasks/mine', { query: myTaskListParams(this.filters, 0) })
         if (request !== this.request) return
@@ -252,9 +255,9 @@ export default {
         if (request !== this.request) return
         this.tasks = appendTasks(this.tasks, response.data.tasks || [])
         this.hasMore = Boolean(response.data.hasMore)
-        this.refreshError = null
+        this.moreError = null
       } catch (err) {
-        if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not load more tasks')
+        if (request === this.request) this.moreError = apiErrorMessage(err, 'Could not load more tasks')
       } finally {
         if (request === this.request) this.loadingMore = false
       }
@@ -281,6 +284,7 @@ export default {
         if (request !== this.request) return
         this.apply(data)
         this.refreshError = null
+        this.moreError = null
       } catch (err) {
         if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not refresh your tasks')
       } finally {

@@ -34,7 +34,7 @@
           {{ priority.label }}
         </option>
       </select>
-      <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
+      <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
     </div>
 
     <div v-if="loading" class="space-y-3">
@@ -88,6 +88,8 @@ export default {
       loadingMore: false,
       error: null,
       refreshError: null,
+      // Kept apart from refreshError: a Load more that works says nothing about a failed refresh.
+      moreError: null,
       // A refresh asked for while the first page loads runs once it is in (that answer may predate the change).
       refreshQueued: false,
       request: 0,
@@ -132,6 +134,7 @@ export default {
       // A Load more of the previous filters is dropped with them.
       this.loadingMore = false
       this.error = null
+      this.moreError = null
       try {
         const response = await $fetch('/api/tasks/all', { query: this.params(0) })
         if (request !== this.request) return
@@ -157,9 +160,9 @@ export default {
         if (request !== this.request) return
         this.tasks = appendTasks(this.tasks, response.data.tasks || [])
         this.hasMore = Boolean(response.data.hasMore)
-        this.refreshError = null
+        this.moreError = null
       } catch (err) {
-        if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not load more tasks')
+        if (request === this.request) this.moreError = apiErrorMessage(err, 'Could not load more tasks')
       } finally {
         if (request === this.request) this.loadingMore = false
       }
@@ -184,6 +187,7 @@ export default {
         if (request !== this.request) return
         this.apply(data)
         this.refreshError = null
+        this.moreError = null
       } catch (err) {
         if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not refresh tasks')
       } finally {

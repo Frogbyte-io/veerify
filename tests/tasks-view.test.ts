@@ -247,6 +247,12 @@ describe('grouping tasks across projects', () => {
     const { projectLabelAmong } = await import('~/lib/tasks-view')
     expect(projectLabelAmong(projects[0]!, projects)).toBe('Veerify · Acme')
     expect(projectLabelAmong(projects[0]!, projects.slice(0, 1))).toBe('Veerify')
+    // Two workspaces with one name are still two workspaces.
+    const sameName = [
+      { name: 'Web', organizationId: 'o1', organizationName: 'Acme' },
+      { name: 'Web', organizationId: 'o2', organizationName: 'Acme' },
+    ]
+    expect(projectLabelAmong(sameName[0]!, sameName)).toBe('Web · Acme')
   })
 
   it('groups by status in board order', async () => {
