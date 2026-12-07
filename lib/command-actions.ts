@@ -116,8 +116,7 @@ export const CREATE_ACTIONS: readonly CommandActionDefinition[] = [
     keywords: ['release', 'notes', 'update'],
     requiresOrg: true,
     module: 'changelogEnabled',
-    hideInAllProjects: true,
-    run: { kind: 'navigate', to: '/dashboard/changelog/new' },
+    run: { kind: 'handler', handler: 'changelog.new', fallback: '/dashboard/changelog?new=1' },
   },
   {
     id: 'tasks.new',
