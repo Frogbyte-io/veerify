@@ -56,17 +56,21 @@ function badRequest(message: string): never {
   })
 }
 
+function unauthorized(): never {
+  throw createError({
+    statusCode: 401,
+    statusMessage: 'Unauthorized',
+    data: createErrorResponse(ErrorCode.UNAUTHORIZED, 'Invalid webhook signature'),
+  })
+}
+
 export default defineEventHandler(async (event) => {
   const config = requireGithubApp()
+  const signature = getHeader(event, 'x-hub-signature-256')
+  // An unsigned request is refused before its body is read.
+  if (!signature?.trim().startsWith('sha256=')) unauthorized()
   const raw = await readRawBodyWithLimit(event, MAX_BODY_BYTES)
-
-  if (!verifyWebhookSignature(raw, getHeader(event, 'x-hub-signature-256'), config.webhookSecret)) {
-    throw createError({
-      statusCode: 401,
-      statusMessage: 'Unauthorized',
-      data: createErrorResponse(ErrorCode.UNAUTHORIZED, 'Invalid webhook signature'),
-    })
-  }
+  if (!verifyWebhookSignature(raw, signature, config.webhookSecret)) unauthorized()
 
   const deliveryId = getHeader(event, 'x-github-delivery')?.trim() ?? ''
   const name = getHeader(event, 'x-github-event')?.trim() ?? ''
