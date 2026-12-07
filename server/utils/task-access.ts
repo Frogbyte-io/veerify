@@ -42,9 +42,7 @@ export async function requireTasksAccess(event: H3Event, options: { admin?: bool
  * Like `requireTasksAccess`, but `:projectId` may also be `personal`: the caller's own personal space (never
  * anyone else's), where they manage everything. `space` is the project id for a project, so services take it as is.
  */
-export async function requireTaskSpace(
-  event: H3Event
-): Promise<{
+export async function requireTaskSpace(event: H3Event): Promise<{
   session: Awaited<ReturnType<typeof requireAuth>>
   space: SpaceRef
   project: ProjectRow | null
