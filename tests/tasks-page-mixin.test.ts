@@ -23,7 +23,7 @@ describe('switchToAllProjects', () => {
 
   it('announces a workspace switch even when All projects then fails', async () => {
     const dispatched: unknown[] = []
-    vi.stubGlobal('window', { dispatchEvent: (event: CustomEvent) => dispatched.push(event.detail) })
+    vi.stubGlobal('window', { dispatchEvent: (event: CustomEvent) => dispatched.push([event.type, event.detail]) })
     vi.stubGlobal(
       'CustomEvent',
       class {
@@ -47,11 +47,12 @@ describe('switchToAllProjects', () => {
     const context = { organization: { id: 'org-a' }, scope: 'project' }
     await expect(methods.switchToAllProjects.call(host('org-b'), context)).rejects.toBe(failure)
     expect(clearCache).toHaveBeenCalledTimes(1)
-    expect(dispatched).toEqual([{ organizationId: 'org-b' }])
+    expect(dispatched).toEqual([['veerify:active-project-changed', { organizationId: 'org-b' }]])
   })
 
   it('announces nothing when the failing call did not switch the workspace', async () => {
-    vi.stubGlobal('window', { dispatchEvent: vi.fn() })
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { dispatchEvent })
     const failure = Object.assign(new Error('boom'), { statusCode: 500 })
     vi.stubGlobal(
       '$fetch',
@@ -62,5 +63,6 @@ describe('switchToAllProjects', () => {
     const context = { organization: { id: 'org-a' }, scope: 'project' }
     await expect(methods.switchToAllProjects.call(host(''), context)).rejects.toBe(failure)
     expect(clearCache).not.toHaveBeenCalled()
+    expect(dispatchEvent).not.toHaveBeenCalled()
   })
 })
