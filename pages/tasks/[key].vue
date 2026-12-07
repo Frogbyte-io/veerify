@@ -202,8 +202,6 @@ export default {
       writeVersion: 0,
       // Bumped by every task read: only the newest read is shown.
       readRequest: 0,
-      // Set when saves overlapped: their responses may arrive out of order, so read once they settle.
-      savesOverlapped: false,
       refreshPending: false,
       showDelete: false,
       showCreate: false,
@@ -238,6 +236,8 @@ export default {
   },
 
   created() {
+    // PATCHes run one at a time (see patch); not reactive.
+    this.patchQueue = Promise.resolve()
     useHead({ title: this.routeKey || 'Task' })
   },
 
@@ -339,10 +339,14 @@ export default {
     /** PATCHes the task. `sent` names the text fields in `body` (see applyTask). */
     async patch(body, sent = {}) {
       if (!this.task) return false
-      if (this.savesInFlight > 0) this.savesOverlapped = true
       this.savesInFlight++
       this.writeVersion++
+      // One PATCH at a time, in the order made: the server keeps the last choice and its response is shown last.
+      const previous = this.patchQueue
+      let release
+      this.patchQueue = new Promise((resolve) => (release = resolve))
       try {
+        await previous
         const response = await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'PATCH', body })
         this.applyTask(response.data, sent)
         return true
@@ -352,12 +356,9 @@ export default {
         this.task = { ...this.task }
         return false
       } finally {
+        release()
         this.savesInFlight--
         this.writeVersion++
-        if (this.savesInFlight === 0 && this.savesOverlapped) {
-          this.savesOverlapped = false
-          this.refreshPending = true
-        }
         this.runPendingRefresh()
       }
     },
