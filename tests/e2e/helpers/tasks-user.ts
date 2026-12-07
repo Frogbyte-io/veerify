@@ -22,8 +22,8 @@ const PASSWORD = 'password123'
  */
 export const PAGE_LOAD = 120_000
 
-/** Per test: several navigations at that pace. */
-export const TEST_TIMEOUT = 300_000
+/** Per test locally: several navigations at that pace. CI (production build) keeps its own 60-second default. */
+export const TEST_TIMEOUT = process.env.CI ? 60_000 : 300_000
 
 /**
  * Signs up a fresh user in a browser context of its own and gives it a workspace it owns (active from then on).
@@ -33,19 +33,14 @@ export async function createTasksTestUser(browser: Browser, label: string): Prom
   const suffix = randomUUID().slice(0, 8)
   const name = `E2E ${label} ${suffix}`
   const credentials: LoginCredentials = { email: `e2e-tasks-${label}-${suffix}@example.com`, password: PASSWORD }
+  const slug = `e2e-tasks-${label}-${suffix}`
   const context = await browser.newContext()
   try {
-    let response = await context.request.post('/api/auth/sign-up/email', {
+    // Not retried: a replayed sign-up after a lost response fails as a duplicate. Failures clean up below.
+    const response = await context.request.post('/api/auth/sign-up/email', {
       headers: withOriginHeaders('/signup'),
       data: { name, ...credentials },
     })
-    for (let attempt = 1; response.status() === 503 && attempt < 3; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1000))
-      response = await context.request.post('/api/auth/sign-up/email', {
-        headers: withOriginHeaders('/signup'),
-        data: { name, ...credentials },
-      })
-    }
     if (!response.ok()) throw new Error(`Could not sign up ${label}: ${response.status()} ${await response.text()}`)
     const userId = (await response.json())?.user?.id as string | undefined
     if (!userId) throw new Error(`Sign-up did not create a user row for ${credentials.email}`)
@@ -54,13 +49,19 @@ export async function createTasksTestUser(browser: Browser, label: string): Prom
 
     // Signing up signs the context in; the new workspace becomes the user's last context.
     const org = await context.request.post('/api/orgs', {
-      data: { name: `E2E ${label} ${suffix}`, slug: `e2e-tasks-${label}-${suffix}` },
+      data: { name: `E2E ${label} ${suffix}`, slug },
     })
     if (org.status() !== 201) throw new Error(`Could not create a workspace for ${label}: ${await org.text()}`)
     const organizationId = (await org.json()).data.id as string
     const active = await context.request.post('/api/organizations/active', { data: { organizationId } })
     if (!active.ok()) throw new Error(`Could not open the workspace of ${label}: ${await active.text()}`)
     return { ...credentials, userId, name, organizationId }
+  } catch (error) {
+    // Whatever was committed before the failure goes, found by this call's exact email and workspace slug.
+    const users = await db.select({ id: user.id }).from(user).where(eq(user.email, credentials.email))
+    const orgs = await db.select({ id: organization.id }).from(organization).where(eq(organization.slug, slug))
+    await cleanupTasksTestUsers({ organizationIds: orgs.map((row) => row.id), userIds: users.map((row) => row.id) })
+    throw error
   } finally {
     await context.close()
   }
