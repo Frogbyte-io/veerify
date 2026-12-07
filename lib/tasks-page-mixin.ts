@@ -133,13 +133,7 @@ const tasksPageMixin = {
               : null
         if (switchTo) {
           if (wanted !== ALL_PROJECTS) await $fetch('/api/projects/active', { method: 'POST', body: switchTo })
-          clearDashboardBootstrapCache()
-          this.ignoreProjectEvent = true
-          try {
-            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: switchTo }))
-          } finally {
-            this.ignoreProjectEvent = false
-          }
+          this.announceActiveChange(switchTo)
           context = await loadActiveProject({ force: true })
         }
         if (stale()) return
@@ -186,10 +180,25 @@ const tasksPageMixin = {
           changed = { ...changed, scope: 'all' }
         }
       } catch (err) {
-        if (apiErrorStatus(err) !== 409) throw err
+        if (apiErrorStatus(err) !== 409) {
+          // The workspace did switch: the rest of the app must follow it even though All projects failed.
+          if (changed) this.announceActiveChange(changed)
+          throw err
+        }
         if (this.onAllProjectsUnavailable) this.onAllProjectsUnavailable()
       }
       return changed
+    },
+
+    /** Tells the rest of the app (sidebar, cached bootstrap) that this page moved the session. */
+    announceActiveChange(this: Host, detail: Record<string, string>) {
+      clearDashboardBootstrapCache()
+      this.ignoreProjectEvent = true
+      try {
+        window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail }))
+      } finally {
+        this.ignoreProjectEvent = false
+      }
     },
 
     /** A 403 "not enabled" turns into the switched-off state; anything else is an error with Retry. */
