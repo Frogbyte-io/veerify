@@ -242,7 +242,11 @@
         </select>
         <DialogFooter>
           <Button variant="outline" @click="showMoveToProject = false">Cancel</Button>
-          <Button :disabled="moving || !moveProjectId" data-testid="task-move-confirm" @click="moveTo(moveProjectId)">
+          <Button
+            :disabled="moving || busy || !moveProjectId"
+            data-testid="task-move-confirm"
+            @click="moveTo(moveProjectId)"
+          >
             <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
             Move
           </Button>
@@ -261,7 +265,7 @@
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" @click="showMoveToPersonal = false">Cancel</Button>
-          <Button :disabled="moving" data-testid="task-move-confirm" @click="moveTo('personal')">
+          <Button :disabled="moving || busy" data-testid="task-move-confirm" @click="moveTo('personal')">
             <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
             Move to personal
           </Button>
@@ -341,6 +345,8 @@ export default {
       moveProjectId: '',
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
+      // Route key this instance was created for (set in created).
+      pageKey: '',
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
       // Text edits still queued behind a save when the page left their task, by that task's epoch.
@@ -397,6 +403,8 @@ export default {
      */
     '$route.query.project'(next, previous) {
       if (next === previous || !this.$route.path.startsWith('/tasks/')) return
+      // Another key is another page (a move, a create or a redirect): this one is on its way out.
+      if (String(this.$route.params.key || '') !== this.pageKey) return
       this.detachTask()
       this.task = null
       this.taskId = null
@@ -415,6 +423,8 @@ export default {
   },
 
   created() {
+    // The key this instance shows; pages are keyed by path, so it never changes for this instance.
+    this.pageKey = String(this.$route.params.key || '')
     useHead({ title: this.routeKey || 'Task' })
   },
 
@@ -450,10 +460,16 @@ export default {
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
         if (epoch !== this.taskEpoch) return null
         if (response.data.key !== this.routeKey) {
-          // A key the task left behind (it moved): show it under its current key.
+          // A key the task left behind (it moved): show it under its current key, in the project the server
+          // found it in (that key may mean another task in the active workspace).
+          const query = { ...this.$route.query }
+          if (response.data.projectId === PERSONAL_SPACE) delete query.project
+          else query.project = response.data.projectId
           this.redirecting = true
-          await navigateTo({ path: `/tasks/${response.data.key}`, query: this.$route.query }, { replace: true })
-          return null
+          const failure = await navigateTo({ path: `/tasks/${response.data.key}`, query }, { replace: true })
+          if (!failure) return null
+          // The navigation did not happen: show the task here under the key as typed.
+          this.redirecting = false
         }
         this.taskId = response.data.taskId
         return response.data.projectId
@@ -741,7 +757,8 @@ export default {
     /** Moves the task (`to`: a project id or `personal`) and opens it under its new key. */
     async moveTo(to) {
       const target = this.moveTarget
-      if (!target || !to || this.moving) return
+      // A save still in flight would land on the old key's URL after the move: wait for it (the button does).
+      if (!target || !to || this.moving || this.busy) return
       const epoch = this.taskEpoch
       this.moving = true
       try {

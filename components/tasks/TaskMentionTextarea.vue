@@ -17,6 +17,7 @@
     <p
       v-if="picker && mentionNote"
       class="absolute left-0 top-full z-20 mt-1 w-72 rounded-md border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-md"
+      role="status"
       data-testid="mention-note"
     >
       {{ mentionNote }}

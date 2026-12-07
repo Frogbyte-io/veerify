@@ -337,6 +337,8 @@ export default {
       return this.project && !this.gate ? `Plan and track ${this.project.name}'s work` : ''
     },
     hasFilters() {
+      // Personal tasks have no assignee or epic filter (a URL may still carry one).
+      if (this.personalPage) return Boolean(this.filters.type || this.filters.priority)
       return Boolean(this.filters.assignee || this.filters.type || this.filters.priority || this.filters.epic)
     },
     epicChoice() {

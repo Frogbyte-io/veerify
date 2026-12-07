@@ -226,9 +226,9 @@ test('a personal task moves into a project (old key redirects) and back', async 
   const projectKey = new URL(page.url()).pathname.split('/').pop()!
   expect(projectKey).not.toBe(personal.key)
 
-  // The old personal key leads to the new one.
+  // The old personal key leads to the new one, in the project the server found it in.
   await page.goto(`/tasks/${personal.key}`, { waitUntil: 'domcontentloaded' })
-  await expect(page).toHaveURL(new RegExp(`/tasks/${projectKey}$`), { timeout: 30_000 })
+  await expect(page).toHaveURL(new RegExp(`/tasks/${projectKey}\\?project=${projectA}$`), { timeout: 30_000 })
   await expect(page.getByTestId('task-title')).toHaveValue(`Round trip ${RUN}`, { timeout: 30_000 })
 
   // And back: the creator may, after a confirmation saying who loses access.
