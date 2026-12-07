@@ -23,6 +23,24 @@ describe('normalizeSignupDomain', () => {
     }
     expect(normalizeSignupDomain(`${'a'.repeat(250)}.com`)).toBeNull()
   })
+
+  it('refuses suffixed hostnames and embedded whitespace instead of silently dropping them', () => {
+    for (const input of [
+      'example.com/path',
+      'example.com?query',
+      'example.com#frag',
+      'example.com:8080',
+      'example.com\\x.com',
+      'exa\tmple.com',
+      'exa\nmple.com',
+      'exa mple.com',
+      'example.com\u0000',
+      'user@example.com',
+    ]) {
+      expect(normalizeSignupDomain(input)).toBeNull()
+    }
+    expect(emailDomain('a@example.com/path')).toBeNull()
+  })
 })
 
 describe('emailDomain', () => {

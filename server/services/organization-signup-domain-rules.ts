@@ -10,11 +10,23 @@ export const SIGNUP_DOMAIN_LIMIT = 10
 
 const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/
 
+/**
+ * `domainToASCII` parses its input as a URL host and silently drops a path, query or embedded tab, so refuse
+ * URL syntax, whitespace and control characters up front. Non-ASCII letters (IDN) pass.
+ */
+function isBareHostname(value: string): boolean {
+  for (const ch of value) {
+    const code = ch.codePointAt(0)!
+    if (code <= 0x20 || code === 0x7f || /\s/.test(ch) || '/?#@:\\[]%'.includes(ch)) return false
+  }
+  return true
+}
+
 /** Trim, lower-case, strip one trailing dot, punycode. Null unless it is a hostname with at least one dot. */
 export function normalizeSignupDomain(input: string): string | null {
   let value = (input ?? '').trim().toLowerCase()
   if (value.endsWith('.')) value = value.slice(0, -1)
-  if (!value) return null
+  if (!value || !isBareHostname(value)) return null
   const ascii = domainToASCII(value)
   if (!ascii || ascii.length > 253) return null
   const labels = ascii.split('.')
