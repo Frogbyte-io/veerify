@@ -20531,8 +20531,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off": null
+          "description": "No access to this project, or Tasks is off"
         },
         "404": {
           "description": "Project not found"
@@ -20596,16 +20595,13 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Tasks is off": null
+          "description": "Not a project admin, or Tasks is off"
         },
         "404": {
-          "description": "Project not found",
-          "or the repository is not available to the workspace": null
+          "description": "Project not found, or the repository is not available to the workspace"
         },
         "409": {
-          "description": "Already connected",
-          "or the GitHub account was disconnected or suspended meanwhile": null
+          "description": "Already connected, or the GitHub account was disconnected or suspended meanwhile"
         },
         "502": {
           "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
@@ -20658,11 +20654,13 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Tasks is off": null
+          "description": "Not a project admin, or Tasks is off"
         },
         "404": {
           "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The GitHub account was disconnected from the workspace"
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
@@ -20736,11 +20734,13 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Tasks is off": null
+          "description": "Not a project admin, or Tasks is off"
         },
         "404": {
           "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The GitHub account was disconnected or suspended, or the app lost access to the repository (make default)"
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
@@ -20782,8 +20782,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "Not a project admin",
-          "or Tasks is off": null
+          "description": "Not a project admin, or Tasks is off"
         },
         "404": {
           "description": "Project not found"

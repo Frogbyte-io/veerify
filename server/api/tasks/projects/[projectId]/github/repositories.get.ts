@@ -21,7 +21,7 @@
  *     responses:
  *       200: { description: "repositories[] ({ repoId, fullName, private, accountLogin, connected })" }
  *       401: { description: Not authenticated }
- *       403: { description: Not a project admin, or Tasks is off }
+ *       403: { description: "Not a project admin, or Tasks is off" }
  *       404: { description: Project not found }
  *       502: { description: GitHub could not be reached (`GITHUB_UNAVAILABLE`) }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }

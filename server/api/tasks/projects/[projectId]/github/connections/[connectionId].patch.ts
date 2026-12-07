@@ -35,8 +35,9 @@
  *       200: { description: The connection }
  *       400: { description: Validation failed }
  *       401: { description: Not authenticated }
- *       403: { description: Not a project admin, or Tasks is off }
+ *       403: { description: "Not a project admin, or Tasks is off" }
  *       404: { description: Project or connection not found }
+ *       409: { description: "The GitHub account was disconnected or suspended, or the app lost access to the repository (make default)" }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { z } from 'zod'

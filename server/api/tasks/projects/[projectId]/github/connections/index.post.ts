@@ -31,9 +31,9 @@
  *       201: { description: The connection }
  *       400: { description: Validation failed }
  *       401: { description: Not authenticated }
- *       403: { description: Not a project admin, or Tasks is off }
- *       404: { description: Project not found, or the repository is not available to the workspace }
- *       409: { description: Already connected, or the GitHub account was disconnected or suspended meanwhile }
+ *       403: { description: "Not a project admin, or Tasks is off" }
+ *       404: { description: "Project not found, or the repository is not available to the workspace" }
+ *       409: { description: "Already connected, or the GitHub account was disconnected or suspended meanwhile" }
  *       502: { description: GitHub could not be reached (`GITHUB_UNAVAILABLE`) }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */

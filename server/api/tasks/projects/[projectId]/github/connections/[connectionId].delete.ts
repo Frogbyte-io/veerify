@@ -24,8 +24,9 @@
  *     responses:
  *       200: { description: Disconnected }
  *       401: { description: Not authenticated }
- *       403: { description: Not a project admin, or Tasks is off }
+ *       403: { description: "Not a project admin, or Tasks is off" }
  *       404: { description: Project or connection not found }
+ *       409: { description: The GitHub account was disconnected from the workspace }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { requireGithubApp } from '~/server/services/github/config'
