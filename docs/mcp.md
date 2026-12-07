@@ -252,7 +252,7 @@ one owner (409 `LAST_OWNER`). Project roles are separate: `/api/projects/{slug}/
 
 Email-domain self-signup is managed with `GET`/`POST /api/orgs/{slug}/signup-domains`, `DELETE .../signup-domains/{domainId}` and
 `PUT .../signup-domains/settings` (`{ "notifyAdmins": true }`); owners and admins only. Joining itself is browser-only. Removing
-a member blocks them from re-joining through the domain; a new invitation lifts the block.
+a member blocks them from re-joining through the domain; accepting a new invitation, or being added again directly, clears the block for the live membership (sending the invitation does not).
 
 ## 6. Importing feedback from another tool
 
