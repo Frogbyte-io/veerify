@@ -199,6 +199,10 @@ export const auth = betterAuth({
     encryptOAuthTokens: true,
     accountLinking: {
       enabled: true,
+      // Never link a GitHub identity to an existing user because the emails match (an account pre-registered under
+      // someone's email would otherwise receive their GitHub sign-in). Linking only happens explicitly, by the
+      // signed-in user, from Settings → Security (better-auth `linkSocial`).
+      disableImplicitLinking: true,
       // Settings → Security links a GitHub account to the signed-in user, who consents on GitHub; its email may
       // differ from the Veerify email.
       allowDifferentEmails: true,

@@ -136,6 +136,28 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     expect(owner.githubId).toBe(String(githubId))
   })
 
+  it('a matching verified email alone neither links a GitHub identity nor signs in', async () => {
+    // Someone registered an account under the victim's email before the victim ever used GitHub sign-in.
+    const victimEmail = `gh-login-victim-${randomUUID()}@example.com`
+    const squatterId = `gh_login_squatter_${randomUUID()}`
+    users.push(squatterId)
+    await db.insert(user).values({ id: squatterId, name: 'Squatter', email: victimEmail, emailVerified: true })
+    const victimGithubId = githubId + 2
+
+    fakeGithubLogin({ id: victimGithubId, login: 'victim', email: victimEmail })
+    const { callback } = await signInWithGithub()
+    expect(callback.status).toBe(302)
+    expect(callback.headers.get('location')).toMatch(/error=/)
+    expect(
+      await db
+        .select()
+        .from(account)
+        .where(eq(account.accountId, String(victimGithubId)))
+    ).toHaveLength(0)
+    expect(await db.select().from(session).where(eq(session.userId, squatterId))).toHaveLength(0)
+    expect(cookiesOf(callback)).not.toMatch(/session_token=[^;]/)
+  })
+
   it('a new GitHub user gets a Veerify user with the GitHub id and login', async () => {
     fakeGithubLogin({ id: newcomerGithubId, login: 'new-octo', email: newcomerEmail })
     const { callback } = await signInWithGithub()

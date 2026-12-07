@@ -434,6 +434,10 @@ test `tests/github-app-config.test.ts`.
   token already encrypted (better-auth's envelope, or its legacy hex format) is skipped. A Nitro plugin runs it once
   at server start, in the background; it logs counts only, never tokens. (Not in `yarn db:migrate`: the auth config
   needs the Nuxt aliases that the migration scripts do not load.)
+- **No implicit linking** (`accountLinking.disableImplicitLinking`): a GitHub sign-in whose verified email matches a
+  Veerify user without a GitHub account is refused, not linked; linking only happens explicitly from Settings. This
+  also means a password user who never connected GitHub cannot start using "Sign in with GitHub" without connecting
+  it in Settings first.
 - **Connected accounts** (Settings → Security): shows whether GitHub is connected (with the GitHub login), Connect
   (better-auth `linkSocial`, back to Settings) and Disconnect (`unlinkAccount`; better-auth refuses to remove the last
   way to sign in). Linking a GitHub account whose email differs from the Veerify email is allowed
