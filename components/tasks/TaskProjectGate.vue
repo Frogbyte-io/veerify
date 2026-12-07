@@ -5,9 +5,9 @@
     </CardContent>
   </Card>
 
-  <Card v-else-if="state === 'all'" data-testid="tasks-all-projects">
+  <Card v-else-if="state === 'all'" data-testid="tasks-one-project">
     <CardContent class="py-10 text-center text-sm text-muted-foreground">
-      Tasks belong to one project for now. Pick a project in the switcher to see its tasks.
+      This page belongs to one project. Pick a project in the switcher.
     </CardContent>
   </Card>
 
