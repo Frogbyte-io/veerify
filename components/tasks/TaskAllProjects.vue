@@ -13,6 +13,20 @@
       @stale="loadTaskViews({ quiet: true })"
     />
     <div class="flex flex-wrap items-center gap-2" data-testid="tasks-all-filters">
+      <div class="flex items-center rounded-md border p-0.5">
+        <Button
+          v-for="option in layouts"
+          :key="option.value"
+          size="sm"
+          :variant="filters.layout === option.value ? 'secondary' : 'ghost'"
+          :aria-pressed="filters.layout === option.value"
+          :data-testid="`tasks-all-layout-${option.value}`"
+          @click="setFilter('layout', option.value)"
+        >
+          <Icon :name="option.icon" class="mr-2 h-4 w-4" />
+          {{ option.label }}
+        </Button>
+      </div>
       <select
         :value="filters.assignee"
         :class="selectClass"
@@ -58,13 +72,25 @@
         <Button variant="outline" size="sm" @click="load()">Retry</Button>
       </CardContent>
     </Card>
-    <Card v-else-if="!groups.length">
+    <Card v-else-if="!groups.length && filters.layout !== 'timeline'">
       <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="tasks-all-empty">
         No tasks in these projects{{ hasFilters ? ' match these filters' : ' yet' }}.
       </CardContent>
     </Card>
     <template v-else>
-      <TaskGroupedList :groups="groups" :projects="projects" />
+      <TaskTimeline
+        v-if="filters.layout === 'timeline'"
+        :tasks="tasks"
+        :scale="filters.scale"
+        :lanes="filters.lanes"
+        :lane-options="timelineLaneOptions"
+        :projects="projects"
+        :save="saveTaskDates"
+        :task-link="taskLink"
+        @update:scale="setFilter('scale', $event)"
+        @update:lanes="setFilter('lanes', $event)"
+      />
+      <TaskGroupedList v-else :groups="groups" :projects="projects" />
       <div v-if="hasMore" class="flex justify-center">
         <Button variant="outline" :disabled="loadingMore" data-testid="tasks-all-more" @click="loadMore">
           Load more
@@ -80,7 +106,7 @@ import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_TYPES, TASK_TYPE_LABELS } f
 import { applyViewQuery, defaultViewState } from '~/lib/task-views'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
-import { appendTasks, groupTasksByProject, rereadTaskPages } from '~/lib/tasks-view'
+import { appendTasks, groupTasksByProject, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
 const PAGE = 200
 
@@ -118,6 +144,14 @@ export default {
       selectClass: SELECT_CLASS,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
+      layouts: [
+        { value: 'list', label: 'List', icon: 'lucide:list' },
+        { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
+      ],
+      timelineLaneOptions: [
+        { value: 'project', label: 'Rows by project' },
+        { value: 'assignee', label: 'Rows by assignee' },
+      ],
     }
   },
   computed: {
@@ -156,13 +190,31 @@ export default {
       return { scope: 'all' }
     },
 
-    /** Filters from the URL on top of the open view; reloads when they changed. */
+    /** Filters from the URL on top of the open view; reloads when the list they ask for changed. */
     syncViewState() {
       if (this.$route.path !== '/tasks' || !this.started) return
       const next = this.viewStateFromRoute()
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      const before = JSON.stringify(this.params(0))
       this.filters = next
-      this.load()
+      // Layout, scale and lanes are only how the list is shown.
+      if (JSON.stringify(this.params(0)) !== before) this.load()
+    },
+
+    /** Timeline: saves a task's dates in its own project (or personal tasks), then re-reads the list quietly. */
+    async saveTaskDates(task, dates) {
+      const space = task.projectId || 'personal'
+      const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
+        method: 'PATCH',
+        body: dates,
+      })
+      const updated = response.data
+      this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
+      this.refresh()
+    },
+
+    taskLink(task) {
+      return taskHref(task, this.$route.fullPath)
     },
 
     setFilter(name, value) {
