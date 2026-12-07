@@ -1,9 +1,57 @@
 import { randomUUID } from 'node:crypto'
-import { inArray } from 'drizzle-orm'
+import { inArray, sql } from 'drizzle-orm'
 
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
 import { product, project } from '../../server/database/schema/feedback'
+import type { Tx } from '../../server/services/tasks/counter'
+
+/**
+ * Runs `hold` in a transaction that stays open, starts `contender`, waits until Postgres shows the
+ * contender blocked by that transaction, then commits and returns how the contender settled. Fails if the
+ * contender finishes or is not seen waiting within 5 s. Always commits and drains both before returning.
+ */
+export async function settleBlockedBehind<T>(
+  hold: (tx: Tx) => Promise<void>,
+  contender: () => Promise<T>
+): Promise<PromiseSettledResult<T>> {
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let holderPid!: (pid: number) => void
+  const pid = new Promise<number>((resolve) => (holderPid = resolve))
+  const holding = db.transaction(async (tx) => {
+    const result = await tx.execute(sql`select pg_backend_pid() as pid`)
+    await hold(tx)
+    holderPid(Number(result.rows[0]?.pid))
+    await released
+  })
+  // A failure before the pid is known must end the wait below instead of hanging it.
+  const holderReady = Promise.race([pid, holding.then(() => Promise.reject(new Error('hold ended early')))])
+  let contending: Promise<PromiseSettledResult<T>> | undefined
+  try {
+    const holder = await holderReady
+    let finished = false
+    contending = Promise.allSettled([contender()]).then(([settled]) => {
+      finished = true
+      return settled!
+    })
+    const deadline = Date.now() + 5000
+    for (;;) {
+      if (finished) throw new Error('the contender finished without waiting for the open transaction')
+      const blocked = await db.execute<{ n: number }>(
+        sql`select count(*)::int as n from pg_stat_activity where ${holder} = any(pg_blocking_pids(pid))`
+      )
+      if ((blocked.rows[0]?.n ?? 0) > 0) break
+      if (Date.now() > deadline) throw new Error('the contender was never seen waiting for the open transaction')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  } finally {
+    release()
+    await Promise.allSettled([holding, contending])
+  }
+  await holding
+  return contending!
+}
 
 /**
  * An organization with an owner and a member, a second organization with an outsider, and two projects

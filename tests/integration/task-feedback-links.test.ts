@@ -14,7 +14,7 @@ import {
 } from '../../server/services/tasks/feedback-links'
 import { addTaskLink, listTaskLinks, removeTaskLink } from '../../server/services/tasks/links'
 import { createTask, listTasks } from '../../server/services/tasks/tasks'
-import { taskFixture } from './task-fixtures'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
 
 // The status flow's side effects (members, subscribers, Discord, mail, reviews) are covered by its own tests.
 const sideEffects = vi.hoisted(() => ({ notifyProjectMembers: vi.fn(async () => [] as string[]) }))
@@ -55,22 +55,13 @@ describe('task feedback links and external links (real Postgres)', () => {
   it('linking a post whose delete commits meanwhile is 404 and writes nothing', async () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Racing post delete' })
     const id = await post(f.proj.id, f.productIds.proj)
-    let release!: () => void
-    const released = new Promise<void>((resolve) => (release = resolve))
-    let deleted!: () => void
-    const isDeleted = new Promise<void>((resolve) => (deleted = resolve))
-    const deleting = db.transaction(async (tx) => {
-      await tx.delete(feedback).where(eq(feedback.id, id))
-      deleted()
-      await released
-    })
-    await isDeleted
-    const linking = linkTaskFeedback(f.proj.id, t.id, id, f.ownerId)
-    linking.catch(() => {})
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    release()
-    await deleting
-    await expect(linking).rejects.toMatchObject({ statusCode: 404 })
+    const linked = await settleBlockedBehind(
+      async (tx) => {
+        await tx.delete(feedback).where(eq(feedback.id, id))
+      },
+      () => linkTaskFeedback(f.proj.id, t.id, id, f.ownerId)
+    )
+    expect(linked).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
     expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.feedbackId, id))).toEqual([])
     expect((await listTaskActivity(t.id)).filter((a) => a.kind === 'feedback_linked')).toEqual([])
   })
