@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { db } from '../../server/database/drizzle'
 import { account, session, user } from '../../server/database/schema/auth'
-import { mockGithubFetch, stubGithubEnv } from '../helpers/github-mock'
+import { mockGithubFetch, stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
 
 // The fake App must be in the env before lib/auth reads it (at import).
 stubGithubEnv()
@@ -179,7 +179,10 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
 
     // Connect GitHub (better-auth linkSocial), then GitHub comes back to the real callback.
     const linkedId = githubId + 4
-    fakeGithubLogin({ id: linkedId, login: 'linked-octo', email: `other-${email}` })
+    // A GitHub Enterprise-style API override pointing elsewhere: the github.com token must never be sent there.
+    const enterpriseApi = 'https://ghe.example.invalid/api/v3'
+    vi.stubEnv('GITHUB_API_URL', enterpriseApi)
+    const { calls } = fakeGithubLogin({ id: linkedId, login: 'linked-octo', email: `other-${email}` })
     const start = await auth.handler(
       new Request(`${baseURL}/api/auth/link-social`, {
         method: 'POST',
@@ -204,6 +207,10 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     expect(row.userId).toBe(linker.id)
     const [after] = await db.select().from(user).where(eq(user.id, linker.id))
     expect(after).toMatchObject({ githubId: String(linkedId), githubLogin: 'linked-octo' })
+    // The login came from the profile better-auth read on github.com in that callback; nothing went to the override.
+    expect(calls.filter((call) => call.url.host === new URL(enterpriseApi).host)).toHaveLength(0)
+    expect(calls.every((call) => ['github.com', 'api.github.com'].includes(call.url.host))).toBe(true)
+    vi.stubEnv('GITHUB_API_URL', TEST_GITHUB_ENV.GITHUB_API_URL)
   })
 
   it('a matching verified email alone neither links a GitHub identity nor signs in', async () => {

@@ -453,8 +453,9 @@ provider_id = 'github'` (migration `0090`), so racing OAuth callbacks cannot lin
   way to sign in). Linking a GitHub account whose email differs from the Veerify email is allowed
   (`allowDifferentEmails`): the user is signed in and consents on GitHub.
 - **`user.githubId` / `githubLogin`:** whenever a GitHub account is created, linked from Settings or signs in,
-  `githubId` follows the account row and `githubLogin` is read from GitHub (`GET /user`) with the account's fresh token,
-  accepted only if GitHub reports the same numeric id; both are cleared when it is unlinked.
+  `githubId` follows the account row and `githubLogin` comes from the profile better-auth's GitHub provider read on
+  github.com in that same callback (handed over by `mapProfileToUser`, keyed by the GitHub id); no token is sent
+  anywhere else, also not to a `GITHUB_API_URL` override; both are cleared when it is unlinked.
 - **`github_app_authorization` `revoked`:** the webhook clears the stored tokens of that GitHub user's account rows
   (the user can still sign in; Stage 07 falls back to the installation token).
 - **Old feedback integration kept (user decision 2026-12-08):** "We still want to be able to automatically create GitHub

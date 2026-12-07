@@ -9,7 +9,11 @@ import { claimImportedActivityInBackground, isVerificationPath } from '../server
 import { restoreLastContext } from '../server/utils/last-context'
 import { betterAuthSecrets } from '../server/utils/auth-secrets'
 import { readGithubAppConfig } from '../server/services/github/config'
-import { forgetGithubIdentity, recordGithubIdentity } from '../server/services/auth/github-identity'
+import {
+  forgetGithubIdentity,
+  recordGithubIdentity,
+  rememberGithubProfile,
+} from '../server/services/auth/github-identity'
 import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
@@ -68,17 +72,6 @@ if (!betterAuthSecret) {
 // App config is valid. Existing GitHub users keep their Veerify user: better-auth finds their account row by the
 // numeric GitHub user id (`account.accountId`), which is the same for the App as it was for the old OAuth app.
 const githubApp = readGithubAppConfig()
-
-/** Decrypts a stored OAuth token inside a better-auth hook (the endpoint context carries the auth context). */
-function storedTokenReader(context: unknown) {
-  const authContext = (context as { context?: unknown } | null)?.context
-  if (!authContext) return undefined
-  return async (stored: string) => {
-    // Loaded on first use: keeps better-auth's OAuth helpers out of every import of this module.
-    const { decryptOAuthToken } = await import('better-auth/oauth2')
-    return decryptOAuthToken(stored, authContext as Parameters<typeof decryptOAuthToken>[1])
-  }
-}
 
 function resolveInvitationBaseUrl(request?: Request) {
   if (request?.url) {
@@ -179,12 +172,10 @@ export const auth = betterAuth({
     // used last. server/utils/project-context.ts validates and repairs it on first use.
     // `user.githubId` follows the user's GitHub account row (server/services/auth/github-identity.ts).
     account: {
-      create: { after: async (account, context) => recordGithubIdentity(account, storedTokenReader(context)) },
+      create: { after: async (account) => recordGithubIdentity(account) },
       update: {
-        after: async (account, context) => {
-          if (account.providerId && account.accountId && account.userId) {
-            await recordGithubIdentity(account, storedTokenReader(context))
-          }
+        after: async (account) => {
+          if (account.providerId && account.accountId && account.userId) await recordGithubIdentity(account)
         },
       },
       delete: { after: async (account) => forgetGithubIdentity(account) },
@@ -261,7 +252,12 @@ export const auth = betterAuth({
         github: {
           clientId: githubApp.clientId,
           clientSecret: githubApp.clientSecret,
-          mapProfileToUser: (profile) => ({ githubId: String(profile.id), githubLogin: profile.login }),
+          // Called with the profile GitHub returned in every callback (sign-in and Connect GitHub): remember its
+          // login for the account hooks of that callback, which have no profile.
+          mapProfileToUser: (profile) => {
+            rememberGithubProfile(profile)
+            return { githubId: String(profile.id), githubLogin: profile.login }
+          },
         },
       }
     : {},
