@@ -104,11 +104,27 @@ export async function runTaskDueReminders(
         .from(taskAssignee)
         .where(inArray(taskAssignee.taskId, projectTaskIds))
     : []
-  const pairs = live.flatMap((row) =>
-    row.projectId
-      ? assignees.filter((a) => a.taskId === row.id).map((a) => ({ row, userId: a.userId }))
-      : [{ row, userId: row.ownerUserId! }]
-  )
+  // Reminders already sent for these due dates need no claim (the claim below still guards against races).
+  const sentRows = await db
+    .select({ taskId: taskReminder.taskId, userId: taskReminder.userId, dueDate: taskReminder.dueDate })
+    .from(taskReminder)
+    .where(
+      and(
+        eq(taskReminder.kind, 'due'),
+        inArray(
+          taskReminder.taskId,
+          live.map((row) => row.id)
+        )
+      )
+    )
+  const alreadySent = new Set(sentRows.map((r) => `${r.taskId}:${r.userId}:${r.dueDate}`))
+  const pairs = live
+    .flatMap((row) =>
+      row.projectId
+        ? assignees.filter((a) => a.taskId === row.id).map((a) => ({ row, userId: a.userId }))
+        : [{ row, userId: row.ownerUserId! }]
+    )
+    .filter(({ row, userId }) => !alreadySent.has(`${row.id}:${userId}:${row.dueDate}`))
   if (!pairs.length) return { sent: 0 }
 
   const users = await db
