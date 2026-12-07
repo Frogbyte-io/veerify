@@ -1,0 +1,169 @@
+import { and, eq, isNull } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { user } from '../../server/database/schema/auth'
+import { task as taskTable } from '../../server/database/schema/tasks'
+import { listTaskActivity } from '../../server/services/tasks/activity'
+import { getTaskFollowState } from '../../server/services/tasks/followers'
+import { createNextOccurrence } from '../../server/services/tasks/recurrence'
+import { personalSpace } from '../../server/services/tasks/space'
+import {
+  createPersonalTask,
+  createTask,
+  getTask,
+  moveTaskDetailed,
+  updateTask,
+} from '../../server/services/tasks/tasks'
+import { createTaskSchema } from '../../server/utils/task-input'
+import { taskFixture } from './task-fixtures'
+
+const f = taskFixture('task_recurrence')
+const weekly = { freq: 'weekly' as const, interval: 1 }
+
+async function nextOf(taskId: string) {
+  return db.select().from(taskTable).where(eq(taskTable.previousTaskId, taskId))
+}
+
+describe('recurring tasks (real Postgres)', () => {
+  beforeAll(async () => {
+    await f.setup()
+    // Completion dates are the completing user's calendar date in their reminder timezone.
+    await db
+      .update(user)
+      .set({ settings: { notificationPreferences: { taskReminderTimeZone: 'UTC' } } })
+      .where(eq(user.id, f.ownerId))
+  })
+  afterAll(f.teardown)
+
+  it('completing a repeating task creates the next occurrence in Todo with the same fields and the next dates', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Weekly report',
+      description: 'Send it',
+      type: 'story',
+      priority: 'high',
+      status: 'in_progress',
+      startDate: '2026-12-05',
+      dueDate: '2026-12-07',
+      assigneeIds: [f.memberId],
+      recurrence: createTaskSchema.shape.recurrence.parse(weekly),
+    })
+    expect(created.recurrence).toEqual({ freq: 'weekly', interval: 1, weekdays: [], fromCompletion: false })
+
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
+    const [next] = await nextOf(created.id)
+    expect(next).toMatchObject({
+      projectId: f.proj.id,
+      status: 'todo',
+      title: 'Weekly report',
+      description: 'Send it',
+      type: 'story',
+      priority: 'high',
+      startDate: '2026-12-12',
+      dueDate: '2026-12-14',
+      previousTaskId: created.id,
+      completedAt: null,
+    })
+    expect(next!.number).toBeGreaterThan(created.number)
+    const dto = await getTask(f.proj.id, next!.id)
+    expect(dto?.assignees.map((person) => person.id)).toEqual([f.memberId])
+    expect(dto?.recurrence).toEqual(created.recurrence)
+    expect((await getTaskFollowState(next!.id, f.memberId)).followers.map((p) => p.id).sort()).toEqual(
+      [f.memberId, f.ownerId].sort()
+    )
+    const activity = await listTaskActivity(f.proj.id, next!.id)
+    expect(activity.at(-1)).toMatchObject({ kind: 'created', data: { from: created.key } })
+  })
+
+  it('moving out of Done and back never creates a second occurrence', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Daily',
+      dueDate: '2026-12-07',
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+    })
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'todo' })
+    await moveTaskDetailed(f.proj.id, created.id, { status: 'done' }, f.ownerId)
+    expect(await nextOf(created.id)).toHaveLength(1)
+    expect((await nextOf(created.id))[0]!.dueDate).toBe('2026-12-08')
+  })
+
+  it('two completions racing (a patch and a board move) create exactly one next occurrence', async () => {
+    for (let round = 0; round < 5; round++) {
+      const created = await createTask(f.proj, f.ownerId, {
+        title: `Race ${round}`,
+        dueDate: '2026-12-07',
+        recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+      })
+      await Promise.all([
+        updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' }),
+        moveTaskDetailed(f.proj.id, created.id, { status: 'done' }, f.memberId),
+        updateTask(f.proj.id, created.id, f.memberId, { status: 'done' }),
+      ])
+      expect(await nextOf(created.id)).toHaveLength(1)
+    }
+  })
+
+  it('the unique previous task guard holds without the lock too', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Guarded',
+      dueDate: '2026-12-07',
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+    })
+    const [row] = await db.select().from(taskTable).where(eq(taskTable.id, created.id))
+    // Two transactions that skip the space lock both find no next occurrence; the unique index lets one insert win.
+    const results = await Promise.all(
+      [1, 2].map(() => db.transaction((tx) => createNextOccurrence(tx, row!, { actorUserId: f.ownerId, position: 1 })))
+    )
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(await nextOf(created.id)).toHaveLength(1)
+  })
+
+  it('a deleted next occurrence is not re-created, and tasks without a rule never repeat', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Deleted next',
+      recurrence: { freq: 'daily', interval: 1, weekdays: [], fromCompletion: false },
+    })
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
+    const [next] = await nextOf(created.id)
+    await db.update(taskTable).set({ deletedAt: new Date() }).where(eq(taskTable.id, next!.id))
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'todo' })
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
+    expect(await nextOf(created.id)).toHaveLength(1)
+
+    const plain = await createTask(f.proj, f.ownerId, { title: 'Once' })
+    await updateTask(f.proj.id, plain.id, f.ownerId, { status: 'done' })
+    expect(await nextOf(plain.id)).toHaveLength(0)
+  })
+
+  it('after-done rules count from the completion date; personal tasks repeat in the personal space', async () => {
+    const personal = await createPersonalTask(f.ownerId, {
+      title: 'Water plants',
+      dueDate: '2026-01-01',
+      recurrence: { freq: 'daily', interval: 3, weekdays: [], fromCompletion: true },
+    })
+    await updateTask(personalSpace(f.ownerId), personal.id, f.ownerId, { status: 'done' })
+    const [next] = await nextOf(personal.id)
+    const today = new Date().toISOString().slice(0, 10)
+    const expected = new Date(Date.parse(`${today}T00:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10)
+    expect(next).toMatchObject({ ownerUserId: f.ownerId, projectId: null, dueDate: expected, status: 'todo' })
+  })
+
+  it('records changes of the rule in the activity log', async () => {
+    const created = await createTask(f.proj, f.ownerId, { title: 'Rule changes' })
+    await updateTask(f.proj.id, created.id, f.ownerId, {
+      recurrence: { freq: 'weekly', interval: 2, weekdays: [1, 3], fromCompletion: false },
+    })
+    await updateTask(f.proj.id, created.id, f.ownerId, { recurrence: null })
+    const kinds = (await listTaskActivity(f.proj.id, created.id)).filter((entry) => entry.kind === 'recurrence_changed')
+    expect(kinds.map((entry) => entry.data.to)).toEqual([
+      { freq: 'weekly', interval: 2, weekdays: [1, 3], fromCompletion: false },
+      null,
+    ])
+    const live = await db
+      .select({ id: taskTable.id })
+      .from(taskTable)
+      .where(and(eq(taskTable.previousTaskId, created.id), isNull(taskTable.deletedAt)))
+    expect(live).toHaveLength(0)
+  })
+})

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
+import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
 import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
 import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -17,6 +18,16 @@ const calendarDate = z
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
   }, 'Not a valid date')
 
+/** A repeat rule (`lib/task-recurrence.ts`), stored in its canonical form. */
+const recurrence = z
+  .object({
+    freq: z.enum(RECURRENCE_FREQS),
+    interval: z.number().int().min(1).max(RECURRENCE_INTERVAL_MAX).optional(),
+    weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+    fromCompletion: z.boolean().optional(),
+  })
+  .transform((value) => parseRecurrence(value)!)
+
 const taskFields = {
   title: z.string().trim().min(1, 'Title is required').max(300, 'Title must be 300 characters or fewer'),
   description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
@@ -27,6 +38,7 @@ const taskFields = {
   epicId: z.string().min(1).nullable(),
   startDate: calendarDate.nullable(),
   dueDate: calendarDate.nullable(),
+  recurrence: recurrence.nullable(),
 }
 
 export const TASK_DATES_ORDER_MESSAGE = 'The start date must be on or before the due date'
@@ -52,6 +64,7 @@ const createTaskObject = z.object({
   epicId: taskFields.epicId.optional(),
   startDate: taskFields.startDate.optional(),
   dueDate: taskFields.dueDate.optional(),
+  recurrence: taskFields.recurrence.optional(),
   // Links the new task to this feedback post of the same project.
   feedbackId: z.string().min(1).optional(),
 })

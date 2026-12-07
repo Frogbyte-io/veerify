@@ -31,6 +31,7 @@ import {
 } from '~/server/database/schema/tasks'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
+import { parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import {
   formatEpicKey,
@@ -57,6 +58,7 @@ import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
 import { addTaskFollowers } from './followers'
+import { createNextOccurrence } from './recurrence'
 import { linkTaskFeedback } from './feedback-links'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
@@ -88,6 +90,12 @@ export type TaskDto = {
   startDate: string | null
   /** Calendar date `YYYY-MM-DD`, on or after `startDate`; or null. */
   dueDate: string | null
+  /** Repeat rule; a new occurrence is created when the task is completed. */
+  recurrence: TaskRecurrence | null
+  /** The occurrence this task was created from. */
+  previousTaskId: string | null
+  /** The Inbox conversation the task was created from. */
+  inboxConversationId: string | null
   assignees: { id: string; name: string; image: string | null }[]
   epicId: string | null
   epic: { id: string; key: string; title: string } | null
@@ -173,6 +181,7 @@ function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
     assigneeIds,
     startDate: row.startDate,
     dueDate: row.dueDate,
+    recurrence: row.recurrence,
   }
 }
 
@@ -221,6 +230,9 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     position: row.position,
     startDate: row.startDate ?? null,
     dueDate: row.dueDate ?? null,
+    recurrence: parseRecurrence(row.recurrence),
+    previousTaskId: row.previousTaskId ?? null,
+    inboxConversationId: row.inboxConversationId ?? null,
     assignees: assignees
       .filter((assignee) => assignee.taskId === row.id)
       .map(({ id, name, image }) => ({ id, name, image })),
@@ -300,6 +312,7 @@ export async function createTaskDetailed(
         epicId: input.epicId ?? null,
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
+        recurrence: input.recurrence ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -350,6 +363,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
         priority: input.priority ?? 'none',
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
+        recurrence: input.recurrence ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -476,6 +490,7 @@ export async function updateTask(
       .where(eq(task.id, taskId))
       .returning()
     changed.status = updated!.status !== existing.status
+    if (changed.status && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     if (assigneeIds) {
       addedAssigneeIds = assigneeIds.filter((id) => !current.includes(id))
       const removed = current.filter((id) => !assigneeIds.includes(id))
@@ -573,6 +588,7 @@ export async function moveTaskDetailed(
       .where(eq(task.id, taskId))
       .returning()
     statusChanged = existing.status !== input.status
+    if (statusChanged && input.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     if (statusChanged) {
       await recordTaskActivity(tx, taskId, actorUserId, [
         { kind: 'status_changed', data: { from: existing.status, to: input.status } },
@@ -582,6 +598,13 @@ export async function moveTaskDetailed(
   })
 
   return { task: await taskToDto(space, row), statusChanged }
+}
+
+/** A recurring task just moved into Done: its next occurrence goes to the end of Todo in the same space. */
+async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
+  if (!completed.recurrence) return
+  const position = positionBetween(await lastPosition(tx, space, 'todo'), null)
+  await createNextOccurrence(tx, completed, { actorUserId, position })
 }
 
 export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {

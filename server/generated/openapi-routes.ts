@@ -18232,6 +18232,43 @@ export const openapiPaths = {
                   "nullable": true,
                   "description": "Calendar date YYYY-MM-DD, on or after startDate; null clears it"
                 },
+                "recurrence": {
+                  "type": "object",
+                  "nullable": true,
+                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. null stops repeating.",
+                  "required": [
+                    "freq"
+                  ],
+                  "properties": {
+                    "freq": {
+                      "type": "string",
+                      "enum": [
+                        "daily",
+                        "weekly",
+                        "monthly"
+                      ]
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99,
+                      "default": 1
+                    },
+                    "weekdays": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6
+                      },
+                      "description": "Weekly only: 0 = Sunday ... 6 = Saturday"
+                    },
+                    "fromCompletion": {
+                      "type": "boolean",
+                      "description": "Count from the completion date instead of the due date"
+                    }
+                  }
+                },
                 "feedbackId": {
                   "type": "string",
                   "description": "Links the new task to this feedback post of the project"
@@ -18467,6 +18504,43 @@ export const openapiPaths = {
                   "format": "date",
                   "nullable": true,
                   "description": "Calendar date YYYY-MM-DD, on or after startDate; null clears it"
+                },
+                "recurrence": {
+                  "type": "object",
+                  "nullable": true,
+                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. null stops repeating.",
+                  "required": [
+                    "freq"
+                  ],
+                  "properties": {
+                    "freq": {
+                      "type": "string",
+                      "enum": [
+                        "daily",
+                        "weekly",
+                        "monthly"
+                      ]
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99,
+                      "default": 1
+                    },
+                    "weekdays": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6
+                      },
+                      "description": "Weekly only: 0 = Sunday ... 6 = Saturday"
+                    },
+                    "fromCompletion": {
+                      "type": "boolean",
+                      "description": "Count from the completion date instead of the due date"
+                    }
+                  }
                 }
               }
             }
