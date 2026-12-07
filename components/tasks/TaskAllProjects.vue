@@ -139,6 +139,8 @@ export default {
     // A view named in the URL: its filters decide the first load.
     if (this.activeViewId) {
       await views
+      // Left while the views loaded: nothing may subscribe after unmount.
+      if (this.$.isUnmounted) return
       this.filters = this.viewStateFromRoute()
     }
     this.started = true
