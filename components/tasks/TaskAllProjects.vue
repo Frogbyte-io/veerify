@@ -160,7 +160,8 @@ export default {
     async refresh() {
       if (this.loading) return
       const request = ++this.request
-      this.loadingMore = false
+      // Load more waits: its rows would be replaced by this refresh's answer.
+      this.loadingMore = true
       try {
         const data = await rereadTaskPages(
           (offset, limit) =>
@@ -173,6 +174,8 @@ export default {
         this.refreshError = null
       } catch (err) {
         if (request === this.request) this.refreshError = apiErrorMessage(err, 'Could not refresh tasks')
+      } finally {
+        if (request === this.request) this.loadingMore = false
       }
     },
 
