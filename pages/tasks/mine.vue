@@ -192,8 +192,17 @@ export default {
     if (this.unregisterReconnect) this.unregisterReconnect()
   },
   methods: {
+    /**
+     * Applies a filter now and records it in the URL. The URL watcher catches up later, so a second change made
+     * before it does still starts from this one (and the watcher then finds nothing new).
+     */
     setFilter(name, value) {
-      this.$router.replace({ query: myTaskFiltersToQuery({ ...this.filters, [name]: value }) })
+      const next = { ...this.filters, [name]: value }
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      this.filters = next
+      this.$router.replace({ query: myTaskFiltersToQuery(next) })
+      // Grouping is only how the list is shown.
+      if (name !== 'group') this.load()
     },
 
     projectLabel(option) {
