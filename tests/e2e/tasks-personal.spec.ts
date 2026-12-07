@@ -76,6 +76,10 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
   // The first page of a fresh dev server can wait for Vite's dependency optimisation.
   await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: 90_000 })
   await expect(page.getByTestId('tasks-filter-assignee')).toHaveCount(0)
+  // Tasks is on in a project the user can open, so You lists both entries.
+  const sidebar = page.getByTestId('app-sidebar')
+  await expect(sidebar.getByRole('link', { name: 'My tasks', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'Personal tasks', exact: true })).toBeVisible()
   await expect(page.getByTestId('tasks-new')).toBeEnabled()
 
   await page.locator('body').press('n')
@@ -197,6 +201,18 @@ test('All projects shows every project tasks grouped by project, without persona
     await expect(page.getByTestId(`task-group-${projectB}`).getByTestId(`task-row-${inB.key}`)).toBeVisible()
     await expect(page.getByTestId('task-group-personal')).toHaveCount(0)
     await expect(page.getByTestId('tasks-all-projects')).not.toContainText(`Fix the server ${RUN}`)
+    // A combined list, not a board.
+    await expect(page.getByTestId('tasks-view-board')).toHaveCount(0)
+
+    // Opening a task keeps the session in All projects, so Back returns to the combined list.
+    await page.getByTestId(`task-row-link-${inB.key}`).click()
+    await expect(page.getByTestId('task-title')).toHaveValue(`In B ${RUN}`, { timeout: 30_000 })
+    await page.getByRole('link', { name: 'Back to tasks' }).click()
+    await expect(page).toHaveURL(/\/tasks$/)
+    await expect(page.getByTestId(`task-group-${projectA}`)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId(`task-group-${projectB}`)).toBeVisible()
+    const active = await (await page.request.get('/api/projects/active')).json()
+    expect(active.data.scope).toBe('all')
   } finally {
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
   }
@@ -243,4 +259,9 @@ test('a personal task moves into a project (old key redirects) and back', async 
   await page.goto(`/tasks/${projectKey}`, { waitUntil: 'domcontentloaded' })
   await expect(page).toHaveURL(new RegExp(`/tasks/${backKey}$`), { timeout: 30_000 })
   await expect(page.getByTestId('task-personal-note')).toBeVisible({ timeout: 30_000 })
+
+  // A link that named the old project (from My tasks or All projects) follows the task too.
+  await page.goto(`/tasks/${projectKey}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
+  await expect(page).toHaveURL(new RegExp(`/tasks/${backKey}$`), { timeout: 30_000 })
+  await expect(page.getByTestId('task-title')).toHaveValue(`Round trip ${RUN}`, { timeout: 30_000 })
 })
