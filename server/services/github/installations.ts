@@ -321,16 +321,18 @@ function detailsOf(installation: AppInstallation): {
  */
 interface Checkpoint {
   checkedAt: Date
+  // The linked row itself: an unlink and relink in between makes a new row whose revision can match by chance.
+  rowId: string | null
   accessRevision: number | null
 }
 
 async function checkpoint(installationId: number): Promise<Checkpoint> {
   const checkedAt = new Date()
   const [row] = await db
-    .select({ accessRevision: githubInstallation.repositoryAccessRevision })
+    .select({ id: githubInstallation.id, accessRevision: githubInstallation.repositoryAccessRevision })
     .from(githubInstallation)
     .where(eq(githubInstallation.installationId, installationId))
-  return { checkedAt, accessRevision: row?.accessRevision ?? null }
+  return { checkedAt, rowId: row?.id ?? null, accessRevision: row?.accessRevision ?? null }
 }
 
 async function linkInstallation(
@@ -409,7 +411,7 @@ async function linkInstallation(
     // A switch to all repositories seen here first (before its webhook) restores lost connections, like the webhook.
     // But only if no webhook changed repository access since GitHub was read: then GitHub's answer is older than the
     // webhook's state, which wins (a stale `all` must not clear a newer removal).
-    if (existing.repositoryAccessRevision === checked.accessRevision) {
+    if (existing.id === checked.rowId && existing.repositoryAccessRevision === checked.accessRevision) {
       await applyRepositorySelection(tx, existing, repositorySelection)
     }
     return 'connected'
