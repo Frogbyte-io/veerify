@@ -4,7 +4,8 @@ import { vi } from 'vitest'
 /**
  * A fake GitHub for tests: a test App config (fresh RSA key) and a `fetch` stub that answers by method + path.
  * No real GitHub, key or secret is ever used. Tests build their config from `TEST_GITHUB_ENV` (never from
- * `process.env`, which may hold a real dev App), and `stubGithubEnv()` overrides every GitHub variable.
+ * `process.env`, which may hold a real dev App), and `stubGithubEnv()` overrides every GitHub App variable and
+ * GitHub URL (not the older OAuth login's `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, which the App code never reads).
  */
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 

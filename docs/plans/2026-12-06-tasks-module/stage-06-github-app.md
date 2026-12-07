@@ -136,8 +136,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   `/api/tasks/projects/{projectId}/github` reads the project's workspace status; the three App endpoints under
   `/api/github/app/…` are called or redirected to by GitHub.
 - **Repo connections (06B):** `github_repo_connection` (`id`, `project_id`, `installation_row_id`, `repo_id`,
-  `repo_full_name`, `label_filter`, `is_default`, `auto_import` (stored now, used in 07), `position`,
-  `access_lost_at`, timestamps; unique `(project_id, repo_id)`; partial unique `(repo_id) where is_default`).
+  `repo_full_name`, `label_filter`, `is_default`, `access_lost_at`, timestamps (no `position` or `auto_import`: see
+  the 06B decisions below); unique `(project_id, repo_id)`; partial unique `(repo_id) where is_default`).
   - The client sends a repository id only; the server finds it among the repositories of an installation linked to
     the **project's** workspace, listed with that installation's token (`GET /installation/repositories`, paged). A
     repository GitHub does not list is 404. One App installation per GitHub account and one workspace per
@@ -145,7 +145,7 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   - The first connection of a repository becomes its default; making another one default moves the flag in one
     transaction; disconnecting the default passes it to the oldest remaining connection.
   - Label filters match one label name, case-insensitively, trimmed.
-  - `routeIssue(connections, labels)`: label-filter matches in connection order (`position`, then created), the
+  - `routeIssue(connections, labels)`: label-filter matches in connection order (`created_at`, then `id`), the
     first wins and the rest are returned for logging; otherwise the default; otherwise nobody. Connections of
     projects with Tasks off, or whose repo access was lost, are skipped.
   - A repository removed from the installation marks its connections `access_lost_at` (shown as a warning);
@@ -347,8 +347,8 @@ test `tests/github-app-config.test.ts`.
   repositories is 404; a suspension detected only under the installation lock, after the listing, is 409.
 - **Locking:** every connection write (connect, label filter, make default, disconnect) runs in one transaction that
   first locks the `github_installation` row (`for update`; all writes for that installation's repositories
-  serialize, which keeps the one-default rule under concurrency), checks the installation still exists and is not
-  suspended, then locks the caller's `member` and `project_member` rows and the project (`for share`) and re-checks
+  serialize, which keeps the one-default rule under concurrency), checks the installation still exists and (except
+  for disconnect) is not suspended, then locks the caller's `member` and `project_member` rows and the project (`for share`) and re-checks
   that the caller is a project admin and Tasks is on. A demotion or a disconnected installation during the GitHub
   listing therefore never writes.
 - **Repository access revision:** `github_installation.repository_access_revision` (migration `0088`) is bumped by
