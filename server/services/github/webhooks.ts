@@ -1,7 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '~/server/database/schema/github'
+import {
+  githubInstallation,
+  githubInstallationState,
+  githubRepoConnection,
+  githubWebhookDelivery,
+} from '~/server/database/schema/github'
 import { forgetInstallationTokens } from './tokens'
 
 /**
@@ -50,6 +55,60 @@ function accountDetails(installation: InstallationPayload) {
 }
 
 const LIFECYCLE_ACTIONS = new Set(['deleted', 'suspend', 'unsuspend'])
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+function repositoryIds(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  return value.map((repo) => safeId((repo as { id?: unknown })?.id)).filter((id): id is number => id !== null)
+}
+
+/**
+ * Repository access of a linked installation's connections (Stage 06B): repositories removed from the installation
+ * on GitHub mark their connections `access_lost_at`; added ones (or the installation switching to all repositories)
+ * clear it. Connections stay, so a project's setup survives a removal made by mistake.
+ */
+async function markRepositoryAccess(
+  tx: Tx,
+  installationRowId: string,
+  event: string,
+  action: string | null,
+  payload: Record<string, unknown>
+) {
+  const now = new Date()
+  const installation = payload.installation as InstallationPayload | undefined
+  if (installation?.repository_selection === 'all') {
+    await tx
+      .update(githubRepoConnection)
+      .set({ accessLostAt: null, updatedAt: now })
+      .where(
+        and(eq(githubRepoConnection.installationRowId, installationRowId), isNotNull(githubRepoConnection.accessLostAt))
+      )
+  }
+  if (event !== 'installation_repositories') return
+  const removed = repositoryIds(payload.repositories_removed)
+  const added = repositoryIds(payload.repositories_added)
+  if (action === 'removed' && removed.length) {
+    await tx
+      .update(githubRepoConnection)
+      .set({ accessLostAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(githubRepoConnection.installationRowId, installationRowId),
+          inArray(githubRepoConnection.repoId, removed),
+          isNull(githubRepoConnection.accessLostAt)
+        )
+      )
+  }
+  if (action === 'added' && added.length) {
+    await tx
+      .update(githubRepoConnection)
+      .set({ accessLostAt: null, updatedAt: now })
+      .where(
+        and(eq(githubRepoConnection.installationRowId, installationRowId), inArray(githubRepoConnection.repoId, added))
+      )
+  }
+}
 
 function suspendedAtOf(installation: InstallationPayload, fallback: Date): Date {
   const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : fallback
@@ -119,6 +178,7 @@ export async function handleWebhookDelivery(input: {
       .update(githubInstallation)
       .set({ ...update, updatedAt: new Date() })
       .where(eq(githubInstallation.id, row.id))
+    await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
     return action === 'suspend' ? row.id : false
   })
 
