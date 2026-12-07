@@ -1,5 +1,4 @@
 import { betterAuth } from 'better-auth'
-import { decryptOAuthToken } from 'better-auth/oauth2'
 import { APIError } from 'better-auth/api'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { magicLink, multiSession, organization, testUtils, twoFactor } from 'better-auth/plugins'
@@ -74,7 +73,11 @@ const githubApp = readGithubAppConfig()
 function storedTokenReader(context: unknown) {
   const authContext = (context as { context?: unknown } | null)?.context
   if (!authContext) return undefined
-  return (stored: string) => decryptOAuthToken(stored, authContext as Parameters<typeof decryptOAuthToken>[1])
+  return async (stored: string) => {
+    // Loaded on first use: keeps better-auth's OAuth helpers out of every import of this module.
+    const { decryptOAuthToken } = await import('better-auth/oauth2')
+    return decryptOAuthToken(stored, authContext as Parameters<typeof decryptOAuthToken>[1])
+  }
 }
 
 function resolveInvitationBaseUrl(request?: Request) {
