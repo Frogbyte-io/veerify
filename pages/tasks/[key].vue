@@ -458,7 +458,19 @@ export default {
         if (typeof project === 'string' && project) {
           // As typed: the server matches keys in any case, and ids are case-sensitive.
           const ref = encodeURIComponent(String(this.$route.params.key || ''))
-          const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          let response
+          try {
+            response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          } catch (err) {
+            // Not there (any more): the task may have moved since this link was made. Follow it there.
+            const status = apiErrorStatus(err)
+            if (epoch !== this.taskEpoch || project === PERSONAL_SPACE || (status !== 404 && status !== 403)) throw err
+            const moved = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`, {
+              query: { project },
+            }).catch(() => null)
+            if (epoch !== this.taskEpoch || !moved) throw err
+            return this.showResolved(moved.data)
+          }
           if (epoch !== this.taskEpoch) return null
           this.taskId = response.data.id
           // `?project=personal` names the caller's own personal space.
@@ -466,20 +478,7 @@ export default {
         }
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
         if (epoch !== this.taskEpoch) return null
-        if (response.data.key !== this.routeKey) {
-          // A key the task left behind (it moved): show it under its current key, in the project the server
-          // found it in (that key may mean another task in the active workspace).
-          const query = { ...this.$route.query }
-          if (response.data.projectId === PERSONAL_SPACE) delete query.project
-          else query.project = response.data.projectId
-          this.redirecting = true
-          const failure = await navigateTo({ path: `/tasks/${response.data.key}`, query }, { replace: true })
-          if (!failure) return null
-          // The navigation did not happen: show the task here under the key as typed.
-          this.redirecting = false
-        }
-        this.taskId = response.data.taskId
-        return response.data.projectId
+        return this.showResolved(response.data)
       } catch (err) {
         if (epoch !== this.taskEpoch) return null
         if (apiErrorStatus(err) === 404 || (project && apiErrorStatus(err) === 403)) {
@@ -488,6 +487,25 @@ export default {
         }
         throw err
       }
+    },
+
+    /**
+     * A resolved key (`{ projectId, taskId, key }`). A key the task left behind (it moved) goes to the current
+     * key, in the project the server found it in (that key may mean another task in the active workspace).
+     */
+    async showResolved(found) {
+      if (found.key !== this.routeKey) {
+        const query = { ...this.$route.query }
+        if (found.projectId === PERSONAL_SPACE) delete query.project
+        else query.project = found.projectId
+        this.redirecting = true
+        const failure = await navigateTo({ path: `/tasks/${found.key}`, query }, { replace: true })
+        if (!failure) return null
+        // The navigation did not happen: show the task here under the key as typed.
+        this.redirecting = false
+      }
+      this.taskId = found.taskId
+      return found.projectId
     },
 
     async loadTasksData() {

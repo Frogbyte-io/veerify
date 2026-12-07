@@ -19749,6 +19749,14 @@ export const openapiPaths = {
             "type": "string",
             "description": "Task key, e.g. VEER-31"
           }
+        },
+        {
+          "in": "query",
+          "name": "project",
+          "schema": {
+            "type": "string",
+            "description": "A project id from a link that names the key's project: the key is looked up in that project only (following it if the task has moved since), instead of in the active workspace\n"
+          }
         }
       ],
       "responses": {

@@ -20,6 +20,13 @@
  *         name: ref
  *         required: true
  *         schema: { type: string, description: "Task key, e.g. VEER-31" }
+ *       - in: query
+ *         name: project
+ *         schema:
+ *           type: string
+ *           description: >
+ *             A project id from a link that names the key's project: the key is looked up in that project only
+ *             (following it if the task has moved since), instead of in the active workspace
  *     responses:
  *       200: { description: "`{ projectId, taskId, key }`; `projectId` is personal for a personal task, `key` is the current key" }
  *       401: { description: Not authenticated }
@@ -31,10 +38,12 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
+  const project = getQuery(event).project
   const found = await resolveTaskKey(
     session.user.id,
     session.session.activeOrganizationId ?? null,
-    getRouterParam(event, 'ref') ?? ''
+    getRouterParam(event, 'ref') ?? '',
+    typeof project === 'string' && project ? { projectId: project } : {}
   )
   if (!found) {
     throw createError({
