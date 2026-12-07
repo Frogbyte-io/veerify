@@ -77,8 +77,11 @@ const taskViewsMixin = {
       this.$router.replace({ query: viewQuery(this.taskViewScope, state, this.viewBase, this.activeViewId) })
     },
 
-    /** `quiet`: a view of the URL that is gone leaves without a toast (the caller already said why). */
-    async loadTaskViews(this: Host, options: { quiet?: boolean } = {}) {
+    /**
+     * `quiet`: a view of the URL that is gone leaves without a toast (the caller already said why). `replace`: the
+     * tabs shown belong elsewhere (another workspace), so a failed load clears them instead of keeping them.
+     */
+    async loadTaskViews(this: Host, options: { quiet?: boolean; replace?: boolean } = {}) {
       const target: ViewTarget | null = this.taskViewTarget()
       const request = ++this.taskViewsRequest
       if (!target) {
@@ -92,6 +95,10 @@ const taskViewsMixin = {
         views = response?.data || []
       } catch {
         // Tabs are extra: the page works without them, and a view in the URL stays until the list is known.
+        if (options.replace && request === this.taskViewsRequest) {
+          this.taskViews = []
+          this.taskViewsLoaded = false
+        }
         return
       }
       if (request !== this.taskViewsRequest) return
