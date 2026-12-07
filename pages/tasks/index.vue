@@ -386,13 +386,15 @@ export default {
     '$route.query.new': 'openCreateFromQuery',
     'project.id'(id, previous) {
       this.resetBoardMoves()
-      // Views belong to one project: the old project's tabs go (a view of it in the URL is dropped once the new
-      // project's views are in).
+      if (!previous) return
+      // Views and epics belong to one project: the old project's tabs go, and its view and epic filter leave the
+      // URL quietly (they would empty the new board). The new project's views load on their own.
       this.taskViews = []
       this.taskViewsLoaded = false
-      this.taskViewsRequest++
-      // Epics belong to one project: an epic filter from the old one would empty the new board.
-      if (previous && this.filters.epic && this.filters.epic !== 'none') this.setFilter('epic', '')
+      const query = { ...this.$route.query }
+      delete query.view
+      if (typeof query.epic === 'string' && query.epic !== 'none') delete query.epic
+      if (JSON.stringify(query) !== JSON.stringify(this.$route.query)) this.$router.replace({ query })
     },
     // All projects or a switched-off tool hides the board, even when the project stays the same.
     gate(value) {
