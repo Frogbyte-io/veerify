@@ -47,6 +47,12 @@ export function requireFakeGithubApp() {
     if (process.env.PLAYWRIGHT_BASE_URL) throw new Error(`${reason}: PLAYWRIGHT_BASE_URL is set`)
     const context = await playwrightRequest.newContext({ baseURL: test.info().project.use.baseURL })
     const deliveryId = `e2e-guard-${randomUUID()}`
+    // Not imported at the top: playwright.config.ts loads this module and must not open a database pool.
+    const [{ db }, { githubWebhookDelivery }, { eq }] = await Promise.all([
+      import('./db'),
+      import('../../../server/database/schema/github'),
+      import('drizzle-orm'),
+    ])
     try {
       const body = JSON.stringify({ zen: 'Guard the fake App.', hook_id: 0 })
       const response = await context.post('/api/github/app/webhook', {
@@ -57,16 +63,24 @@ export function requireFakeGithubApp() {
           'x-hub-signature-256': signGithubWebhook(body),
         },
         data: body,
+        // A redirect (a proxy, a login page) is never the webhook route answering.
+        maxRedirects: 0,
       })
       if (response.status() !== 200) throw new Error(`${reason}: the server answered ${response.status()}`)
+      const answer = await response.json().catch(() => null)
+      if (answer?.success !== true || answer?.data?.result !== 'processed') {
+        throw new Error(`${reason}: the webhook route did not process the signed ping`)
+      }
+      // The server under test recorded exactly this run's ping, in the database this run uses.
+      const recorded = await db
+        .select({ event: githubWebhookDelivery.event })
+        .from(githubWebhookDelivery)
+        .where(eq(githubWebhookDelivery.deliveryId, deliveryId))
+      if (recorded.length !== 1 || recorded[0].event !== 'ping') {
+        throw new Error(`${reason}: the signed ping was not recorded in this run's database`)
+      }
     } finally {
       await context.dispose()
-      // Not imported at the top: playwright.config.ts loads this module and must not open a database pool.
-      const [{ db }, { githubWebhookDelivery }, { eq }] = await Promise.all([
-        import('./db'),
-        import('../../../server/database/schema/github'),
-        import('drizzle-orm'),
-      ])
       await db.delete(githubWebhookDelivery).where(eq(githubWebhookDelivery.deliveryId, deliveryId))
     }
   })
