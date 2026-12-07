@@ -5,13 +5,14 @@
     <div v-if="loading" class="space-y-2">
       <Skeleton v-for="n in 2" :key="n" class="h-16 w-full" />
     </div>
-    <p v-else-if="error" class="text-sm text-destructive">
+    <p v-else-if="!comments.length && !error" class="text-sm text-muted-foreground">No comments yet.</p>
+    <!-- A failed refresh keeps the comments (and an open edit) shown, with Retry above them. -->
+    <p v-if="!loading && error" class="text-sm text-destructive">
       {{ error }} <button type="button" class="underline" @click="load()">Retry</button>
     </p>
-    <p v-else-if="!comments.length" class="text-sm text-muted-foreground">No comments yet.</p>
 
     <article
-      v-for="comment in loading || error ? [] : comments"
+      v-for="comment in loading ? [] : comments"
       :key="comment.id"
       class="space-y-2 rounded-lg border p-3"
       :data-testid="`task-comment-${comment.id}`"
@@ -60,12 +61,13 @@
       <TaskMentionTextarea
         v-model="draft"
         :members="members"
+        :disabled="posting"
         placeholder="Write a comment. Type @ to mention someone."
         testid="task-comment-input"
       />
       <div class="flex items-center justify-between gap-3">
         <label class="flex items-center gap-2 text-xs text-muted-foreground">
-          <Switch v-model="internal" data-testid="task-comment-internal" />
+          <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
           Internal (never leaves Veerify)
         </label>
         <Button type="submit" size="sm" :disabled="posting || !draft.trim()" data-testid="task-comment-submit">
@@ -105,6 +107,8 @@ export default {
   },
   watch: {
     api() {
+      this.comments = []
+      this.error = null
       this.loading = true
       this.editing = null
       this.load()
@@ -151,9 +155,9 @@ export default {
       const sent = { body: this.draft, internal: this.internal }
       try {
         await $fetch(`${this.api}/comments`, { method: 'POST', body: sent })
-        // Drop the sent text but keep anything typed after it while the comment was being sent.
-        if (this.draft.startsWith(sent.body)) this.draft = this.draft.slice(sent.body.length).trimStart()
-        if (!this.draft && this.internal === sent.internal) this.internal = false
+        // The composer is locked while sending, so what it holds is what was sent.
+        this.draft = ''
+        this.internal = false
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the comment'))
