@@ -193,6 +193,12 @@ describe('recurring tasks (real Postgres)', () => {
     // Resending February's unchanged due date keeps the series on the 31st.
     const { task: resent } = await updateTask(f.proj.id, february!.id, f.ownerId, { dueDate: '2027-02-28' })
     expect(resent.recurrence?.monthDay).toBe(31)
+    // So does resending the same rule along with it.
+    const { task: resentRule } = await updateTask(f.proj.id, february!.id, f.ownerId, {
+      dueDate: '2027-02-28',
+      recurrence: { freq: 'monthly', interval: 1, weekdays: [], fromCompletion: false, monthDay: null },
+    })
+    expect(resentRule.recurrence?.monthDay).toBe(31)
 
     // The user moves the due date: the rule follows it, and that is not logged as a rule change.
     const { task: moved } = await updateTask(f.proj.id, march!.id, f.ownerId, { dueDate: '2027-03-15' })
@@ -202,6 +208,19 @@ describe('recurring tasks (real Postgres)', () => {
     expect(kinds).not.toContain('recurrence_changed')
     // A client cannot set the anchor itself.
     expect(createTaskSchema.shape.recurrence.parse({ freq: 'monthly', monthDay: 3 } as never)?.monthDay).toBeNull()
+  })
+
+  it('a monthly series whose due date was cleared takes its new day from the next due date', async () => {
+    const created = await createTask(f.proj, f.ownerId, {
+      title: 'Cleared month end',
+      dueDate: '2027-01-31',
+      recurrence: createTaskSchema.shape.recurrence.parse({ freq: 'monthly' }),
+    })
+    await updateTask(f.proj.id, created.id, f.ownerId, { dueDate: null })
+    await updateTask(f.proj.id, created.id, f.ownerId, { status: 'done' })
+    const [next] = await nextOf(created.id)
+    expect(next!.dueDate).toBeTruthy()
+    expect(next!.recurrence).toMatchObject({ monthDay: Number(next!.dueDate!.slice(8, 10)) })
   })
 
   it('records changes of the rule in the activity log', async () => {

@@ -633,10 +633,21 @@ function recurrenceUpdate(
   fields: { recurrence?: TaskRecurrence | null; dueDate?: string | null }
 ): { recurrence?: TaskRecurrence | null } {
   const dueDate = fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
+  const rule = parseRecurrence(existing.recurrence)
   if (fields.recurrence !== undefined) {
+    // The same rule resent with an unchanged due date keeps its anchor (a 31st series stays on the 31st in February).
+    const next = fields.recurrence
+    const same =
+      next &&
+      rule &&
+      dueDate === existing.dueDate &&
+      next.freq === rule.freq &&
+      next.interval === rule.interval &&
+      next.fromCompletion === rule.fromCompletion &&
+      next.weekdays.join() === rule.weekdays.join()
+    if (same) return { recurrence: rule }
     return { recurrence: fields.recurrence ? anchorRecurrence(fields.recurrence, dueDate) : null }
   }
-  const rule = parseRecurrence(existing.recurrence)
   // Only a due date that actually changes moves the anchor: resending 28 Feb keeps a 31st series on the 31st.
   if (fields.dueDate && fields.dueDate !== existing.dueDate && rule?.freq === 'monthly') {
     return { recurrence: anchorRecurrence(rule, fields.dueDate) }

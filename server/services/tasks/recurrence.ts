@@ -55,8 +55,8 @@ export async function createNextOccurrence(
       position: options.position,
       startDate: dates.startDate,
       dueDate: dates.dueDate,
-      // The anchor day carries over; a monthly rule made before the task had a due date takes it now.
-      recurrence: rule.monthDay ? rule : anchorRecurrence(rule, dates.dueDate),
+      // The anchor day carries over while the series has a due date; one made or cleared without one takes the new date.
+      recurrence: rule.monthDay && completed.dueDate ? rule : anchorRecurrence(rule, dates.dueDate),
       previousTaskId: completed.id,
       createdByUserId: options.actorUserId,
     })
