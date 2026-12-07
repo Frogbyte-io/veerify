@@ -62,6 +62,11 @@ const taskViewsMixin = {
     },
   },
 
+  // A tabs answer that lands after the page left must not touch the next page's URL.
+  beforeUnmount(this: Host) {
+    this.taskViewsRequest++
+  },
+
   methods: {
     /** The page state the URL asks for: the open view (or the default) with the URL's changes on top. */
     viewStateFromRoute(this: Host): ViewState {

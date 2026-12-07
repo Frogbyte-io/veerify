@@ -33,4 +33,18 @@ describe('loadTaskViews', () => {
     expect(self.taskViews).toEqual([])
     expect(self.taskViewsLoaded).toBe(false)
   })
+
+  it('drops an answer that lands after the page unmounted', async () => {
+    let answer: (value: unknown) => void = () => {}
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    )
+    const self = host()
+    const loading = methods.loadTaskViews.call(self)
+    ;(taskViewsMixin as unknown as { beforeUnmount: () => void }).beforeUnmount.call(self)
+    answer({ data: [{ id: 'late' }] })
+    await loading
+    expect(self.taskViews).toEqual([{ id: 'old-workspace-view' }])
+  })
 })
