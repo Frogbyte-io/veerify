@@ -192,13 +192,27 @@ async function requireEditableView(userId: string, viewId: string) {
   return found
 }
 
+/**
+ * The row as it was authorized: same workspace, scope and project, and for anyone but its creator still shared. A
+ * view made private or moved meanwhile matches nothing, so the write answers 404 instead of landing anyway.
+ */
+function authorizedRowWhere(row: TaskViewRow, userId: string): SQL {
+  return and(
+    eq(taskView.id, row.id),
+    eq(taskView.organizationId, row.organizationId),
+    eq(taskView.scope, row.scope),
+    row.projectId ? eq(taskView.projectId, row.projectId) : isNull(taskView.projectId),
+    row.ownerUserId === userId ? eq(taskView.ownerUserId, userId) : eq(taskView.visibility, 'workspace')
+  ) as SQL
+}
+
 export async function updateTaskView(userId: string, viewId: string, patch: TaskViewPatch): Promise<TaskViewDto> {
   const found = await requireEditableView(userId, viewId)
   const values: Partial<typeof taskView.$inferInsert> = { updatedAt: new Date() }
   if (patch.name !== undefined) values.name = patch.name
   if (patch.visibility !== undefined) values.visibility = patch.visibility
   if (patch.config !== undefined) values.config = parseViewConfig(found.row.scope as TaskViewScope, patch.config)
-  const [row] = await db.update(taskView).set(values).where(eq(taskView.id, viewId)).returning()
+  const [row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
   if (!row) viewNotFound()
   // Re-shared as private by an admin: it is the owner's alone from now on.
   const organizationRole = await getOrganizationRole(row.organizationId, userId)
@@ -206,6 +220,7 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
 }
 
 export async function deleteTaskView(userId: string, viewId: string): Promise<void> {
-  await requireEditableView(userId, viewId)
-  await db.delete(taskView).where(eq(taskView.id, viewId))
+  const found = await requireEditableView(userId, viewId)
+  const deleted = await db.delete(taskView).where(authorizedRowWhere(found.row, userId)).returning({ id: taskView.id })
+  if (!deleted.length) viewNotFound()
 }

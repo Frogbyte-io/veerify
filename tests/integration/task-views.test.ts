@@ -97,6 +97,14 @@ describe('saved task views (real Postgres)', () => {
     expect(after?.config.filters.type).toBe('bug')
   })
 
+  it('once its creator makes a shared view private, the admin update and delete are 404 and change nothing', async () => {
+    const view = await createTaskView(f.memberId, { project: proj }, shared)
+    await updateTaskView(f.memberId, view.id, { visibility: 'private' })
+    expect(await statusOf(updateTaskView(f.ownerId, view.id, { name: 'Taken' }))).toBe(404)
+    expect(await statusOf(deleteTaskView(f.ownerId, view.id))).toBe(404)
+    expect(await getTaskView(f.memberId, view.id)).toMatchObject({ name: 'Bugs', visibility: 'private' })
+  })
+
   it('a workspace admin can rename, re-share and delete a member shared view', async () => {
     const view = await createTaskView(f.memberId, { project: proj }, shared)
     const renamed = await updateTaskView(f.ownerId, view.id, { name: 'Renamed by admin' })
