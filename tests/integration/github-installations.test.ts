@@ -1,10 +1,10 @@
-import { randomInt } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { randomInt, randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member } from '../../server/database/schema/auth'
-import { githubInstallation } from '../../server/database/schema/github'
+import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '../../server/database/schema/github'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { newInstallState, type InstallState } from '../../server/services/github/install-state'
 import {
@@ -17,6 +17,7 @@ import {
   startInstall,
   unlinkInstallation,
 } from '../../server/services/github/installations'
+import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { mockGithubFetch, TEST_GITHUB_APP_ID, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { taskFixture } from './task-fixtures'
 
@@ -80,8 +81,31 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     return db.select().from(githubInstallation).where(eq(githubInstallation.installationId, installationId))
   }
 
+  // Installations whose lifecycle webhooks arrive during the install flow (S12).
+  const lifeIds = Array.from({ length: 4 }, () => randomInt(1e12, 2 ** 47))
+  const deliveries: string[] = []
+
+  function lifecycleWebhook(installationId: number, action: 'deleted' | 'suspend' | 'unsuspend') {
+    const deliveryId = randomUUID()
+    deliveries.push(deliveryId)
+    return handleWebhookDelivery({
+      deliveryId,
+      event: 'installation',
+      payload: {
+        action,
+        installation: { id: installationId, suspended_at: action === 'suspend' ? '2026-12-07T10:00:00Z' : null },
+      },
+    })
+  }
+
   beforeAll(fx.setup)
-  afterAll(fx.teardown)
+  afterAll(async () => {
+    await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
+    await db
+      .delete(githubInstallationState)
+      .where(inArray(githubInstallationState.installationId, [...ids, ...lifeIds]))
+    await fx.teardown()
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -235,6 +259,55 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     }
     await expect(finishVerifiedInstall(config, verified, fx.ownerId, 'flow')).resolves.toBe('denied')
     expect(await rows(ids[3])).toHaveLength(0)
+  })
+
+  it('refuses an installation GitHub reported deleted before it was ever linked', async () => {
+    await expect(lifecycleWebhook(lifeIds[0], 'deleted')).resolves.toBe('processed')
+    fakeGithub({ userInstallations: [lifeIds[0]] })
+    const state = pending(fx.ownerId, lifeIds[0])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('removed')
+    expect(await rows(lifeIds[0])).toHaveLength(0)
+  })
+
+  it('refuses an installation deleted on GitHub while the flow was checking it', async () => {
+    // GitHub still reads it as active; the delete webhook commits between that read and the link.
+    fakeGithub({
+      userInstallations: [lifeIds[1]],
+      duringGithubCheck: () => lifecycleWebhook(lifeIds[1], 'deleted').then(() => undefined),
+    })
+    const state = pending(fx.ownerId, lifeIds[1])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('removed')
+    expect(await rows(lifeIds[1])).toHaveLength(0)
+  })
+
+  it('links as suspended an installation suspended on GitHub while the flow was checking it', async () => {
+    fakeGithub({
+      userInstallations: [lifeIds[2]],
+      duringGithubCheck: () => lifecycleWebhook(lifeIds[2], 'suspend').then(() => undefined),
+    })
+    const state = pending(fx.ownerId, lifeIds[2])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    const [row] = await rows(lifeIds[2])
+    expect(row.suspendedAt).toEqual(new Date('2026-12-07T10:00:00Z'))
+  })
+
+  it('links as active an installation unsuspended after GitHub read it as suspended', async () => {
+    fakeGithub({
+      userInstallations: [lifeIds[3]],
+      appInstallations: { [lifeIds[3]]: { suspended_at: '2026-12-01T00:00:00Z' } },
+      duringGithubCheck: () => lifecycleWebhook(lifeIds[3], 'unsuspend').then(() => undefined),
+    })
+    const state = pending(fx.ownerId, lifeIds[3])
+    await expect(
+      completeInstall(config, state, fx.ownerId, { code: 'good-code', state: state.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    expect((await rows(lifeIds[3]))[0].suspendedAt).toBeNull()
   })
 
   it('refuses an installation of another App', async () => {

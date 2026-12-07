@@ -9,7 +9,7 @@
  *       `state` matches the flow's cookie and signed-in user, the user is still a workspace owner or admin, GitHub
  *       lists the installation among the user's, and it belongs to this App. The OAuth token is only used for that
  *       check and then revoked. A candidate that came back to the Setup URL without the flow's `state` is only
- *       verified here and goes back to the confirmation page for a final confirmation. Otherwise ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested,
+ *       verified here and goes back to the confirmation page for a final confirmation. Otherwise ends at `/workspace?tab=github&github=<outcome>` (connected, cancelled, requested, removed,
  *       denied, taken, expired, failed). Not an API for clients.
  *     operationId: githubAppAuthorize
  *     parameters:

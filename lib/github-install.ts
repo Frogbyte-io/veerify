@@ -16,6 +16,7 @@ export const GITHUB_INSTALL_OUTCOMES: Record<string, string> = {
     'GitHub sent an install request to the organization’s owners. Once one of them approves it, press Connect GitHub again.',
   denied: 'Only a workspace admin who can manage that GitHub account or organization can connect it',
   taken: 'That GitHub account is already connected to another workspace',
+  removed: 'That installation was removed on GitHub. Install the app again to connect it.',
   expired: 'Connecting GitHub took too long or was started in another browser. Please try again.',
   failed: 'GitHub could not be reached. Please try again.',
 }

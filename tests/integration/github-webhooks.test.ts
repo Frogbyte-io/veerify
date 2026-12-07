@@ -3,7 +3,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { githubInstallation, githubWebhookDelivery } from '../../server/database/schema/github'
+import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '../../server/database/schema/github'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { taskFixture } from './task-fixtures'
 
@@ -38,6 +38,7 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
 
   afterAll(async () => {
     await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
+    await db.delete(githubInstallationState).where(inArray(githubInstallationState.installationId, [linked, unlinked]))
     await fx.teardown()
   })
 
@@ -106,6 +107,23 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
         installation: { id: unlinked, account: { id: 2, login: 'evil', type: 'User' } },
       })
     ).resolves.toBe('processed')
+    expect(
+      await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, unlinked))
+    ).toHaveLength(0)
+  })
+
+  it('remembers lifecycle events of installations no workspace has linked yet', async () => {
+    const state = async () =>
+      (await db.select().from(githubInstallationState).where(eq(githubInstallationState.installationId, unlinked)))[0]
+    await deliver('installation', {
+      action: 'suspend',
+      installation: { id: unlinked, suspended_at: '2026-12-07T09:00:00Z' },
+    })
+    expect(await state()).toMatchObject({ deletedAt: null, suspendedAt: new Date('2026-12-07T09:00:00Z') })
+    await deliver('installation', { action: 'unsuspend', installation: { id: unlinked } })
+    expect((await state()).suspendedAt).toBeNull()
+    await deliver('installation', { action: 'deleted', installation: { id: unlinked } })
+    expect((await state()).deletedAt).not.toBeNull()
     expect(
       await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, unlinked))
     ).toHaveLength(0)

@@ -64,6 +64,11 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   - `github_webhook_delivery`: `delivery_id` (primary key, GitHub's `X-GitHub-Delivery`), `event`, `action`,
     `installation_id`, `processed_at`. 06 stores only the events it handles; Stage 07 adds issue
     events and a pruning job.
+  - `github_installation_state` (migration `0086`): `installation_id` (primary key), `deleted_at`, `suspended_at`,
+    `updated_at`: the last lifecycle state an `installation` webhook (deleted / suspend / unsuspend) reported, also
+    for installations no workspace has linked yet. The link transaction inserts-or-locks it: deleted → refused
+    (`removed`); a suspend or unsuspend reported after the flow read GitHub wins over that read. A webhook that comes
+    while a link is being written waits on the same row and then applies to the linked row.
   - The old `github_integration` / `github_issue_link` stay until 06C drops them in one migration (the new
     `github_issue_link` shape is Stage 07's, so the name is free by then).
 - **Install flow (interactive session, workspace owner/admin only):**

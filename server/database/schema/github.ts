@@ -60,3 +60,17 @@ export const githubWebhookDelivery = pgTable(
 )
 
 export type GithubInstallationRow = typeof githubInstallation.$inferSelect
+
+/**
+ * The last lifecycle state GitHub reported for an installation id (`installation` deleted / suspend / unsuspend
+ * webhooks), recorded whether or not a workspace has linked it yet. The link transaction locks and reads it, so an
+ * installation deleted or suspended on GitHub while the install flow was checking it is never linked as active.
+ */
+export const githubInstallationState = pgTable('github_installation_state', {
+  installationId: bigint('installation_id', { mode: 'number' }).primaryKey(),
+  deletedAt: timestamp('deleted_at'),
+  suspendedAt: timestamp('suspended_at'),
+  updatedAt: timestamp('updated_at')
+    .$defaultFn(() => new Date())
+    .notNull(),
+})

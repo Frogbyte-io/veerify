@@ -4,7 +4,11 @@ import { and, asc, eq } from 'drizzle-orm'
 import { createConsola } from 'consola'
 import { db } from '~/server/database/drizzle'
 import { member, organization } from '~/server/database/schema/auth'
-import { githubInstallation, type GithubInstallationRow } from '~/server/database/schema/github'
+import {
+  githubInstallation,
+  githubInstallationState,
+  type GithubInstallationRow,
+} from '~/server/database/schema/github'
 import { getOrganizationRole, isOrganizationAdminRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import {
@@ -28,7 +32,15 @@ const logger = createConsola().withTag('veerify').withTag('github')
  * only when GitHub confirms the signed-in user can access it and that it belongs to this App.
  */
 
-export type InstallOutcome = 'connected' | 'cancelled' | 'requested' | 'denied' | 'taken' | 'expired' | 'failed'
+export type InstallOutcome =
+  | 'connected'
+  | 'cancelled'
+  | 'requested'
+  | 'denied'
+  | 'taken'
+  | 'removed'
+  | 'expired'
+  | 'failed'
 
 /** Where the browser lands after the flow: Workspace settings → GitHub, with the outcome. */
 export function installResultPath(outcome: InstallOutcome): string {
@@ -170,9 +182,10 @@ export async function finishVerifiedInstall(
   if (!state || !userId || state.userId !== userId || !state.installationId) return 'expired'
   if (state.stage !== 'verified' || !state.account || !flowIdMatches(state, flowId)) return 'expired'
   try {
+    const checkedAt = new Date()
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation || installation.accountId !== state.account.id) return 'denied'
-    return await linkInstallation(state.organizationId, userId, installation)
+    return await linkInstallation(state.organizationId, userId, installation, checkedAt)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
@@ -217,6 +230,7 @@ export async function completeInstall(
       })
       return 'denied'
     }
+    const checkedAt = new Date()
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation) return 'denied'
     if (!(await userAdministersAccount(config, userToken, installation))) {
@@ -231,7 +245,7 @@ export async function completeInstall(
       const account = { id: installation.accountId, login: installation.accountLogin, type: installation.accountType }
       return { verified: { ...state, stage: 'verified', account, flowId: randomToken() } }
     }
-    return await linkInstallation(state.organizationId, userId, installation)
+    return await linkInstallation(state.organizationId, userId, installation, checkedAt)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
@@ -241,7 +255,13 @@ export async function completeInstall(
   }
 }
 
-function detailsOf(installation: AppInstallation) {
+function detailsOf(installation: AppInstallation): {
+  accountId: number
+  accountLogin: string
+  accountType: string
+  repositorySelection: string
+  suspendedAt: Date | null
+} {
   return {
     accountId: installation.accountId,
     accountLogin: installation.accountLogin,
@@ -253,13 +273,19 @@ function detailsOf(installation: AppInstallation) {
 
 /**
  * Links a verified installation; `taken` when another workspace already has it, `denied` when the user is no
- * longer a workspace owner/admin. The membership row is re-read and locked in the transaction that writes the
- * link, so a demotion during the GitHub calls (or concurrently with this write) never links.
+ * longer a workspace owner/admin, `removed` when GitHub reported it deleted. The membership row is re-read and
+ * locked in the transaction that writes the link, so a demotion during the GitHub calls (or concurrently with this
+ * write) never links. So is the installation's lifecycle row (`github_installation_state`), which webhooks write
+ * also for installations nobody has linked yet: a delete or suspend that arrives while the flow was checking
+ * GitHub either commits first (seen here: refused, or linked as suspended) or waits for this link and then applies
+ * to the linked row.
  */
 async function linkInstallation(
   organizationId: string,
   userId: string,
-  installation: AppInstallation
+  installation: AppInstallation,
+  /** When `installation` was read from GitHub. */
+  checkedAt: Date
 ): Promise<InstallOutcome> {
   return db.transaction(async (tx) => {
     const [membership] = await tx
@@ -272,6 +298,27 @@ async function linkInstallation(
       return 'denied'
     }
 
+    // Inserted as "never reported" (epoch) when no webhook has written it, and locked either way.
+    await tx
+      .insert(githubInstallationState)
+      .values({ installationId: installation.id, updatedAt: new Date(0) })
+      .onConflictDoNothing({ target: githubInstallationState.installationId })
+    const [lifecycle] = await tx
+      .select()
+      .from(githubInstallationState)
+      .where(eq(githubInstallationState.installationId, installation.id))
+      .for('update')
+    if (lifecycle?.deletedAt) {
+      logger.warn('GitHub install refused: the installation was removed on GitHub', {
+        organizationId,
+        installationId: installation.id,
+      })
+      return 'removed'
+    }
+    // A suspend or unsuspend webhook that arrived after GitHub was read is newer than that read.
+    const details = detailsOf(installation)
+    if (lifecycle && lifecycle.updatedAt.getTime() >= checkedAt.getTime()) details.suspendedAt = lifecycle.suspendedAt
+
     const [inserted] = await tx
       .insert(githubInstallation)
       .values({
@@ -279,7 +326,7 @@ async function linkInstallation(
         organizationId,
         installationId: installation.id,
         linkedByUserId: userId,
-        ...detailsOf(installation),
+        ...details,
       })
       .onConflictDoNothing({ target: githubInstallation.installationId })
       .returning({ id: githubInstallation.id })
@@ -297,12 +344,11 @@ async function linkInstallation(
       })
       return 'taken'
     }
-    const details = detailsOf(installation)
     await tx
       .update(githubInstallation)
       .set({
         ...details,
-        suspendedAt: details.suspendedAt ? (existing.suspendedAt ?? new Date()) : null,
+        suspendedAt: details.suspendedAt ? (existing.suspendedAt ?? details.suspendedAt) : null,
         updatedAt: new Date(),
       })
       .where(eq(githubInstallation.id, existing.id))

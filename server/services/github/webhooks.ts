@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubInstallation, githubWebhookDelivery } from '~/server/database/schema/github'
+import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '~/server/database/schema/github'
 import { forgetInstallationTokens } from './tokens'
 
 /**
@@ -49,6 +49,13 @@ function accountDetails(installation: InstallationPayload) {
   return details
 }
 
+const LIFECYCLE_ACTIONS = new Set(['deleted', 'suspend', 'unsuspend'])
+
+function suspendedAtOf(installation: InstallationPayload, fallback: Date): Date {
+  const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : fallback
+  return Number.isNaN(at.getTime()) ? fallback : at
+}
+
 /**
  * Applies a verified delivery once. The delivery row is written in the same transaction as its effect: a
  * concurrent copy waits on the primary key and then sees it (`duplicate`); a failure rolls back both, so GitHub's
@@ -75,6 +82,20 @@ export async function handleWebhookDelivery(input: {
     if (!recorded) return null
     if (input.event === 'ping' || !installationId) return false
 
+    // Remember the lifecycle state also for installations no workspace has linked yet: an install flow that is
+    // checking this installation right now locks and reads this row before it links (`installations.ts`).
+    if (input.event === 'installation' && LIFECYCLE_ACTIONS.has(action ?? '')) {
+      const now = new Date()
+      const lifecycle =
+        action === 'deleted'
+          ? { deletedAt: now }
+          : { suspendedAt: action === 'suspend' ? suspendedAtOf(installation, now) : null }
+      await tx
+        .insert(githubInstallationState)
+        .values({ installationId, ...lifecycle, updatedAt: now })
+        .onConflictDoUpdate({ target: githubInstallationState.installationId, set: { ...lifecycle, updatedAt: now } })
+    }
+
     const [row] = await tx
       .select()
       .from(githubInstallation)
@@ -90,8 +111,7 @@ export async function handleWebhookDelivery(input: {
 
     const update: Partial<typeof githubInstallation.$inferInsert> = { ...accountDetails(installation) }
     if (input.event === 'installation' && action === 'suspend') {
-      const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : new Date()
-      update.suspendedAt = Number.isNaN(at.getTime()) ? new Date() : at
+      update.suspendedAt = suspendedAtOf(installation, new Date())
     } else if (input.event === 'installation' && action === 'unsuspend') {
       update.suspendedAt = null
     }
