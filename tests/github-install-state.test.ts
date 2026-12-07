@@ -48,20 +48,35 @@ describe('acceptSetup (Setup URL)', () => {
   it('sends a redirect without GitHub state to the confirmation page, never straight on', () => {
     expect(acceptSetup(state, 'user_1', { installation_id: '9', setup_action: 'update' })).toEqual({
       kind: 'confirm',
-      state: { ...state, installationId: 9, stage: 'unconfirmed' },
+      state: { ...state, installationId: 9, stage: 'unconfirmed', flowId: expect.any(String) },
     })
     // A forged cross-site navigation swapping in another candidate looks the same: it must be confirmed too.
     expect(acceptSetup(state, 'user_1', { installation_id: '666', setup_action: 'install' }).kind).toBe('confirm')
   })
 
-  it('continues only an unconfirmed candidate of the same user, to a check that does not link', () => {
-    const waiting = { ...state, installationId: 9, stage: 'unconfirmed' as const }
-    expect(confirmPendingInstall(waiting, 'user_1')).toEqual({ ...waiting, stage: 'checking' })
-    expect(confirmPendingInstall(waiting, 'user_2')).toBeNull()
-    expect(confirmPendingInstall({ ...waiting, stage: 'link' }, 'user_1')).toBeNull()
-    expect(confirmPendingInstall({ ...waiting, stage: 'verified' }, 'user_1')).toBeNull()
-    expect(confirmPendingInstall(state, 'user_1')).toBeNull()
-    expect(confirmPendingInstall(null, 'user_1')).toBeNull()
+  it('continues only the unconfirmed candidate the page showed, to a check that does not link', () => {
+    const waiting = { ...state, installationId: 9, stage: 'unconfirmed' as const, flowId: 'flow-a' }
+    const checking = confirmPendingInstall(waiting, 'user_1', 'flow-a')
+    expect(checking).toMatchObject({ installationId: 9, stage: 'checking' })
+    // The OAuth state is a new nonce bound to the confirmed candidate.
+    expect(checking?.nonce).not.toBe(state.nonce)
+    expect(confirmPendingInstall(waiting, 'user_2', 'flow-a')).toBeNull()
+    expect(confirmPendingInstall(waiting, 'user_1', 'flow-b')).toBeNull()
+    expect(confirmPendingInstall(waiting, 'user_1', undefined)).toBeNull()
+    expect(confirmPendingInstall({ ...waiting, stage: 'link' }, 'user_1', 'flow-a')).toBeNull()
+    expect(confirmPendingInstall({ ...waiting, stage: 'verified' }, 'user_1', 'flow-a')).toBeNull()
+    expect(confirmPendingInstall(state, 'user_1', 'flow-a')).toBeNull()
+    expect(confirmPendingInstall(null, 'user_1', 'flow-a')).toBeNull()
+  })
+
+  it('gives every swapped-in candidate a new flow id', () => {
+    const first = acceptSetup(state, 'user_1', { installation_id: '9' }) as { state: { flowId?: string } }
+    const second = acceptSetup(first.state as never, 'user_1', { installation_id: '10' }) as {
+      state: { flowId?: string; installationId?: number }
+    }
+    expect(first.state.flowId).toBeTruthy()
+    expect(second.state.flowId).toBeTruthy()
+    expect(second.state.flowId).not.toBe(first.state.flowId)
   })
 
   it('needs the pending install of the same signed-in user and the right state', () => {

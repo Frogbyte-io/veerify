@@ -167,14 +167,19 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     // First step: only the target workspace, never the unverified candidate's GitHub account, and no GitHub call.
     await expect(describePendingInstall(waiting, fx.ownerId)).resolves.toEqual({
       step: 'start',
+      flowId: waiting.flowId,
       workspaceName: 'gh_install org',
     })
     await expect(describePendingInstall(waiting, fx.memberId)).resolves.toBeNull()
     expect(calls).toHaveLength(0)
-    await expect(finishVerifiedInstall(config, waiting, fx.ownerId)).resolves.toBe('expired')
+    await expect(finishVerifiedInstall(config, waiting, fx.ownerId, waiting.flowId)).resolves.toBe('expired')
+
+    // Another tab swaps in another candidate after the page rendered: Continue with the shown flow id is refused.
+    const swapped = acceptSetup(waiting, fx.ownerId, { installation_id: String(ids[2]) }) as { state: InstallState }
+    expect(confirmPendingInstall(swapped.state, fx.ownerId, waiting.flowId)).toBeNull()
 
     // Continue: GitHub's OAuth check verifies the user but links nothing.
-    const checking = confirmPendingInstall(waiting, fx.ownerId) as InstallState
+    const checking = confirmPendingInstall(waiting, fx.ownerId, waiting.flowId) as InstallState
     expect(checking.stage).toBe('checking')
     await expect(describePendingInstall(checking, fx.ownerId)).resolves.toBeNull()
     const result = await completeInstall(
@@ -186,23 +191,30 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     )
     expect(result).toMatchObject({ verified: { stage: 'verified', installationId: ids[4] } })
     expect(await rows(ids[4])).toHaveLength(0)
+    // The OAuth state of the confirmed candidate is not the one of the flow before it.
+    await expect(
+      completeInstall(config, checking, fx.ownerId, { code: 'good-code', state: waiting.nonce }, REDIRECT)
+    ).resolves.toBe('expired')
 
     // Final step: the verified account is shown, and only Connect links it.
     const verified = (result as { verified: InstallState }).verified
     await expect(describePendingInstall(verified, fx.ownerId)).resolves.toEqual({
       step: 'final',
+      flowId: verified.flowId,
       workspaceName: 'gh_install org',
       account: { login: `acct-${ids[4]}`, type: 'Organization' },
     })
-    await expect(finishVerifiedInstall(config, verified, fx.memberId)).resolves.toBe('expired')
-    await expect(finishVerifiedInstall(config, verified, fx.ownerId)).resolves.toBe('connected')
+    expect(verified.flowId).not.toBe(waiting.flowId)
+    await expect(finishVerifiedInstall(config, verified, fx.memberId, verified.flowId)).resolves.toBe('expired')
+    await expect(finishVerifiedInstall(config, verified, fx.ownerId, waiting.flowId)).resolves.toBe('expired')
+    await expect(finishVerifiedInstall(config, verified, fx.ownerId, verified.flowId)).resolves.toBe('connected')
     expect(await rows(ids[4])).toHaveLength(1)
   })
 
   it('refuses a GitHub user who cannot access the candidate at the verification step', async () => {
     const { calls } = fakeGithub({ userInstallations: [ids[2]] })
-    const waiting = { ...pending(fx.ownerId, ids[1]), stage: 'unconfirmed' as const }
-    const checking = confirmPendingInstall(waiting, fx.ownerId) as InstallState
+    const waiting = { ...pending(fx.ownerId, ids[1]), stage: 'unconfirmed' as const, flowId: 'flow' }
+    const checking = confirmPendingInstall(waiting, fx.ownerId, 'flow') as InstallState
     await expect(
       completeInstall(config, checking, fx.ownerId, { code: 'good-code', state: checking.nonce }, REDIRECT)
     ).resolves.toBe('denied')
@@ -218,9 +230,10 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     const verified: InstallState = {
       ...pending(fx.ownerId, ids[3]),
       stage: 'verified',
+      flowId: 'flow',
       account: { id: ids[3] + 1, login: `acct-${ids[3]}`, type: 'Organization' },
     }
-    await expect(finishVerifiedInstall(config, verified, fx.ownerId)).resolves.toBe('denied')
+    await expect(finishVerifiedInstall(config, verified, fx.ownerId, 'flow')).resolves.toBe('denied')
     expect(await rows(ids[3])).toHaveLength(0)
   })
 

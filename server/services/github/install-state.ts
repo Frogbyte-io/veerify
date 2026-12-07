@@ -24,6 +24,11 @@ export interface InstallState {
    * - `verified`: GitHub confirmed the user administers `account`; linked only after a final confirmation.
    */
   stage?: InstallStage
+  /**
+   * Identifies the candidate the confirmation page shows (`unconfirmed`, `verified`); a new one for every candidate
+   * and step. Each confirm POST must send it, so a candidate swapped in by another tab is never confirmed.
+   */
+  flowId?: string
   /** The candidate's account, set only once the user's GitHub access to it was verified (`verified`). */
   account?: { id: number; login: string; type: string }
 }
@@ -46,7 +51,7 @@ export function newInstallState(
   input: Pick<InstallState, 'userId' | 'organizationId'>,
   now = Date.now()
 ): InstallState {
-  return { ...input, nonce: randomBytes(24).toString('base64url'), expiresAt: now + INSTALL_STATE_TTL_MS }
+  return { ...input, nonce: randomToken(), expiresAt: now + INSTALL_STATE_TTL_MS }
 }
 
 export function encodeInstallState(state: InstallState): string {
@@ -71,6 +76,7 @@ export function decodeInstallState(value: string | undefined | null, now = Date.
       typeof state.expiresAt !== 'number' ||
       (state.installationId !== undefined && !Number.isSafeInteger(state.installationId)) ||
       (state.stage !== undefined && !STAGES.has(state.stage)) ||
+      (state.flowId !== undefined && typeof state.flowId !== 'string') ||
       (state.account !== undefined &&
         (typeof state.account?.id !== 'number' ||
           typeof state.account.login !== 'string' ||
@@ -82,6 +88,19 @@ export function decodeInstallState(value: string | undefined | null, now = Date.
   } catch {
     return null
   }
+}
+
+/** A fresh random id (nonces, flow ids). */
+export function randomToken(): string {
+  return randomBytes(24).toString('base64url')
+}
+
+/** Constant-time comparison of the flow id the confirmation page sent with the cookie's. */
+export function flowIdMatches(state: InstallState, given: unknown): boolean {
+  if (typeof given !== 'string' || !given || !state.flowId) return false
+  const a = Buffer.from(state.flowId)
+  const b = Buffer.from(given)
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 
 /** Constant-time comparison of the OAuth `state` GitHub sent back with the cookie's nonce. */

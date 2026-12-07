@@ -17,7 +17,7 @@ import {
 } from './app'
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
-import { newInstallState, nonceMatches, type InstallState } from './install-state'
+import { flowIdMatches, newInstallState, nonceMatches, randomToken, type InstallState } from './install-state'
 import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -103,10 +103,10 @@ export function acceptSetup(
   if (query.setup_action === 'request') return { kind: 'done', outcome: 'requested' }
   const installationId = positiveId(query.installation_id)
   if (!installationId) return { kind: 'done', outcome: 'cancelled' }
-  const { account: _dropped, ...rest } = state
+  const { account: _account, flowId: _flowId, ...rest } = state
   return withState
     ? { kind: 'authorize', state: { ...rest, installationId, stage: 'link' } }
-    : { kind: 'confirm', state: { ...rest, installationId, stage: 'unconfirmed' } }
+    : { kind: 'confirm', state: { ...rest, installationId, stage: 'unconfirmed', flowId: randomToken() } }
 }
 
 /**
@@ -116,37 +116,45 @@ export function acceptSetup(
  * waits for confirmation.
  */
 export type PendingInstall =
-  | { step: 'start'; workspaceName: string }
-  | { step: 'final'; workspaceName: string; account: { login: string; type: string } }
+  | { step: 'start'; flowId: string; workspaceName: string }
+  | { step: 'final'; flowId: string; workspaceName: string; account: { login: string; type: string } }
 
 export async function describePendingInstall(
   state: InstallState | null,
   userId: string | null
 ): Promise<PendingInstall | null> {
-  if (!state || !userId || state.userId !== userId || !state.installationId) return null
+  if (!state || !userId || state.userId !== userId || !state.installationId || !state.flowId) return null
   if (state.stage !== 'unconfirmed' && !(state.stage === 'verified' && state.account)) return null
   const [workspace] = await db
     .select({ name: organization.name })
     .from(organization)
     .where(eq(organization.id, state.organizationId))
   if (!workspace) return null
-  if (state.stage === 'unconfirmed') return { step: 'start', workspaceName: workspace.name }
+  if (state.stage === 'unconfirmed') return { step: 'start', flowId: state.flowId, workspaceName: workspace.name }
   return {
     step: 'final',
+    flowId: state.flowId,
     workspaceName: workspace.name,
     account: { login: state.account!.login, type: state.account!.type },
   }
 }
 
 /**
- * Continue on the confirmation page's first step: the candidate goes on to the OAuth check, which only verifies it
- * (`checking`). `null` when nothing waits for that step.
+ * Continue on the confirmation page's first step: the candidate the page showed (`flowId`) goes on to the OAuth
+ * check, which only verifies it (`checking`). The OAuth `state` is a new nonce bound to this confirmed candidate.
+ * `null` when nothing waits for that step or another candidate replaced the one the page showed.
  */
-export function confirmPendingInstall(state: InstallState | null, userId: string | null): InstallState | null {
+export function confirmPendingInstall(
+  state: InstallState | null,
+  userId: string | null,
+  flowId: unknown
+): InstallState | null {
   if (!state || !userId || state.userId !== userId || !state.installationId || state.stage !== 'unconfirmed') {
     return null
   }
-  return { ...state, stage: 'checking' }
+  if (!flowIdMatches(state, flowId)) return null
+  const { flowId: _flowId, ...rest } = state
+  return { ...rest, stage: 'checking', nonce: randomToken() }
 }
 
 /**
@@ -156,10 +164,11 @@ export function confirmPendingInstall(state: InstallState | null, userId: string
 export async function finishVerifiedInstall(
   config: GithubAppConfig,
   state: InstallState | null,
-  userId: string | null
+  userId: string | null,
+  flowId: unknown
 ): Promise<InstallOutcome> {
   if (!state || !userId || state.userId !== userId || !state.installationId) return 'expired'
-  if (state.stage !== 'verified' || !state.account) return 'expired'
+  if (state.stage !== 'verified' || !state.account || !flowIdMatches(state, flowId)) return 'expired'
   try {
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation || installation.accountId !== state.account.id) return 'denied'
@@ -220,7 +229,7 @@ export async function completeInstall(
     }
     if (state.stage === 'checking') {
       const account = { id: installation.accountId, login: installation.accountLogin, type: installation.accountType }
-      return { verified: { ...state, stage: 'verified', account } }
+      return { verified: { ...state, stage: 'verified', account, flowId: randomToken() } }
     }
     return await linkInstallation(state.organizationId, userId, installation)
   } catch (error) {

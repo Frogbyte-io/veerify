@@ -102,7 +102,11 @@ export default {
     async confirm() {
       this.confirming = true
       try {
-        const response = await $fetch('/api/github/app/confirm', { method: 'POST' })
+        // The candidate this page shows: a candidate another tab swapped in since is refused.
+        const response = await $fetch('/api/github/app/confirm', {
+          method: 'POST',
+          body: { flowId: this.pending.flowId },
+        })
         window.location.assign(response.data.url)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not continue connecting GitHub')

@@ -13,7 +13,7 @@
  *     security:
  *       - cookieAuth: []
  *     responses:
- *       200: { description: "step (start | final), workspaceName, account ({ login, type }, final only)" }
+ *       200: { description: "step (start | final), flowId, workspaceName, account ({ login, type }, final only)" }
  *       401: { description: Not authenticated }
  *       403: { description: Personal API keys }
  *       404: { description: Nothing waits for confirmation }

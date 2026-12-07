@@ -2986,9 +2986,31 @@ export const openapiPaths = {
           "cookieAuth": []
         }
       ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "flowId"
+              ],
+              "properties": {
+                "flowId": {
+                  "type": "string",
+                  "description": "The flowId from GET /api/github/app/pending that the page shows"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "{ url }: GitHub's OAuth page, or Workspace settings with the outcome"
+        },
+        "400": {
+          "description": "Missing flowId"
         },
         "401": {
           "description": "Not authenticated"
@@ -2998,7 +3020,8 @@ export const openapiPaths = {
           "or a cross-site request": null
         },
         "404": {
-          "description": "Nothing waits for confirmation"
+          "description": "Nothing waits for confirmation",
+          "or another candidate replaced the one shown": null
         },
         "503": {
           "description": "GitHub is not set up on this server"
@@ -3021,7 +3044,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "step (start | final), workspaceName, account ({ login, type }, final only)"
+          "description": "step (start | final), flowId, workspaceName, account ({ login, type }, final only)"
         },
         "401": {
           "description": "Not authenticated"
