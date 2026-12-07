@@ -65,19 +65,22 @@ function repositoryIds(value: unknown): number[] {
 
 /**
  * Repository access of a linked installation's connections (Stage 06B): repositories removed from the installation
- * on GitHub mark their connections `access_lost_at`; added ones (or the installation switching to all repositories)
- * clear it. Connections stay, so a project's setup survives a removal made by mistake.
+ * on GitHub mark their connections `access_lost_at`; added ones clear it. The installation switching from selected
+ * repositories to all clears every marker once, on that transition only (later deliveries that merely report `all`
+ * leave markers alone), before the delivery's own lists apply. Connections stay, so a project's setup survives a
+ * removal made by mistake.
  */
 async function markRepositoryAccess(
   tx: Tx,
   installationRowId: string,
+  previousSelection: string,
   event: string,
   action: string | null,
   payload: Record<string, unknown>
 ) {
   const now = new Date()
   const installation = payload.installation as InstallationPayload | undefined
-  if (installation?.repository_selection === 'all') {
+  if (installation?.repository_selection === 'all' && previousSelection !== 'all') {
     await tx
       .update(githubRepoConnection)
       .set({ accessLostAt: null, updatedAt: now })
@@ -178,7 +181,7 @@ export async function handleWebhookDelivery(input: {
       .update(githubInstallation)
       .set({ ...update, updatedAt: new Date() })
       .where(eq(githubInstallation.id, row.id))
-    await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
+    await markRepositoryAccess(tx, row.id, row.repositorySelection, input.event, action, input.payload)
     return action === 'suspend' ? row.id : false
   })
 

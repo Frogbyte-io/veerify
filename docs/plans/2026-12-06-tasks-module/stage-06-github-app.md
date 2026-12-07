@@ -365,8 +365,8 @@ test `tests/github-app-config.test.ts`.
   `resolveIssueProject(repoId, labels)` loads the repository's connections and skips projects with Tasks off and
   connections whose access was lost before calling it. Unrouted issues go nowhere (decided).
 - **Access lost:** `installation_repositories` `removed` marks the installation's connections of those repositories
-  `access_lost_at`; `added` clears it; an `installation` event with `repository_selection: all` clears it for the whole
-  installation. Lost connections stay (with a warning) so the project's setup survives a mistaken removal on GitHub.
+  `access_lost_at`; `added` clears it; the installation switching from selected repositories to `all` clears it for the whole
+  installation once, on that transition (deliveries that only keep reporting `all` change nothing). Lost connections stay (with a warning) so the project's setup survives a mistaken removal on GitHub.
 - **GitHub errors** while listing answer 502 `GITHUB_UNAVAILABLE` ("GitHub could not be reached"); nothing is written.
 
 ### Task 1: Table, routing and the connection service

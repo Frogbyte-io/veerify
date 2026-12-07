@@ -112,12 +112,32 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
       repositories_removed: [{ id: repos.kept }, { id: repos.removed }],
     })
     expect(await lost()).toEqual({ [repos.kept]: true, [repos.removed]: true })
-    // Switching the installation to all repositories gives access back to every connection.
+    // Deliveries that keep reporting `selected` change nothing on their own.
+    await deliver('installation', {
+      action: 'new_permissions_accepted',
+      installation: { id: linked, repository_selection: 'selected' },
+    })
+    expect(await lost()).toEqual({ [repos.kept]: true, [repos.removed]: true })
+    // Switching the installation to all repositories gives access back to every connection, once.
     await deliver('installation', {
       action: 'new_permissions_accepted',
       installation: { id: linked, repository_selection: 'all' },
     })
     expect(await lost()).toEqual({ [repos.kept]: false, [repos.removed]: false })
+
+    // Still `all`: a later removal is kept, and another delivery reporting `all` does not restore it.
+    await deliver('installation_repositories', {
+      action: 'removed',
+      installation: { id: linked, repository_selection: 'all' },
+      repositories_removed: [{ id: repos.removed }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: false, [repos.removed]: true })
+    await deliver('installation_repositories', {
+      action: 'removed',
+      installation: { id: linked, repository_selection: 'all' },
+      repositories_removed: [{ id: repos.kept }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: true, [repos.removed]: true })
   })
 
   it('applies a delivery once: a redelivery is a duplicate', async () => {
