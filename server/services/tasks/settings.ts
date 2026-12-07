@@ -4,13 +4,9 @@ import { db } from '~/server/database/drizzle'
 import { taskProjectSettings, type TaskProjectSettingsRow } from '~/server/database/schema/tasks'
 import { deriveTaskKey, TASK_KEY_PATTERN } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { isUniqueViolation } from '~/server/utils/support-errors'
 
 const MAX_KEY_ATTEMPTS = 100
-
-function isUniqueViolation(error: unknown): boolean {
-  const e = error as { code?: string; cause?: { code?: string } } | null
-  return e?.code === '23505' || e?.cause?.code === '23505'
-}
 
 async function findSettings(projectId: string): Promise<TaskProjectSettingsRow | undefined> {
   const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
