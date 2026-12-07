@@ -139,7 +139,7 @@ test('a card dragged to another column stays there after reload', async ({ page 
 test('a task opened from a filtered list is renamed and Back keeps the filters', async ({ page }) => {
   await login(page)
   const key = `${await taskKey(page)}-1`
-  await page.goto('/tasks?view=list&priority=high', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks?layout=list&priority=high', { waitUntil: 'domcontentloaded' })
   // Keyboard users open a task through its link.
   await page.getByTestId(`tasks-list-link-${key}`).focus({ timeout: 30_000 })
   await page.keyboard.press('Enter')
@@ -155,7 +155,7 @@ test('a task opened from a filtered list is renamed and Back keeps the filters',
   expect((await saved).ok()).toBeTruthy()
 
   await page.getByRole('link', { name: 'Back to tasks' }).click()
-  await expect(page).toHaveURL(/\/tasks\?(?=.*view=list)(?=.*priority=high)/)
+  await expect(page).toHaveURL(/\/tasks\?(?=.*layout=list)(?=.*priority=high)/)
   await expect(page.getByTestId(`tasks-list-row-${key}`)).toContainText('Onboarding checklist', { timeout: 30_000 })
 })
 

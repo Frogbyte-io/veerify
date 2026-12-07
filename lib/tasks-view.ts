@@ -12,9 +12,10 @@ import {
   type TaskStatus,
   type TaskType,
 } from '~/lib/tasks'
+import { applyViewQuery, defaultViewState, viewQuery } from '~/lib/task-views'
 
 export type TaskFilters = {
-  view: 'board' | 'list'
+  layout: 'board' | 'list'
   /** '' (anyone), 'me', 'none' (unassigned) or a user id */
   assignee: string
   type: TaskType | ''
@@ -23,34 +24,13 @@ export type TaskFilters = {
   epic: string
 }
 
-function stringParam(value: unknown): string {
-  return typeof value === 'string' ? value : ''
-}
-
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | '' {
-  const text = stringParam(value)
-  return (allowed as readonly string[]).includes(text) ? (text as T) : ''
-}
-
 export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
-  return {
-    view: stringParam(query.view) === 'list' ? 'list' : 'board',
-    assignee: stringParam(query.assignee).slice(0, 200),
-    type: oneOf(query.type, TASK_TYPES),
-    priority: oneOf(query.priority, TASK_PRIORITIES),
-    epic: stringParam(query.epic).slice(0, 200),
-  }
+  return applyViewQuery('project', defaultViewState('project'), query) as TaskFilters
 }
 
 /** The `/tasks` query for these filters; defaults are left out. */
 export function taskFiltersToQuery(filters: TaskFilters): Record<string, string> {
-  const query: Record<string, string> = {}
-  if (filters.view === 'list') query.view = 'list'
-  if (filters.assignee) query.assignee = filters.assignee
-  if (filters.type) query.type = filters.type
-  if (filters.priority) query.priority = filters.priority
-  if (filters.epic) query.epic = filters.epic
-  return query
+  return viewQuery('project', filters, defaultViewState('project'), null)
 }
 
 /** Query for `GET /api/tasks/projects/:projectId`; the board leaves out Done tasks past retention. */
@@ -60,7 +40,7 @@ export function taskListParams(filters: TaskFilters): Record<string, string> {
   if (filters.type) params.type = filters.type
   if (filters.priority) params.priority = filters.priority
   if (filters.epic) params.epic = filters.epic
-  if (filters.view === 'board') params.board = '1'
+  if (filters.layout === 'board') params.board = '1'
   return params
 }
 
@@ -216,24 +196,12 @@ export type MyTaskFilters = {
 const MY_TASKS_PAGE = 100
 
 export function parseMyTaskFilters(query: Record<string, unknown>): MyTaskFilters {
-  return {
-    assignee: oneOf(query.assignee, ['me', 'anyone', 'none'] as const) || 'me',
-    project: stringParam(query.project).slice(0, 200),
-    status: oneOf(query.status, TASK_STATUSES),
-    type: oneOf(query.type, TASK_TYPES),
-    group: oneOf(query.group, ['project', 'status'] as const) || 'project',
-  }
+  return applyViewQuery('mine', defaultViewState('mine'), query) as MyTaskFilters
 }
 
 /** The `/tasks/mine` query for these filters; defaults (assigned to me, by project) are left out. */
 export function myTaskFiltersToQuery(filters: MyTaskFilters): Record<string, string> {
-  const query: Record<string, string> = {}
-  if (filters.assignee !== 'me') query.assignee = filters.assignee
-  if (filters.project) query.project = filters.project
-  if (filters.status) query.status = filters.status
-  if (filters.type) query.type = filters.type
-  if (filters.group !== 'project') query.group = filters.group
-  return query
+  return viewQuery('mine', filters, defaultViewState('mine'), null)
 }
 
 /** Query for `GET /api/tasks/mine`, one page of 100 from `offset`. */

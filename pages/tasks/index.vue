@@ -6,9 +6,9 @@
           <Button
             data-testid="tasks-view-board"
             size="sm"
-            :variant="filters.view === 'board' ? 'secondary' : 'ghost'"
-            :aria-pressed="filters.view === 'board'"
-            @click="setFilter('view', 'board')"
+            :variant="filters.layout === 'board' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.layout === 'board'"
+            @click="setFilter('layout', 'board')"
           >
             <Icon name="lucide:kanban" class="mr-2 h-4 w-4" />
             Board
@@ -16,9 +16,9 @@
           <Button
             data-testid="tasks-view-list"
             size="sm"
-            :variant="filters.view === 'list' ? 'secondary' : 'ghost'"
-            :aria-pressed="filters.view === 'list'"
-            @click="setFilter('view', 'list')"
+            :variant="filters.layout === 'list' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.layout === 'list'"
+            @click="setFilter('layout', 'list')"
           >
             <Icon name="lucide:list" class="mr-2 h-4 w-4" />
             List
@@ -125,7 +125,7 @@
       </div>
 
       <!-- Board -->
-      <div v-if="filters.view === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
+      <div v-if="filters.layout === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
         <div class="flex min-w-max gap-4">
           <div
             v-for="column in statuses"
@@ -508,7 +508,7 @@ export default {
     },
 
     clearFilters() {
-      this.$router.replace({ query: taskFiltersToQuery({ ...parseTaskFilters({}), view: this.filters.view }) })
+      this.$router.replace({ query: taskFiltersToQuery({ ...parseTaskFilters({}), layout: this.filters.layout }) })
     },
 
     toggleSort(key) {

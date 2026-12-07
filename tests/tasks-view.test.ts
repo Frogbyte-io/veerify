@@ -14,7 +14,7 @@ import {
   taskListParams,
 } from '~/lib/tasks-view'
 
-const DEFAULTS = { view: 'board', assignee: '', type: '', priority: '', epic: '' }
+const DEFAULTS = { layout: 'board', assignee: '', type: '', priority: '', epic: '' }
 
 describe('parseTaskFilters', () => {
   it('falls back to the defaults', () => {
@@ -22,20 +22,20 @@ describe('parseTaskFilters', () => {
   })
 
   it('reads valid values', () => {
-    const query = { view: 'list', assignee: 'me', type: 'bug', priority: 'high', epic: 'none' }
+    const query = { layout: 'list', assignee: 'me', type: 'bug', priority: 'high', epic: 'none' }
     expect(parseTaskFilters(query)).toEqual(query)
   })
 
   it('drops unknown or non-string values', () => {
-    expect(parseTaskFilters({ type: 'epic', priority: ['high'], view: 'grid', assignee: '' })).toEqual(DEFAULTS)
+    expect(parseTaskFilters({ type: 'epic', priority: ['high'], layout: 'grid', assignee: '' })).toEqual(DEFAULTS)
   })
 })
 
 describe('taskFiltersToQuery', () => {
   it('omits defaults', () => {
     expect(taskFiltersToQuery(parseTaskFilters({}))).toEqual({})
-    expect(taskFiltersToQuery(parseTaskFilters({ view: 'list', assignee: 'me' }))).toEqual({
-      view: 'list',
+    expect(taskFiltersToQuery(parseTaskFilters({ layout: 'list', assignee: 'me' }))).toEqual({
+      layout: 'list',
       assignee: 'me',
     })
   })
@@ -44,7 +44,7 @@ describe('taskFiltersToQuery', () => {
 describe('taskListParams', () => {
   it('asks for the board slice only on the board', () => {
     expect(taskListParams(parseTaskFilters({ priority: 'low' }))).toEqual({ priority: 'low', board: '1' })
-    expect(taskListParams(parseTaskFilters({ view: 'list', assignee: 'none' }))).toEqual({ assignee: 'none' })
+    expect(taskListParams(parseTaskFilters({ layout: 'list', assignee: 'none' }))).toEqual({ assignee: 'none' })
   })
 })
 
@@ -179,7 +179,7 @@ describe('epic filter', () => {
     expect(filters.epic).toBe('e1')
     expect(taskFiltersToQuery(filters)).toEqual({ epic: 'e1' })
     expect(taskListParams(filters)).toEqual({ epic: 'e1', board: '1' })
-    expect(taskListParams(parseTaskFilters({ view: 'list', epic: 'none' }))).toEqual({ epic: 'none' })
+    expect(taskListParams(parseTaskFilters({ layout: 'list', epic: 'none' }))).toEqual({ epic: 'none' })
     expect(parseTaskFilters({ epic: ['e1'] }).epic).toBe('')
   })
 })
