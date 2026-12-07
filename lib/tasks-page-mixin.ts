@@ -93,7 +93,7 @@ const tasksPageMixin = {
           : this.resolveWantedProjectId
             ? await this.resolveWantedProjectId()
             : null
-        if (stale()) return
+        if (stale() || this.redirecting) return
         if (wanted === PERSONAL_SPACE) {
           await this.loadMe()
           if (stale()) return
@@ -138,7 +138,8 @@ const tasksPageMixin = {
       } catch (err) {
         if (!stale()) this.handleTasksError(err, 'Could not load tasks')
       } finally {
-        if (!stale()) this.isLoading = false
+        // A page on its way to another URL (an old key) keeps its skeleton until it is replaced.
+        if (!stale() && !this.redirecting) this.isLoading = false
       }
     },
 

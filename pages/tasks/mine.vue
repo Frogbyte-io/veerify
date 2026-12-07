@@ -136,6 +136,8 @@ export default {
       unsubscribe: null,
       subscribedKey: '',
       unregisterReconnect: null,
+      // Set on unmount: a late answer (the session) must not subscribe anything.
+      left: false,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
@@ -175,6 +177,7 @@ export default {
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
     $fetch('/api/auth/session')
       .then((session) => {
+        if (this.left) return
         this.userId = session?.data?.user?.id || null
         this.startRealtime()
       })
@@ -182,6 +185,7 @@ export default {
     await this.load()
   },
   beforeUnmount() {
+    this.left = true
     this.request++
     document.removeEventListener('keydown', this.onKeydown)
     this.stopRealtime()
