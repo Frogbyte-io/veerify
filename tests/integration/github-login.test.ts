@@ -137,6 +137,31 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
     expect(owner.githubId).toBe(String(githubId))
   })
 
+  it('a signed-in browser cannot read or refresh its GitHub tokens over HTTP; server code still can', async () => {
+    fakeGithubLogin({ id: githubId, login: 'octo', email: `changed-${existing.email}` })
+    const { callback } = await signInWithGithub()
+    const cookie = cookiesOf(callback)
+    expect(cookie).toMatch(/session_token=[^;]/)
+
+    for (const path of ['/api/auth/get-access-token', '/api/auth/refresh-token']) {
+      const response = await auth.handler(
+        new Request(`${baseURL}${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: baseURL, cookie },
+          body: JSON.stringify({ providerId: 'github' }),
+        })
+      )
+      expect(response.status, path).toBe(404)
+      const body = await response.text()
+      expect(body).not.toContain('ghu_')
+      expect(body).not.toMatch(/accessToken|refreshToken/)
+    }
+
+    // Server-side code (Stage 07) reads the decrypted token through auth.api, which the HTTP block does not affect.
+    const token = await auth.api.getAccessToken({ body: { providerId: 'github', userId: existing.id } })
+    expect(token.accessToken).toBe(`ghu_${githubId}`)
+  })
+
   it('a matching verified email alone neither links a GitHub identity nor signs in', async () => {
     // Someone registered an account under the victim's email before the victim ever used GitHub sign-in.
     const victimEmail = `gh-login-victim-${randomUUID()}@example.com`

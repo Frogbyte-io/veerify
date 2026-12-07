@@ -142,7 +142,12 @@ export const auth = betterAuth({
   // Fire-and-forget: a failed claim is logged and never blocks sign-up or verification. The claim is idempotent.
   // Workspace membership changes go through /api/orgs/{slug}/... (server/services/organization-membership.ts), which
   // applies stricter rules under a workspace lock; Better-Auth's own write endpoints would bypass both.
+  // OAuth tokens never reach a browser: `/get-access-token` and `/refresh-token` return a user's decrypted access token
+  // (and refresh it) over HTTP. Server code still uses them through `auth.api.getAccessToken` /
+  // `auth.api.refreshToken`, which bypass the router this list applies to.
   disabledPaths: [
+    '/get-access-token',
+    '/refresh-token',
     '/organization/invite-member',
     '/organization/update-member-role',
     '/organization/remove-member',

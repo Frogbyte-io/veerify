@@ -437,6 +437,9 @@ test `tests/github-app-config.test.ts`.
   at server start, in the background; it logs a fixed message and counts only (a failed write's error message, which carries the
   bound tokens, is never logged). (Not in `yarn db:migrate`: the auth config
   needs the Nuxt aliases that the migration scripts do not load.)
+- **Tokens stay on the server:** better-auth's HTTP endpoints `/get-access-token` and `/refresh-token` are disabled
+  (`disabledPaths`), so no browser can read or refresh a user's GitHub tokens; server code (Stage 07) uses
+  `auth.api.getAccessToken`, which the block does not affect.
 - **One GitHub identity, one Veerify user:** a partial unique index on `account (provider_id, account_id) where
 provider_id = 'github'` (migration `0090`), so racing OAuth callbacks cannot link one GitHub id twice. Migration
   `0089` (custom SQL) runs first and stops with an explanation and a query to list them if duplicates already exist.
