@@ -12,7 +12,7 @@ import {
   type TaskStatus,
   type TaskType,
 } from '~/lib/tasks'
-import { applyViewQuery, defaultViewState, viewQuery } from '~/lib/task-views'
+import { applyViewQuery, defaultViewState } from '~/lib/task-views'
 
 export type TaskFilters = {
   layout: 'board' | 'list'
@@ -26,11 +26,6 @@ export type TaskFilters = {
 
 export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
   return applyViewQuery('project', defaultViewState('project'), query) as TaskFilters
-}
-
-/** The `/tasks` query for these filters; defaults are left out. */
-export function taskFiltersToQuery(filters: TaskFilters): Record<string, string> {
-  return viewQuery('project', filters, defaultViewState('project'), null)
 }
 
 /** Query for `GET /api/tasks/projects/:projectId`; the board leaves out Done tasks past retention. */
@@ -197,11 +192,6 @@ const MY_TASKS_PAGE = 100
 
 export function parseMyTaskFilters(query: Record<string, unknown>): MyTaskFilters {
   return applyViewQuery('mine', defaultViewState('mine'), query) as MyTaskFilters
-}
-
-/** The `/tasks/mine` query for these filters; defaults (assigned to me, by project) are left out. */
-export function myTaskFiltersToQuery(filters: MyTaskFilters): Record<string, string> {
-  return viewQuery('mine', filters, defaultViewState('mine'), null)
 }
 
 /** Query for `GET /api/tasks/mine`, one page of 100 from `offset`. */

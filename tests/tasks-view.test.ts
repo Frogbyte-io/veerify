@@ -10,9 +10,12 @@ import {
   moveAnchors,
   parseTaskFilters,
   sortTasks,
-  taskFiltersToQuery,
   taskListParams,
 } from '~/lib/tasks-view'
+import { defaultViewState, viewQuery } from '~/lib/task-views'
+
+const taskQuery = (filters: Record<string, string>) => viewQuery('project', filters, defaultViewState('project'), null)
+const myTaskQuery = (filters: Record<string, string>) => viewQuery('mine', filters, defaultViewState('mine'), null)
 
 const DEFAULTS = { layout: 'board', assignee: '', type: '', priority: '', epic: '' }
 
@@ -31,10 +34,10 @@ describe('parseTaskFilters', () => {
   })
 })
 
-describe('taskFiltersToQuery', () => {
+describe('the /tasks query (viewQuery on the defaults)', () => {
   it('omits defaults', () => {
-    expect(taskFiltersToQuery(parseTaskFilters({}))).toEqual({})
-    expect(taskFiltersToQuery(parseTaskFilters({ layout: 'list', assignee: 'me' }))).toEqual({
+    expect(taskQuery(parseTaskFilters({}))).toEqual({})
+    expect(taskQuery(parseTaskFilters({ layout: 'list', assignee: 'me' }))).toEqual({
       layout: 'list',
       assignee: 'me',
     })
@@ -177,7 +180,7 @@ describe('epic filter', () => {
   it('keeps an epic id or none in the URL and the API params', () => {
     const filters = parseTaskFilters({ epic: 'e1' })
     expect(filters.epic).toBe('e1')
-    expect(taskFiltersToQuery(filters)).toEqual({ epic: 'e1' })
+    expect(taskQuery(filters)).toEqual({ epic: 'e1' })
     expect(taskListParams(filters)).toEqual({ epic: 'e1', board: '1' })
     expect(taskListParams(parseTaskFilters({ layout: 'list', epic: 'none' }))).toEqual({ epic: 'none' })
     expect(parseTaskFilters({ epic: ['e1'] }).epic).toBe('')
@@ -186,7 +189,7 @@ describe('epic filter', () => {
 
 describe('My tasks filters', () => {
   it('start on assigned to me, grouped by project, and drop unknown values', async () => {
-    const { parseMyTaskFilters, myTaskFiltersToQuery } = await import('~/lib/tasks-view')
+    const { parseMyTaskFilters } = await import('~/lib/tasks-view')
     expect(parseMyTaskFilters({})).toEqual({ assignee: 'me', project: '', status: '', type: '', group: 'project' })
     const parsed = parseMyTaskFilters({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
     expect(parsed).toEqual({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
@@ -195,8 +198,8 @@ describe('My tasks filters', () => {
       status: '',
       group: 'project',
     })
-    expect(myTaskFiltersToQuery(parseMyTaskFilters({}))).toEqual({})
-    expect(myTaskFiltersToQuery(parsed)).toEqual({
+    expect(myTaskQuery(parseMyTaskFilters({}))).toEqual({})
+    expect(myTaskQuery(parsed)).toEqual({
       assignee: 'none',
       project: 'p1',
       status: 'todo',
