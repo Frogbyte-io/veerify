@@ -77,10 +77,10 @@
             </div>
             <div v-if="canManage" class="flex shrink-0 items-center gap-1">
               <Button
-                v-if="!connection.isDefault"
+                v-if="!connection.isDefault && !connection.accessLost"
                 variant="ghost"
                 size="sm"
-                :disabled="busy === connection.id"
+                :disabled="busy !== null"
                 data-testid="task-github-repo-make-default"
                 @click="makeDefault(connection)"
               >
@@ -90,6 +90,7 @@
                 variant="ghost"
                 size="sm"
                 class="text-destructive"
+                :disabled="busy !== null"
                 data-testid="task-github-repo-disconnect"
                 @click="disconnecting = connection"
               >
@@ -114,9 +115,7 @@
               type="submit"
               variant="outline"
               size="sm"
-              :disabled="
-                busy === connection.id || (labels[connection.id] || '').trim() === (connection.labelFilter || '')
-              "
+              :disabled="busy !== null || (labels[connection.id] || '').trim() === (connection.labelFilter || '')"
               data-testid="task-github-repo-label-save"
             >
               Save
@@ -321,6 +320,8 @@ export default {
     },
 
     async patch(connection, body, success) {
+      // One change at a time: each reloads the list, so overlapping changes could show a stale state.
+      if (this.busy !== null) return
       this.busy = connection.id
       try {
         await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'PATCH', body })
@@ -352,7 +353,7 @@ export default {
 
     async disconnect() {
       const connection = this.disconnecting
-      if (!connection) return
+      if (!connection || this.busy !== null) return
       this.busy = connection.id
       try {
         await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' })
