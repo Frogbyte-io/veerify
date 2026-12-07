@@ -58,6 +58,8 @@ const tasksPageMixin = {
     async bootstrap(this: Host) {
       const run = ++this.bootstrapRun
       const stale = () => run !== this.bootstrapRun
+      // The previous project's updates stop now; startTasksRealtime runs again once a project loads.
+      this.stopTasksRealtime()
       this.isLoading = true
       this.error = null
       this.gate = null

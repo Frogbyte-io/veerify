@@ -123,8 +123,10 @@ export default {
 
   methods: {
     async loadTasksData() {
+      // A response for a project the page has since left must not fill the new project's form.
+      const run = this.bootstrapRun
       const response = await $fetch(this.tasksApi('/settings'))
-      this.apply(response.data)
+      if (run === this.bootstrapRun) this.apply(response.data)
     },
 
     apply(settings) {
@@ -140,9 +142,10 @@ export default {
       if (this.form.doneRetentionDays !== this.settings.doneRetentionDays) {
         body.doneRetentionDays = this.form.doneRetentionDays
       }
+      const projectId = this.project.id
       try {
         const response = await $fetch(this.tasksApi('/settings'), { method: 'PUT', body })
-        this.apply(response.data)
+        if (this.project?.id === projectId) this.apply(response.data)
         toast.success('Task settings saved')
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not save task settings'))
