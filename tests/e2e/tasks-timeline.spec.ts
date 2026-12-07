@@ -170,7 +170,9 @@ test('dragging the right edge changes only the due date', async ({ page }) => {
   await expect(bar).toHaveAttribute('data-due', day(4), { timeout: 30_000 })
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(datedId))
   await drag(page, page.getByTestId(`task-timeline-bar-${datedKey}-end`), { dx: WEEK_DAY })
-  expect((await saved).ok()).toBeTruthy()
+  const response = await saved
+  expect(response.ok()).toBeTruthy()
+  expect(response.request().postDataJSON()).toEqual({ dueDate: day(5) })
   await expect(bar).toHaveAttribute('data-start', day(3))
   await expect(bar).toHaveAttribute('data-due', day(5))
   expect(await storedDates(page.request, datedKey)).toEqual({ startDate: day(3), dueDate: day(5) })
@@ -178,7 +180,9 @@ test('dragging the right edge changes only the due date', async ({ page }) => {
   // The left edge never passes the right one: dragged far right it stops on the due date.
   const again = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(datedId))
   await drag(page, page.getByTestId(`task-timeline-bar-${datedKey}-start`), { dx: 5 * WEEK_DAY })
-  expect((await again).ok()).toBeTruthy()
+  const second = await again
+  expect(second.ok()).toBeTruthy()
+  expect(second.request().postDataJSON()).toEqual({ startDate: day(5) })
   await expect(bar).toHaveAttribute('data-start', day(5))
   expect(await storedDates(page.request, datedKey)).toEqual({ startDate: day(5), dueDate: day(5) })
 })
