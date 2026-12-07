@@ -198,6 +198,12 @@
             />
           </label>
         </div>
+        <TaskRepeatEditor
+          :value="task.recurrence"
+          :select-class="selectClass"
+          :disabled="busy"
+          @change="save({ recurrence: $event })"
+        />
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">

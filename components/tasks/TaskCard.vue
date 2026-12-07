@@ -8,7 +8,16 @@
     <CardContent class="space-y-3 p-4">
       <div class="flex items-center justify-between gap-2">
         <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
-        <TaskMeta :type="task.type" :priority="task.priority" />
+        <span class="inline-flex items-center gap-2">
+          <Icon
+            v-if="task.recurrence"
+            name="lucide:repeat"
+            class="h-3.5 w-3.5 text-muted-foreground"
+            :title="repeatLabel"
+            data-testid="task-card-repeat"
+          />
+          <TaskMeta :type="task.type" :priority="task.priority" />
+        </span>
       </div>
       <h4 class="line-clamp-3 text-sm font-medium leading-tight">
         <!-- A real link for keyboard users; not draggable itself, so dragging the card still works. -->
@@ -37,6 +46,8 @@
 </template>
 
 <script>
+import { describeRecurrence, parseRecurrence } from '~/lib/task-recurrence'
+
 /** A task on the board, in the feedback kanban's card style. */
 export default {
   name: 'TaskCard',
@@ -46,5 +57,10 @@ export default {
     to: { type: [String, Object], required: true },
   },
   emits: ['open'],
+  computed: {
+    repeatLabel() {
+      return describeRecurrence(parseRecurrence(this.task.recurrence))
+    },
+  },
 }
 </script>

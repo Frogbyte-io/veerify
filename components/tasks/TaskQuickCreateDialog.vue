@@ -50,10 +50,21 @@
             </label>
           </div>
 
-          <label class="block space-y-1 text-xs text-muted-foreground">
-            Due date
-            <input v-model="dueDate" type="date" :class="selectClass" data-testid="task-create-due" />
-          </label>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label class="block space-y-1 text-xs text-muted-foreground">
+              Due date
+              <input v-model="dueDate" type="date" :class="selectClass" data-testid="task-create-due" />
+            </label>
+            <label class="block space-y-1 text-xs text-muted-foreground">
+              Repeat
+              <select v-model="repeat" :class="selectClass" data-testid="task-create-repeat">
+                <option value="">Does not repeat</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </label>
+          </div>
 
           <label v-if="epics.length && !isPersonal" class="block space-y-1 text-xs text-muted-foreground">
             Epic
@@ -117,7 +128,7 @@ const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
- * Quick-create: title, type, priority, status, due date, epic and assignees, then POST to the project's tasks, or to the
+ * Quick-create: title, type, priority, status, due date, repeat, epic and assignees, then POST to the project's tasks, or to the
  * caller's personal tasks when "Personal" is picked (or `projectId` is `personal`).
  */
 export default {
@@ -143,6 +154,7 @@ export default {
       assigneeIds: [],
       epicId: '',
       dueDate: '',
+      repeat: '',
       destination: this.projectId,
       saving: false,
       error: null,
@@ -167,6 +179,7 @@ export default {
       this.status = this.defaultStatus
       this.assigneeIds = []
       this.dueDate = ''
+      this.repeat = ''
       this.epicId = this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
       this.error = null
       this.$nextTick(() => this.$refs.title?.$el?.focus?.())
@@ -197,6 +210,7 @@ export default {
             priority: this.priority,
             status: this.status,
             ...(this.dueDate ? { dueDate: this.dueDate } : {}),
+            ...(this.repeat ? { recurrence: { freq: this.repeat, interval: 1 } } : {}),
             ...(this.isPersonal ? {} : { assigneeIds: this.assigneeIds }),
             ...(this.epicId && !this.isPersonal ? { epicId: this.epicId } : {}),
           },
