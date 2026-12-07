@@ -6,7 +6,8 @@
  *     summary: Mark linked feedback completed
  *     description: >
  *       Sets every linked feedback post that is not completed to `completed`, through the feedback status flow,
- *       so voters, subscribers and linked contacts are notified as when the status is changed by hand. Any
+ *       so the project's members, the post's subscribers, contacts of linked support conversations and the
+ *       project's Discord webhook are notified as when the status is changed by hand. Any
  *       project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
  *       key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: completeTaskFeedback
