@@ -95,7 +95,16 @@ export default {
       this.picker = found
     },
     onKeydown(event) {
-      if (event.isComposing || !this.picker || this.mentionNote || !this.matches.length) return
+      if (event.isComposing || !this.picker) return
+      // The note stands in for the picker, so Escape closes it the same way.
+      if (this.mentionNote) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          this.picker = null
+        }
+        return
+      }
+      if (!this.matches.length) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
