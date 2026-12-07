@@ -32,7 +32,7 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02            | [stage-03-personal.md](stage-03-personal.md)   | PR #137 |
 | 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A           | [stage-03-personal.md](stage-03-personal.md)   | PR #138 |
 | 04A   | Saved views: table, access, routes, tabs on three pages                     | 03B           | [stage-04-views.md](stage-04-views.md)         | Active  |
-| 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A           | [stage-04-views.md](stage-04-views.md)         | Blocked |
+| 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A           | [stage-04-views.md](stage-04-views.md)         | Active  |
 | 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02B, 03B, 04B | outline                                        | Blocked |
 | 06    | GitHub App: install, login on the App, repo connections, routing            | 01A           | outline                                        | Blocked |
 | 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06       | outline                                        | Blocked |

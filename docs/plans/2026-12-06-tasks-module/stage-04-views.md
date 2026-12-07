@@ -275,7 +275,7 @@ Written against the 04A code; refine file details when 04B starts.
   side. Transfers between personal and a project keep both dates (they never touch them). Dates are allowed on
   personal tasks.
 - **Activity:** one `dates_changed` entry per write that changes either date, `data: { from: { startDate, dueDate }, to:
-  { startDate, dueDate } }`, shown as "set the dates to 3 Dec – 9 Dec" / "set the due date to 9 Dec" / "cleared the
+{ startDate, dueDate } }`, shown as "set the dates to 3 Dec – 9 Dec" / "set the due date to 9 Dec" / "cleared the
   dates".
 - **Not in 04B:** dates on cards, in the list layout and in quick-create, and anything about overdue (all Stage 05
   with due grouping).
@@ -283,7 +283,8 @@ Written against the 04A code; refine file details when 04B starts.
   tasks `list | timeline`; their layout was fixed before). Two new keys, saved with the view under
   `config.timeline = { scale, lanes }` and carried in the URL as `scale` (`week` default, `month`) and `lanes`
   (project `epic` default or `assignee`; All projects and My tasks `project` default or `assignee`). My tasks' list
-  `group` (project/status) stays for the list layout only. The visible date window is not view state: the timeline
+  `group` (project/status) stays for the list layout only. `layout: 'timeline'` is now kept by `parseViewConfig` (04A's Task 1 test
+  used it as the example of an unknown layout; that test now uses `gantt`). The visible date window is not view state: the timeline
   opens on the week (or month) of today and previous/next/today only move it locally.
 - **Ranges.** Week: 14 days from the Monday of the anchor's week. Month: 42 days (6 weeks) from the Monday on or
   before the 1st of the anchor's month; previous/next move a week (week scale) or a calendar month (month scale).
