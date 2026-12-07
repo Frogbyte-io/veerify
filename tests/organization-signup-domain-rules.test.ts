@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import {
+  SIGNUP_DOMAIN_LIMIT,
+  checkClaimDomain,
+  checkJoinCapacity,
+  emailDomain,
+  isPublicEmailDomain,
+  normalizeSignupDomain,
+  readNotifyAdmins,
+} from '~/server/services/organization-signup-domain-rules'
+
+const code = (denial: { code: string } | null) => denial?.code ?? null
+
+describe('normalizeSignupDomain', () => {
+  it('trims, lower-cases, strips one trailing dot and punycodes', () => {
+    expect(normalizeSignupDomain(' FrogByte.IO. ')).toBe('frogbyte.io')
+    expect(normalizeSignupDomain('bücher.de')).toBe('xn--bcher-kva.de')
+  })
+
+  it('refuses anything that is not a dotted hostname', () => {
+    for (const input of ['localhost', '-a.com', 'a-.com', 'a..com', 'http://a.com', 'a@b.com', 'a b.com', '']) {
+      expect(normalizeSignupDomain(input)).toBeNull()
+    }
+    expect(normalizeSignupDomain(`${'a'.repeat(250)}.com`)).toBeNull()
+  })
+})
+
+describe('emailDomain', () => {
+  it('reads the normalised part after the last @', () => {
+    expect(emailDomain('Jane@FrogByte.IO')).toBe('frogbyte.io')
+    expect(emailDomain('a@b@frogbyte.io')).toBe('frogbyte.io')
+    expect(emailDomain('no-at')).toBeNull()
+  })
+})
+
+describe('isPublicEmailDomain', () => {
+  it('knows public mail providers', () => {
+    expect(isPublicEmailDomain('gmail.com')).toBe(true)
+    expect(isPublicEmailDomain('gmx.de')).toBe(true)
+    expect(isPublicEmailDomain('yandex.ru')).toBe(true)
+    expect(isPublicEmailDomain('frogbyte.io')).toBe(false)
+  })
+})
+
+describe('checkClaimDomain', () => {
+  const ok = {
+    actorRole: 'admin',
+    actorEmail: 'a@frogbyte.io',
+    actorEmailVerified: true,
+    domain: 'frogbyte.io',
+    existingCount: 9,
+  }
+
+  it('allows a verified owner or admin on their own domain', () => {
+    expect(checkClaimDomain(ok)).toBeNull()
+    expect(checkClaimDomain({ ...ok, actorRole: 'owner' })).toBeNull()
+  })
+
+  it('refuses public domains first', () => {
+    const denial = checkClaimDomain({ ...ok, actorRole: 'member', actorEmail: 'a@gmail.com', domain: 'gmail.com' })
+    expect(denial?.code).toBe('PUBLIC_EMAIL_DOMAIN')
+    expect(denial?.statusCode).toBe(400)
+  })
+
+  it('refuses plain members', () => {
+    const denial = checkClaimDomain({ ...ok, actorRole: 'member' })
+    expect(code(denial)).toBe('FORBIDDEN')
+    expect(denial?.statusCode).toBe(403)
+  })
+
+  it('refuses unverified emails and other domains', () => {
+    expect(code(checkClaimDomain({ ...ok, actorEmailVerified: false }))).toBe('DOMAIN_NOT_YOURS')
+    expect(code(checkClaimDomain({ ...ok, domain: 'other.com' }))).toBe('DOMAIN_NOT_YOURS')
+  })
+
+  it('refuses beyond the limit', () => {
+    expect(SIGNUP_DOMAIN_LIMIT).toBe(10)
+    expect(code(checkClaimDomain({ ...ok, existingCount: 10 }))).toBe('SIGNUP_DOMAIN_LIMIT_REACHED')
+  })
+})
+
+describe('checkJoinCapacity', () => {
+  it('stops at the membership limit', () => {
+    expect(checkJoinCapacity(49)).toBeNull()
+    expect(checkJoinCapacity(50)?.code).toBe('MEMBERSHIP_LIMIT_REACHED')
+  })
+})
+
+describe('readNotifyAdmins', () => {
+  it('defaults to true', () => {
+    expect(readNotifyAdmins(null)).toBe(true)
+    expect(readNotifyAdmins(undefined)).toBe(true)
+    expect(readNotifyAdmins({})).toBe(true)
+    expect(readNotifyAdmins({ signupDomainNotifyAdmins: false })).toBe(false)
+  })
+})
