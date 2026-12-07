@@ -10,6 +10,7 @@ import {
 import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, showProductSubItems } from '~/lib/sidebar-nav'
 import { isAllProjects as isAllProjectsContext } from '~/lib/project-scope'
 import { navVisibilityContext } from '~/lib/mobile-shell'
+import { loadTasksPresence, tasksPresence } from '~/lib/tasks-presence'
 
 interface SidebarProps {
   side?: 'left' | 'right'
@@ -110,12 +111,14 @@ function handleResizeHandleClick() {
 onMounted(() => {
   restoreSidebarWidth()
   void loadActiveProject()
+  void loadTasksPresence()
 
   if (import.meta.client) {
     // Tools are switched per project, so both a project switch and a Tools-tab
     // toggle change what this sidebar should render.
     window.addEventListener('veerify:active-project-changed', loadActiveProject)
     window.addEventListener('veerify:project-modules-changed', loadActiveProject)
+    window.addEventListener('veerify:project-modules-changed', reloadTasksPresence)
   }
 })
 
@@ -126,8 +129,14 @@ onBeforeUnmount(() => {
   if (import.meta.client) {
     window.removeEventListener('veerify:active-project-changed', loadActiveProject)
     window.removeEventListener('veerify:project-modules-changed', loadActiveProject)
+    window.removeEventListener('veerify:project-modules-changed', reloadTasksPresence)
   }
 })
+
+/** A Tools toggle may switch Tasks on or off somewhere: My tasks and Personal tasks follow. */
+function reloadTasksPresence() {
+  void loadTasksPresence({ force: true })
+}
 
 // Shared state set by ProjectSwitcher — null = loading, true = has org, false = personal account
 const hasActiveOrganization = useState<boolean | null>('hasActiveOrganization', () => null)
@@ -151,7 +160,9 @@ async function loadActiveProject(event?: Event) {
   }
 }
 
-const visibilityContext = computed(() => navVisibilityContext(lastContext.value, hasActiveOrganization.value))
+const visibilityContext = computed(() =>
+  navVisibilityContext(lastContext.value, hasActiveOrganization.value, tasksPresence.anywhere)
+)
 
 // One rule decides every group and item; see lib/sidebar-nav.ts.
 const visibleGroups = computed(() => getVisibleNavGroups(SIDEBAR_NAV_GROUPS, visibilityContext.value))
