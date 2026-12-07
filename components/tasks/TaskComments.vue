@@ -30,6 +30,7 @@
             type="button"
             class="hover:text-destructive"
             :data-testid="`task-comment-delete-${comment.id}`"
+            :disabled="deleting.includes(comment.id)"
             @click="remove(comment)"
           >
             Delete
@@ -37,7 +38,12 @@
         </span>
       </header>
       <div v-if="editing?.id === comment.id" class="space-y-2">
-        <TaskMentionTextarea v-model="editing.body" :members="members" testid="task-comment-edit-input" />
+        <TaskMentionTextarea
+          v-model="editing.body"
+          :members="members"
+          aria-label="Edit comment"
+          testid="task-comment-edit-input"
+        />
         <div class="flex items-center gap-3">
           <label class="flex items-center gap-2 text-xs">
             <Switch v-model="editing.internal" />
@@ -94,6 +100,7 @@ export default {
       posting: false,
       editing: null,
       saving: false,
+      deleting: [],
     }
   },
   watch: {
@@ -110,7 +117,7 @@ export default {
     await this.load()
   },
   methods: {
-    /** Reads the thread; a newer read or a quiet refresh never shows an older answer. */
+    /** Reads the thread; a newer read never shows an older answer. A failed read offers Retry. */
     async load() {
       const request = ++this.request
       try {
@@ -120,7 +127,7 @@ export default {
         this.error = null
         if (this.editing && !this.comments.some((comment) => comment.id === this.editing.id)) this.editing = null
       } catch (err) {
-        if (request === this.request && this.loading) this.error = apiErrorMessage(err, 'Could not load comments')
+        if (request === this.request) this.error = apiErrorMessage(err, 'Could not load comments')
       } finally {
         if (request === this.request) this.loading = false
       }
@@ -144,11 +151,9 @@ export default {
       const sent = { body: this.draft, internal: this.internal }
       try {
         await $fetch(`${this.api}/comments`, { method: 'POST', body: sent })
-        // Keep anything typed or toggled while the comment was being sent.
-        if (this.draft === sent.body && this.internal === sent.internal) {
-          this.draft = ''
-          this.internal = false
-        }
+        // Drop the sent text but keep anything typed after it while the comment was being sent.
+        if (this.draft.startsWith(sent.body)) this.draft = this.draft.slice(sent.body.length).trimStart()
+        if (!this.draft && this.internal === sent.internal) this.internal = false
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not add the comment'))
@@ -174,11 +179,15 @@ export default {
       }
     },
     async remove(comment) {
+      if (this.deleting.includes(comment.id)) return
+      this.deleting.push(comment.id)
       try {
         await $fetch(`${this.api}/comments/${comment.id}`, { method: 'DELETE' })
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not delete the comment'))
+      } finally {
+        this.deleting = this.deleting.filter((id) => id !== comment.id)
       }
     },
   },
