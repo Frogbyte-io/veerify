@@ -137,7 +137,7 @@
 </template>
 
 <script>
-import { browserTimeZone, rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 
 export default {
   name: 'SettingsNotifications',
@@ -167,13 +167,12 @@ export default {
         value: hour,
         label: `${String(hour).padStart(2, '0')}:00`,
       })),
-      browserZone: browserTimeZone(),
     }
   },
   computed: {
-    /** The zone reminders use: the one saved (from a browser), else this browser's, which is saved on load. */
+    /** The zone reminders use: the one saved (this browser's is saved on load), else UTC. */
     reminderTimeZone() {
-      return this.preferences.taskReminderTimeZone || this.browserZone || 'UTC'
+      return this.preferences.taskReminderTimeZone || 'UTC'
     },
   },
   methods: {

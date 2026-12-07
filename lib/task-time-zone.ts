@@ -14,6 +14,11 @@ export function browserTimeZone(): string | null {
   }
 }
 
+/** Forgets this app load's save, so the next user to sign in in this tab saves theirs. Call on sign-out. */
+export function forgetReminderTimeZone(): void {
+  saving = null
+}
+
 /** Saves the browser timezone for reminders, once per app load; callers share the one save. Never throws. */
 export function rememberReminderTimeZone(): Promise<void> {
   if (!import.meta.client) return Promise.resolve()
