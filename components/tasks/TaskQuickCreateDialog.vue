@@ -106,7 +106,7 @@ import {
   TASK_TYPES,
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
-import { tasksPresence } from '~/lib/tasks-presence'
+import { markTasksPresent } from '~/lib/tasks-presence'
 
 const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -195,7 +195,7 @@ export default {
         })
         toast.success(`Created ${response.data.key}`)
         // A first personal task makes My tasks and Personal tasks worth showing in the sidebar.
-        if (this.isPersonal) tasksPresence.anywhere = true
+        if (this.isPersonal) markTasksPresent()
         this.$emit('created', response.data)
         this.$emit('update:open', false)
       } catch (err) {

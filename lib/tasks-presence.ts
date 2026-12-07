@@ -11,6 +11,12 @@ export const tasksPresence = reactive({ anywhere: false })
 
 let pending: Promise<void> | null = null
 
+/** The user now has a personal task: show the entries, and let no older answer still in flight hide them. */
+export function markTasksPresent(): void {
+  pending = null
+  tasksPresence.anywhere = true
+}
+
 export function loadTasksPresence(options: { force?: boolean } = {}): Promise<void> {
   if (pending && !options.force) return pending
   const fetchMine = $fetch as unknown as (

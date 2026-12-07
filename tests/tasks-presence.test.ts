@@ -56,4 +56,17 @@ describe('loadTasksPresence', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(tasksPresence.anywhere).toBe(true)
   })
+
+  it('a first personal task shows the entries, and an older answer still in flight does not hide them', async () => {
+    const late = deferred()
+    const fetch = vi.fn(() => late.promise)
+    vi.stubGlobal('$fetch', fetch)
+    const { loadTasksPresence, markTasksPresent, tasksPresence } = await import('~/lib/tasks-presence')
+    const first = loadTasksPresence()
+    markTasksPresent()
+    expect(tasksPresence.anywhere).toBe(true)
+    late.resolve(answer(0))
+    await first
+    expect(tasksPresence.anywhere).toBe(true)
+  })
 })
