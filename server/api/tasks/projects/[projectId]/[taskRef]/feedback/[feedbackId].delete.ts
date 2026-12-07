@@ -39,7 +39,7 @@ import { loadRouteTask } from '~/server/utils/task-route'
 export default defineEventHandler(async (event) => {
   const { session, project, task } = await loadRouteTask(event)
   const feedbackId = getRouterParam(event, 'feedbackId') ?? ''
-  await unlinkTaskFeedback(task.id, feedbackId, session.user.id)
+  await unlinkTaskFeedback(project.id, task.id, feedbackId, session.user.id)
   await publishTasksChanged(project.id)
   return createSuccessResponse({ feedbackId })
 })

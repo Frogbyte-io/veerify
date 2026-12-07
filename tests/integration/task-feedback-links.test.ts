@@ -71,15 +71,15 @@ describe('task feedback links and external links (real Postgres)', () => {
     const id = await post(f.proj.id, f.productIds.proj)
     expect(await linkTaskFeedback(f.proj.id, t.id, id, f.ownerId)).toBe(true)
     expect(await linkTaskFeedback(f.proj.id, t.id, id, f.ownerId)).toBe(false)
-    expect((await listTaskFeedback(t.id)).map((p) => p.id)).toEqual([id])
-    const kinds = (await listTaskActivity(t.id)).map((e) => e.kind)
+    expect((await listTaskFeedback(f.proj.id, t.id)).map((p) => p.id)).toEqual([id])
+    const kinds = (await listTaskActivity(f.proj.id, t.id)).map((e) => e.kind)
     expect(kinds).toEqual(['created', 'feedback_linked'])
   })
 
   it('createTask with feedbackId links the post and listTasks feedback=<id> returns it', async () => {
     const id = await post(f.proj.id, f.productIds.proj)
     const t = await createTask(f.proj, f.ownerId, { title: 'From feedback', feedbackId: id })
-    expect((await listTaskFeedback(t.id)).map((p) => p.id)).toEqual([id])
+    expect((await listTaskFeedback(f.proj.id, t.id)).map((p) => p.id)).toEqual([id])
     expect((await listTasks(f.proj.id, f.ownerId, { feedback: id })).map((x) => x.id)).toEqual([t.id])
   })
 
@@ -120,20 +120,23 @@ describe('task feedback links and external links (real Postgres)', () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Unlink' })
     const id = await post(f.proj.id, f.productIds.proj)
     await linkTaskFeedback(f.proj.id, t.id, id, f.ownerId)
-    await unlinkTaskFeedback(t.id, id, f.memberId)
-    expect(await listTaskFeedback(t.id)).toEqual([])
-    const last = (await listTaskActivity(t.id)).at(-1)
+    await unlinkTaskFeedback(f.proj.id, t.id, id, f.memberId)
+    expect(await listTaskFeedback(f.proj.id, t.id)).toEqual([])
+    const last = (await listTaskActivity(f.proj.id, t.id)).at(-1)
     expect(last).toMatchObject({ kind: 'feedback_unlinked', data: { feedbackId: id }, actor: { id: f.memberId } })
-    await expect(unlinkTaskFeedback(t.id, id, f.memberId)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(unlinkTaskFeedback(f.proj.id, t.id, id, f.memberId)).rejects.toMatchObject({ statusCode: 404 })
   })
 
   it('adds and removes links; removing another task’s link is 404', async () => {
     const a = await createTask(f.proj, f.ownerId, { title: 'Links A' })
     const b = await createTask(f.proj, f.ownerId, { title: 'Links B' })
-    const link = await addTaskLink(a.id, f.ownerId, { url: 'https://github.com/acme/web/pull/1', title: 'PR' })
+    const link = await addTaskLink(f.proj.id, a.id, f.ownerId, {
+      url: 'https://github.com/acme/web/pull/1',
+      title: 'PR',
+    })
     expect(link).toMatchObject({ kind: 'url', title: 'PR', createdByUserId: f.ownerId })
-    await expect(removeTaskLink(b.id, link.id)).rejects.toMatchObject({ statusCode: 404 })
-    await removeTaskLink(a.id, link.id)
-    expect(await listTaskLinks(a.id)).toEqual([])
+    await expect(removeTaskLink(f.proj.id, b.id, link.id)).rejects.toMatchObject({ statusCode: 404 })
+    await removeTaskLink(f.proj.id, a.id, link.id)
+    expect(await listTaskLinks(f.proj.id, a.id)).toEqual([])
   })
 })

@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { asc, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { taskActivity } from '~/server/database/schema/tasks'
+import { task, taskActivity } from '~/server/database/schema/tasks'
 import type { TaskActivityEntry, TaskActivityKind } from '~/lib/task-activity'
 import type { Tx } from './counter'
+import { liveTaskIn, type SpaceRef } from './space'
 
 export type TaskActivityDto = {
   id: string
@@ -42,8 +43,8 @@ export async function recordTaskActivity(
   )
 }
 
-/** A task's activity, oldest first. */
-export async function listTaskActivity(taskId: string): Promise<TaskActivityDto[]> {
+/** A task's activity, oldest first; empty unless the task is live in the space. */
+export async function listTaskActivity(space: SpaceRef, taskId: string): Promise<TaskActivityDto[]> {
   const rows = await db
     .select({
       id: taskActivity.id,
@@ -55,6 +56,7 @@ export async function listTaskActivity(taskId: string): Promise<TaskActivityDto[
       actorImage: user.image,
     })
     .from(taskActivity)
+    .innerJoin(task, liveTaskIn(space, taskActivity.taskId))
     .leftJoin(user, eq(user.id, taskActivity.actorUserId))
     .where(eq(taskActivity.taskId, taskId))
     .orderBy(asc(taskActivity.createdAt), asc(taskActivity.id))

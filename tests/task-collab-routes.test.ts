@@ -226,7 +226,7 @@ describe('routes under a task', () => {
   it('feedback unlink passes the task and the post', async () => {
     const handler = await route('projects/[projectId]/[taskRef]/feedback/[feedbackId].delete')
     await handler(event)
-    expect(mocks.unlinkTaskFeedback).toHaveBeenCalledWith('t1', 'f1', 'u1')
+    expect(mocks.unlinkTaskFeedback).toHaveBeenCalledWith('p1', 't1', 'f1', 'u1')
   })
 
   it('feedback/complete returns the changed posts and publishes', async () => {
@@ -247,8 +247,8 @@ describe('routes under a task', () => {
     await (
       await route('projects/[projectId]/[taskRef]/links/index.get')
     )(event)
-    expect(mocks.listTaskActivity).toHaveBeenCalledWith('t1')
-    expect(mocks.listTaskLinks).toHaveBeenCalledWith('t1')
+    expect(mocks.listTaskActivity).toHaveBeenCalledWith('p1', 't1')
+    expect(mocks.listTaskLinks).toHaveBeenCalledWith('p1', 't1')
   })
 
   it('link add returns 201 and remove targets the task', async () => {
@@ -258,12 +258,12 @@ describe('routes under a task', () => {
       await route('projects/[projectId]/[taskRef]/links/index.post')
     )(event)
     expect(state.status).toBe(201)
-    expect(mocks.addTaskLink).toHaveBeenCalledWith('t1', 'u1', { url: 'https://example.com' })
+    expect(mocks.addTaskLink).toHaveBeenCalledWith('p1', 't1', 'u1', { url: 'https://example.com' })
     state.params.linkId = 'l1'
     await (
       await route('projects/[projectId]/[taskRef]/links/[linkId].delete')
     )(event)
-    expect(mocks.removeTaskLink).toHaveBeenCalledWith('t1', 'l1')
+    expect(mocks.removeTaskLink).toHaveBeenCalledWith('p1', 't1', 'l1')
   })
 
   it('task patch with a description notifies the newly mentioned ids', async () => {

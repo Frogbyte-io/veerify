@@ -32,6 +32,6 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { loadRouteTask } from '~/server/utils/task-route'
 
 export default defineEventHandler(async (event) => {
-  const { task } = await loadRouteTask(event)
-  return createSuccessResponse(await listTaskFeedback(task.id))
+  const { project, task } = await loadRouteTask(event)
+  return createSuccessResponse(await listTaskFeedback(project.id, task.id))
 })

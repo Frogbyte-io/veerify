@@ -33,6 +33,6 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { loadSpaceRouteTask } from '~/server/utils/task-route'
 
 export default defineEventHandler(async (event) => {
-  const { task } = await loadSpaceRouteTask(event)
-  return createSuccessResponse(await listTaskActivity(task.id))
+  const { space, task } = await loadSpaceRouteTask(event)
+  return createSuccessResponse(await listTaskActivity(space, task.id))
 })

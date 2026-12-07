@@ -48,7 +48,7 @@ import { validateBody } from '~/server/utils/validation'
 export default defineEventHandler(async (event) => {
   const { session, space, task } = await loadSpaceRouteTask(event)
   const body = await validateBody(event, addTaskLinkSchema)
-  const link = await addTaskLink(task.id, session.user.id, body)
+  const link = await addTaskLink(space, task.id, session.user.id, body)
   await publishTasksChanged(space)
   setResponseStatus(event, 201)
   return createSuccessResponse(link)
