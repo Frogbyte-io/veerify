@@ -96,7 +96,7 @@
 
 - Consumes: Task 1 helpers; `GET /api/tasks/projects/:projectId?…` → `TaskDto[]`; `POST /api/tasks/projects/:projectId/:taskId/move` `{ status, beforeId, afterId }`; `GET /api/projects/:slug/members` → `{ members: { userId, name, image }[] }`.
 - Produces:
-  - `TaskProjectGate` props `{ state: 'none' | 'all' | 'disabled' | null, isAdmin: Boolean, error: String, testIdPrefix: String }`, emits `retry`; testids `tasks-all-projects`, `tasks-disabled`.
+  - `TaskProjectGate` props `{ state: 'none' | 'all' | 'disabled' | null, isAdmin: Boolean, error: String }`, emits `retry`; testids `tasks-all-projects`, `tasks-disabled`.
   - Page testids: `tasks-page`, `tasks-new`, `tasks-settings-link`, `tasks-view-board`, `tasks-view-list`, `tasks-filter-assignee`, `tasks-filter-type`, `tasks-filter-priority`, `tasks-board`, `tasks-column-<status>`, `task-card-<KEY-N>`, `tasks-list`, `tasks-list-row-<KEY-N>`, `tasks-sort-<key>`.
   - Card click → `/tasks/<KEY-N>` with `query: { from: <current /tasks fullPath> }`.
   - Bootstrap order and 403 "not enabled" detection as the status page. Realtime: subscribe `project:<id>`, on `tasks.changed` for this project refetch quietly; on reconnect refetch. Filter change → `router.replace({ query })` and refetch (watch `$route.query`).
@@ -104,7 +104,7 @@
 
 - [ ] **Step 1: Write the e2e** (serial, own project like `status-monitors.spec.ts`): `tasks is gated by the project tool switch` (page shows `tasks-disabled`, API 403; after `PUT /api/projects/:slug {settings:{tasksEnabled:true}}` the empty board shows) and `a card dragged to another column stays there after reload` (create task via API, drag `task-card-KEY-1` onto `tasks-column-in_progress`, reload, card is inside that column).
 - [ ] **Step 2: Run** `PLAYWRIGHT_FORCE=1 npx playwright test tests/e2e/tasks.spec.ts` → FAIL (no page).
-- [ ] **Step 3: Implement** the page and components. List view: a table (Key, Title, Type, Status, Priority, Assignees, Updated) with clickable header sort via `sortTasks`, includes Done (no `board=1`).
+- [ ] **Step 3: Implement** the page and components. List view: a table (Key, Title, Type, Status, Priority, Updated, Assignees) with clickable header sort via `sortTasks`, includes Done (no `board=1`).
 - [ ] **Step 4: Run** the same command → PASS.
 - [ ] **Step 5: Commit** `feat(tasks): tasks board and list with filters and live refresh`
 
@@ -137,7 +137,7 @@
 **Interfaces:**
 
 - Consumes: `GET /api/tasks/resolve/:ref` → `{ projectId, taskId, key }`; `GET/PATCH/DELETE /api/tasks/projects/:projectId/:taskRef`; members endpoint.
-- Produces: Resolve first; when `projectId` differs from the active project, `POST /api/projects/active`, clear the bootstrap cache and dispatch `veerify:active-project-changed` (status page pattern). Fields save on change/blur via PATCH (title, description, type, status, priority, assignees), with toast on error and revert. Shows "Created by <member name or 'Someone'> · <date>". Delete with a confirm dialog, then back. Back link = `route.query.from` when it starts with `/tasks`, else `/tasks`. Unknown key → "Task not found" card with a link to `/tasks`. `N` opens quick-create here too. Testids `task-page`, `task-back`, `task-title`, `task-description`, `task-type`, `task-status`, `task-priority`, `task-assignee-<userId>`, `task-delete`, `task-delete-confirm`, `task-not-found`.
+- Produces: Resolve first; when `projectId` differs from the active project, `POST /api/projects/active`, clear the bootstrap cache and dispatch `veerify:active-project-changed` (status page pattern). Fields save on change/blur via PATCH (title, description, type, status, priority, assignees), with a toast on error: selects and assignees show the stored value again, typed title/description text stays for a retry. Shows "Created by <member name or 'Someone'> · <date>". Delete with a confirm dialog, then back. Back link = `route.query.from` when it starts with `/tasks`, else `/tasks`. Unknown key → "Task not found" card with a link to `/tasks`. `N` opens quick-create here too. Testids `task-page`, `task-back`, `task-title`, `task-description`, `task-type`, `task-status`, `task-priority`, `task-assignee-<userId>`, `task-delete`, `task-delete-confirm`, `task-not-found`.
 
 - [ ] **Step 1: Write the e2e** `open a task from a filtered list, rename it and go back with filters kept`: go to `/tasks?view=list&priority=high` (task created with priority high), click the row, see `task-page`, change `task-title`, blur, wait for save, click `task-back`, URL still has `view=list&priority=high` and the row shows the new title. Also `an unknown key shows not found`.
 - [ ] **Step 2: Run** → FAIL.
