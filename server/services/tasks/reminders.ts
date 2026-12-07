@@ -109,13 +109,7 @@ export async function runTaskDueReminders(
     .select({ taskId: taskReminder.taskId, userId: taskReminder.userId, dueDate: taskReminder.dueDate })
     .from(taskReminder)
     .where(
-      and(
-        eq(taskReminder.kind, 'due'),
-        inArray(
-          taskReminder.taskId,
-          live.map((row) => row.id)
-        )
-      )
+      and(eq(taskReminder.kind, 'due'), between(taskReminder.dueDate, addDays(utcToday, -1), addDays(utcToday, 1)))
     )
   const alreadySent = new Set(sentRows.map((r) => `${r.taskId}:${r.userId}:${r.dueDate}`))
   const pairs = live
