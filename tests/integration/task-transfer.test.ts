@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { resolvePoolMax } from '../../server/database/connection-config'
 import { db } from '../../server/database/drizzle'
 import { member, user } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
@@ -57,12 +58,15 @@ const QUEUE_TIMEOUT_MS = 5000
 /**
  * Holds the project's task lock, starts each job only once the previous one is queued behind it, then releases
  * it. Postgres grants queued advisory locks in arrival order, so the jobs run in the order given. Fails if a job
- * settles before it queues or does not queue within 5 s; the lock is always released.
+ * settles before it queues or does not queue within 5 s; the lock is always released. The holder, every queued job
+ * and the waiter check each hold a pool connection at once, so a smaller pool fails up front instead of hanging.
  */
 async function raceBehindLock(
   projectId: string,
   jobs: (() => Promise<unknown>)[]
 ): Promise<PromiseSettledResult<unknown>[]> {
+  const needed = jobs.length + 2
+  if (resolvePoolMax() < needed) throw new Error(`raceBehindLock needs PG_POOL_MAX >= ${needed}`)
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
   let locked!: () => void
