@@ -67,7 +67,7 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
   (for `due`), `remind_at`, `sent_at`, `created_at`; unique `(task_id, user_id, due_date)` for `kind = 'due'`):
   - A due reminder goes to each assignee of a project task (who can still open the project, with Tasks on) and to
     the owner of a personal task, on the due date in their timezone, at their reminder hour (default 09:00). Done or
-    deleted tasks never remind. Unassigned project tasks remind nobody (**open question 1**).
+    deleted tasks never remind. Unassigned project tasks remind nobody in 05A; from 05B they remind their followers (**question 1, decided**).
   - The job `tasks:due-reminders` runs every 15 minutes (05B: every 5, for custom reminders) (`*/15 * * * *`, plus `/api/cron/tasks-due-reminders` for
     external schedulers, like the other jobs). It reads open tasks due within a day of the UTC date, and for each
     recipient whose local date is the due date and whose local hour has reached their reminder hour, opens one
@@ -81,17 +81,17 @@ nothing`) and the notification together; realtime and push go out after the comm
     "VEER-3 is due today", the task title as body, a link with `?project=` for project tasks. Web push follows.
   - **Reminder hour and timezone:** Settings → Notifications gets an hour select (`taskReminderHour`, 0–23) next to the
     toggle. The timezone (`taskReminderTimeZone`) is the browser's, sent once per app load by the Tasks pages and the
-    notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**open question 2**). Without a recorded timezone, UTC.
+    notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**question 2, decided**). Without a recorded timezone, UTC.
 - **Migration:** one migration `0086` with `task_follower` and `task_reminder`. Existing tasks get no follower rows
   (nobody followed before this stage); new activity fills them.
 
-## Open questions (picked the simplest option; confirm or change)
+## Questions (decided 2026-12-07)
 
-1. **Who gets the default due-date reminder?** Picked: assignees, or the owner of a personal task. Unassigned project
-   tasks remind nobody, and followers get no due reminder. Alternatives: remind the creator when nobody is assigned;
-   remind followers too.
-2. **Timezone for reminders.** Picked: the browser timezone last seen on a Tasks page or in notification settings,
-   shown read-only. Alternative: an explicit timezone picker in Settings → Notifications (or a workspace timezone).
+1. **Who gets the default due-date reminder?** Decided: an assigned project task reminds only its assignees; a project
+   task with no assignee reminds its followers (once per person and due date, eligibility and access re-checked
+   under the space lock at claim time); a personal task reminds only its owner. Built in 05B.
+2. **Timezone for reminders.** Decided: the browser timezone last seen on a Tasks page or in notification settings,
+   shown read-only; no picker.
 
 ## Global Constraints
 
@@ -244,6 +244,11 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
     they open with Tasks on, and their own personal ones) and "Create task", which opens quick-create titled from
     the subject, defaulting to the conversation's project when the viewer can create tasks there, else Personal.
   - The task page shows the linked conversation (subject, link to the Inbox) only when the viewer can open it.
+
+- **Due reminders for unassigned tasks (question 1, decided):** a project task with no assignee reminds its followers
+  on the due date. The scan picks assignees, or followers when there are none; the claim re-reads both under the space
+  lock (a task assigned after the scan reminds only its assignees; an unassigned one only people still following) and
+  re-checks the follower's access.
 
 ## Open questions (05B)
 
