@@ -335,21 +335,27 @@ export async function deferOp(op: SyncOpRow, at: Date, reason: string | null = n
  */
 export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?: number[]) {
   if (repoIds && !repoIds.length) return
-  const links = await tx
-    .select({ taskId: taskGithubIssue.taskId })
-    .from(taskGithubIssue)
-    .where(
-      and(
-        eq(taskGithubIssue.installationRowId, installationRowId),
-        eq(taskGithubIssue.state, 'linked'),
-        ...(repoIds ? [inArray(taskGithubIssue.repoId, repoIds)] : [])
-      )
-    )
-  for (const link of links) {
-    await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
-    await enqueueSyncOp(tx, { kind: 'comments_read', taskId: link.taskId })
-  }
-  if (links.length) {
+  const linked = and(
+    eq(taskGithubIssue.installationRowId, installationRowId),
+    eq(taskGithubIssue.state, 'linked'),
+    ...(repoIds ? [inArray(taskGithubIssue.repoId, repoIds)] : [])
+  )
+  // One set-based statement for every link (the caller holds the installation and repository locks): both reads per
+  // link, folded into pending ones like `enqueueSyncOp`.
+  const queued = await tx.execute(sql`
+    insert into github_sync_op (id, kind, task_id, not_before, created_at, updated_at)
+    select gen_random_uuid()::text, reads.kind, ${taskGithubIssue.taskId}, now(), now(), now()
+    from ${taskGithubIssue} cross join (values ('issue_read'), ('comments_read')) as reads(kind)
+    where ${linked}
+    on conflict (kind, coalesce(task_id, ''), coalesce(feedback_id, ''), coalesce(task_comment_id, ''),
+      coalesce(connection_id, ''))
+    do update set
+      revision = github_sync_op.revision + 1,
+      not_before = case when github_sync_op.last_status in (403, 429)
+        then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
+      updated_at = now()
+  `)
+  if (queued.rowCount) {
     await tx
       .update(taskGithubIssue)
       .set({ nextReadAt: null })

@@ -215,10 +215,10 @@ export async function listIssuesCreatedSince(ctx: CallContext, repoId: number, s
 export const ISSUE_PAGE_SIZE = 100
 
 /**
- * One page of the repository's open issues updated at or after `since` (inclusive), oldest first (pull requests are
- * in the list too). The "since" sweep pages by keyset: the next request asks from the newest `updated_at` seen, so an
- * issue edited meanwhile only moves later and nothing slips behind; `page` is used only within a single timestamp
- * that fills a whole page.
+ * One page of the repository's open issues updated since `since`, oldest first (pull requests are in the list too).
+ * The "since" sweep pages by keyset: the next request asks from the newest `updated_at` seen (minus a second, as GitHub
+ * may leave the exact second out), so an issue edited meanwhile only moves later and nothing slips behind; `page` is
+ * used only within a single timestamp that fills a whole page.
  */
 export async function listOpenIssuesPage(ctx: CallContext, repoId: number, since: Date, page = 1) {
   return (
@@ -241,11 +241,13 @@ export async function listInstallationRepositories(ctx: CallContext, maxPages = 
       per_page: 100,
       page,
     })
-    const batch = (data?.repositories ?? []).filter(
+    // An answer without the list is not "no repositories": it makes the listing incomplete, so nothing is marked lost.
+    if (!Array.isArray(data?.repositories)) return { repositories, complete: false }
+    const batch = data.repositories.filter(
       (repo) => Number.isSafeInteger(repo?.id) && typeof repo?.full_name === 'string'
     )
     repositories.push(...batch)
-    if ((data?.repositories ?? []).length < 100) return { repositories, complete: true }
+    if (data.repositories.length < 100) return { repositories, complete: true }
   }
   return { repositories, complete: false }
 }

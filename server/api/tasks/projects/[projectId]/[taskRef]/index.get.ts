@@ -28,6 +28,8 @@
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { requestFreshRead } from '~/server/services/github/outbox'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { getTask } from '~/server/services/tasks/tasks'
@@ -48,8 +50,9 @@ export default defineEventHandler(async (event) => {
   if (task.github?.syncState === 'syncing') {
     try {
       if (await requestFreshRead(task.id)) kickSyncOps()
-    } catch {
-      // Best effort: the reconcile reads it anyway.
+    } catch (error) {
+      // Best effort: the reconcile reads it anyway. Logged by name and code only.
+      createLogger('github').warn('GitHub read on task open failed', safeErrorFields(error))
     }
   }
   return createSuccessResponse(task)

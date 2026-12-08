@@ -1269,6 +1269,11 @@ describe('GitHub inbound sync (real Postgres)', () => {
       const original = await linkOf(issue)
       if (followed) expect(followed).toMatchObject({ repoId: destinationRepo.id, state: 'linked' })
       else expect(original).toMatchObject({ state: 'broken', brokenReason: 'transferred' })
+      const links = await db
+        .select()
+        .from(taskGithubIssue)
+        .where(inArray(taskGithubIssue.issueNodeId, [issue.node_id, moved.node_id]))
+      expect(links).toHaveLength(1)
     })
 
     it('a transfer to another installation’s repository does not deadlock with a settings change there', async () => {

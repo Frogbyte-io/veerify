@@ -81,7 +81,12 @@ export async function lockInstallationRepositories(
     await lockWorkspaceRepositories(tx, organizationId, missing)
     for (const id of missing) held.add(id)
   }
-  throw new RepositoryLocksChanged()
+  // The set after the last expansion is checked like the others before giving up.
+  if ((await workspaceOf()) !== organizationId) throw new RepositoryLocksChanged()
+  if ((await repoIdsOfInstallation(tx, installationRowId)).some((id) => !held.has(id))) {
+    throw new RepositoryLocksChanged()
+  }
+  return { organizationId, repoIds: [...held] }
 }
 
 /**

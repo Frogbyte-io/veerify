@@ -195,7 +195,6 @@ describe('GitHub reconcile (real Postgres)', () => {
     expect(links).toHaveLength(1)
     const assignees = await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, links[0]!.taskId))
     expect(assignees.map((item) => item.userId)).toEqual([fx.memberId])
-    // The second sweep's listing came back as 304 from the ETag cache.
     const sinceCalls = github.apiCalls().filter((call) => call.path === `/repositories/${repoId}/issues`)
     expect(sinceCalls.length).toBeGreaterThanOrEqual(2)
   })
@@ -252,7 +251,8 @@ describe('GitHub reconcile (real Postgres)', () => {
         )
       )
     const failed = links.filter((link) => link.readFailures === 1)
-    expect([5, 25]).toContain(failed.length)
+    // The first GraphQL request is the one that failed.
+    expect(failed).toHaveLength(graphql[0]!.body.variables.ids.length)
     expect(failed.every((link) => link.nextReadAt && link.nextReadAt.getTime() > Date.now() + 10 * 60_000)).toBe(true)
     expect(links.filter((link) => link.fingerprint).length).toBe(30 - failed.length)
   })
@@ -594,7 +594,8 @@ describe('GitHub reconcile (real Postgres)', () => {
         await reconcileSweep()
         const listings = github.calls.filter((call) => call.path === `/repositories/${repoId}/issues`)
         expect(listings.map((call) => call.query.get('since')).sort()).toEqual(
-          [older.toISOString(), newer.toISOString()].sort()
+          // Each from its own checkpoint (pages are asked from one second before the cursor).
+          [older, newer].map((at) => new Date(at.getTime() - 1000).toISOString()).sort()
         )
       } finally {
         await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, otherConnection))
@@ -663,11 +664,10 @@ describe('GitHub reconcile (real Postgres)', () => {
         .update(githubRepoConnection)
         .set({ sinceSweptAt: new Date(Date.now() - 20 * 60_000) })
         .where(eq(githubRepoConnection.id, connectionId))
-      let repositoryReads = 0
       github.afterApplied(
-        (call) => call.path === `/repositories/${repoId}` && ++repositoryReads === 3,
+        (call) => call.path === `/repositories/${repoId}/issues`,
         () => {
-          // Made private once the first group has read its page and checked after it.
+          // Made private once the first group's listing was answered.
           repo.visibility = 'private'
         }
       )
@@ -703,6 +703,29 @@ describe('GitHub reconcile (real Postgres)', () => {
           .set({ repoVisibility: 'public' })
           .where(eq(githubRepoConnection.id, connectionId))
       }
+    })
+  })
+
+  describe('Cubic review (PR 162)', () => {
+    it('an installation listing without its repository list marks nothing lost', async () => {
+      github.options.omitRepositoryList = true
+      await reconcileSweep()
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.accessLostAt).toBeNull()
+    })
+
+    it('the first fingerprint of a link whose comments were never read in full queues that read', async () => {
+      const { taskId } = await linkedTask()
+      await db
+        .update(taskGithubIssue)
+        .set({ commentsFullReadAt: null, fingerprint: null })
+        .where(eq(taskGithubIssue.taskId, taskId))
+      await reconcileSweep()
+      expect((await opsOf(taskId)).map((op) => op.kind)).toEqual(['comments_read'])
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+      await db.update(taskGithubIssue).set({ commentsFullReadAt: new Date() }).where(eq(taskGithubIssue.taskId, taskId))
+      await reconcileSweep()
+      expect(await opsOf(taskId)).toHaveLength(0)
     })
   })
 

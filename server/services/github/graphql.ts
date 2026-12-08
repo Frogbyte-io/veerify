@@ -45,7 +45,7 @@ export const ISSUE_FINGERPRINTS_QUERY = `query VeerifyIssueFingerprints($ids: [I
       updatedAt
       assignees(first: 50) { nodes { databaseId } }
       labels(first: 50) { nodes { name } }
-      comments(last: 1) { totalCount nodes { updatedAt lastEditedAt } }
+      comments(first: 1, orderBy: { field: UPDATED_AT, direction: DESC }) { totalCount nodes { updatedAt lastEditedAt } }
     }
   }
 }`

@@ -438,11 +438,12 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 ## 07B2 since sweep by keyset (extra Sol check, 2026-12-08)
 
 - **Keyset paging (T2, S2):** the since walk lists open issues by `updated_at` ascending and asks each next page from
-  the newest `updated_at` seen (`since` is inclusive), never by page number, so an issue edited during the walk only
-  moves later (it is seen again; the same id and `updated_at` is applied once) and nothing slips behind the cursor; no
-  window is replayed forever. A walk reads at most 10 pages per sweep. The checkpoint (`since_swept_at`) is the newest
-  `updated_at` fully processed, in GitHub's clock (no overlap needed: the next walk starts there, inclusive); after an
-  issue that could not be applied it is that issue's `updated_at`. `since_cursor` is gone (migration `0096` regenerated).
+  the newest `updated_at` seen, never by page number, each page asked from one second before that cursor (GitHub's
+  `since` may leave the exact second out, and an issue edited during the walk can land in the cursor's second), so an
+  issue edited during the walk only moves later (it is seen again; the same id and `updated_at` is applied once) and
+  nothing slips behind the cursor; no window is replayed forever. A walk reads at most 10 pages per sweep. The
+  checkpoint (`since_swept_at`) is the newest `updated_at` fully processed, in GitHub's clock (the next walk starts
+  there); after an issue that could not be applied it is that issue's `updated_at`. `since_cursor` is gone (migration `0096` regenerated).
 - **Identical timestamps:** a page filled by one single `updated_at` (the cursor's own) continues by page number within
   that timestamp only. Known limit: more than 100 issues updated in the same second, with an edit among them during the
   walk, could shift one past a page boundary inside that second; more than 1,000 in one second would keep the walk on
@@ -455,8 +456,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Checkpoints per connection (T1):** connections of a repository are listed together only when they stopped at the same
   point (cursor and watermark); one that becomes eligible later starts from its own watermark.
 - **Pages that moved (T2):** replaced by keyset paging (below).
-- **Public again (T3):** when GitHub reports public and a connection still stores something stricter, the sweep queues
-  that connection's `repo_read` (revision-checked), the only path back to public.
+- **Public again (T3):** when GitHub reports public and an auto-import connection the since sweep covers still stores
+  something stricter, the sweep queues that connection's `repo_read` (revision-checked), the only path back to public.
 
 ## 07B2 review round 2 (Sol, 2026-12-08)
 
@@ -481,9 +482,9 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Installation row last check (R4):** once the installation row is locked (`for update`), every repository it touches
   must be among the locks held, and it must be the row they were taken for; otherwise the transaction runs again
   (deliveries, relink, unlink).
-- **Watermark (R5):** `since_swept_at` moves only after every listed issue was applied by an active installation, under
-  the repository lock and the installation row, and only for connections still of that installation and reachable.
-- **Pagination (R6):** the since listing is read oldest first and continued across sweeps (round 2, S1).
+- **Watermark (R5):** the checkpoint moves only as far as issues were applied by an active installation, under the
+  repository lock and the installation row, and only for connections still of that installation and reachable.
+- **Pagination (R6):** replaced by keyset paging ("07B2 since sweep by keyset").
 - **Fair polling (R7):** Tasks-off projects are filtered before the limit; links are taken never-looked-at first, then by
   `next_read_at` (open issues are due "now" after each look, so the longest waiting come first).
 - **Read on open (R8):** queued only when no read is pending, so an op that is running or backing off is left alone.
@@ -511,9 +512,10 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   a different comment fingerprint (or an issue active in the last 30 minutes whose comments were last read fully more
   than 30 minutes ago) `comments_read`; the worker does the reads with everything 07B checks (visibility, markers,
   locks). An unknown node queues `issue_read`, which tells deleted, moved and renamed apart.
-- **"Since" sweep** per auto-import repository: open issues updated since the last sweep minus 5 minutes (a day back the
+- **"Since" sweep** per auto-import repository: open issues updated since each connection's checkpoint (a day back the
   first time), each applied like an `opened` delivery (routing, the import rule, adoption of pending creates by their
-  marker, the visibility GitHub reports now); `since_swept_at` (migration `0096`) moves only after a complete listing.
+  marker, the visibility GitHub reports now); the checkpoint `since_swept_at` (migration `0096`) follows the keyset
+  walk ("07B2 since sweep by keyset").
 - **The installation's listing** (`GET /installation/repositories`, ETag) applies renames, access restored or (with a
   complete listing) lost, and moves connections stranded under another installation of the workspace (S9), under the
   workspace repository locks and then the installation rows of the move.
@@ -907,9 +909,10 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
 
 ### Task 4: Reconcile (ships in 07B2, `agent/TASKS-07B2-reconcile`; see "Decisions made while building 07B2")
 
-**Files:** `server/services/github/reconcile.ts` (`fingerprintBatch`, `reconcileSweep`, `sinceSweep`),
-`server/services/scheduler/tasks/github-reconcile.ts`, a read-on-open hook in the task GET route; tests
-`tests/github-reconcile.test.ts`, `tests/integration/github-reconcile.test.ts`.
+**Files (as built):** `server/services/github/reconcile.ts` (`reconcileSweep`, `nodeFingerprint`,
+`appliedFingerprint`; the fingerprint, since and installation-listing passes inside), `server/services/github/graphql.ts`,
+`server/services/scheduler/tasks/github-reconcile.ts`, the read-on-open hook in the task GET route
+(`requestFreshRead`); tests `tests/integration/github-reconcile.test.ts`.
 
 - [ ] Tests: unchanged fingerprints cause no full read and no write; a missed `edited` is applied; a missed `opened`
       assigned to a member is imported by the since sweep; batches of 25 and one failing alias only affect its issue;

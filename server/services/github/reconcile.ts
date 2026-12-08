@@ -58,6 +58,8 @@ const CLOSED_POLL_MS = 24 * 60 * 60_000
 const UNREADABLE_MS = 15 * 60_000
 /** Pages one walk reads at most (keyset pages of 100); the next sweep continues from the checkpoint. */
 const MAX_SINCE_PAGES = 10
+/** How far before the cursor each page is asked from (GitHub timestamps have one-second resolution). */
+const SINCE_OVERLAP_MS = 1_000
 const FIRST_SINCE_MS = 24 * 60 * 60_000
 
 export interface ReconcileSummary {
@@ -253,8 +255,11 @@ async function fingerprintSweep(config: GithubAppConfig, installation: GithubIns
       const active = Date.parse(node.updatedAt) > now.getTime() - ACTIVE_MS
       const commentsStale =
         active && (!link.commentsFullReadAt || link.commentsFullReadAt.getTime() < now.getTime() - ACTIVE_MS)
+      // The first fingerprint of a link whose comments were never read in full is no baseline: they are read once.
       const commentsChanged =
-        (link.fingerprint !== null && fingerprint.comments !== link.fingerprint.comments) || commentsStale
+        (link.fingerprint !== null && fingerprint.comments !== link.fingerprint.comments) ||
+        commentsStale ||
+        (link.fingerprint === null && !link.commentsFullReadAt)
       await withLinkLocked(installation, link, async (tx) => {
         if (statusChanged) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
         if (commentsChanged) await enqueueSyncOp(tx, { kind: 'comments_read', taskId: link.taskId })
@@ -472,7 +477,9 @@ async function sweepRepository(
   let processedUpTo: Date | null = null
   const seen = new Set<string>()
   walk: for (let request = 0; request < MAX_SINCE_PAGES; request++) {
-    const batch = await listOpenIssuesPage(ctx, repoId, since, page)
+    // Asked from one second before the cursor: GitHub's `since` may exclude the exact second, and an issue edited
+    // during the walk can land in the cursor's own second; what is seen again is skipped by id and `updated_at`.
+    const batch = await listOpenIssuesPage(ctx, repoId, new Date(since.getTime() - SINCE_OVERLAP_MS), page)
     // The visibility again, after the page: the strictest seen applies (content listed while the repository was, or
     // became, private needs the sharing confirmation; it is listed again once GitHub says public before and after).
     const after = await repositoryVisibility(ctx, repoId)

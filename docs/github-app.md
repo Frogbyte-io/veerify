@@ -197,8 +197,8 @@ change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`
 ## Reconcile (missed webhooks)
 
 `tasks:github-reconcile` (every 10 minutes, or `GET /api/cron/tasks-github-reconcile`; `server/services/github/reconcile.ts`)
-catches what webhooks missed, cheaply: per installation it compares a fingerprint of every linked issue (GraphQL, 25 per
-request) and reads only the ones that changed; lists recently updated open issues of auto-import repositories, so an
+catches what webhooks missed, cheaply: per installation it fingerprints up to 2,000 eligible linked issues due a look
+(GraphQL, 25 per request; open issues every sweep, the longest waiting first) and reads only the ones that changed; lists recently updated open issues of auto-import repositories, so an
 issue whose `opened` or `assigned` delivery was lost is still imported; and applies renames, restored or lost access and
 repositories moved between installations of the workspace from the installation's repository list. Opening a task also
 reads its issue (at most once a minute). Below 10% of an installation's rate limit it waits for the reset.
