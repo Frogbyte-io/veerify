@@ -23,25 +23,31 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 
 ## Stage map
 
-| Stage | Title                                                                       | Depends on | Plan                                             | Status  |
-| ----- | --------------------------------------------------------------------------- | ---------- | ------------------------------------------------ | ------- |
-| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md)   | PR #129 |
-| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)     | PR #132 |
-| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B        | [stage-02-collab.md](stage-02-collab.md)         | PR #134 |
-| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A        | [stage-02-collab.md](stage-02-collab.md)         | PR #136 |
-| 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02         | [stage-03-personal.md](stage-03-personal.md)     | PR #137 |
-| 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A        | [stage-03-personal.md](stage-03-personal.md)     | PR #138 |
-| 04A   | Saved views: table, access, routes, tabs on three pages                     | 03B        | [stage-04-views.md](stage-04-views.md)           | PR #139 |
-| 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A        | [stage-04-views.md](stage-04-views.md)           | PR #140 |
-| 05A   | Due dates in the UI and due grouping, following, due-date reminders         | 04B        | [stage-05-extras.md](stage-05-extras.md)         | PR #142 |
-| 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)         | Active  |
-| 06A   | GitHub App: config, installations (verified install flow), webhook receiver | 05B        | [stage-06-github-app.md](stage-06-github-app.md) | PR #145 |
-| 06B   | GitHub App: repo connections per project, issue routing                     | 06A        | [stage-06-github-app.md](stage-06-github-app.md) | PR #146 |
-| 06C   | GitHub App: login on the App, encrypted tokens, Connected accounts          | 06B        | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
-| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                          | Blocked |
+| Stage | Title                                                                                        | Depends on    | Plan                                             | Status  |
+| ----- | -------------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------ | ------- |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API                    | —             | [stage-01a-core-api.md](stage-01a-core-api.md)   | PR #129 |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page                  | 01A           | [stage-01b-core-ui.md](stage-01b-core-ui.md)     | PR #132 |
+| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server                  | 01B           | [stage-02-collab.md](stage-02-collab.md)         | PR #134 |
+| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI                      | 02A           | [stage-02-collab.md](stage-02-collab.md)         | PR #136 |
+| 03A   | Personal space, My tasks, All projects, moving tasks — server                                | 02            | [stage-03-personal.md](stage-03-personal.md)     | PR #137 |
+| 03B   | Personal space, My tasks, All projects, moving tasks — UI                                    | 03A           | [stage-03-personal.md](stage-03-personal.md)     | PR #138 |
+| 04A   | Saved views: table, access, routes, tabs on three pages                                      | 03B           | [stage-04-views.md](stage-04-views.md)           | PR #139 |
+| 04B   | Timeline: start and due dates, timeline layout with drag and resize                          | 04A           | [stage-04-views.md](stage-04-views.md)           | PR #140 |
+| 05A   | Due dates in the UI and due grouping, following, due-date reminders                          | 04B           | [stage-05-extras.md](stage-05-extras.md)         | PR #142 |
+| 05B   | Recurring tasks, custom reminders, task from an Inbox conversation                           | 05A           | [stage-05-extras.md](stage-05-extras.md)         | Active  |
+| 06A   | GitHub App: config, installations (verified install flow), webhook receiver                  | 05B           | [stage-06-github-app.md](stage-06-github-app.md) | PR #145 |
+| 06B   | GitHub App: repo connections per project, issue routing                                      | 06A           | [stage-06-github-app.md](stage-06-github-app.md) | PR #146 |
+| 06C   | GitHub App: login on the App, encrypted tokens, Connected accounts                           | 06B           | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
+| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker                  | 02B, 06       | outline                                          | Blocked |
+| 08A   | Tasks labels: per-project labels, chips, picker, `labels` filter and group by label in views | 05B           | [stage-08-labels.md](stage-08-labels.md)         | Active  |
+| 08B   | GitHub label mapping: per-repository mapping, two-way label sync, `label` webhook            | 07B, 07C, 08A | [stage-08-labels.md](stage-08-labels.md)         | Planned |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
+
+**08A has no GitHub dependency** and can be built alongside Stage 07, cut from `main` when it starts. **08B needs 07B**
+(the outbox and its `issue_labels` op kind), **07C** (the Repository settings dialog the mapping lives in) **and 08A**
+(the labels it maps to).
 
 ## Open follow-ups
 
@@ -89,3 +95,8 @@ acting user, conflict detection and resolve dialog, comment sync, the efficient 
 `design.md` ("Efficient reads, borrowed from T3 Code's PR sync"), pick-and-import page. Also (user decision
 2026-12-08): auto-create GitHub issues from feedback on the App, migrate the old feedback integration's settings,
 and only then remove the old integration and `GITHUB_CLIENT_*` (see the end of `stage-06-github-app.md`).
+
+**08 — Labels.** 08A: Tasks labels per project (name + colour), chips, a picker on the task page and in quick-create,
+a `labels` filter saved in views and group by label. 08B: a per-repository GitHub label ↔ Tasks label mapping in the
+Repository settings dialog, two-way for linked issues (only mapped labels), renames and deletes through the `label`
+webhook (decided 2026-12-08).
