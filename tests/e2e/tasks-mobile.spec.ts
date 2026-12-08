@@ -1,0 +1,242 @@
+import { expect, test, type APIRequestContext, type CDPSession, type Locator, type Page } from '@playwright/test'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import {
+  cleanupTasksTestUsers,
+  createTasksTestUser,
+  PAGE_LOAD,
+  TEST_TIMEOUT,
+  testUserOrganizationIds,
+  type TasksTestUser,
+} from './helpers/tasks-user'
+
+/**
+ * Stage 09B: the board on My tasks, and on a phone (390 px, touch) swipe right / left with Undo, the long-press
+ * action sheet and pull to refresh. Touches are real touch events sent through CDP. With `TASKS_SCREENSHOTS=<dir>`
+ * the phone tests also save screenshots there.
+ */
+const RUN = Date.now()
+const SLUG = `e2e-mobile-${RUN}`
+const SHOTS = process.env.TASKS_SCREENSHOTS || ''
+
+let projectId = ''
+let owner: TasksTestUser
+
+type Task = { id: string; key: string; status: string; priority: string; projectId: string | null }
+
+test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
+
+test.beforeAll(async ({ browser }) => {
+  owner = await createTasksTestUser(browser, 'mobile')
+})
+
+test.afterAll(async () => {
+  if (!owner) return
+  await cleanupTasksTestUsers({ organizationIds: await testUserOrganizationIds(owner.userId), userIds: [owner.userId] })
+})
+
+async function login(page: Page) {
+  try {
+    await loginViaProgrammaticPage(page, owner)
+  } catch (error) {
+    if (!String(error).includes('(429)')) throw error
+    await page.waitForTimeout(11_000)
+    await loginViaProgrammaticPage(page, owner)
+  }
+  if (!projectId) {
+    const created = await page.request.post('/api/projects', { data: { name: `E2E Mobile ${RUN}`, slug: SLUG } })
+    expect(created.status(), await created.text()).toBe(201)
+    projectId = (await created.json()).data.project.id as string
+    const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
+    expect(on.ok(), await on.text()).toBeTruthy()
+  }
+  const response = await page.request.post('/api/projects/active', { data: { projectId } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+}
+
+async function createTask(request: APIRequestContext, data: Record<string, unknown>, space = projectId) {
+  const response = await request.post(`/api/tasks/projects/${space}`, { data })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()).data as Task
+}
+
+async function stored(request: APIRequestContext, task: Task): Promise<Task | null> {
+  const space = task.projectId ?? 'personal'
+  const response = await request.get(`/api/tasks/projects/${space}/${task.id}`, { maxRetries: 1 })
+  if (response.status() === 404) return null
+  expect(response.ok(), await response.text()).toBeTruthy()
+  return (await response.json()).data as Task
+}
+
+async function undo(page: Page, text: string | RegExp) {
+  await page.locator('[data-sonner-toast]', { hasText: text }).getByRole('button', { name: 'Undo' }).click()
+}
+
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
+}
+
+/** A one-finger touch through CDP: down at `from`, moved in steps by (dx, dy), optionally held, then lifted. */
+async function touch(
+  client: CDPSession,
+  from: { x: number; y: number },
+  move: { dx: number; dy: number; steps?: number; holdMs?: number; beforeEnd?: () => Promise<void> }
+) {
+  const point = (x: number, y: number) => [{ x, y, id: 1, radiusX: 4, radiusY: 4, force: 1 }]
+  await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(from.x, from.y) })
+  if (move.holdMs) await new Promise((resolve) => setTimeout(resolve, move.holdMs))
+  const steps = move.steps ?? 12
+  for (let i = 1; i <= steps && (move.dx || move.dy); i++) {
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: point(from.x + (move.dx * i) / steps, from.y + (move.dy * i) / steps),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 16))
+  }
+  if (move.beforeEnd) await move.beforeEnd()
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}
+
+async function centerOf(locator: Locator) {
+  // Mid-screen, clear of the phone's top bar and tab bar.
+  await locator.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  const box = (await locator.boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, left: box.x }
+}
+
+test('My tasks board: drag a card to another column; each card names its project', async ({ page }) => {
+  test.slow()
+  await login(page)
+  const task = await createTask(page.request, { title: `Board me ${RUN}`, status: 'todo' }, 'personal')
+  await page.goto('/tasks/mine?layout=board', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('task-cross-column-todo').getByTestId(`task-card-${task.key}`)
+  await expect(card).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId(`task-card-project-${task.key}`)).toHaveText('Personal')
+
+  // In progress is on screen at 1280 px; Done would need scrolling the board.
+  const target = page.getByTestId('task-cross-column-in_progress').locator('[data-status="in_progress"]')
+  const from = await card.boundingBox()
+  const to = await target.boundingBox()
+  await page.mouse.move(from!.x + from!.width / 2, from!.y + 20)
+  await page.mouse.down()
+  for (let i = 1; i <= 15; i++) {
+    await page.mouse.move(
+      from!.x + from!.width / 2 + ((to!.x + to!.width / 2 - from!.x - from!.width / 2) * i) / 15,
+      from!.y + 20 + ((to!.y + 40 - from!.y - 20) * i) / 15
+    )
+  }
+  const moved = page.waitForResponse((r) => r.url().includes(`/${task.id}/move`))
+  await page.mouse.up()
+  expect((await moved).ok()).toBeTruthy()
+  await expect(page.getByTestId('task-cross-column-in_progress').getByTestId(`task-card-${task.key}`)).toBeVisible()
+  expect((await stored(page.request, task))?.status).toBe('in_progress')
+
+  // A saved view keeps the board.
+  const view = await page.request.post('/api/tasks/views', {
+    data: { scope: 'mine', name: `Board ${RUN}`, config: { layout: 'board' } },
+  })
+  expect(view.status(), await view.text()).toBe(201)
+  const viewId = (await view.json()).data.id as string
+  await page.goto(`/tasks/mine?view=${viewId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('my-tasks-layout-board')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('swipe right marks done with Undo; a full swipe left deletes with Undo', async ({ page }) => {
+    test.slow()
+    await login(page)
+    const right = await createTask(page.request, { title: `Swipe right ${RUN}`, status: 'todo' }, 'personal')
+    const left = await createTask(page.request, { title: `Swipe left ${RUN}`, status: 'todo' }, 'personal')
+    await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+    const rightRow = page.getByTestId(`task-row-${right.key}`)
+    await expect(rightRow).toBeVisible({ timeout: PAGE_LOAD })
+    await shot(page, '01-list-with-checkboxes')
+    const client = await page.context().newCDPSession(page)
+
+    let box = await centerOf(rightRow)
+    await touch(
+      client,
+      { x: box.left + 100, y: box.y },
+      { dx: 200, dy: 4, beforeEnd: () => shot(page, '02-swipe-right') }
+    )
+    await expect.poll(async () => (await stored(page.request, right))?.status).toBe('done')
+    await undo(page, 'marked done')
+    await expect.poll(async () => (await stored(page.request, right))?.status).toBe('todo')
+
+    const leftRow = page.getByTestId(`task-row-${left.key}`)
+    box = await centerOf(leftRow)
+    await touch(
+      client,
+      { x: box.left + box.width - 20, y: box.y },
+      { dx: -box.width * 0.8, dy: 3, beforeEnd: () => shot(page, '03-swipe-left') }
+    )
+    await expect(leftRow).toHaveCount(0)
+    await expect.poll(async () => await stored(page.request, left)).toBeNull()
+    await undo(page, 'deleted')
+    await expect(page.getByTestId(`task-row-${left.key}`)).toBeVisible()
+    await expect.poll(async () => (await stored(page.request, left))?.status).toBe('todo')
+
+    // A vertical drag over a row scrolls; it never marks anything done.
+    box = await centerOf(page.getByTestId(`task-row-${right.key}`))
+    await touch(client, { x: box.x, y: box.y }, { dx: 12, dy: -60 })
+    await page.waitForTimeout(300)
+    expect((await stored(page.request, right))?.status).toBe('todo')
+  })
+
+  test('a long press opens the action sheet; priority and due date change from it', async ({ page }) => {
+    await login(page)
+    // Personal: the first group, well clear of the tab bar.
+    const task = await createTask(page.request, { title: `Long press ${RUN}`, status: 'todo' }, 'personal')
+    await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+    const row = page.getByTestId(`task-row-${task.key}`)
+    await expect(row).toBeVisible({ timeout: PAGE_LOAD })
+    const client = await page.context().newCDPSession(page)
+    const box = await centerOf(row)
+    await touch(client, { x: box.left + 120, y: box.y }, { dx: 0, dy: 0, holdMs: 800 })
+    const sheet = page.getByTestId('task-actions-sheet')
+    await expect(sheet).toBeVisible()
+    await expect(page).toHaveURL(/\/tasks\/mine/)
+    await shot(page, '04-long-press-sheet')
+    await sheet.getByTestId('task-actions-priority-high').click()
+    await expect.poll(async () => (await stored(page.request, task))?.priority).toBe('high')
+
+    await page.getByTestId(`task-actions-${task.key}`).click()
+    await page.getByTestId('task-actions-sheet').getByTestId('task-actions-due-tomorrow').click()
+    await expect
+      .poll(async () => (await stored(page.request, task)) as unknown as { dueDate: string | null })
+      .toMatchObject({ dueDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
+  })
+
+  test('select mode shows the bulk bar; the board works at phone width', async ({ page }) => {
+    await login(page)
+    const a = await createTask(page.request, { title: `Bulk phone A ${RUN}`, status: 'todo' }, 'personal')
+    await createTask(page.request, { title: `Bulk phone B ${RUN}`, status: 'todo' }, 'personal')
+    await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId(`task-row-${a.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+    await page.getByTestId('my-tasks-select').click()
+    await page.getByTestId(`task-select-${a.key}`).click()
+    await expect(page.getByTestId('task-bulk-bar')).toBeVisible()
+    await shot(page, '05-bulk-bar')
+    await page.getByTestId('task-bulk-clear').click()
+
+    await page.goto('/tasks/mine?layout=board', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
+    await expect(page.getByTestId(`task-card-${a.key}`)).toBeVisible()
+    await shot(page, '06-my-tasks-board')
+  })
+
+  test('pull to refresh re-reads the list', async ({ page }) => {
+    await login(page)
+    await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+    const pull = page.getByTestId('task-pull-refresh')
+    await expect(pull).toBeVisible({ timeout: PAGE_LOAD })
+    await expect(page.getByTestId('task-groups').or(page.getByTestId('my-tasks-empty'))).toBeVisible()
+    const client = await page.context().newCDPSession(page)
+    const box = (await pull.boundingBox())!
+    const reread = page.waitForRequest((r) => r.url().includes('/api/tasks/mine') && r.method() === 'GET')
+    await touch(client, { x: box.x + box.width / 2, y: box.y + 20 }, { dx: 0, dy: 220, steps: 20 })
+    await reread
+  })
+})

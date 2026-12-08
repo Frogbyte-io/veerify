@@ -1,11 +1,11 @@
 <template>
-  <div data-testid="task-cross-board" class="overflow-x-auto pb-4">
+  <div data-testid="task-cross-board" class="snap-x snap-mandatory overflow-x-auto pb-4 sm:snap-none">
     <div class="flex min-w-max gap-4">
       <div
         v-for="column in statuses"
         :key="column.value"
         :data-testid="`task-cross-column-${column.value}`"
-        class="flex w-[300px] shrink-0 flex-col rounded-xl border bg-muted/30"
+        class="flex w-[80vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl border bg-muted/30 sm:w-[300px]"
       >
         <div class="flex items-center justify-between rounded-t-xl border-b bg-card/50 p-3">
           <h3 class="text-sm font-semibold">{{ column.label }}</h3>

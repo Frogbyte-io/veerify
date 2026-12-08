@@ -64,9 +64,9 @@
       <span v-if="secondary" class="hidden shrink-0 whitespace-nowrap text-muted-foreground sm:inline">
         {{ secondary }}
       </span>
-      <TaskMeta :priority="task.priority" only="priority" labels class="hidden shrink-0 md:inline-flex" />
+      <span class="hidden shrink-0 md:inline-flex"><TaskMeta :priority="task.priority" only="priority" labels /></span>
       <TaskDueDate :date="task.dueDate" :status="task.status" class="shrink-0" />
-      <TaskAssignees :assignees="task.assignees || []" class="hidden shrink-0 sm:flex" />
+      <span class="hidden shrink-0 sm:flex"><TaskAssignees :assignees="task.assignees || []" /></span>
       <Button
         variant="ghost"
         size="icon"
