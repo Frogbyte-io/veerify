@@ -15,7 +15,7 @@
         <Button
           v-if="canManage"
           size="sm"
-          :disabled="isLoading"
+          :disabled="isLoading || busy !== null"
           data-testid="task-github-repos-connect"
           @click="openPicker"
         >
@@ -281,11 +281,12 @@
           <p class="text-sm font-medium">
             {{ sharing.length === 1 ? 'This repository is' : 'These repositories are' }} private or internal
           </p>
-          <ul class="space-y-1 text-sm">
-            <li v-for="repo in sharing" :key="repo.repoId" class="flex min-w-0 items-center gap-2">
-              <Icon name="lucide:lock" class="h-3.5 w-3.5 shrink-0" />
-              <span class="truncate">{{ repo.fullName }}</span>
-              <span class="shrink-0 text-xs text-muted-foreground">({{ visibilityText(repo) }})</span>
+          <ul class="max-h-[30dvh] space-y-1 overflow-y-auto text-sm" data-testid="task-github-picker-share-list">
+            <li v-for="repo in sharing" :key="repo.repoId" class="flex min-w-0 items-start gap-2">
+              <Icon name="lucide:lock" class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span class="min-w-0 break-all">
+                {{ repo.fullName }} <span class="text-xs text-muted-foreground">({{ visibilityText(repo) }})</span>
+              </span>
             </li>
           </ul>
           <p class="text-sm">
@@ -465,6 +466,8 @@ export default {
       failures: {},
       /** Picked private or internal repositories waiting for the admin's one sharing confirmation. */
       sharing: null,
+      /** Counts connect batches; a project switch or unmount bumps it, which stops the running batch. */
+      batch: 0,
       /** The connect dialog's answer to the auto-import question; nothing is preselected. */
       pickerAutoImport: null,
       autoChoices: [
@@ -501,7 +504,10 @@ export default {
 
   watch: {
     projectId() {
-      // The picker and the disconnect dialog belong to the previous project.
+      // The picker and the disconnect dialog belong to the previous project; a running batch stops.
+      this.batch++
+      this.busy = null
+      this.connecting = null
       this.pickerOpen = false
       this.selected = []
       this.failures = {}
@@ -517,6 +523,11 @@ export default {
 
   mounted() {
     this.load()
+  },
+
+  beforeUnmount() {
+    // Leaving the page (or a project switch that remounts it) stops a running batch before its next repository.
+    this.batch++
   },
 
   methods: {
@@ -549,6 +560,8 @@ export default {
     },
 
     openPicker() {
+      // A change still in flight (a disconnect) would leave the list it loads stale.
+      if (this.busy !== null) return
       this.pickerOpen = true
       this.search = ''
       this.pickerAutoImport = null
@@ -592,12 +605,14 @@ export default {
       if (this.busy !== null || this.pickerAutoImport === null) return
       const repos = this.selectedRepositories
       if (!repos.length) return
+      // Only repositories the admin saw listed in the sharing confirmation are sent with `confirmPrivate`.
+      const confirmed = new Set(confirmedSharing && this.sharing ? this.sharing.map((repo) => repo.repoId) : [])
       const needsSharing = reposNeedingShareConfirmation(repos)
-      if (needsSharing.length && !confirmedSharing) {
+      if (needsSharing.some((repo) => !confirmed.has(repo.repoId))) {
         this.sharing = needsSharing
         return
       }
-      const projectId = this.projectId
+      const batch = ++this.batch
       const api = this.api
       const autoImport = this.pickerAutoImport
       this.busy = 'connect'
@@ -610,45 +625,55 @@ export default {
               body: {
                 repoId: repo.repoId,
                 autoImport,
-                ...(repo.visibility !== 'public' ? { confirmPrivate: true } : {}),
+                ...(confirmed.has(repo.repoId) ? { confirmPrivate: true } : {}),
               },
             }),
           (err) => apiErrorMessage(err, 'Could not connect the repository'),
           {
             onStart: (repo) => (this.connecting = repo.repoId),
-            shouldStop: () => projectId !== this.projectId,
+            // A project switch or leaving the page ends the batch before its next repository.
+            shouldStop: () => batch !== this.batch,
           }
         )
-        if (projectId !== this.projectId) return
+        if (batch !== this.batch) return
         this.sharing = null
-        const failures = {}
-        for (const result of results) {
-          if (result.ok) {
-            const repo = this.repositories.find((item) => item.repoId === result.repoId)
-            if (repo) repo.connected = true
-          } else {
-            failures[result.repoId] = result.error
-          }
-        }
+        // One reload, also when everything failed: it shows repositories connected meanwhile (409) as connected.
+        await this.load({ keepDrafts: true })
+        if (batch !== this.batch) return
+        this.markConnected(results.filter((result) => result.ok).map((result) => result.repoId))
+        const connectedNow = new Set(this.connections.map((connection) => connection.repoId))
+        const failures = Object.fromEntries(
+          results
+            .filter((result) => !result.ok && !connectedNow.has(result.repoId))
+            .map((result) => [result.repoId, result.error])
+        )
         this.failures = failures
         this.selected = this.selected.filter((repoId) => repoId in failures)
-        const connected = results.filter((result) => result.ok)
-        const failed = results.length - connected.length
-        if (connected.length) {
-          toast.success(
-            connected.length === 1 ? `Connected ${connected[0].fullName}` : `Connected ${connected.length} repositories`
-          )
+        const connected = results.length - Object.keys(failures).length
+        if (connected) {
+          const [only] = results.filter((result) => !(result.repoId in failures))
+          toast.success(connected === 1 ? `Connected ${only.fullName}` : `Connected ${connected} repositories`)
         }
+        const failed = Object.keys(failures).length
         if (failed) {
+          // The search could hide a failed row; show them all.
+          this.search = ''
           toast.error(failed === 1 ? 'One repository was not connected' : `${failed} repositories were not connected`)
         } else {
           this.pickerOpen = false
         }
-        if (connected.length) await this.load({ keepDrafts: true })
       } finally {
-        this.connecting = null
-        this.busy = null
+        if (batch === this.batch) {
+          this.connecting = null
+          this.busy = null
+        }
       }
+    },
+
+    /** Marks picker rows connected: the given ids and every repository the reloaded card lists. */
+    markConnected(repoIds) {
+      const connected = new Set([...repoIds, ...this.connections.map((connection) => connection.repoId)])
+      for (const repo of this.repositories) if (connected.has(repo.repoId)) repo.connected = true
     },
 
     async patch(connection, body, success) {

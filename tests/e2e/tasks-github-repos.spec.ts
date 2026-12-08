@@ -30,9 +30,18 @@ const installationId = randomInt(1e12, 2 ** 46)
 const repo = {
   web: installationId + 1,
   api: installationId + 2,
-  cli: installationId + 3,
-  docs: installationId + 4,
-  sdk: installationId + 5,
+}
+// The multi-select test has its own installation, so it also runs on its own.
+const batchInstallationId = installationId + 100
+const batchOwner = `batch-${RUN}`
+const batchRepo = {
+  web: batchInstallationId + 1,
+  corp: batchInstallationId + 2,
+  api: batchInstallationId + 3,
+  docs: batchInstallationId + 4,
+  sdk: batchInstallationId + 5,
+  cli: batchInstallationId + 6,
+  app: batchInstallationId + 7,
 }
 
 let fakeGithub: Server | null = null
@@ -74,9 +83,15 @@ test.beforeAll(async () => {
     [installationId]: [
       { id: repo.web, full_name: `acme-${RUN}/web`, private: true },
       { id: repo.api, full_name: `acme-${RUN}/api` },
-      { id: repo.cli, full_name: `acme-${RUN}/cli` },
-      { id: repo.docs, full_name: `acme-${RUN}/docs` },
-      { id: repo.sdk, full_name: `acme-${RUN}/sdk` },
+    ],
+    [batchInstallationId]: [
+      { id: batchRepo.web, full_name: `${batchOwner}/web`, private: true },
+      { id: batchRepo.corp, full_name: `${batchOwner}/corp`, visibility: 'internal' },
+      { id: batchRepo.api, full_name: `${batchOwner}/api` },
+      { id: batchRepo.docs, full_name: `${batchOwner}/docs` },
+      { id: batchRepo.sdk, full_name: `${batchOwner}/sdk` },
+      { id: batchRepo.cli, full_name: `${batchOwner}/cli` },
+      { id: batchRepo.app, full_name: `${batchOwner}/app` },
     ],
   })
 })
@@ -86,7 +101,9 @@ test.afterAll(async ({ browser }) => {
   const page = await browser.newPage()
   try {
     // Removing the installation removes its connections.
-    await db.delete(githubInstallation).where(eq(githubInstallation.installationId, installationId))
+    await db
+      .delete(githubInstallation)
+      .where(inArray(githubInstallation.installationId, [installationId, batchInstallationId]))
     if (deliveryIds.length) {
       await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveryIds))
     }
@@ -268,34 +285,65 @@ test('a project member sees the repositories but cannot change them', async ({ b
   }
 })
 
+type ConnectBody = { repoId: number; autoImport: boolean; confirmPrivate?: boolean }
+
+function recordConnectBodies(page: Page) {
+  const bodies: ConnectBody[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/github/connections')) {
+      bodies.push(request.postDataJSON())
+    }
+  })
+  return bodies
+}
+
+async function openBatchPicker(page: Page) {
+  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('task-github-repos')
+  await expect(card.getByTestId('task-github-repos-connect')).toBeEnabled({ timeout: 90_000 })
+  await card.getByTestId('task-github-repos-connect').click()
+  await expect(page.getByTestId(`task-github-picker-row-${batchOwner}/web`)).toBeVisible()
+  return card
+}
+
 test('an admin connects several repositories at once, with one sharing confirmation, and retries a failure', async ({
   page,
 }) => {
-  test.skip(!organizationId, 'Needs the installation from the first test')
   test.slow()
   // The admin is on a phone.
   await page.setViewportSize({ width: 390, height: 844 })
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   batchProjectId = await createTasksProject(page, `E2E GitHub Repos 3 ${RUN}`, SLUGS.batch)
+  const [row] = await db
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(eq(project.id, batchProjectId))
+  await db.insert(githubInstallation).values({
+    id: randomUUID(),
+    organizationId: row.organizationId,
+    installationId: batchInstallationId,
+    accountId: batchInstallationId,
+    accountLogin: batchOwner,
+    accountType: 'Organization',
+    repositorySelection: 'selected',
+  })
   const active = await page.request.post('/api/projects/active', { data: { projectId: batchProjectId } })
   expect(active.ok(), await active.text()).toBeTruthy()
+  const bodies = recordConnectBodies(page)
 
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
-  const card = page.getByTestId('task-github-repos')
-  await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
-  await card.getByTestId('task-github-repos-connect').click()
-  const picker = (name: string) => page.getByTestId(`task-github-picker-acme-${RUN}/${name}`)
+  const card = await openBatchPicker(page)
+  const picker = (name: string) => page.getByTestId(`task-github-picker-${batchOwner}/${name}`)
   const connect = page.getByTestId('task-github-picker-connect')
-  await expect(picker('web')).toBeVisible()
   await expect(connect).toBeDisabled()
   await expect(connect).toHaveText('Connect 0 repositories')
 
-  // Three repositories, one of them private; the checkboxes are labelled by the repository name and work by keyboard.
-  await page.getByRole('checkbox', { name: `acme-${RUN}/web` }).check()
-  await picker('api').check()
-  await picker('cli').focus()
+  // Three repositories, one private and one internal; the checkboxes are labelled by the repository name and work by
+  // keyboard.
+  await page.getByRole('checkbox', { name: `${batchOwner}/web` }).check()
+  await picker('corp').check()
+  await picker('api').focus()
   await page.keyboard.press('Space')
-  await expect(picker('cli')).toBeChecked()
+  await expect(picker('api')).toBeChecked()
   await expect(page.getByTestId('task-github-picker-count')).toHaveText('3 selected')
   await expect(connect).toHaveText('Connect 3 repositories')
   // Automatic import is still unanswered.
@@ -304,35 +352,37 @@ test('an admin connects several repositories at once, with one sharing confirmat
   await expect(connect).toBeEnabled()
   await page.screenshot({ path: test.info().outputPath('connect-repositories-phone.png') })
 
-  const posts: number[] = []
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/github/connections')) {
-      posts.push(request.postDataJSON().repoId)
-    }
-  })
   await connect.click()
-  // One confirmation, listing only the private repository.
+  // One confirmation, listing the private and the internal repository, not the public one.
   const share = page.getByTestId('task-github-picker-share')
-  await expect(share).toContainText(`acme-${RUN}/web`)
+  await expect(share).toContainText(`${batchOwner}/web (private)`)
+  await expect(share).toContainText(`${batchOwner}/corp (internal)`)
   await expect(share).toContainText('visible to everyone who can open this project')
-  await expect(share).not.toContainText(`acme-${RUN}/api`)
-  expect(posts).toEqual([])
+  await expect(share).not.toContainText(`${batchOwner}/api`)
+  await page.screenshot({ path: test.info().outputPath('connect-repositories-phone-share.png') })
+  expect(bodies).toEqual([])
   await page.getByTestId('task-github-picker-share-confirm').click()
 
-  for (const name of ['web', 'api', 'cli']) {
-    await expect(card.getByTestId(`task-github-repo-acme-${RUN}/${name}`)).toBeVisible()
+  for (const name of ['web', 'corp', 'api']) {
+    await expect(card.getByTestId(`task-github-repo-${batchOwner}/${name}`)).toBeVisible()
   }
-  await expect(page.getByTestId('task-github-picker-connect')).toHaveCount(0)
-  expect(posts).toHaveLength(3)
+  await expect(connect).toHaveCount(0)
+  // Only the confirmed private and internal repositories are sent with the confirmation.
+  // In the picker's order, which is GitHub's.
+  expect([...bodies].sort((a, b) => a.repoId - b.repoId)).toEqual([
+    { repoId: batchRepo.web, autoImport: false, confirmPrivate: true },
+    { repoId: batchRepo.corp, autoImport: false, confirmPrivate: true },
+    { repoId: batchRepo.api, autoImport: false },
+  ])
   const connected = await connectionsOf(batchProjectId)
-  expect(connected.map((item) => item.repoId).sort()).toEqual([repo.web, repo.api, repo.cli].sort())
-  // Only the confirmed private repository was shared; every connection got the batch's answer.
+  expect(connected.map((item) => item.repoId).sort()).toEqual([batchRepo.web, batchRepo.corp, batchRepo.api].sort())
   expect(connected.every((item) => item.autoImport === false)).toBe(true)
   await expect(card.getByTestId('task-github-share-banner')).toHaveCount(0)
 
-  // One of the next two fails: it is listed with its reason and stays picked, the other still connects.
+  // One of the next two fails: it is listed with its reason and stays picked, the other still connects. The search
+  // that hid the failed row is cleared.
   await page.route('**/github/connections', async (route) => {
-    if (route.request().method() === 'POST' && route.request().postDataJSON().repoId === repo.docs) {
+    if (route.request().method() === 'POST' && route.request().postDataJSON().repoId === batchRepo.docs) {
       await route.fulfill({
         status: 502,
         contentType: 'application/json',
@@ -343,27 +393,66 @@ test('an admin connects several repositories at once, with one sharing confirmat
     await route.continue()
   })
   await card.getByTestId('task-github-repos-connect').click()
-  await expect(page.getByTestId(`task-github-picker-row-acme-${RUN}/web`)).toContainText('Connected')
+  await expect(page.getByTestId(`task-github-picker-row-${batchOwner}/web`)).toContainText('Connected')
   await expect(picker('web')).toHaveCount(0)
   await page.getByTestId('task-github-picker-auto-yes').check()
   await picker('docs').check()
+  await page.getByTestId('task-github-picker-search').fill('sdk')
   await picker('sdk').check()
-  await page.getByTestId('task-github-picker-connect').click()
+  await connect.click()
 
-  const docsRow = page.getByTestId(`task-github-picker-row-acme-${RUN}/docs`)
+  const docsRow = page.getByTestId(`task-github-picker-row-${batchOwner}/docs`)
   await expect(docsRow.getByTestId('task-github-picker-error')).toHaveText('Not connected: GitHub is down')
+  await expect(page.getByTestId('task-github-picker-search')).toHaveValue('')
   await expect(picker('docs')).toBeChecked()
-  await expect(page.getByTestId(`task-github-picker-row-acme-${RUN}/sdk`)).toContainText('Connected')
-  await expect(card.getByTestId(`task-github-repo-acme-${RUN}/sdk`)).toBeVisible()
-  await expect(page.getByTestId('task-github-picker-connect')).toHaveText('Connect 1 repository')
+  await expect(page.getByTestId(`task-github-picker-row-${batchOwner}/sdk`)).toContainText('Connected')
+  await expect(card.getByTestId(`task-github-repo-${batchOwner}/sdk`)).toBeVisible()
+  await expect(connect).toHaveText('Connect 1 repository')
   await page.screenshot({ path: test.info().outputPath('connect-repositories-phone-failure.png') })
 
   // Retry once GitHub answers again.
   await page.unroute('**/github/connections')
-  await page.getByTestId('task-github-picker-connect').click()
-  await expect(card.getByTestId(`task-github-repo-acme-${RUN}/docs`)).toBeVisible()
-  await expect(page.getByTestId('task-github-picker-connect')).toHaveCount(0)
+  await connect.click()
+  await expect(card.getByTestId(`task-github-repo-${batchOwner}/docs`)).toBeVisible()
+  await expect(connect).toHaveCount(0)
   expect((await connectionsOf(batchProjectId)).map((item) => item.repoId).sort()).toEqual(
-    [repo.web, repo.api, repo.cli, repo.docs, repo.sdk].sort()
+    [batchRepo.web, batchRepo.corp, batchRepo.api, batchRepo.docs, batchRepo.sdk].sort()
   )
+})
+
+test('leaving the page during a batch stops it before the next repository', async ({ page }) => {
+  test.skip(!batchProjectId, 'Needs the project from the multi-select test')
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const active = await page.request.post('/api/projects/active', { data: { projectId: batchProjectId } })
+  expect(active.ok(), await active.text()).toBeTruthy()
+  const bodies = recordConnectBodies(page)
+  await openBatchPicker(page)
+
+  // The first request is held until the admin has navigated away.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/github/connections', async (route) => {
+    if (route.request().method() === 'POST') await held
+    await route.continue()
+  })
+  await page.getByTestId('task-github-picker-auto-no').check()
+  await page.getByTestId(`task-github-picker-${batchOwner}/cli`).check()
+  await page.getByTestId(`task-github-picker-${batchOwner}/app`).check()
+  await page.getByTestId('task-github-picker-connect').click()
+  await expect.poll(() => bodies.length).toBe(1)
+  // A client-side navigation (no reload), like the back link or the project switcher.
+  await page.evaluate(() =>
+    (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$router.push('/tasks')
+  )
+  await expect(page.getByTestId('task-github-repos')).toHaveCount(0)
+  release()
+  // The picker lists repositories by name, so the first request is either one; the other is never sent.
+  const [first] = bodies.map((body) => body.repoId)
+  const other = first === batchRepo.app ? batchRepo.cli : batchRepo.app
+  await expect.poll(async () => (await connectionsOf(batchProjectId)).some((item) => item.repoId === first)).toBe(true)
+  // Give a wrongly continuing batch time to send the next request.
+  await page.waitForTimeout(1_500)
+  expect(bodies).toHaveLength(1)
+  expect((await connectionsOf(batchProjectId)).some((item) => item.repoId === other)).toBe(false)
+  await page.unroute('**/github/connections')
 })
