@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { account, user } from '../../server/database/schema/auth'
@@ -381,7 +381,10 @@ describe('GitHub inbound sync (real Postgres)', () => {
         issue = next(issue, { assignees: [...(issue.assignees as unknown[]), stranger] })
         await deliver('issues', { action: 'assigned', issue, repository: repo.web, sender: member })
         expect((await taskOf(issue))!.updatedAt).toEqual(before)
-        expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
+        // The Redis driver hands the envelope back asynchronously.
+        await vi.waitFor(() =>
+          expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
+        )
         // Only the avatar of a GitHub-only assignee changes: shown on the task page, so boards refresh too.
         heard.length = 0
         issue = next(issue, {
@@ -390,7 +393,10 @@ describe('GitHub inbound sync (real Postgres)', () => {
           ),
         })
         await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
-        expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
+        // The Redis driver hands the envelope back asynchronously.
+        await vi.waitFor(() =>
+          expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
+        )
       } finally {
         await unsubscribeRealtime(projectChannel(fx.proj.id), listener)
       }
