@@ -41,13 +41,18 @@ async function createTask(page: Page, data: Record<string, unknown>) {
 
 /** SortableJS listens to native drag events; small mouse steps let it see the drag start and the target. */
 async function dragCard(page: Page, card: Locator, target: Locator) {
+  // The app scrolls smoothly (html { scroll-behavior: smooth }); jump instead so the boxes below are final.
+  for (const el of [target, card])
+    await el.evaluate((node) => node.scrollIntoView({ block: 'nearest', behavior: 'instant' }))
   const from = await card.boundingBox()
   const to = await target.boundingBox()
   if (!from || !to) throw new Error('card or column not visible')
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
   await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 5 })
-  await page.mouse.move(to.x + to.width / 2, to.y + 60, { steps: 20 })
+  // Drop mid-way down the column's visible part: once scrolled, its top edge can sit at the viewport's top.
+  const bottom = Math.min(to.y + to.height, page.viewportSize()?.height ?? to.y + to.height)
+  await page.mouse.move(to.x + to.width / 2, (Math.max(to.y, 0) + bottom) / 2, { steps: 20 })
   await page.mouse.up()
 }
 
