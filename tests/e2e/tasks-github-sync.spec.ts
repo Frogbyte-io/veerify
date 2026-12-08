@@ -171,7 +171,8 @@ test('connecting asks about auto-import; assigned issues appear, close and break
   const card = page.getByTestId('task-github-repos')
   await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
   await card.getByTestId('task-github-repos-connect').click()
-  const connect = page.getByTestId(`task-github-picker-${repo.web.full_name}`)
+  const connect = page.getByTestId('task-github-picker-connect')
+  await page.getByTestId(`task-github-picker-${repo.web.full_name}`).check()
   await expect(connect).toBeDisabled()
   await expect(page.getByTestId('task-github-picker-auto-yes')).not.toBeChecked()
   await expect(page.getByTestId('task-github-picker-auto-no')).not.toBeChecked()
@@ -185,7 +186,8 @@ test('connecting asks about auto-import; assigned issues appear, close and break
   // A private repository connects only after confirming that its issues become visible to the whole project.
   await card.getByTestId('task-github-repos-connect').click()
   await page.getByTestId('task-github-picker-auto-no').check()
-  await page.getByTestId(`task-github-picker-${repo.secret.full_name}`).click()
+  await page.getByTestId(`task-github-picker-${repo.secret.full_name}`).check()
+  await page.getByTestId('task-github-picker-connect').click()
   await expect(page.getByTestId('task-github-picker-share')).toContainText(
     'visible to everyone who can open this project'
   )

@@ -25,13 +25,20 @@ const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 
 const RUN = Date.now()
-const SLUGS = { main: `e2e-gh-repos-${RUN}`, second: `e2e-gh-repos2-${RUN}` }
+const SLUGS = { main: `e2e-gh-repos-${RUN}`, second: `e2e-gh-repos2-${RUN}`, batch: `e2e-gh-repos3-${RUN}` }
 const installationId = randomInt(1e12, 2 ** 46)
-const repo = { web: installationId + 1, api: installationId + 2 }
+const repo = {
+  web: installationId + 1,
+  api: installationId + 2,
+  cli: installationId + 3,
+  docs: installationId + 4,
+  sdk: installationId + 5,
+}
 
 let fakeGithub: Server | null = null
 let projectId = ''
 let secondProjectId = ''
+let batchProjectId = ''
 // Set once the access-lost test has connected both repositories to the project.
 let repositoriesConnected = false
 let organizationId = ''
@@ -67,6 +74,9 @@ test.beforeAll(async () => {
     [installationId]: [
       { id: repo.web, full_name: `acme-${RUN}/web`, private: true },
       { id: repo.api, full_name: `acme-${RUN}/api` },
+      { id: repo.cli, full_name: `acme-${RUN}/cli` },
+      { id: repo.docs, full_name: `acme-${RUN}/docs` },
+      { id: repo.sdk, full_name: `acme-${RUN}/sdk` },
     ],
   })
 })
@@ -83,6 +93,7 @@ test.afterAll(async ({ browser }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     if (projectId) await deleteProjectViaApi(page.request, SLUGS.main)
     if (secondProjectId) await deleteProjectViaApi(page.request, SLUGS.second)
+    if (batchProjectId) await deleteProjectViaApi(page.request, SLUGS.batch)
   } finally {
     await page.close()
     if (member) await cleanupWorkspaceMember(member)
@@ -123,7 +134,8 @@ test('an admin connects repositories from the picker, sets a label filter, moves
   await page.getByTestId('task-github-picker-auto-no').check()
   await page.getByTestId('task-github-picker-search').fill('web')
   await expect(page.getByTestId(`task-github-picker-acme-${RUN}/api`)).toHaveCount(0)
-  await page.getByTestId(`task-github-picker-acme-${RUN}/web`).click()
+  await page.getByTestId(`task-github-picker-acme-${RUN}/web`).check()
+  await page.getByTestId('task-github-picker-connect').click()
   // acme/web is private: connecting it asks to confirm that its issues become visible to the whole project.
   await expect(page.getByTestId('task-github-picker-share')).toContainText(
     'visible to everyone who can open this project'
@@ -254,4 +266,104 @@ test('a project member sees the repositories but cannot change them', async ({ b
   } finally {
     await context.close()
   }
+})
+
+test('an admin connects several repositories at once, with one sharing confirmation, and retries a failure', async ({
+  page,
+}) => {
+  test.skip(!organizationId, 'Needs the installation from the first test')
+  test.slow()
+  // The admin is on a phone.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  batchProjectId = await createTasksProject(page, `E2E GitHub Repos 3 ${RUN}`, SLUGS.batch)
+  const active = await page.request.post('/api/projects/active', { data: { projectId: batchProjectId } })
+  expect(active.ok(), await active.text()).toBeTruthy()
+
+  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('task-github-repos')
+  await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
+  await card.getByTestId('task-github-repos-connect').click()
+  const picker = (name: string) => page.getByTestId(`task-github-picker-acme-${RUN}/${name}`)
+  const connect = page.getByTestId('task-github-picker-connect')
+  await expect(picker('web')).toBeVisible()
+  await expect(connect).toBeDisabled()
+  await expect(connect).toHaveText('Connect 0 repositories')
+
+  // Three repositories, one of them private; the checkboxes are labelled by the repository name and work by keyboard.
+  await page.getByRole('checkbox', { name: `acme-${RUN}/web` }).check()
+  await picker('api').check()
+  await picker('cli').focus()
+  await page.keyboard.press('Space')
+  await expect(picker('cli')).toBeChecked()
+  await expect(page.getByTestId('task-github-picker-count')).toHaveText('3 selected')
+  await expect(connect).toHaveText('Connect 3 repositories')
+  // Automatic import is still unanswered.
+  await expect(connect).toBeDisabled()
+  await page.getByTestId('task-github-picker-auto-no').check()
+  await expect(connect).toBeEnabled()
+  await page.screenshot({ path: test.info().outputPath('connect-repositories-phone.png') })
+
+  const posts: number[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/github/connections')) {
+      posts.push(request.postDataJSON().repoId)
+    }
+  })
+  await connect.click()
+  // One confirmation, listing only the private repository.
+  const share = page.getByTestId('task-github-picker-share')
+  await expect(share).toContainText(`acme-${RUN}/web`)
+  await expect(share).toContainText('visible to everyone who can open this project')
+  await expect(share).not.toContainText(`acme-${RUN}/api`)
+  expect(posts).toEqual([])
+  await page.getByTestId('task-github-picker-share-confirm').click()
+
+  for (const name of ['web', 'api', 'cli']) {
+    await expect(card.getByTestId(`task-github-repo-acme-${RUN}/${name}`)).toBeVisible()
+  }
+  await expect(page.getByTestId('task-github-picker-connect')).toHaveCount(0)
+  expect(posts).toHaveLength(3)
+  const connected = await connectionsOf(batchProjectId)
+  expect(connected.map((item) => item.repoId).sort()).toEqual([repo.web, repo.api, repo.cli].sort())
+  // Only the confirmed private repository was shared; every connection got the batch's answer.
+  expect(connected.every((item) => item.autoImport === false)).toBe(true)
+  await expect(card.getByTestId('task-github-share-banner')).toHaveCount(0)
+
+  // One of the next two fails: it is listed with its reason and stays picked, the other still connects.
+  await page.route('**/github/connections', async (route) => {
+    if (route.request().method() === 'POST' && route.request().postDataJSON().repoId === repo.docs) {
+      await route.fulfill({
+        status: 502,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, error: { code: 'GITHUB_UNAVAILABLE', message: 'GitHub is down' } }),
+      })
+      return
+    }
+    await route.continue()
+  })
+  await card.getByTestId('task-github-repos-connect').click()
+  await expect(page.getByTestId(`task-github-picker-row-acme-${RUN}/web`)).toContainText('Connected')
+  await expect(picker('web')).toHaveCount(0)
+  await page.getByTestId('task-github-picker-auto-yes').check()
+  await picker('docs').check()
+  await picker('sdk').check()
+  await page.getByTestId('task-github-picker-connect').click()
+
+  const docsRow = page.getByTestId(`task-github-picker-row-acme-${RUN}/docs`)
+  await expect(docsRow.getByTestId('task-github-picker-error')).toHaveText('Not connected: GitHub is down')
+  await expect(picker('docs')).toBeChecked()
+  await expect(page.getByTestId(`task-github-picker-row-acme-${RUN}/sdk`)).toContainText('Connected')
+  await expect(card.getByTestId(`task-github-repo-acme-${RUN}/sdk`)).toBeVisible()
+  await expect(page.getByTestId('task-github-picker-connect')).toHaveText('Connect 1 repository')
+  await page.screenshot({ path: test.info().outputPath('connect-repositories-phone-failure.png') })
+
+  // Retry once GitHub answers again.
+  await page.unroute('**/github/connections')
+  await page.getByTestId('task-github-picker-connect').click()
+  await expect(card.getByTestId(`task-github-repo-acme-${RUN}/docs`)).toBeVisible()
+  await expect(page.getByTestId('task-github-picker-connect')).toHaveCount(0)
+  expect((await connectionsOf(batchProjectId)).map((item) => item.repoId).sort()).toEqual(
+    [repo.web, repo.api, repo.cli, repo.docs, repo.sdk].sort()
+  )
 })
