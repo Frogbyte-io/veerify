@@ -709,11 +709,13 @@ export default {
 
     /** Someone changed a task of the project: refetch now, or once typing and saving are over. */
     async onTasksRealtimeChange() {
+      // Labels are re-read even while the page loads (loadLabels keeps only its latest answer for this project), so
+      // a label deleted meanwhile is never offered.
+      if (this.project && !this.isPersonal) this.loadLabels()
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
       this.loadEpics()
-      this.loadLabels()
       this.refreshPending = true
       this.runPendingRefresh()
     },

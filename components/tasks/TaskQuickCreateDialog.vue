@@ -82,6 +82,7 @@
                 :key="label.id"
                 :label="label"
                 removable
+                :disabled="saving"
                 @remove="labelIds = labelIds.filter((id) => id !== label.id)"
               />
               <TaskLabelPicker
@@ -89,6 +90,7 @@
                 :selected="labelIds"
                 :api="`/api/tasks/projects/${projectId}`"
                 testid="task-create-label-picker"
+                :disabled="saving"
                 @change="labelIds = $event"
                 @created="$emit('label-created', $event)"
                 @creating="labelCreating = $event"
