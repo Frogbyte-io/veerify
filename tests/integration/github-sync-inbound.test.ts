@@ -467,6 +467,12 @@ describe('GitHub inbound sync (real Postgres)', () => {
         github: 'Renamed again on GitHub',
       })
       expect(current.link.snapTitle).toBe('Renamed on GitHub')
+      // A later delivery that changes nothing leaves the task (and its open conflict) untouched.
+      issue = next(issue, {})
+      await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+      const unchanged = (await taskOf(issue))!
+      expect(unchanged.updatedAt).toEqual(current.updatedAt)
+      expect(unchanged.conflict).toEqual(current.conflict)
       // GitHub takes the Veerify title (07B's push, or by hand): the conflict clears.
       issue = next(issue, { title: 'Renamed in Veerify' })
       await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })

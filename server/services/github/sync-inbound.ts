@@ -748,6 +748,18 @@ function nextConflict(previous: TaskConflict | null, found: ReturnType<typeof me
   return Object.keys(fields).length ? { fields } : null
 }
 
+/** JSON with object keys sorted: jsonb stores keys in its own order, so plain `JSON.stringify` would differ. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
+  }
+  return JSON.stringify(value ?? null)
+}
+
 /**
  * "The issue is now this": merges the delivered issue with the task against the snapshot, applies GitHub's changes to
  * the task, records conflicts, and moves the snapshot. Local changes stay for 07B's push.
@@ -791,7 +803,7 @@ async function applyIssueState(
     fields.position = positionBetween(await lastPosition(tx, space, status), null)
   }
   const conflict = nextConflict(existing.conflict ?? null, result.conflicts)
-  const conflictChanged = JSON.stringify(conflict) !== JSON.stringify(existing.conflict ?? null)
+  const conflictChanged = canonicalJson(conflict) !== canonicalJson(existing.conflict ?? null)
 
   let nextAssignees = current
   if (apply.assignees) {
