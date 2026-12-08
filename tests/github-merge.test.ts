@@ -106,3 +106,30 @@ describe('mergeComment', () => {
     })
   })
 })
+
+describe('mentions compare case-insensitively', () => {
+  it('sees @ALICE on GitHub and @alice written back as the same description, keeping the text', () => {
+    const remote = { ...base, description: 'Ask @ALICE about it' }
+    const result = mergeIssue({ ...base, description: 'Ask @alice about it' }, remote, remote)
+    expect(result).toMatchObject({ applyLocal: {}, push: {}, conflicts: {} })
+    expect(result.snapshot.description).toBe('Ask @ALICE about it')
+    // A real edit still counts, and code is compared as written.
+    expect(mergeIssue({ ...base, description: 'Ask @bob' }, remote, remote).push).toEqual({ description: 'Ask @bob' })
+    expect(
+      mergeIssue({ ...base, description: '`@alice`' }, { ...base, description: '`@ALICE`' }, base).conflicts
+    ).toHaveProperty('description')
+  })
+
+  it('does the same for comments', () => {
+    const at = new Date()
+    expect(
+      mergeComment({ body: 'cc @alice', updatedAt: at }, { body: 'cc @Alice', updatedAt: at }, 'cc @ALICE')
+    ).toEqual({
+      action: 'converge',
+      snapshot: 'cc @Alice',
+    })
+    expect(
+      mergeComment({ body: 'cc @alice', updatedAt: at }, { body: 'cc @Alice!', updatedAt: at }, 'cc @ALICE').action
+    ).toBe('apply_remote')
+  })
+})

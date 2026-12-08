@@ -1,5 +1,5 @@
 import type { TaskSyncField } from '~/server/database/schema/tasks'
-import { sortedIds, type IssueFields } from './mapping'
+import { normalizeGithubText, sortedIds, type IssueFields } from './mapping'
 
 /**
  * The three-way merge between a task and its GitHub issue (Stage 07), used both ways: inbound (07A, a delivery or a
@@ -80,12 +80,16 @@ export function mergeIssue(
     const localValue = local[field]
     const baseValue = base[field] ?? localValue
     const remoteValue = remote[field] ?? baseValue
-    if (localValue === remoteValue) {
+    // Descriptions compare with `@login` case-folded (GitHub logins are case-insensitive): `@ALICE` written on GitHub
+    // and `@alice` written back from Veerify are the same text. The values themselves are kept as written.
+    const same = (a: unknown, b: unknown) =>
+      field === 'description' ? normalizeGithubText(String(a)) === normalizeGithubText(String(b)) : a === b
+    if (same(localValue, remoteValue)) {
       snapshot[field] = remoteValue
-    } else if (localValue === baseValue) {
+    } else if (same(localValue, baseValue)) {
       applyLocal[field] = remoteValue
       snapshot[field] = remoteValue
-    } else if (remoteValue === baseValue) {
+    } else if (same(remoteValue, baseValue)) {
       push[field] = localValue
       snapshot[field] = baseValue
     } else {
@@ -104,16 +108,17 @@ export type CommentMergeAction = 'converge' | 'apply_remote' | 'push'
 
 /**
  * One comment, both sides in GitHub form: equal → converge; only one side changed from the snapshot → that side;
- * both changed → the newer `updatedAt` wins (GitHub on a tie).
+ * both changed → the newer `updatedAt` wins (GitHub on a tie). Mentions compare case-folded, like descriptions.
  */
 export function mergeComment(
   local: { body: string; updatedAt: Date },
   remote: { body: string; updatedAt: Date },
   base: string
 ): { action: CommentMergeAction; snapshot: string } {
-  if (local.body === remote.body) return { action: 'converge', snapshot: remote.body }
-  if (local.body === base) return { action: 'apply_remote', snapshot: remote.body }
-  if (remote.body === base) return { action: 'push', snapshot: base }
+  const [localKey, remoteKey, baseKey] = [local.body, remote.body, base].map(normalizeGithubText)
+  if (localKey === remoteKey) return { action: 'converge', snapshot: remote.body }
+  if (localKey === baseKey) return { action: 'apply_remote', snapshot: remote.body }
+  if (remoteKey === baseKey) return { action: 'push', snapshot: base }
   return local.updatedAt.getTime() > remote.updatedAt.getTime()
     ? { action: 'push', snapshot: base }
     : { action: 'apply_remote', snapshot: remote.body }

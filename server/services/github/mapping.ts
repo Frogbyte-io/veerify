@@ -165,6 +165,13 @@ export function fromGithubMarkdown(
   )
 }
 
+/** GitHub text for comparing: `@login` mentions (outside code) lowercased, everything else as written. */
+export function normalizeGithubText(text: string): string {
+  return outsideCode(text, (part) =>
+    part.replace(LOGIN_PATTERN, (_whole, before: string, login: string) => `${before}@${login.toLowerCase()}`)
+  )
+}
+
 /** The logins mentioned in GitHub text (lowercase, once each), outside code. */
 export function githubMentionLogins(text: string): string[] {
   const logins = new Set<string>()
