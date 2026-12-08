@@ -1,10 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { task, taskAssignee, taskProjectSettings, type TaskRow } from '~/server/database/schema/tasks'
 import {
+  epic,
+  task,
+  taskAssignee,
+  taskFeedbackLink,
+  taskProjectSettings,
+  type TaskRow,
+} from '~/server/database/schema/tasks'
+import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
+import {
+  formatEpicKey,
   formatTaskKey,
   needsRebalance,
   parseTaskRef,
@@ -17,7 +26,11 @@ import {
 import { hasProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskInput, ListTasksQuery, MoveTaskInput, UpdateTaskInput } from '~/server/utils/task-input'
-import { allocateTaskNumber, type Tx } from './counter'
+import { recordTaskActivity } from './activity'
+import { allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
+import { isProjectEpic } from './epics'
+import { linkTaskFeedback } from './feedback-links'
+import { syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 
 export type TaskDto = {
@@ -32,6 +45,8 @@ export type TaskDto = {
   description: string
   position: number
   assignees: { id: string; name: string; image: string | null }[]
+  epicId: string | null
+  epic: { id: string; key: string; title: string } | null
   createdByUserId: string | null
   createdAt: string
   updatedAt: string
@@ -68,6 +83,29 @@ async function assertAssignable(projectId: string, assigneeIds: string[] | undef
   }
 }
 
+async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | null | undefined) {
+  if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
+}
+
+function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
+  return {
+    status: row.status,
+    type: row.type,
+    priority: row.priority,
+    title: row.title,
+    epicId: row.epicId,
+    assigneeIds,
+  }
+}
+
+async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ userId: taskAssignee.userId })
+    .from(taskAssignee)
+    .where(eq(taskAssignee.taskId, taskId))
+  return rows.map((row) => row.userId)
+}
+
 function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
   if (status !== 'done') return null
   return previous?.status === 'done' ? previous.completedAt : new Date()
@@ -83,6 +121,13 @@ async function toDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
         .where(inArray(taskAssignee.taskId, ids))
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
     : []
+  const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
+  const epics = epicIds.length
+    ? await db
+        .select({ id: epic.id, number: epic.number, title: epic.title })
+        .from(epic)
+        .where(inArray(epic.id, epicIds))
+    : []
   return rows.map((row) => ({
     id: row.id,
     projectId: row.projectId,
@@ -97,6 +142,11 @@ async function toDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
     assignees: assignees
       .filter((assignee) => assignee.taskId === row.id)
       .map(({ id, name, image }) => ({ id, name, image })),
+    epicId: row.epicId,
+    epic: (() => {
+      const found = epics.find((item) => item.id === row.epicId)
+      return found ? { id: found.id, key: formatEpicKey(key, found.number), title: found.title } : null
+    })(),
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -118,10 +168,7 @@ async function lastPosition(tx: Tx, projectId: string, status: TaskStatus): Prom
   return row?.value ?? null
 }
 
-/** Serializes position writes within a project until the transaction ends. */
-async function lockProjectTasks(tx: Tx, projectId: string): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'tasks:' + projectId}))`)
-}
+export { lockProjectTasks }
 
 /** The live task, read after `lockProjectTasks`; 404 when it is missing or deleted. */
 async function lockedTaskRow(tx: Tx, projectId: string, taskId: string): Promise<TaskRow> {
@@ -138,12 +185,23 @@ export async function createTask(
   actorUserId: string,
   input: CreateTaskInput
 ): Promise<TaskDto> {
+  return (await createTaskDetailed(project, actorUserId, input)).task
+}
+
+/** Creates a task; `mentionedUserIds` are the people mentioned in its description, to notify. */
+export async function createTaskDetailed(
+  project: { id: string; organizationId: string; name: string },
+  actorUserId: string,
+  input: CreateTaskInput
+): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
   const settings = await ensureTaskSettings(project)
   const status = input.status ?? 'backlog'
 
+  let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
+    await assertProjectEpic(tx, project.id, input.epicId)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, project.id, status), null)
     const [inserted] = await tx
@@ -155,6 +213,7 @@ export async function createTask(
         type: input.type ?? 'task',
         status,
         priority: input.priority ?? 'none',
+        epicId: input.epicId ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -165,11 +224,21 @@ export async function createTask(
     if (input.assigneeIds?.length) {
       await tx.insert(taskAssignee).values(input.assigneeIds.map((userId) => ({ taskId: inserted!.id, userId })))
     }
+    await recordTaskActivity(tx, inserted!.id, actorUserId, [{ kind: 'created', data: {} }])
+    if (input.feedbackId) await linkTaskFeedback(project.id, inserted!.id, input.feedbackId, actorUserId, tx)
+    if (inserted!.description) {
+      mentionedUserIds = await syncTaskMentions(tx, {
+        projectId: project.id,
+        taskId: inserted!.id,
+        commentId: null,
+        body: inserted!.description,
+      })
+    }
     return inserted!
   })
 
   const [dto] = await toDtos(settings.key, [row])
-  return dto!
+  return { task: dto!, mentionedUserIds }
 }
 
 export async function listTasks(projectId: string, actorUserId: string, query: ListTasksQuery): Promise<TaskDto[]> {
@@ -180,6 +249,18 @@ export async function listTasks(projectId: string, actorUserId: string, query: L
   if (query.status?.length) conditions.push(inArray(task.status, query.status))
   if (query.type) conditions.push(eq(task.type, query.type))
   if (query.priority) conditions.push(eq(task.priority, query.priority))
+  if (query.epic === 'none') conditions.push(isNull(task.epicId))
+  else if (query.epic) conditions.push(eq(task.epicId, query.epic))
+  if (query.feedback) {
+    conditions.push(
+      exists(
+        db
+          .select()
+          .from(taskFeedbackLink)
+          .where(and(eq(taskFeedbackLink.taskId, task.id), eq(taskFeedbackLink.feedbackId, query.feedback)))
+      )
+    )
+  }
   if (query.assignee === 'none') {
     conditions.push(notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id))))
   } else if (query.assignee) {
@@ -226,16 +307,19 @@ export async function getTask(projectId: string, ref: string): Promise<TaskDto |
 export async function updateTask(
   projectId: string,
   taskId: string,
-  _actorUserId: string,
+  actorUserId: string,
   patch: UpdateTaskInput
-): Promise<{ task: TaskDto; addedAssigneeIds: string[] }> {
+): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
   await assertAssignable(projectId, patch.assigneeIds)
 
   const { assigneeIds, ...fields } = patch
   let addedAssigneeIds: string[] = []
+  let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, projectId)
     const existing = await lockedTaskRow(tx, projectId, taskId)
+    await assertProjectEpic(tx, projectId, patch.epicId)
+    const current = await assigneeIdsOf(tx, taskId)
     const [updated] = await tx
       .update(task)
       .set({
@@ -250,9 +334,6 @@ export async function updateTask(
       .where(eq(task.id, taskId))
       .returning()
     if (assigneeIds) {
-      const current = (
-        await tx.select({ userId: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, taskId))
-      ).map((assignee) => assignee.userId)
       addedAssigneeIds = assigneeIds.filter((id) => !current.includes(id))
       const removed = current.filter((id) => !assigneeIds.includes(id))
       if (removed.length) {
@@ -265,14 +346,33 @@ export async function updateTask(
           .onConflictDoNothing()
       }
     }
+    await recordTaskActivity(
+      tx,
+      taskId,
+      actorUserId,
+      diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
+    )
+    if (fields.description !== undefined) {
+      mentionedUserIds = await syncTaskMentions(tx, {
+        projectId,
+        taskId,
+        commentId: null,
+        body: fields.description,
+      })
+    }
     return updated!
   })
 
-  return { task: await toDto(projectId, row), addedAssigneeIds }
+  return { task: await toDto(projectId, row), addedAssigneeIds, mentionedUserIds }
 }
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */
-export async function moveTask(projectId: string, taskId: string, input: MoveTaskInput): Promise<TaskDto> {
+export async function moveTask(
+  projectId: string,
+  taskId: string,
+  input: MoveTaskInput,
+  actorUserId: string | null = null
+): Promise<TaskDto> {
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, projectId)
     const existing = await lockedTaskRow(tx, projectId, taskId)
@@ -316,6 +416,11 @@ export async function moveTask(projectId: string, taskId: string, input: MoveTas
       })
       .where(eq(task.id, taskId))
       .returning()
+    if (existing.status !== input.status) {
+      await recordTaskActivity(tx, taskId, actorUserId, [
+        { kind: 'status_changed', data: { from: existing.status, to: input.status } },
+      ])
+    }
     return updated!
   })
 

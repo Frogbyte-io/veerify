@@ -6,7 +6,8 @@
  *     summary: Update a task
  *     description: >
  *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
- *       added assignees are notified). Moving into Done sets `completedAt`, moving out clears it. To reorder on the
+ *       added assignees are notified), and the epic (`epicId`). People newly mentioned in the description as
+ *       `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder on the
  *       board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a
  *       session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTask
@@ -36,9 +37,10 @@
  *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *               epicId: { type: string, nullable: true, description: "An epic of this project, or null" }
  *     responses:
  *       200: { description: The updated task }
- *       400: { description: Validation failed, or an assignee cannot open the project }
+ *       400: { description: "Validation failed, an assignee or newly mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Tasks is off }
  *       404: { description: Project or task not found }
@@ -47,7 +49,7 @@ import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 import { updateTaskSchema } from '~/server/utils/task-input'
-import { notifyTaskAssigned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
@@ -61,14 +63,19 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const { task, addedAssigneeIds } = await updateTask(project.id, existing.id, session.user.id, body)
+  const { task, addedAssigneeIds, mentionedUserIds } = await updateTask(project.id, existing.id, session.user.id, body)
   await publishTasksChanged(project.id)
+  const actor = { id: session.user.id, name: session.user.name }
   if (addedAssigneeIds.length) {
-    await notifyTaskAssigned({
+    await notifyTaskAssigned({ task, projectId: project.id, assigneeIds: addedAssigneeIds, actor })
+  }
+  if (mentionedUserIds.length) {
+    await notifyTaskMentioned({
       task,
       projectId: project.id,
-      assigneeIds: addedAssigneeIds,
-      actor: { id: session.user.id, name: session.user.name },
+      userIds: mentionedUserIds,
+      actor,
+      excerpt: task.description,
     })
   }
   return createSuccessResponse(task)

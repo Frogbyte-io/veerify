@@ -7,7 +7,7 @@
  *     description: >
  *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and
  *       position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`,
- *       `priority`. `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member;
+ *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member;
  *       the Tasks tool must be on. Requires authentication: a session cookie or a personal API key
  *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listTasks
@@ -32,10 +32,16 @@
  *         name: priority
  *         schema: { type: string, enum: [none, low, medium, high, urgent] }
  *       - in: query
+ *         name: epic
+ *         schema: { type: string, description: "An epic id, or none for tasks without an epic" }
+ *       - in: query
+ *         name: feedback
+ *         schema: { type: string, description: "A feedback post id: tasks linked to it" }
+ *       - in: query
  *         name: board
  *         schema: { type: string, enum: ['1'] }
  *     responses:
- *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, createdByUserId, createdAt, updatedAt, completedAt" }
+ *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Tasks is off }

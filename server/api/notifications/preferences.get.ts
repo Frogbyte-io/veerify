@@ -11,7 +11,7 @@
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, marketingDigest" }
+ *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, marketingDigest" }
  *       401: { description: "Not authenticated" }
  */
 import { eq } from 'drizzle-orm'
@@ -35,6 +35,8 @@ const DEFAULT_PREFERENCES = {
   conversationMentions: true,
   // Being assigned a task is directed at one person, like a ticket assignment.
   taskAssigned: true,
+  // Being mentioned in a task description or comment.
+  taskMentions: true,
   // Daily Marketing mentions digest email (team admins only receive it)
   marketingDigest: true,
 }

@@ -1,5 +1,7 @@
+import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
+import { filterProjectAccess } from '~/server/utils/project-access'
 import { projectChannel, publishRealtime } from '~/server/services/realtime'
 import type { TaskDto } from '~/server/services/tasks/tasks'
 
@@ -27,6 +29,55 @@ export async function notifyTaskAssigned(params: {
       })
     } catch (error) {
       logger.error('Failed to notify task assignee', {
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+}
+
+const EXCERPT_LENGTH = 200
+
+/**
+ * Tells people newly mentioned in a description or comment (except whoever wrote it). Access is checked
+ * again right before sending, so someone who lost access after the save is skipped. Never throws.
+ */
+export async function notifyTaskMentioned(params: {
+  task: Pick<TaskDto, 'key' | 'title'>
+  projectId: string
+  userIds: string[]
+  actor: { id: string; name: string }
+  excerpt: string
+}): Promise<void> {
+  const { task, projectId, actor } = params
+  const text = mentionsToPlainText(params.excerpt).trim()
+  const body = text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH - 1)}…` : text
+  let recipients: string[]
+  try {
+    recipients = await filterProjectAccess(
+      projectId,
+      params.userIds.filter((id) => id !== actor.id)
+    )
+  } catch (error) {
+    logger.error('Failed to check access of mentioned users', {
+      projectId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return
+  }
+  for (const userId of recipients) {
+    try {
+      await notifyUser(userId, {
+        type: 'task_mention',
+        title: `${actor.name} mentioned you in ${task.key}`,
+        body: body || task.title,
+        link: `/tasks/${task.key}`,
+        projectId,
+        actorUserId: actor.id,
+        actorName: actor.name,
+      })
+    } catch (error) {
+      logger.error('Failed to notify mentioned user', {
         userId,
         error: error instanceof Error ? error.message : String(error),
       })

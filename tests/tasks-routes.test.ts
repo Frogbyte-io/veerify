@@ -38,6 +38,10 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
 vi.mock('~/server/utils/task-access', () => ({ requireTasksAccess: mocks.requireTasksAccess }))
 vi.mock('~/server/services/tasks/tasks', () => ({
   createTask: mocks.createTask,
+  createTaskDetailed: async (...args: unknown[]) => ({
+    task: await mocks.createTask(...args),
+    mentionedUserIds: [],
+  }),
   listTasks: mocks.listTasks,
   getTask: mocks.getTask,
   updateTask: mocks.updateTask,
@@ -116,7 +120,7 @@ describe('task routes', () => {
   it('patch with new assignees notifies only the added ids', async () => {
     state.body = { assigneeIds: ['u2', 'u3'] }
     mocks.getTask.mockResolvedValue(dto)
-    mocks.updateTask.mockResolvedValue({ task: dto, addedAssigneeIds: ['u3'] })
+    mocks.updateTask.mockResolvedValue({ task: dto, addedAssigneeIds: ['u3'], mentionedUserIds: [] })
     const handler = await route('projects/[projectId]/[taskRef]/index.patch')
     await expect(handler(event)).resolves.toEqual({ success: true, data: dto })
     expect(mocks.updateTask).toHaveBeenCalledWith('p1', 't1', 'u1', state.body)
@@ -156,7 +160,7 @@ describe('task routes', () => {
     await (
       await route('projects/[projectId]/[taskRef]/move.post')
     )(event)
-    expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body)
+    expect(mocks.moveTask).toHaveBeenCalledWith('p1', 't1', state.body, 'u1')
     await (
       await route('projects/[projectId]/[taskRef]/index.delete')
     )(event)

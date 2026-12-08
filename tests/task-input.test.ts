@@ -49,3 +49,43 @@ describe('task input', () => {
     expect(updateTaskSettingsSchema.safeParse({ doneRetentionDays: 366 }).success).toBe(false)
   })
 })
+
+describe('epic input', () => {
+  it('rejects an empty title and an impossible target date', async () => {
+    const { createEpicSchema, updateEpicSchema } = await import('../server/utils/task-input')
+    expect(createEpicSchema.safeParse({ title: ' ' }).success).toBe(false)
+    expect(createEpicSchema.safeParse({ title: 'Launch', targetDate: '2026-13-01' }).success).toBe(false)
+    expect(createEpicSchema.safeParse({ title: 'Launch', targetDate: '2026-02-30' }).success).toBe(false)
+    expect(createEpicSchema.safeParse({ title: 'Launch', targetDate: '2026-12-31' }).success).toBe(true)
+    expect(updateEpicSchema.safeParse({}).success).toBe(false)
+    expect(updateEpicSchema.safeParse({ targetDate: null }).success).toBe(true)
+  })
+
+  it('does not accept feedbackId on update, also next to a valid field', async () => {
+    const { updateTaskSchema } = await import('../server/utils/task-input')
+    expect(updateTaskSchema.safeParse({ feedbackId: 'f1' }).success).toBe(false)
+    expect(updateTaskSchema.safeParse({ title: 'Renamed', feedbackId: 'f1' }).success).toBe(false)
+    expect(updateTaskSchema.safeParse({ title: 'Renamed' }).success).toBe(true)
+  })
+})
+
+describe('task link input', () => {
+  it('accepts http and https URLs only', async () => {
+    const { addTaskLinkSchema } = await import('../server/utils/task-input')
+    expect(addTaskLinkSchema.safeParse({ url: 'https://example.com/x' }).success).toBe(true)
+    expect(addTaskLinkSchema.safeParse({ url: 'http://example.com' }).success).toBe(true)
+    expect(addTaskLinkSchema.safeParse({ url: 'javascript:alert(1)' }).success).toBe(false)
+    expect(addTaskLinkSchema.safeParse({ url: 'not a url' }).success).toBe(false)
+    expect(addTaskLinkSchema.safeParse({ url: 'https://x.y', kind: 'pr' }).success).toBe(false)
+  })
+})
+
+describe('comment input', () => {
+  it('rejects an empty comment and an empty patch', async () => {
+    const { createTaskCommentSchema, updateTaskCommentSchema } = await import('../server/utils/task-input')
+    expect(createTaskCommentSchema.safeParse({ body: '  ' }).success).toBe(false)
+    expect(createTaskCommentSchema.safeParse({ body: 'a'.repeat(20001) }).success).toBe(false)
+    expect(createTaskCommentSchema.safeParse({ body: 'ok', internal: true }).success).toBe(true)
+    expect(updateTaskCommentSchema.safeParse({}).success).toBe(false)
+  })
+})

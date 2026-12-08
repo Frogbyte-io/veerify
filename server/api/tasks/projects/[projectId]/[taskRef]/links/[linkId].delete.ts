@@ -1,0 +1,44 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}/{taskRef}/links/{linkId}:
+ *   delete:
+ *     tags: [Tasks]
+ *     summary: Remove a task link
+ *     description: >
+ *       Removes an external link from the task. Any project member; the Tasks tool must be on. Requires
+ *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: removeTaskLink
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: taskRef
+ *         required: true
+ *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
+ *       - in: path
+ *         name: linkId
+ *         required: true
+ *         schema: { type: string, description: "Link id" }
+ *     responses:
+ *       200: { description: "Removed" }
+ *       401: { description: "Not authenticated" }
+ *       403: { description: "No access to this project, or Tasks is off" }
+ *       404: { description: "Project, task or link not found" }
+ */
+import { removeTaskLink } from '~/server/services/tasks/links'
+import { createSuccessResponse } from '~/server/utils/response'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { loadRouteTask } from '~/server/utils/task-route'
+
+export default defineEventHandler(async (event) => {
+  const { project, task } = await loadRouteTask(event)
+  const linkId = getRouterParam(event, 'linkId') ?? ''
+  await removeTaskLink(task.id, linkId)
+  await publishTasksChanged(project.id)
+  return createSuccessResponse({ id: linkId })
+})

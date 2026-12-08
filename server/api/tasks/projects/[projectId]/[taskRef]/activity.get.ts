@@ -1,0 +1,38 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}/{taskRef}/activity:
+ *   get:
+ *     tags: [Tasks]
+ *     summary: List task activity
+ *     description: >
+ *       The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed,
+ *       type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked and comment_deleted, each
+ *       with its data and actor. Any project member; the Tasks tool must be on. Requires authentication: a
+ *       session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: listTaskActivity
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: taskRef
+ *         required: true
+ *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
+ *     responses:
+ *       200: { description: "Array of entries: id, kind, data, actor (id, name, image or null), createdAt" }
+ *       401: { description: "Not authenticated" }
+ *       403: { description: "No access to this project, or Tasks is off" }
+ *       404: { description: "Project or task not found" }
+ */
+import { listTaskActivity } from '~/server/services/tasks/activity'
+import { createSuccessResponse } from '~/server/utils/response'
+import { loadRouteTask } from '~/server/utils/task-route'
+
+export default defineEventHandler(async (event) => {
+  const { task } = await loadRouteTask(event)
+  return createSuccessResponse(await listTaskActivity(task.id))
+})

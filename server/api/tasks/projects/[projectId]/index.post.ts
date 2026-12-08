@@ -6,7 +6,8 @@
  *     summary: Create a task
  *     description: >
  *       Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must
- *       be able to open the project and are notified. Any project member; the Tasks tool must be on. Requires
+ *       be able to open the project and are notified, as are people mentioned in the description as
+ *       `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: createTask
  *     security:
@@ -31,31 +32,38 @@
  *               status: { type: string, enum: [backlog, todo, in_progress, review, done], default: backlog }
  *               priority: { type: string, enum: [none, low, medium, high, urgent], default: none }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *               epicId: { type: string, nullable: true, description: "An epic of this project" }
+ *               feedbackId: { type: string, description: "Links the new task to this feedback post of the project" }
  *     responses:
  *       201: { description: Task created }
- *       400: { description: Validation failed, or an assignee cannot open the project }
+ *       400: { description: "Validation failed, an assignee or mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project, or Tasks is off }
- *       404: { description: Project not found }
+ *       404: { description: Project or feedback post not found }
  */
-import { createTask } from '~/server/services/tasks/tasks'
+import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 import { createTaskSchema } from '~/server/utils/task-input'
-import { notifyTaskAssigned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireTasksAccess(event)
   const body = await validateBody(event, createTaskSchema)
-  const task = await createTask(project, session.user.id, body)
+  const { task, mentionedUserIds } = await createTaskDetailed(project, session.user.id, body)
   await publishTasksChanged(project.id)
+  const actor = { id: session.user.id, name: session.user.name }
   if (body.assigneeIds?.length) {
-    await notifyTaskAssigned({
+    await notifyTaskAssigned({ task, projectId: project.id, assigneeIds: body.assigneeIds, actor })
+  }
+  if (mentionedUserIds.length) {
+    await notifyTaskMentioned({
       task,
       projectId: project.id,
-      assigneeIds: body.assigneeIds,
-      actor: { id: session.user.id, name: session.user.name },
+      userIds: mentionedUserIds,
+      actor,
+      excerpt: task.description,
     })
   }
   setResponseStatus(event, 201)

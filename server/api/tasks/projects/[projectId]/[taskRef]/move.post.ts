@@ -50,7 +50,7 @@ import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { project } = await requireTasksAccess(event)
+  const { session, project } = await requireTasksAccess(event)
   const body = await validateBody(event, moveTaskSchema)
   const existing = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
   if (!existing) {
@@ -60,7 +60,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const task = await moveTask(project.id, existing.id, body)
+  const task = await moveTask(project.id, existing.id, body, session.user.id)
   await publishTasksChanged(project.id)
   return createSuccessResponse(task)
 })

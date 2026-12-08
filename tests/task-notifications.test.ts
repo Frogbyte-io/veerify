@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   notifyUser: vi.fn(async () => null as unknown),
   publishRealtime: vi.fn(async () => {}),
+  filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
 }))
+
+vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('~/server/services/realtime', () => ({
@@ -11,7 +14,7 @@ vi.mock('~/server/services/realtime', () => ({
   projectChannel: (projectId: string) => `project:${projectId}`,
 }))
 
-const { notifyTaskAssigned, publishTasksChanged } = await import('~/server/utils/task-realtime')
+const { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } = await import('~/server/utils/task-realtime')
 
 const task = { id: 't3', key: 'VEER-3', title: 'Fix the login page' } as never
 const actor = { id: 'u-actor', name: 'Mara' }
@@ -20,6 +23,8 @@ beforeEach(() => {
   mocks.notifyUser.mockReset()
   mocks.notifyUser.mockResolvedValue(null)
   mocks.publishRealtime.mockReset()
+  mocks.filterProjectAccess.mockReset()
+  mocks.filterProjectAccess.mockImplementation(async (_projectId: string, userIds: string[]) => userIds)
 })
 
 describe('notifyTaskAssigned', () => {
@@ -56,5 +61,56 @@ describe('publishTasksChanged', () => {
   it('publishes tasks.changed on the project channel', async () => {
     await publishTasksChanged('p1')
     expect(mocks.publishRealtime).toHaveBeenCalledWith('project:p1', { type: 'tasks.changed', projectId: 'p1' })
+  })
+})
+
+describe('notifyTaskMentioned', () => {
+  it('skips the actor and sends task_mention with the plain-text excerpt', async () => {
+    await notifyTaskMentioned({
+      task,
+      projectId: 'p1',
+      userIds: ['u1', 'u-actor'],
+      actor,
+      excerpt: '@[Ann](user:u1) can you look?',
+    })
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u1', {
+      type: 'task_mention',
+      title: 'Mara mentioned you in VEER-3',
+      body: '@Ann can you look?',
+      link: '/tasks/VEER-3',
+      projectId: 'p1',
+      actorUserId: 'u-actor',
+      actorName: 'Mara',
+    })
+  })
+
+  it('cuts long excerpts to 200 characters', async () => {
+    await notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'x'.repeat(500) })
+    const body = (mocks.notifyUser.mock.calls[0] as unknown as [string, { body: string }])[1].body
+    expect(body).toHaveLength(200)
+  })
+
+  it('checks access again and skips people who can no longer open the project', async () => {
+    mocks.filterProjectAccess.mockResolvedValue(['u2'])
+    await notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1', 'u2', 'u-actor'], actor, excerpt: 'hi' })
+    expect(mocks.filterProjectAccess).toHaveBeenCalledWith('p1', ['u1', 'u2'])
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ type: 'task_mention' }))
+  })
+
+  it('sends nothing and does not reject when the access check fails', async () => {
+    mocks.filterProjectAccess.mockRejectedValue(new Error('db down'))
+    await expect(
+      notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'hi' })
+    ).resolves.toBeUndefined()
+    expect(mocks.notifyUser).not.toHaveBeenCalled()
+  })
+
+  it('does not reject when notifying throws', async () => {
+    mocks.notifyUser.mockRejectedValue(new Error('db down'))
+    await expect(
+      notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'hi' })
+    ).resolves.toBeUndefined()
   })
 })
