@@ -114,7 +114,15 @@ describe('lib/task-labels', () => {
     expect(kept.map((label) => label.id)).toEqual(['b2', 'b1'])
     expect(dropped).toEqual([{ id: 'a3', name: 'Zeta' }])
     expect(matchLabelsByName(current, [])).toEqual({ kept: [], dropped: sortLabels(current) })
-    expect(matchLabelsByName([{ id: 'x', name: 'ui' }, { id: 'y', name: 'UI ' }], targets).kept).toHaveLength(1)
+    expect(
+      matchLabelsByName(
+        [
+          { id: 'x', name: 'ui' },
+          { id: 'y', name: 'UI ' },
+        ],
+        targets
+      ).kept
+    ).toHaveLength(1)
   })
 })
 

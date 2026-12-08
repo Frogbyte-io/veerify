@@ -48,7 +48,9 @@ describe('moving tasks between projects (real Postgres)', () => {
     await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: annId, role: 'member' })
     // `other` is restricted: the member has a project_member row, Ann has none.
     await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.other.id))
-    await db.insert(projectMember).values({ id: randomUUID(), projectId: f.other.id, userId: f.memberId, role: 'member' })
+    await db
+      .insert(projectMember)
+      .values({ id: randomUUID(), projectId: f.other.id, userId: f.memberId, role: 'member' })
     await db.insert(member).values({ id: randomUUID(), organizationId: f.otherOrgId, userId: f.ownerId, role: 'owner' })
     await db.insert(project).values({ ...foreign, slug: `foreign-${randomUUID()}`, settings: { tasksEnabled: true } })
   })
@@ -201,12 +203,18 @@ describe('moving tasks between projects (real Postgres)', () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Stays put' })
     await expect(transferBetweenProjects(f.proj.id, t.id, foreign, f.ownerId)).rejects.toMatchObject(refused(400))
     await expect(transferBetweenProjects(f.proj.id, t.id, f.proj, f.ownerId)).rejects.toMatchObject(refused(400))
-    await db.update(project).set({ settings: { tasksEnabled: false } }).where(eq(project.id, f.other.id))
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: false } })
+      .where(eq(project.id, f.other.id))
     try {
       // The route checked the target before; the move reads it again in its transaction.
       await expect(transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)).rejects.toMatchObject(refused(403))
     } finally {
-      await db.update(project).set({ settings: { tasksEnabled: true } }).where(eq(project.id, f.other.id))
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: true } })
+        .where(eq(project.id, f.other.id))
     }
     const row = await taskRow(t.id)
     expect(row).toMatchObject({ projectId: f.proj.id, number: t.number })
