@@ -1,0 +1,189 @@
+/**
+ * Saved task views (`task_view`): what a view stores and how a page's state, its URL and a view relate.
+ *
+ * A page keeps a flat state (`ViewState`: `layout`, `group` and its filter keys, the same names as its URL query).
+ * A view's config is that state in the stored shape (`TaskViewConfig`). The page shows `base` (the active view's
+ * state, or the scope's default) overridden by every key its URL carries, so a change that is not saved yet is just
+ * a URL that differs from the view, and `''` in the URL clears a value the view set. Shared by the server (which
+ * canonicalises configs on write) and the pages.
+ */
+import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
+
+export const TASK_VIEW_SCOPES = ['project', 'all', 'mine'] as const
+export type TaskViewScope = (typeof TASK_VIEW_SCOPES)[number]
+
+export const TASK_VIEW_VISIBILITIES = ['private', 'workspace'] as const
+export type TaskViewVisibility = (typeof TASK_VIEW_VISIBILITIES)[number]
+
+export const TASK_VIEW_LAYOUTS = ['board', 'list'] as const
+export type TaskViewLayout = (typeof TASK_VIEW_LAYOUTS)[number]
+
+export const TASK_VIEW_GROUPINGS = ['none', 'project', 'status'] as const
+export type TaskViewGrouping = (typeof TASK_VIEW_GROUPINGS)[number]
+
+/** Properties a view may list as shown. Stored for later layouts; no picker yet. */
+export const TASK_VIEW_PROPERTIES = ['key', 'type', 'status', 'priority', 'updatedAt', 'epic', 'assignees'] as const
+
+export const TASK_VIEW_NAME_MAX = 60
+
+/** The unsaved first tab of each page. */
+export const DEFAULT_VIEW_LABELS: Record<TaskViewScope, string> = {
+  project: 'All tasks',
+  all: 'All projects',
+  mine: 'Assigned to me',
+}
+
+export const TASK_VIEW_VISIBILITY_LABELS: Record<TaskViewVisibility, string> = {
+  private: 'Only me',
+  workspace: 'Everyone in the workspace',
+}
+
+export type ViewState = Record<string, string>
+
+export type TaskViewConfig = {
+  layout: TaskViewLayout
+  grouping: TaskViewGrouping
+  filters: Record<string, string>
+  properties: string[]
+}
+
+type Field = {
+  key: string
+  kind: 'layout' | 'grouping' | 'filter'
+  default: string
+  /** Allowed values; absent means any text up to 200 characters (an id, `me`, `none`). */
+  values?: readonly string[]
+  /** Whether `''` (no filter) is allowed. */
+  empty?: boolean
+}
+
+type ScopeSpec = { layout: TaskViewLayout; grouping: TaskViewGrouping; fields: Field[] }
+
+const typeField: Field = { key: 'type', kind: 'filter', default: '', values: TASK_TYPES, empty: true }
+const freeAssignee: Field = { key: 'assignee', kind: 'filter', default: '', empty: true }
+
+const SCOPES: Record<TaskViewScope, ScopeSpec> = {
+  project: {
+    layout: 'board',
+    grouping: 'none',
+    fields: [
+      { key: 'layout', kind: 'layout', default: 'board', values: ['board', 'list'] },
+      freeAssignee,
+      typeField,
+      { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
+      { key: 'epic', kind: 'filter', default: '', empty: true },
+    ],
+  },
+  all: {
+    layout: 'list',
+    grouping: 'project',
+    fields: [
+      freeAssignee,
+      typeField,
+      { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
+    ],
+  },
+  mine: {
+    layout: 'list',
+    grouping: 'project',
+    fields: [
+      { key: 'assignee', kind: 'filter', default: 'me', values: ['me', 'anyone', 'none'] },
+      { key: 'project', kind: 'filter', default: '', empty: true },
+      { key: 'status', kind: 'filter', default: '', values: TASK_STATUSES, empty: true },
+      typeField,
+      { key: 'group', kind: 'grouping', default: 'project', values: ['project', 'status'] },
+    ],
+  },
+}
+
+export function isTaskViewScope(value: unknown): value is TaskViewScope {
+  return typeof value === 'string' && (TASK_VIEW_SCOPES as readonly string[]).includes(value)
+}
+
+/** A field's value, or null when `raw` is not one it accepts. */
+function normalize(field: Field, raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  if (raw === '') return field.empty ? '' : null
+  if (field.values) return field.values.includes(raw) ? raw : null
+  return raw.slice(0, 200)
+}
+
+export function defaultViewState(scope: TaskViewScope): ViewState {
+  return Object.fromEntries(SCOPES[scope].fields.map((field) => [field.key, field.default]))
+}
+
+/** The page state a stored config stands for; anything unknown or invalid takes the scope's default. */
+export function viewStateFromConfig(scope: TaskViewScope, config: unknown): ViewState {
+  const source = (config && typeof config === 'object' ? config : {}) as Record<string, unknown>
+  const filters = (source.filters && typeof source.filters === 'object' ? source.filters : {}) as Record<
+    string,
+    unknown
+  >
+  const state: ViewState = {}
+  for (const field of SCOPES[scope].fields) {
+    const raw =
+      field.kind === 'layout' ? source.layout : field.kind === 'grouping' ? source.grouping : filters[field.key]
+    state[field.key] = normalize(field, raw) ?? field.default
+  }
+  return state
+}
+
+/** The stored shape of a page state (scopes without a layout or grouping choice store their fixed one). */
+export function viewConfigFromState(
+  scope: TaskViewScope,
+  state: ViewState,
+  properties: readonly string[] = []
+): TaskViewConfig {
+  const spec = SCOPES[scope]
+  const canonical = viewStateFromConfig(scope, {
+    layout: state.layout,
+    grouping: state.group,
+    filters: state,
+  })
+  const filters: Record<string, string> = {}
+  for (const field of spec.fields) if (field.kind === 'filter') filters[field.key] = canonical[field.key] ?? ''
+  const known = new Set<string>(TASK_VIEW_PROPERTIES)
+  return {
+    layout: (canonical.layout as TaskViewLayout) || spec.layout,
+    grouping: (canonical.group as TaskViewGrouping) || spec.grouping,
+    filters,
+    properties: [...new Set(properties.filter((name) => known.has(name)))],
+  }
+}
+
+/** A config as stored: canonical for its scope, whatever was sent. */
+export function parseViewConfig(scope: TaskViewScope, raw: unknown): TaskViewConfig {
+  const properties =
+    raw && typeof raw === 'object' && Array.isArray((raw as { properties?: unknown }).properties)
+      ? ((raw as { properties: unknown[] }).properties.filter((name) => typeof name === 'string') as string[])
+      : []
+  return viewConfigFromState(scope, viewStateFromConfig(scope, raw), properties)
+}
+
+/** `base` overridden by every key the URL carries (`''` too); a value the field does not accept keeps the base. */
+export function applyViewQuery(scope: TaskViewScope, base: ViewState, query: Record<string, unknown>): ViewState {
+  const state: ViewState = {}
+  for (const field of SCOPES[scope].fields) {
+    const fallback = base[field.key] ?? field.default
+    state[field.key] = field.key in query ? (normalize(field, query[field.key]) ?? fallback) : fallback
+  }
+  return state
+}
+
+/** Keys whose value differs from `base`, in field order. A view with none is unchanged. */
+export function changedViewKeys(scope: TaskViewScope, state: ViewState, base: ViewState): string[] {
+  return SCOPES[scope].fields.map((field) => field.key).filter((key) => (state[key] ?? '') !== (base[key] ?? ''))
+}
+
+/** The page URL query for `state` on top of `base`: `view` (when a view is open) plus every changed key. */
+export function viewQuery(
+  scope: TaskViewScope,
+  state: ViewState,
+  base: ViewState,
+  viewId: string | null
+): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (viewId) query.view = viewId
+  for (const key of changedViewKeys(scope, state, base)) query[key] = state[key] ?? ''
+  return query
+}

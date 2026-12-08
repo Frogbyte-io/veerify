@@ -589,6 +589,13 @@
       "when": 1796744752341,
       "tag": "0083_zippy_brother_voodoo",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1796744924747,
+      "tag": "0084_heavy_katie_power",
+      "breakpoints": true
     }
   ]
 }

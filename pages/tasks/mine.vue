@@ -10,6 +10,18 @@
     </PageHeader>
 
     <div class="flex min-w-0 flex-col gap-4">
+      <TaskViewTabs
+        scope="mine"
+        :views="taskViews"
+        :active-view="activeTaskView"
+        :state="filters"
+        :changed="viewChanged(filters)"
+        @select="selectTaskView"
+        @reset="resetTaskView"
+        @saved="onTaskViewSaved"
+        @deleted="onTaskViewDeleted"
+        @stale="loadTaskViews({ quiet: true })"
+      />
       <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
         <select
           :value="filters.assignee"
@@ -98,16 +110,18 @@
 </template>
 
 <script>
+import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
+import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import {
   appendTasks,
   groupTasksByProject,
   groupTasksByStatus,
   isQuickCreateKey,
-  myTaskFiltersToQuery,
   myTaskListParams,
   parseMyTaskFilters,
   projectLabelAmong,
@@ -119,10 +133,12 @@ const SELECT_CLASS =
 
 /**
  * My tasks: every task the user can open in all their workspaces (projects with Tasks on) plus their personal
- * tasks, starting with the ones assigned to them. Filters live in the URL; pages load 100 at a time.
+ * tasks, starting with the ones assigned to them. Filters live in the URL (on top of an open saved view); pages
+ * load 100 at a time.
  */
 export default {
   name: 'MyTasksPage',
+  mixins: [taskViewsMixin],
   data() {
     return {
       filters: parseMyTaskFilters(this.$route.query),
@@ -145,6 +161,8 @@ export default {
       unregisterReconnect: null,
       // Set on unmount: a late answer (the session) must not subscribe anything.
       left: false,
+      // Set once the first load starts: URL changes before that are read by it.
+      started: false,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
@@ -166,14 +184,8 @@ export default {
     },
   },
   watch: {
-    '$route.query'(query) {
-      if (this.$route.path !== '/tasks/mine') return
-      const next = parseMyTaskFilters(query)
-      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
-      const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })
-      this.filters = next
-      // Grouping is only how the list is shown.
-      if (reload) this.load()
+    '$route.query'() {
+      this.syncViewState()
     },
   },
   created() {
@@ -193,6 +205,19 @@ export default {
         this.startRealtime()
       })
       .catch(() => {})
+    if (this.activeViewId) await this.followViewWorkspace()
+    if (this.left) return
+    window.addEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
+    const views = this.loadTaskViews()
+    // A view named in the URL: its filters decide the first load.
+    if (this.activeViewId) {
+      await views
+      if (this.left) return
+    }
+    // The URL watcher waits for `started`: the URL may have changed while the view's workspace was looked up (a
+    // tab picked, the view cleared), so the first load reads the URL as it is now, not as the page opened.
+    this.filters = this.viewStateFromRoute()
+    this.started = true
     await this.load()
   },
   beforeUnmount() {
@@ -200,6 +225,7 @@ export default {
     this.request++
     document.removeEventListener('keydown', this.onKeydown)
     clearPageCommands(this)
+    window.removeEventListener('veerify:active-project-changed', this.onWorkspaceChanged)
     this.stopRealtime()
     if (this.unregisterReconnect) this.unregisterReconnect()
   },
@@ -212,9 +238,51 @@ export default {
       const next = { ...this.filters, [name]: value }
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
       this.filters = next
-      this.$router.replace({ query: myTaskFiltersToQuery(next) })
+      this.writeViewState(next)
       // Grouping is only how the list is shown.
       if (name !== 'group') this.load()
+    },
+
+    taskViewTarget() {
+      return { scope: 'mine' }
+    },
+
+    /** My tasks views belong to the active workspace: another one brings its own tabs. */
+    onWorkspaceChanged() {
+      this.loadTaskViews({ quiet: true, replace: true })
+    },
+
+    /**
+     * A link to a My tasks view of another of the user's workspaces switches to that workspace first, so the view
+     * is among the tabs. An unknown view is left to the tabs load, which drops it.
+     */
+    async followViewWorkspace() {
+      const viewId = this.activeViewId
+      try {
+        const [response, context] = await Promise.all([
+          $fetch(`/api/tasks/views/${encodeURIComponent(viewId)}`),
+          loadActiveProject(),
+        ])
+        const organizationId = response?.data?.scope === 'mine' ? response.data.organizationId : ''
+        // Left, or another tab picked meanwhile: the link no longer asks for that workspace.
+        if (!organizationId || organizationId === context?.organization?.id) return
+        if (this.left || this.activeViewId !== viewId) return
+        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
+        clearDashboardBootstrapCache()
+        window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { organizationId } }))
+      } catch {
+        // The tabs load decides: a view it does not list is dropped from the URL.
+      }
+    },
+
+    /** Filters from the URL on top of the open view; reloads unless only the grouping changed. */
+    syncViewState() {
+      if (this.$route.path !== '/tasks/mine' || !this.started) return
+      const next = this.viewStateFromRoute()
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })
+      this.filters = next
+      if (reload) this.load()
     },
 
     projectLabel(option) {

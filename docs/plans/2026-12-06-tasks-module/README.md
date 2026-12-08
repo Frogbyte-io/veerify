@@ -23,18 +23,19 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 
 ## Stage map
 
-| Stage | Title                                                                       | Depends on | Plan                                           | Status  |
-| ----- | --------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
-| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | PR #129 |
-| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | PR #132 |
-| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B        | [stage-02-collab.md](stage-02-collab.md)       | PR #134 |
-| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A        | [stage-02-collab.md](stage-02-collab.md)       | PR #136 |
-| 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02         | [stage-03-personal.md](stage-03-personal.md)   | PR #137 |
-| 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A        | [stage-03-personal.md](stage-03-personal.md)   | Active  |
-| 04    | Saved views and Timeline                                                    | 03B        | outline                                        | Blocked |
-| 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02B, 03B   | outline                                        | Blocked |
-| 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked |
-| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                        | Blocked |
+| Stage | Title                                                                       | Depends on    | Plan                                           | Status  |
+| ----- | --------------------------------------------------------------------------- | ------------- | ---------------------------------------------- | ------- |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —             | [stage-01a-core-api.md](stage-01a-core-api.md) | PR #129 |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A           | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | PR #132 |
+| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B           | [stage-02-collab.md](stage-02-collab.md)       | PR #134 |
+| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A           | [stage-02-collab.md](stage-02-collab.md)       | PR #136 |
+| 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02            | [stage-03-personal.md](stage-03-personal.md)   | PR #137 |
+| 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A           | [stage-03-personal.md](stage-03-personal.md)   | PR #138 |
+| 04A   | Saved views: table, access, routes, tabs on three pages                     | 03B           | [stage-04-views.md](stage-04-views.md)         | Active  |
+| 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A           | [stage-04-views.md](stage-04-views.md)         | Blocked |
+| 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02B, 03B, 04B | outline                                        | Blocked |
+| 06    | GitHub App: install, login on the App, repo connections, routing            | 01A           | outline                                        | Blocked |
+| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06       | outline                                        | Blocked |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
@@ -57,9 +58,11 @@ constraint; personal-task access branch; Personal page; My tasks across every ac
 All projects (Alt+0) grouped by project; move between personal and projects with key redirects.
 
 **04 — Views.** `taskView` table, view tabs on project Tasks, All projects and My tasks; Only me /
-Everyone in the workspace; creator and admins edit; Timeline layout with drag to move and resize.
+Everyone in the workspace; creator and admins edit; Timeline layout with drag to move and resize. Ships as 04A (saved views)
+and 04B (start and due dates, Timeline).
 
-**05 — Time.** Start and due dates in the UI, due grouping, recurrence rules creating the next
+**05 — Time.** Builds on the start and due dates 04B adds (columns, API fields, task page inputs): due grouping
+and due-date display in lists, recurrence rules creating the next
 occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and follow notifications,
 "Create task" on an Inbox conversation.
 

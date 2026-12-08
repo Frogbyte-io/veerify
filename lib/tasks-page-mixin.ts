@@ -3,6 +3,9 @@ import { loadActiveProject } from '~/lib/active-project'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
+/** What `resolveWantedProjectId()` answers to ask for All projects instead of one project. */
+export const ALL_PROJECTS = 'all'
+
 /**
  * Shared bootstrap for the Tasks pages (board, task, settings), following the Status page:
  * load the active project (switching to `resolveWantedProjectId()` when the page asks for another
@@ -121,15 +124,16 @@ const tasksPageMixin = {
           await this.loadTasksData()
           return
         }
-        if (wanted && (wanted !== context?.project?.id || context?.scope === 'all')) {
-          await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
-          clearDashboardBootstrapCache()
-          this.ignoreProjectEvent = true
-          try {
-            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId: wanted } }))
-          } finally {
-            this.ignoreProjectEvent = false
-          }
+        // `all`: the page asks for All projects, in `wantedOrganizationId` when set (a link to an All projects view).
+        const switchTo =
+          wanted === ALL_PROJECTS
+            ? await this.switchToAllProjects(context)
+            : wanted && (wanted !== context?.project?.id || context?.scope === 'all')
+              ? { projectId: wanted }
+              : null
+        if (switchTo) {
+          if (wanted !== ALL_PROJECTS) await $fetch('/api/projects/active', { method: 'POST', body: switchTo })
+          this.announceActiveChange(switchTo)
           context = await loadActiveProject({ force: true })
         }
         if (stale()) return
@@ -155,6 +159,45 @@ const tasksPageMixin = {
       } finally {
         // A page on its way to another URL (an old key) keeps its skeleton until it is replaced.
         if (!stale() && !this.redirecting) this.isLoading = false
+      }
+    },
+
+    /**
+     * Moves the session to All projects of `wantedOrganizationId` (else the active workspace), switching workspace
+     * first when needed. Returns what changed (null: nothing). When All projects is not available there (409: fewer
+     * than two projects), the page's `onAllProjectsUnavailable()` runs and the page stays where the session now is.
+     */
+    async switchToAllProjects(this: Host, context: any): Promise<Record<string, string> | null> {
+      const organizationId: string = this.wantedOrganizationId || context?.organization?.id || ''
+      let changed: Record<string, string> | null = null
+      try {
+        if (organizationId && organizationId !== context?.organization?.id) {
+          await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
+          changed = { organizationId }
+        }
+        if (changed || context?.scope !== 'all') {
+          await $fetch('/api/projects/active', { method: 'POST', body: { scope: 'all' } })
+          changed = { ...changed, scope: 'all' }
+        }
+      } catch (err) {
+        if (apiErrorStatus(err) !== 409) {
+          // The workspace did switch: the rest of the app must follow it even though All projects failed.
+          if (changed) this.announceActiveChange(changed)
+          throw err
+        }
+        if (this.onAllProjectsUnavailable) this.onAllProjectsUnavailable()
+      }
+      return changed
+    },
+
+    /** Tells the rest of the app (sidebar, cached bootstrap) that this page moved the session. */
+    announceActiveChange(this: Host, detail: Record<string, string>) {
+      clearDashboardBootstrapCache()
+      this.ignoreProjectEvent = true
+      try {
+        window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail }))
+      } finally {
+        this.ignoreProjectEvent = false
       }
     },
 

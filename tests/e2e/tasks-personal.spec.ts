@@ -234,6 +234,8 @@ test('All projects shows every project tasks grouped by project, without persona
 })
 
 test('a personal task moves into a project (old key redirects) and back', async ({ page }) => {
+  // Two moves, five page visits and redirects: more than one test's usual time when the suites run in parallel.
+  test.slow()
   await login(page)
   const personal = await createTask(page.request, 'personal', { title: `Round trip ${RUN}`, priority: 'high' })
 

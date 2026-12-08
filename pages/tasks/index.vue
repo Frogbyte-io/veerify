@@ -6,9 +6,9 @@
           <Button
             data-testid="tasks-view-board"
             size="sm"
-            :variant="filters.view === 'board' ? 'secondary' : 'ghost'"
-            :aria-pressed="filters.view === 'board'"
-            @click="setFilter('view', 'board')"
+            :variant="filters.layout === 'board' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.layout === 'board'"
+            @click="setFilter('layout', 'board')"
           >
             <Icon name="lucide:kanban" class="mr-2 h-4 w-4" />
             Board
@@ -16,9 +16,9 @@
           <Button
             data-testid="tasks-view-list"
             size="sm"
-            :variant="filters.view === 'list' ? 'secondary' : 'ghost'"
-            :aria-pressed="filters.view === 'list'"
-            @click="setFilter('view', 'list')"
+            :variant="filters.layout === 'list' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.layout === 'list'"
+            @click="setFilter('layout', 'list')"
           >
             <Icon name="lucide:list" class="mr-2 h-4 w-4" />
             List
@@ -67,6 +67,20 @@
     />
 
     <div v-else class="flex min-w-0 flex-col gap-4">
+      <TaskViewTabs
+        v-if="!isPersonal"
+        scope="project"
+        :project-id="project.id"
+        :views="taskViews"
+        :active-view="activeTaskView"
+        :state="filters"
+        :changed="viewChanged(filters)"
+        @select="selectTaskView"
+        @reset="resetTaskView"
+        @saved="onTaskViewSaved"
+        @deleted="onTaskViewDeleted"
+        @stale="loadTaskViews({ quiet: true })"
+      />
       <div class="flex flex-wrap items-center gap-2" data-testid="tasks-filters">
         <select
           v-if="!isPersonal"
@@ -125,7 +139,7 @@
       </div>
 
       <!-- Board -->
-      <div v-if="filters.view === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
+      <div v-if="filters.layout === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
         <div class="flex min-w-max gap-4">
           <div
             v-for="column in statuses"
@@ -268,7 +282,8 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
-import tasksPageMixin from '~/lib/tasks-page-mixin'
+import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
+import taskViewsMixin from '~/lib/task-views-mixin'
 import {
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -283,7 +298,6 @@ import {
   moveAnchors,
   parseTaskFilters,
   sortTasks,
-  taskFiltersToQuery,
   taskListParams,
 } from '~/lib/tasks-view'
 
@@ -293,11 +307,13 @@ const SELECT_CLASS =
 export default {
   name: 'TasksPage',
   components: { VueDraggable },
-  mixins: [tasksPageMixin],
+  mixins: [tasksPageMixin, taskViewsMixin],
 
   data() {
     return {
       tasks: [],
+      // The workspace of an All projects view named in the URL (`resolveWantedProjectId`).
+      wantedOrganizationId: '',
       columns: groupBoardColumns([]),
       filters: parseTaskFilters(this.$route.query),
       sort: { key: 'key', direction: 'desc' },
@@ -372,8 +388,15 @@ export default {
     '$route.query.new': 'openCreateFromQuery',
     'project.id'(id, previous) {
       this.resetBoardMoves()
-      // Epics belong to one project: an epic filter from the old one would empty the new board.
-      if (previous && this.filters.epic && this.filters.epic !== 'none') this.setFilter('epic', '')
+      if (!previous) return
+      // Views and epics belong to one project: the old project's tabs go, and its view and epic filter leave the
+      // URL quietly (they would empty the new board). The new project's views load on their own.
+      this.taskViews = []
+      this.taskViewsLoaded = false
+      const query = { ...this.$route.query }
+      delete query.view
+      if (typeof query.epic === 'string' && query.epic !== 'none') delete query.epic
+      if (JSON.stringify(query) !== JSON.stringify(this.$route.query)) this.$router.replace({ query })
     },
     // All projects or a switched-off tool hides the board, even when the project stays the same.
     gate(value) {
@@ -384,12 +407,8 @@ export default {
       if (value) this.runPendingRefresh()
       this.openCreateFromQuery()
     },
-    '$route.query'(query) {
-      if (this.$route.path !== this.boardPath) return
-      const next = parseTaskFilters(query)
-      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
-      this.filters = next
-      if (this.ready) this.fetchTasks()
+    '$route.query'() {
+      this.syncViewState()
     },
   },
 
@@ -421,7 +440,74 @@ export default {
       return taskListParams(this.isPersonal ? { ...this.filters, assignee: '', epic: '' } : this.filters)
     },
 
+    /**
+     * A link to a project view opens that view's project (it carries no project of its own), and a link to an All
+     * projects view opens All projects. Anything else, or a view the caller cannot see, stays where the session is
+     * (the view is then dropped with a toast).
+     */
+    async resolveWantedProjectId() {
+      this.wantedOrganizationId = ''
+      if (this.personalPage || !this.activeViewId) return null
+      try {
+        const response = await $fetch(`/api/tasks/views/${encodeURIComponent(this.activeViewId)}`)
+        if (response?.data?.scope === 'all') {
+          // All projects of the view's own workspace.
+          this.wantedOrganizationId = response.data.organizationId
+          return ALL_PROJECTS
+        }
+        return response?.data?.scope === 'project' ? response.data.projectId : null
+      } catch {
+        return null
+      }
+    },
+
+    /** All projects is not available (fewer than two projects): the view goes, the current project stays. */
+    onAllProjectsUnavailable() {
+      toast.error('This view is not available')
+      const query = { ...this.$route.query }
+      delete query.view
+      this.$router.replace({ query })
+    },
+
+    /** The board always switches to the project it shows (no visiting from All projects). */
+    visitedProject() {
+      return null
+    },
+
+    /** Another project or All projects was chosen: the open view belongs to the old one and leaves quietly. */
+    async onTasksProjectChanged() {
+      if (this.ignoreProjectEvent || this.personalPage) return
+      if (this.activeViewId) {
+        const query = { ...this.$route.query }
+        delete query.view
+        await this.$router.replace({ query })
+      }
+      await this.bootstrap()
+    },
+
+    /** The project's view tabs; none on the Personal page, in All projects or behind a gate. */
+    taskViewTarget() {
+      if (!this.project || this.gate !== null || this.personalPage || this.isPersonal) return null
+      return { scope: 'project', projectId: this.project.id }
+    },
+
+    /** Filters from the URL on top of the open view; reloads when they changed. */
+    syncViewState() {
+      if (this.$route.path !== this.boardPath) return
+      const next = this.viewStateFromRoute()
+      if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      this.filters = next
+      if (this.ready) this.fetchTasks()
+    },
+
     async loadTasksData() {
+      // The tabs fill in when they arrive; only a view named in the URL holds the first load back.
+      const views = this.loadTaskViews()
+      // A view named in the URL: its filters decide the first load.
+      if (this.activeViewId) {
+        await views
+        this.filters = this.viewStateFromRoute()
+      }
       await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics()])
       // Filters changed while members were still loading (controls work before the page is ready).
       if (this.loadedParams !== JSON.stringify(this.listParams())) await this.fetchTasks()
@@ -504,11 +590,11 @@ export default {
     },
 
     setFilter(name, value) {
-      this.$router.replace({ query: taskFiltersToQuery({ ...this.filters, [name]: value }) })
+      this.writeViewState({ ...this.filters, [name]: value })
     },
 
     clearFilters() {
-      this.$router.replace({ query: taskFiltersToQuery({ ...parseTaskFilters({}), view: this.filters.view }) })
+      this.writeViewState({ ...parseTaskFilters({}), layout: this.filters.layout })
     },
 
     toggleSort(key) {

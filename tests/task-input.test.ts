@@ -116,3 +116,23 @@ describe('cross-project query input', () => {
     expect(allTasksQuerySchema.parse({ epic: 'e1' })).not.toHaveProperty('epic')
   })
 })
+
+describe('task view input', () => {
+  it('needs projectId for a project view and refuses it otherwise', async () => {
+    const { createTaskViewSchema, taskViewListQuerySchema } = await import('../server/utils/task-input')
+    expect(taskViewListQuerySchema.safeParse({ scope: 'project' }).success).toBe(false)
+    expect(taskViewListQuerySchema.safeParse({ scope: 'project', projectId: 'p1' }).success).toBe(true)
+    expect(taskViewListQuerySchema.safeParse({ scope: 'mine', projectId: 'p1' }).success).toBe(false)
+    expect(taskViewListQuerySchema.safeParse({ scope: 'other' }).success).toBe(false)
+    expect(createTaskViewSchema.safeParse({ scope: 'all', name: 'x', config: {} }).data?.visibility).toBe('private')
+  })
+
+  it('bounds the name and needs a change on update', async () => {
+    const { createTaskViewSchema, updateTaskViewSchema } = await import('../server/utils/task-input')
+    expect(createTaskViewSchema.safeParse({ scope: 'all', name: 'a'.repeat(61), config: {} }).success).toBe(false)
+    expect(createTaskViewSchema.safeParse({ scope: 'all', name: '  ', config: {} }).success).toBe(false)
+    expect(updateTaskViewSchema.safeParse({}).success).toBe(false)
+    expect(updateTaskViewSchema.safeParse({ visibility: 'everyone' }).success).toBe(false)
+    expect(updateTaskViewSchema.safeParse({ config: { properties: ['secret'] } }).success).toBe(false)
+  })
+})
