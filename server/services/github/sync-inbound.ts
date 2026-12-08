@@ -330,8 +330,18 @@ export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
   }
 }
 
-function sameIssueState(a: GithubIssueState, b: GithubIssueState): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
+/** Field by field: the stored state comes back from `jsonb`, whose key order is not the one written. */
+export function sameIssueState(a: GithubIssueState, b: GithubIssueState): boolean {
+  const sameList = <T>(x: T[] | undefined, y: T[] | undefined) =>
+    (x ?? []).length === (y ?? []).length && (x ?? []).every((item, index) => item === (y ?? [])[index])
+  return (
+    a.title === b.title &&
+    a.body === b.body &&
+    a.state === b.state &&
+    (a.stateReason ?? null) === (b.stateReason ?? null) &&
+    sameList(a.labels, b.labels) &&
+    sameList(a.assigneeIds, b.assigneeIds)
+  )
 }
 
 /**

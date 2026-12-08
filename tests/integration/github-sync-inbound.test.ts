@@ -367,10 +367,20 @@ describe('GitHub inbound sync (real Postgres)', () => {
     it('orders deliveries with the same updated_at: same content no-op, changes.from in order, otherwise a read', async () => {
       const activities = async () =>
         (await db.select().from(taskActivity).where(eq(taskActivity.taskId, taskId))).length
-      // The same issue again under another delivery id: nothing happens.
+      const reads = () =>
+        db
+          .select()
+          .from(githubSyncOp)
+          .where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'issue_read')))
+      // The same issue again under another delivery id (labels and assignees included, compared with what the
+      // database stored, whose key order differs): nothing happens and nothing is queued.
+      await db.delete(githubSyncOp).where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'issue_read')))
+      issue = next(issue, { labels: [{ name: 'type:story' }, { name: 'priority:urgent' }], assignees: [owner, member] })
+      await deliver('issues', { action: 'assigned', issue, repository: repo.web, sender: member })
       const before = await activities()
       await deliver('issues', { action: 'labeled', issue, repository: repo.web, sender: member })
       expect(await activities()).toBe(before)
+      expect(await reads()).toHaveLength(0)
 
       // Same second, different title, and the edit says it was made from the title applied: it follows, apply it.
       const renamed = { ...issue, title: 'Same second rename' }
@@ -394,11 +404,7 @@ describe('GitHub inbound sync (real Postgres)', () => {
         sender: member,
       })
       expect((await taskOf(issue))!.title).toBe('Same second rename')
-      const reads = await db
-        .select()
-        .from(githubSyncOp)
-        .where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'issue_read')))
-      expect(reads).toHaveLength(1)
+      expect(await reads()).toHaveLength(1)
       // Later states still apply normally (the conflict test below renames it again).
       issue = next(issue, { title: 'Renamed on GitHub' })
       await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
