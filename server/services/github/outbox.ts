@@ -124,6 +124,24 @@ export async function enqueueCommentSync(
   return true
 }
 
+/** How long a task page's look at its issue counts as fresh. */
+export const FRESH_READ_MS = 60_000
+
+/**
+ * A task page opened (Stage 07B2): its issue is read right away unless it was synced in the last minute. Several
+ * viewers fold into one pending read. Returns whether a read was queued (the caller kicks the worker).
+ */
+export async function requestFreshRead(taskId: string, now = new Date()): Promise<boolean> {
+  const [link] = await db
+    .select({ state: taskGithubIssue.state, syncedAt: taskGithubIssue.syncedAt })
+    .from(taskGithubIssue)
+    .where(eq(taskGithubIssue.taskId, taskId))
+  if (!link || link.state !== 'linked') return false
+  if (link.syncedAt && link.syncedAt.getTime() > now.getTime() - FRESH_READ_MS) return false
+  await enqueueSyncOp(db, { kind: 'issue_read', taskId })
+  return true
+}
+
 /**
  * A comment's GitHub copy is to be deleted (the comment became internal or was deleted), recorded with that change: the
  * copy's delete delivery then only completes it, and the worker deletes it on GitHub (a copy still being posted is
@@ -297,4 +315,37 @@ export async function deferOp(op: SyncOpRow, at: Date, reason: string | null = n
       updatedAt: new Date(),
     })
     .where(mine(op))
+}
+
+/**
+ * Access restored (a repository added back or moved here, an unsuspended installation): its linked issues are read
+ * again right away, so both sides merge through the snapshot.
+ */
+export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?: number[]) {
+  if (repoIds && !repoIds.length) return
+  const links = await tx
+    .select({ taskId: taskGithubIssue.taskId })
+    .from(taskGithubIssue)
+    .where(
+      and(
+        eq(taskGithubIssue.installationRowId, installationRowId),
+        eq(taskGithubIssue.state, 'linked'),
+        ...(repoIds ? [inArray(taskGithubIssue.repoId, repoIds)] : [])
+      )
+    )
+  for (const link of links) {
+    await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+    await enqueueSyncOp(tx, { kind: 'comments_read', taskId: link.taskId })
+  }
+  if (links.length) {
+    await tx
+      .update(taskGithubIssue)
+      .set({ nextReadAt: null })
+      .where(
+        and(
+          eq(taskGithubIssue.installationRowId, installationRowId),
+          ...(repoIds ? [inArray(taskGithubIssue.repoId, repoIds)] : [])
+        )
+      )
+  }
 }

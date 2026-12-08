@@ -191,6 +191,45 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         expires_at: new Date(Date.now() + 3_600_000).toISOString(),
       })
     }
+    if (method === 'POST' && path === '/graphql') {
+      // The reconcile's fingerprint query: `nodes(ids:)` of issues.
+      const ids: string[] = call.body?.variables?.ids ?? []
+      const nodes = ids.map((id) => {
+        for (const repo of repos.values()) {
+          for (const issue of repo.issues.values()) {
+            if (issue.node_id !== id) continue
+            const comments = [...repo.comments.values()]
+              .filter((comment) => comment.issueNumber === issue.number)
+              .sort((a, b) => a.id - b.id)
+            const last = comments[comments.length - 1]
+            return {
+              id,
+              state: issue.state.toUpperCase(),
+              updatedAt: issue.updated_at,
+              assignees: { nodes: issue.assignees.map((item) => ({ databaseId: item.id })) },
+              labels: { nodes: issue.labels.map((label) => ({ name: label.name })) },
+              comments: {
+                totalCount: comments.length,
+                nodes: last ? [{ updatedAt: last.updated_at, lastEditedAt: null }] : [],
+              },
+            }
+          }
+        }
+        return null
+      })
+      return json(200, { data: { nodes } })
+    }
+    if (method === 'GET' && path === '/installation/repositories') {
+      return json(200, {
+        total_count: repos.size,
+        repositories: [...repos.values()].map((repo) => ({
+          id: repo.id,
+          full_name: repo.full_name,
+          private: repo.visibility !== 'public',
+          visibility: repo.visibility,
+        })),
+      })
+    }
     const byId = /^\/repositories\/(\d+)$/.exec(path)
     const underId = /^\/repositories\/(\d+)(\/.*)$/.exec(path)
     if (method === 'GET' && byId) {

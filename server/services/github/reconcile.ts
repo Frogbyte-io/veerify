@@ -1,0 +1,418 @@
+import { and, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { project } from '~/server/database/schema/feedback'
+import {
+  githubInstallation,
+  githubRepoConnection,
+  taskGithubIssue,
+  type GithubInstallationRow,
+  type GithubIssueFingerprint,
+  type TaskGithubIssueRow,
+} from '~/server/database/schema/github'
+import { task } from '~/server/database/schema/tasks'
+import { isModuleEnabled } from '~/lib/modules'
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
+import { readGithubAppConfig, type GithubAppConfig } from './config'
+import { issueFingerprints, type IssueFingerprintNode } from './graphql'
+import { GithubApiError } from './http'
+import { getRepository, listInstallationRepositories, listOpenIssuesUpdatedSince, type CallContext } from './issues-api'
+import { enqueueSyncOp, queueLinkReads } from './outbox'
+import { backgroundReadsPausedUntil } from './quota'
+import { adoptMovedRepositories, lockInstallationsForMove } from './repo-access'
+import { lockWorkspaceRepositories } from './repo-lock'
+import { connectionSharesContent, deliverySharesContent, visibilityOf } from './sharing'
+import { applyAsInstallation } from './sync-apply'
+import { applyIssueEvent, publishProjectsAfter, refreshRepositoryName, type AfterCommit } from './sync-inbound'
+import { kickSyncOps } from './sync-kick'
+import { installationToken } from './tokens'
+
+/**
+ * The reconcile (Stage 07B2, `tasks:github-reconcile`, every 10 minutes): what webhooks missed, read cheaply.
+ * Per linked, not suspended installation, with its token and while its quota allows background reads:
+ * - its repositories as GitHub lists them: renames applied, access lost or restored when a delivery was missed, and
+ *   connections of the workspace stranded under another installation (a repository moved between accounts whose
+ *   `removed` came after the `added`) moved to it;
+ * - a fingerprint of every linked issue due a look (state, `updatedAt`, assignees, labels; comment count and newest
+ *   comment), in GraphQL batches of 25 node ids, up to 4 at once; a changed fingerprint queues a full read
+ *   (`issue_read` / `comments_read`, run by the worker), an unknown node queues the read that tells deleted from moved;
+ * - the "since" sweep: open issues of auto-import repositories updated since the last sweep (minus 5 minutes) run
+ *   through the import rule, so a missed `opened` or `assigned` still makes the task, and pending creates whose echo
+ *   was missed are adopted.
+ */
+
+const logger = createLogger('github')
+
+const BATCH = 25
+const PARALLEL = 4
+const MAX_LINKS_PER_SWEEP = 2_000
+const ACTIVE_MS = 30 * 60_000
+const CLOSED_POLL_MS = 24 * 60 * 60_000
+const UNREADABLE_MS = 15 * 60_000
+const SINCE_OVERLAP_MS = 5 * 60_000
+const FIRST_SINCE_MS = 24 * 60 * 60_000
+
+export interface ReconcileSummary {
+  installations: number
+  fingerprinted: number
+  reads: number
+  sinceIssues: number
+}
+
+/** The fingerprints of an issue as GitHub's GraphQL reports it. */
+export function nodeFingerprint(node: IssueFingerprintNode): GithubIssueFingerprint {
+  const assignees = node.assignees.nodes
+    .map((item) => item?.databaseId)
+    .filter((id): id is number => typeof id === 'number')
+    .sort((a, b) => a - b)
+  const labels = node.labels.nodes
+    .map((item) => item?.name)
+    .filter((name): name is string => typeof name === 'string')
+    .sort()
+  const last = node.comments.nodes[0]
+  return {
+    status: JSON.stringify([node.state.toLowerCase(), Date.parse(node.updatedAt), assignees, labels]),
+    comments: JSON.stringify([node.comments.totalCount, last?.updatedAt ?? null, last?.lastEditedAt ?? null]),
+  }
+}
+
+/** The status fingerprint of what the link last applied (so a first sweep reads nothing that is unchanged). */
+export function appliedFingerprint(link: TaskGithubIssueRow): string | null {
+  if (!link.remoteState || !link.remoteUpdatedAt) return null
+  return JSON.stringify([
+    link.remoteState.state.toLowerCase(),
+    link.remoteUpdatedAt.getTime(),
+    [...link.remoteState.assigneeIds].sort((a, b) => a - b),
+    [...link.remoteState.labels].sort(),
+  ])
+}
+
+/** When the link is looked at next: every sweep while open or recently active; closed ones every 30 minutes. */
+function nextReadAt(node: IssueFingerprintNode, now: Date): Date | null {
+  const active = Date.parse(node.updatedAt) > now.getTime() - ACTIVE_MS
+  return node.state.toLowerCase() === 'open' || active ? null : new Date(now.getTime() + ACTIVE_MS)
+}
+
+async function inParallel<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
+  const queue = [...items]
+  await Promise.all(
+    Array.from({ length: Math.min(limit, queue.length) }, async () => {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) await run(item)
+    })
+  )
+}
+
+/**
+ * Linked issues of the installation that are due a look and may sync: live task, Tasks on, a connection of the
+ * repository through this installation in the task's project that reaches it and may share its content. Closed for more
+ * than a day: not polled (webhooks still apply).
+ */
+async function dueLinks(installation: GithubInstallationRow, now: Date) {
+  const rows = await db
+    .select({ link: taskGithubIssue, settings: project.settings })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(
+      githubRepoConnection,
+      and(
+        eq(githubRepoConnection.projectId, task.projectId),
+        eq(githubRepoConnection.repoId, taskGithubIssue.repoId),
+        eq(githubRepoConnection.installationRowId, taskGithubIssue.installationRowId)
+      )
+    )
+    .where(
+      and(
+        eq(taskGithubIssue.installationRowId, installation.id),
+        eq(taskGithubIssue.state, 'linked'),
+        isNull(task.deletedAt),
+        isNull(githubRepoConnection.accessLostAt),
+        or(eq(githubRepoConnection.repoVisibility, 'public'), isNotNull(githubRepoConnection.contentSharedAt)),
+        or(isNull(taskGithubIssue.nextReadAt), lte(taskGithubIssue.nextReadAt, now)),
+        or(
+          eq(taskGithubIssue.snapOpen, true),
+          isNull(taskGithubIssue.remoteUpdatedAt),
+          gte(taskGithubIssue.remoteUpdatedAt, new Date(now.getTime() - CLOSED_POLL_MS))
+        )
+      )
+    )
+    .limit(MAX_LINKS_PER_SWEEP)
+  return rows
+    .filter((row) => isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled'))
+    .map((row) => row.link)
+}
+
+/** Fingerprints the due links and queues full reads for the ones that changed. Returns [looked at, reads queued]. */
+async function fingerprintSweep(config: GithubAppConfig, installation: GithubInstallationRow, now: Date) {
+  const links = await dueLinks(installation, now)
+  const batches: TaskGithubIssueRow[][] = []
+  for (let index = 0; index < links.length; index += BATCH) batches.push(links.slice(index, index + BATCH))
+  let looked = 0
+  let reads = 0
+  let stopped = false
+  await inParallel(batches, PARALLEL, async (batch) => {
+    if (stopped || backgroundReadsPausedUntil(installation.id)) return
+    let nodes: (IssueFingerprintNode | null)[]
+    try {
+      const token = await installationToken(config, installation.id, {
+        repositoryIds: [...new Set(batch.map((link) => link.repoId))],
+      })
+      nodes = await issueFingerprints(
+        config,
+        { kind: 'installation', token },
+        installation.id,
+        batch.map((link) => link.issueNodeId!)
+      )
+    } catch (error) {
+      if (error instanceof GithubApiError && error.rateLimited) {
+        stopped = true
+        return
+      }
+      // This batch could not be read: its issues are looked at again in 15 minutes.
+      await db
+        .update(taskGithubIssue)
+        .set({
+          readFailures: sql`${taskGithubIssue.readFailures} + 1`,
+          nextReadAt: new Date(now.getTime() + UNREADABLE_MS),
+        })
+        .where(
+          inArray(
+            taskGithubIssue.id,
+            batch.map((link) => link.id)
+          )
+        )
+      logger.warn('GitHub reconcile batch failed', {
+        installationRowId: installation.id,
+        status: error instanceof GithubApiError ? error.status : undefined,
+        ...(error instanceof GithubApiError ? {} : safeErrorFields(error)),
+      })
+      return
+    }
+    for (const [index, link] of batch.entries()) {
+      looked++
+      const node = nodes[index] ?? null
+      if (!node) {
+        // Deleted, moved, or out of reach: the read tells which (it breaks the link or follows a rename).
+        await db.transaction(async (tx) => {
+          await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+          await tx
+            .update(taskGithubIssue)
+            .set({
+              readFailures: sql`${taskGithubIssue.readFailures} + 1`,
+              nextReadAt: new Date(now.getTime() + UNREADABLE_MS),
+            })
+            .where(eq(taskGithubIssue.id, link.id))
+        })
+        reads++
+        continue
+      }
+      const fingerprint = nodeFingerprint(node)
+      const statusChanged = fingerprint.status !== (link.fingerprint?.status ?? appliedFingerprint(link))
+      const active = Date.parse(node.updatedAt) > now.getTime() - ACTIVE_MS
+      const commentsStale =
+        active && (!link.commentsFullReadAt || link.commentsFullReadAt.getTime() < now.getTime() - ACTIVE_MS)
+      const commentsChanged =
+        (link.fingerprint !== null && fingerprint.comments !== link.fingerprint.comments) || commentsStale
+      await db.transaction(async (tx) => {
+        if (statusChanged) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+        if (commentsChanged) await enqueueSyncOp(tx, { kind: 'comments_read', taskId: link.taskId })
+        await tx
+          .update(taskGithubIssue)
+          .set({ fingerprint, readFailures: 0, nextReadAt: nextReadAt(node, now) })
+          .where(eq(taskGithubIssue.id, link.id))
+      })
+      reads += Number(statusChanged) + Number(commentsChanged)
+    }
+  })
+  return [looked, reads] as const
+}
+
+/**
+ * The installation's repositories as GitHub lists them now. Applied for the ones that need it, under the workspace
+ * repository locks and then the installation rows a move involves (the order every writer uses): a new name;
+ * connections of this installation whose access came back (or, with a complete listing, went) while no delivery said
+ * so; connections of the workspace stranded under another installation that lost the repository, which move here.
+ * Links of connections that sync again are read.
+ */
+async function refreshInstallationRepositories(config: GithubAppConfig, installation: GithubInstallationRow) {
+  const token = await installationToken(config, installation.id)
+  const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
+  const { repositories, complete } = await listInstallationRepositories(ctx)
+  const listed = new Map(repositories.map((repo) => [repo.id, repo.full_name]))
+  const connections = await db
+    .select({
+      repoId: githubRepoConnection.repoId,
+      repoFullName: githubRepoConnection.repoFullName,
+      installationRowId: githubRepoConnection.installationRowId,
+      accessLostAt: githubRepoConnection.accessLostAt,
+    })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(eq(githubInstallation.organizationId, installation.organizationId))
+  const own = connections.filter((item) => item.installationRowId === installation.id)
+  const renamed = own.filter((item) => listed.has(item.repoId) && listed.get(item.repoId) !== item.repoFullName)
+  const restored = own.filter((item) => item.accessLostAt && listed.has(item.repoId))
+  const lost = complete ? own.filter((item) => !item.accessLostAt && !listed.has(item.repoId)) : []
+  const stranded = connections.filter(
+    (item) => item.installationRowId !== installation.id && item.accessLostAt && listed.has(item.repoId)
+  )
+  const repoIds = [...new Set([...renamed, ...restored, ...lost, ...stranded].map((item) => item.repoId))]
+  if (!repoIds.length) return
+
+  const after: AfterCommit[] = []
+  await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, installation.organizationId, repoIds)
+    const moveLocks = await lockInstallationsForMove(tx, installation.installationId, repoIds)
+    const [row] = await tx
+      .select()
+      .from(githubInstallation)
+      .where(eq(githubInstallation.id, installation.id))
+      .for('update')
+    if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
+    const now = new Date()
+    const strandedIds = [...new Set(stranded.map((item) => item.repoId))]
+    await adoptMovedRepositories(tx, row, strandedIds, moveLocks)
+    const restoredIds = [...new Set(restored.map((item) => item.repoId))]
+    if (restoredIds.length) {
+      await tx
+        .update(githubRepoConnection)
+        .set({ accessLostAt: null, updatedAt: now })
+        .where(
+          and(
+            eq(githubRepoConnection.installationRowId, row.id),
+            inArray(githubRepoConnection.repoId, restoredIds),
+            isNotNull(githubRepoConnection.accessLostAt)
+          )
+        )
+    }
+    const lostIds = [...new Set(lost.map((item) => item.repoId))]
+    if (lostIds.length) {
+      await tx
+        .update(githubRepoConnection)
+        .set({ accessLostAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(githubRepoConnection.installationRowId, row.id),
+            inArray(githubRepoConnection.repoId, lostIds),
+            isNull(githubRepoConnection.accessLostAt)
+          )
+        )
+    }
+    for (const repoId of repoIds) {
+      const fullName = listed.get(repoId)
+      if (fullName) publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, { id: repoId, fullName }))
+    }
+    await queueLinkReads(tx, row.id, [...new Set([...strandedIds, ...restoredIds])])
+    const projects = await tx
+      .selectDistinct({ projectId: githubRepoConnection.projectId })
+      .from(githubRepoConnection)
+      .where(and(eq(githubRepoConnection.installationRowId, row.id), inArray(githubRepoConnection.repoId, repoIds)))
+    publishProjectsAfter(
+      { after },
+      projects.map((item) => item.projectId)
+    )
+  })
+  for (const effect of after) await effect()
+}
+
+/**
+ * The "since" sweep: open issues of the installation's auto-import repositories updated since the last sweep (minus 5
+ * minutes; a day back the first time), each run through the import rule like an `opened` delivery (routing, assignees,
+ * markers of pending creates, the sharing confirmation with the visibility GitHub reports now). Returns the number of
+ * issues looked at.
+ */
+async function sinceSweep(config: GithubAppConfig, installation: GithubInstallationRow, now: Date) {
+  const rows = await db
+    .select({ connection: githubRepoConnection, settings: project.settings })
+    .from(githubRepoConnection)
+    .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
+    .where(
+      and(
+        eq(githubRepoConnection.installationRowId, installation.id),
+        eq(githubRepoConnection.autoImport, true),
+        isNull(githubRepoConnection.accessLostAt)
+      )
+    )
+  const byRepo = new Map<number, (typeof rows)[number]['connection'][]>()
+  for (const row of rows) {
+    if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) continue
+    byRepo.set(row.connection.repoId, [...(byRepo.get(row.connection.repoId) ?? []), row.connection])
+  }
+  let looked = 0
+  for (const [repoId, connections] of byRepo) {
+    if (backgroundReadsPausedUntil(installation.id)) break
+    const token = await installationToken(config, installation.id, { repositoryIds: [repoId] })
+    const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
+    let repository: Awaited<ReturnType<typeof getRepository>>
+    try {
+      repository = await getRepository(ctx, repoId)
+    } catch (error) {
+      if (error instanceof GithubApiError && !error.rateLimited && [403, 404].includes(error.status)) continue
+      throw error
+    }
+    const visibility = visibilityOf(repository) ?? 'private'
+    // Nothing of a repository whose content no connection may share is read in (the import rule checks per project).
+    if (!connections.some((item) => deliverySharesContent(item, visibility) || connectionSharesContent(item))) continue
+    const swept = connections.map((item) => item.sinceSweptAt?.getTime() ?? 0)
+    const last = Math.min(...swept)
+    const since = new Date(last ? last - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
+    const { issues, complete } = await listOpenIssuesUpdatedSince(ctx, repoId, since)
+    for (const issue of issues) {
+      if (issue.pull_request) continue
+      looked++
+      await applyAsInstallation(
+        installation.id,
+        {
+          action: 'opened',
+          issue,
+          repository: { id: repoId, full_name: repository.full_name, visibility },
+        },
+        (tx, applyCtx) => {
+          applyCtx.action = 'opened'
+          return applyIssueEvent(tx, applyCtx)
+        }
+      )
+    }
+    if (complete) {
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: now })
+        .where(
+          inArray(
+            githubRepoConnection.id,
+            connections.map((item) => item.id)
+          )
+        )
+    }
+  }
+  return looked
+}
+
+/** One reconcile sweep over every linked, not suspended installation. */
+export async function reconcileSweep(options: { now?: Date } = {}): Promise<ReconcileSummary> {
+  const summary: ReconcileSummary = { installations: 0, fingerprinted: 0, reads: 0, sinceIssues: 0 }
+  const config = readGithubAppConfig()
+  if (!config) return summary
+  const now = options.now ?? new Date()
+  const installations = await db.select().from(githubInstallation).where(isNull(githubInstallation.suspendedAt))
+  for (const installation of installations) {
+    if (backgroundReadsPausedUntil(installation.id)) continue
+    summary.installations++
+    try {
+      await refreshInstallationRepositories(config, installation)
+      const [looked, reads] = await fingerprintSweep(config, installation, now)
+      summary.fingerprinted += looked
+      summary.reads += reads
+      summary.sinceIssues += await sinceSweep(config, installation, now)
+    } catch (error) {
+      // One installation's failure never stops the others; the next sweep tries again.
+      logger.warn('GitHub reconcile failed for an installation', {
+        installationRowId: installation.id,
+        status: error instanceof GithubApiError ? error.status : undefined,
+        ...(error instanceof GithubApiError ? {} : safeErrorFields(error)),
+      })
+    }
+  }
+  if (summary.reads) kickSyncOps()
+  return summary
+}

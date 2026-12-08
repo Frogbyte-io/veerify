@@ -1,0 +1,1 @@
+ALTER TABLE "github_repo_connection" ADD COLUMN "since_swept_at" timestamp;

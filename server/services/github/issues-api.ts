@@ -211,3 +211,42 @@ export async function listIssuesCreatedSince(ctx: CallContext, repoId: number, s
   }
   return { issues, complete: false }
 }
+
+/**
+ * Open issues of the repository updated at or after `since`, newest first. `complete` is false when `maxPages` ran out
+ * first.
+ */
+export async function listOpenIssuesUpdatedSince(ctx: CallContext, repoId: number, since: Date, maxPages = 3) {
+  const issues: GithubIssuePayload[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    const batch =
+      (await cachedGet<GithubIssuePayload[]>(ctx, `${repoPath(repoId)}/issues`, {
+        state: 'open',
+        since: since.toISOString(),
+        sort: 'updated',
+        direction: 'desc',
+        per_page: 100,
+        page,
+      })) ?? []
+    issues.push(...batch)
+    if (batch.length < 100) return { issues, complete: true }
+  }
+  return { issues, complete: false }
+}
+
+/** The repositories the installation token can reach (`GET /installation/repositories`); `complete` when all pages fit. */
+export async function listInstallationRepositories(ctx: CallContext, maxPages = 10) {
+  const repositories: { id: number; full_name: string; private?: boolean; visibility?: string }[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    const data = await cachedGet<{ repositories?: typeof repositories }>(ctx, '/installation/repositories', {
+      per_page: 100,
+      page,
+    })
+    const batch = (data?.repositories ?? []).filter(
+      (repo) => Number.isSafeInteger(repo?.id) && typeof repo?.full_name === 'string'
+    )
+    repositories.push(...batch)
+    if ((data?.repositories ?? []).length < 100) return { repositories, complete: true }
+  }
+  return { repositories, complete: false }
+}
