@@ -14,6 +14,7 @@ import {
   bumpRepositoryAccess,
   lockInstallationsForMove,
 } from './repo-access'
+import { visibilityOf } from './sharing'
 import { applyCommentEvent, applyIssueEvent, refreshRepositoryName, type AfterCommit } from './sync-inbound'
 import { forgetInstallationTokens } from './tokens'
 
@@ -129,12 +130,12 @@ async function markRepositoryAccess(
   }
 }
 
-function repositoriesOf(value: unknown): { id: number; fullName: string }[] {
+function repositoriesOf(value: unknown) {
   if (!Array.isArray(value)) return []
   return value.flatMap((repo) => {
     const id = safeId((repo as { id?: unknown })?.id)
     const fullName = (repo as { full_name?: unknown })?.full_name
-    return id && typeof fullName === 'string' && fullName ? [{ id, fullName }] : []
+    return id && typeof fullName === 'string' && fullName ? [{ id, fullName, visibility: visibilityOf(repo) }] : []
   })
 }
 

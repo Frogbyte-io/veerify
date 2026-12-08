@@ -389,6 +389,25 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Activity from GitHub** has the mapped user as actor (else none) and `data.source = 'github'`, `data.login`; the
   activity list shows `login (GitHub)` without a mapped user.
 
+## Review round 1 (Sol, 2026-12-08)
+
+- **Private content (S1):** `github_repo_connection.repo_visibility` (from the picker, then every delivery) and
+  `content_shared_at` / `content_shared_by_user_id`. Anything but a public repository syncs only after a project admin
+  confirmed that its issue titles, bodies and comments become visible to everyone who can open the project (connect
+  dialog, or the banner; `confirmPrivate`). Without it the connection imports nothing and its links are paused
+  (`not_shared`): no updates, comments or notifications. Unknown visibility (06B connections) counts as not public.
+- **Renames (S2)** only touch the delivering installation's connections and links.
+- **Logging (S3):** a failed delivery logs its id, event, error name and Postgres code, never a message.
+- **Late deliveries (S4, S5):** `github_issue_marker` remembers closes and deletes of unlinked issues, deletes of
+  unseen comments, and the new address of an issue transferred away from its task; creates check them. Kept 7 days,
+  pruned with the deliveries.
+- **Equal `updated_at` (S6):** `task_github_issue.remote_state` holds the content last applied; the same content is a
+  no-op, different content applies only when `changes.*.from` matches it, else an `issue_read` op is queued.
+- **Feedback on close (S7, S8):** any accepted open → closed transition completes linked feedback (also when the task
+  was Done already); the status change is written in the delivery's transaction and announced after commit.
+- **Repository moves (S9)** lock every involved installation row, in id order, before touching connections.
+- **Mentions (S10)** compare with `@login` case-folded.
+
 ## Decisions on the open questions (2026-12-08)
 
 1. **Auto-sent feedback — decided: selectable per project**, "task + GitHub issue" or "GitHub issue only"

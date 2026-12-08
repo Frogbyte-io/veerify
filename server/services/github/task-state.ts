@@ -12,6 +12,7 @@ import type { TaskConflict, TaskSyncField } from '~/server/database/schema/tasks
 import { isModuleEnabled } from '~/lib/modules'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { readGithubAppConfig } from './config'
+import { connectionSharesContent } from './sharing'
 
 /** A task's GitHub issue as the task API shows it (Stage 07). */
 export type TaskGithubDto = {
@@ -23,7 +24,7 @@ export type TaskGithubDto = {
   brokenReason: 'deleted' | 'transferred' | 'not_found' | null
   /** `syncing`, `paused` (see `pausedReason`), `broken`, or `pending` (being created). */
   syncState: 'syncing' | 'paused' | 'broken' | 'pending'
-  pausedReason: 'tasks_off' | 'not_connected' | 'access_lost' | 'suspended' | null
+  pausedReason: 'tasks_off' | 'not_connected' | 'access_lost' | 'suspended' | 'not_shared' | null
   /** What the card shows: a conflict, no project member assigned on GitHub, a broken link, not syncing. */
   badges: ('conflict' | 'unassigned' | 'broken' | 'not_syncing')[]
   /** Fields changed on both sides, waiting to be resolved. */
@@ -62,6 +63,8 @@ export async function githubStateOfTasks(rows: TaskForState[]): Promise<Map<stri
       projectId: githubRepoConnection.projectId,
       repoId: githubRepoConnection.repoId,
       accessLostAt: githubRepoConnection.accessLostAt,
+      repoVisibility: githubRepoConnection.repoVisibility,
+      contentSharedAt: githubRepoConnection.contentSharedAt,
       organizationId: githubInstallation.organizationId,
       suspendedAt: githubInstallation.suspendedAt,
     })
@@ -101,6 +104,8 @@ export async function githubStateOfTasks(rows: TaskForState[]): Promise<Map<stri
     else if (!own.length) pausedReason = 'not_connected'
     else if (!own.some((item) => !item.accessLostAt && !item.suspendedAt)) {
       pausedReason = own.some((item) => !item.accessLostAt) ? 'suspended' : 'access_lost'
+    } else if (!own.some((item) => !item.accessLostAt && !item.suspendedAt && connectionSharesContent(item))) {
+      pausedReason = 'not_shared'
     }
     const state = link.state as TaskGithubDto['state']
     const syncState: TaskGithubDto['syncState'] =

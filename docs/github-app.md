@@ -159,6 +159,10 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
   closed on GitHub completes the feedback linked to its task (`closed` for "not planned").
 - **Deleted and transferred issues** keep their task with a broken-link badge, unless the issue moved to another
   repository connected to the same project, which the task follows.
+- **Private and internal repositories.** Synced issue titles, bodies and comments are visible to everyone who can open
+  the project. For anything but a public repository a project admin must confirm that when connecting it (or later,
+  from the banner in Tasks settings); until then nothing of it is imported or synced. Connections made before this
+  have an unknown visibility and need the same confirmation. A repository made private stops syncing until confirmed.
 - **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
   shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
 - GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).

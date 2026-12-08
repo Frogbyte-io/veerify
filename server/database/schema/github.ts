@@ -123,6 +123,18 @@ export const githubRepoConnection = pgTable(
      * counts as off.
      */
     autoImport: boolean('auto_import'),
+    /**
+     * `public`, `private` or `internal`, as GitHub last said (the repository picker, then every delivery); `null` for
+     * connections made before Stage 07, until a delivery tells.
+     */
+    repoVisibility: text('repo_visibility'),
+    /**
+     * A project admin confirmed that this repository's issue titles, bodies and comments become visible to everyone
+     * who can open the project. Needed for anything but a public repository: until then nothing of it is imported or
+     * synced (`server/services/github/sharing.ts`).
+     */
+    contentSharedAt: timestamp('content_shared_at'),
+    contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

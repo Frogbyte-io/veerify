@@ -20582,7 +20582,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Connect a GitHub repository to the project",
-      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this project and assigned to someone who can open it become tasks by themselves. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this project and assigned to someone who can open it become tasks by themselves. A private or internal repository syncs only with `confirmPrivate: true`, the admin's confirmation that its issue titles, bodies and comments become visible to everyone who can open the project; without it the repository connects but nothing of it syncs until confirmed (PATCH). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "connectTaskGithubRepository",
       "security": [
         {
@@ -20619,6 +20619,10 @@ export const openapiPaths = {
                 "autoImport": {
                   "type": "boolean",
                   "description": "Import routed issues assigned to project members automatically"
+                },
+                "confirmPrivate": {
+                  "type": "boolean",
+                  "description": "Share a private or internal repository's issues with everyone who can open the project"
                 }
               }
             }
@@ -20713,7 +20717,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a GitHub repository connection",
-      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become visible to everyone who can open the project, which its sync needs. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskGithubConnection",
       "security": [
         {
@@ -20761,6 +20765,12 @@ export const openapiPaths = {
                 },
                 "autoImport": {
                   "type": "boolean"
+                },
+                "confirmPrivate": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
                 }
               }
             }

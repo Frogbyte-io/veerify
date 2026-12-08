@@ -39,6 +39,7 @@ const repo = {
   web: { id: installationId + 1, full_name: `acme-${RUN}/web` },
   yes: { id: installationId + 2, full_name: `acme-${RUN}/legacy-yes` },
   no: { id: installationId + 3, full_name: `acme-${RUN}/legacy-no` },
+  secret: { id: installationId + 4, full_name: `acme-${RUN}/secret`, private: true },
 }
 const memberGithubId = installationId + 50
 let nextIssue = 1
@@ -106,7 +107,7 @@ async function taskKeyOf(nodeId: string): Promise<string | null> {
 test.beforeAll(async () => {
   // Another GitHub spec may hold the fake API for a while (startFakeGithubApi waits for it).
   test.setTimeout(FAKE_GITHUB_WAIT_MS + 60_000)
-  fakeGithub = await startFakeGithubApi({ [installationId]: [repo.web, repo.yes, repo.no] })
+  fakeGithub = await startFakeGithubApi({ [installationId]: [repo.web, repo.yes, repo.no, repo.secret] })
 })
 
 test.afterAll(async ({ browser }) => {
@@ -180,6 +181,19 @@ test('connecting asks about auto-import; assigned issues appear, close and break
   const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
   await expect(web.getByTestId('task-github-repo-auto-yes')).toHaveAttribute('aria-pressed', 'true')
   await expect(card.getByTestId('task-github-auto-banner')).toHaveCount(0)
+
+  // A private repository connects only after confirming that its issues become visible to the whole project.
+  await card.getByTestId('task-github-repos-connect').click()
+  await page.getByTestId('task-github-picker-auto-no').check()
+  await page.getByTestId(`task-github-picker-${repo.secret.full_name}`).click()
+  await expect(page.getByTestId('task-github-picker-share')).toContainText(
+    'visible to everyone who can open this project'
+  )
+  await page.getByTestId('task-github-picker-share-confirm').click()
+  await expect(
+    card.getByTestId(`task-github-repo-${repo.secret.full_name}`).getByTestId('task-github-repo-shared')
+  ).toBeVisible()
+  await expect(card.getByTestId('task-github-share-banner')).toHaveCount(0)
 
   // An issue opened on GitHub and assigned to the member becomes a task on the board.
   const opened = issue()
@@ -292,6 +306,15 @@ test('connections made before auto-import get a banner; the answer decides what 
     .getByTestId('task-github-auto-banner-no')
     .click()
   await expect(banner).toHaveCount(0)
+
+  // Their visibility is unknown (no delivery said yet): nothing syncs until an admin confirms sharing.
+  const share = page.getByTestId('task-github-share-banner')
+  await expect(share.getByTestId(`task-github-share-banner-${repo.no.full_name}`)).toBeVisible()
+  await share
+    .getByTestId(`task-github-share-banner-${repo.yes.full_name}`)
+    .getByTestId('task-github-share-banner-confirm')
+    .click()
+  await expect(share.getByTestId(`task-github-share-banner-${repo.yes.full_name}`)).toHaveCount(0)
   const answers = await db
     .select({ repoId: githubRepoConnection.repoId, autoImport: githubRepoConnection.autoImport })
     .from(githubRepoConnection)

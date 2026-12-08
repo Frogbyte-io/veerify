@@ -9,7 +9,7 @@ export interface TaskGithubState {
   state: 'pending_create' | 'linked' | 'broken'
   brokenReason: 'deleted' | 'transferred' | 'not_found' | null
   syncState: 'syncing' | 'paused' | 'broken' | 'pending'
-  pausedReason: 'tasks_off' | 'not_connected' | 'access_lost' | 'suspended' | null
+  pausedReason: 'tasks_off' | 'not_connected' | 'access_lost' | 'suspended' | 'not_shared' | null
   badges: TaskGithubBadge[]
   conflictFields: string[]
   githubOnlyAssignees: { id: number; login: string; avatarUrl?: string | null }[]
@@ -41,6 +41,7 @@ const PAUSED: Record<NonNullable<TaskGithubState['pausedReason']>, string> = {
   not_connected: 'The repository is no longer connected to this project.',
   access_lost: 'The GitHub app lost access to the repository.',
   suspended: 'The GitHub app is suspended on GitHub.',
+  not_shared: 'A project admin has not confirmed sharing this repository’s issues with the project.',
 }
 
 const FIELD_LABELS: Record<string, string> = {

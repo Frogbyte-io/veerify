@@ -138,6 +138,7 @@ describe('GitHub inbound sync (real Postgres)', () => {
       repoFullName: r.full_name,
       isDefault: true,
       autoImport: true,
+      repoVisibility: 'public',
       ...extra,
     })
     await db
@@ -173,7 +174,7 @@ describe('GitHub inbound sync (real Postgres)', () => {
   afterAll(async () => {
     await db
       .delete(githubIssueMarker)
-      .where(inArray(githubIssueMarker.repoId, [...Object.values(repo).map((item) => item.id), base + 99]))
+      .where(inArray(githubIssueMarker.repoId, [...Object.values(repo).map((item) => item.id), base + 18, base + 99]))
     if (deliveries.length) {
       await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
     }
@@ -841,6 +842,80 @@ describe('GitHub inbound sync (real Postgres)', () => {
       const unlinked = newComment()
       await commentEvent('created', unlinked, newIssue())
       expect(await syncedComment(unlinked.id)).toBeNull()
+    })
+  })
+
+  describe('private repositories (content shared only after an admin confirms)', () => {
+    const secret = { id: base + 18, full_name: 'acme/secret', visibility: 'private' }
+
+    it('imports nothing from a private repository until sharing is confirmed', async () => {
+      const connectionId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: connectionId,
+        projectId: fx.proj.id,
+        installationRowId: rows.mine,
+        repoId: secret.id,
+        repoFullName: secret.full_name,
+        isDefault: true,
+        autoImport: true,
+        repoVisibility: 'private',
+      })
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue, secret)
+      expect(await linkOf(issue)).toBeNull()
+      await db
+        .update(githubRepoConnection)
+        .set({ contentSharedAt: new Date(), contentSharedByUserId: fx.ownerId })
+        .where(eq(githubRepoConnection.id, connectionId))
+      await issuesEvent('assigned', next(issue), secret)
+      expect(await linkOf(issue)).not.toBeNull()
+    })
+
+    it('stops updates, comments and notifications when a synced repository becomes private, until confirmed', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const { id: taskId, title } = (await taskOf(issue))!
+      const madePrivate = { ...repo.web, visibility: 'private' }
+      await deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'Secret title' }),
+        repository: madePrivate,
+        sender: member,
+      })
+      expect((await taskOf(issue))!.title).toBe(title)
+      const at = new Date((clock += 60_000)).toISOString()
+      await deliver('issue_comment', {
+        action: 'created',
+        issue,
+        comment: { id: base + 9000, body: 'Secret comment', user: member, created_at: at, updated_at: at },
+        repository: madePrivate,
+        sender: member,
+      })
+      const comments = await db.select().from(taskComment).where(eq(taskComment.taskId, taskId))
+      expect(comments).toHaveLength(0)
+      const [connection] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      expect(connection).toMatchObject({ repoVisibility: 'private', contentSharedAt: null })
+
+      // Confirmed: the next delivery syncs again.
+      await db
+        .update(githubRepoConnection)
+        .set({ contentSharedAt: new Date() })
+        .where(eq(githubRepoConnection.id, connection.id))
+      await deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'Shared title' }),
+        repository: madePrivate,
+        sender: member,
+      })
+      expect((await taskOf(issue))!.title).toBe('Shared title')
+      // Back to the public state the other tests use.
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'public', contentSharedAt: null })
+        .where(eq(githubRepoConnection.id, connection.id))
     })
   })
 })

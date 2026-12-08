@@ -124,6 +124,11 @@ test('an admin connects repositories from the picker, sets a label filter, moves
   await page.getByTestId('task-github-picker-search').fill('web')
   await expect(page.getByTestId(`task-github-picker-acme-${RUN}/api`)).toHaveCount(0)
   await page.getByTestId(`task-github-picker-acme-${RUN}/web`).click()
+  // acme/web is private: connecting it asks to confirm that its issues become visible to the whole project.
+  await expect(page.getByTestId('task-github-picker-share')).toContainText(
+    'visible to everyone who can open this project'
+  )
+  await page.getByTestId('task-github-picker-share-confirm').click()
 
   const web = card.getByTestId(`task-github-repo-acme-${RUN}/web`)
   await expect(web.getByTestId('task-github-repo-default')).toBeVisible()

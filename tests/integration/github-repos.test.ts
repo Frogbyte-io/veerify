@@ -335,6 +335,25 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: false })
   })
 
+  it('shares a private repository’s issues only after a project admin confirms', async () => {
+    fakeGithub()
+    const listed = await listAvailableRepositories(config, proj())
+    // GitHub says acme/web is private; a repository whose payload says nothing is not taken as public.
+    expect(listed.find((item) => item.fullName === 'acme/web')?.visibility).toBe('private')
+    expect(listed.find((item) => item.fullName === 'acme/extra')?.visibility).toBe('private')
+    const [mine] = await listConnections(fx.proj.id)
+    expect(mine).toMatchObject({ repoFullName: 'acme/web', visibility: 'private', contentShared: false })
+    await expect(updateConnection(proj(), fx.memberId, mine.id, { confirmPrivate: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    await expect(updateConnection(proj(), fx.ownerId, mine.id, { confirmPrivate: true })).resolves.toMatchObject({
+      contentShared: true,
+    })
+    const [row] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, mine.id))
+    expect(row).toMatchObject({ repoVisibility: 'private', contentSharedByUserId: fx.ownerId })
+    expect(row.contentSharedAt).not.toBeNull()
+  })
+
   it('routes issues by label filter, then the default, skipping lost access and Tasks off', async () => {
     // acme/web: proj has filter "Area: Web", other is the default.
     await expect(resolveIssueProject(inst.mine, repo.web, ['area: web'])).resolves.toMatchObject({

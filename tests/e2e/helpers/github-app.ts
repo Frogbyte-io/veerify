@@ -113,7 +113,12 @@ export async function startFakeGithubApi(repositories: Record<number, FakeReposi
     if (req.method === 'GET' && url.pathname === '/installation/repositories') {
       const installationId = tokens.get((req.headers.authorization ?? '').replace(/^Bearer /, ''))
       if (!installationId) return send(401, { message: 'Bad credentials' })
-      const all = repositories[installationId] ?? []
+      // GitHub always says whether a repository is private; a fake one without `private` is public.
+      const all = (repositories[installationId] ?? []).map((repo) => ({
+        ...repo,
+        private: Boolean(repo.private),
+        visibility: repo.private ? 'private' : 'public',
+      }))
       const page = Number(url.searchParams.get('page') || 1)
       const perPage = Number(url.searchParams.get('per_page') || 30)
       return send(200, { total_count: all.length, repositories: all.slice((page - 1) * perPage, page * perPage) })

@@ -66,6 +66,7 @@ import {
 import { mergeComment, mergeIssue } from './merge'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
 import { resolveIssueProject } from './routing'
+import { connectionSharesContent, visibilityOf, type RepoVisibility } from './sharing'
 
 /**
  * GitHub → Veerify (Stage 07A, `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`, "Inbound"). Runs inside
@@ -94,6 +95,8 @@ const IMPORT_ACTIONS = new Set(['opened', 'assigned', 'labeled', 'edited'])
 interface Repository {
   id: number
   fullName: string
+  /** What the delivery says; `null` when it does not say. */
+  visibility: RepoVisibility | null
 }
 
 interface Sender {
@@ -106,9 +109,14 @@ function safeId(value: unknown): number | null {
 }
 
 function parseRepository(value: unknown): Repository | null {
-  const repo = value as { id?: unknown; full_name?: unknown } | null | undefined
+  const repo = value as
+    | { id?: unknown; full_name?: unknown; visibility?: unknown; private?: unknown }
+    | null
+    | undefined
   const id = safeId(repo?.id)
-  return id && typeof repo?.full_name === 'string' && repo.full_name ? { id, fullName: repo.full_name } : null
+  return id && typeof repo?.full_name === 'string' && repo.full_name
+    ? { id, fullName: repo.full_name, visibility: visibilityOf(repo) }
+    : null
 }
 
 export function parseIssue(value: unknown): GithubIssuePayload | null {
@@ -131,11 +139,28 @@ function issueRef(repoFullName: string, number: number | null): string {
 
 /**
  * Every delivery names its repository by id: the stored name follows a rename with the next event (paths are always
- * built from the stored name). Only the connections and links of the installation the name came through change: a
+ * built from the stored name), and so does its visibility. Only the connections and links of the installation the name came through change: a
  * repository moved to another account (and renamed there) never renames another installation's (or workspace's) rows.
  */
-export async function refreshRepositoryName(tx: Tx, installationRowId: string, repo: Repository): Promise<void> {
+export async function refreshRepositoryName(
+  tx: Tx,
+  installationRowId: string,
+  repo: Pick<Repository, 'id' | 'fullName'> & { visibility?: RepoVisibility | null }
+): Promise<void> {
   const now = new Date()
+  if (repo.visibility) {
+    // The visibility follows too: a repository made private stops syncing until an admin confirms sharing it.
+    await tx
+      .update(githubRepoConnection)
+      .set({ repoVisibility: repo.visibility, updatedAt: now })
+      .where(
+        and(
+          eq(githubRepoConnection.installationRowId, installationRowId),
+          eq(githubRepoConnection.repoId, repo.id),
+          or(isNull(githubRepoConnection.repoVisibility), ne(githubRepoConnection.repoVisibility, repo.visibility))
+        )
+      )
+  }
   await tx
     .update(githubRepoConnection)
     .set({ repoFullName: repo.fullName, updatedAt: now })
@@ -200,7 +225,10 @@ async function toVeerifyMarkdown(tx: Tx, projectId: string, text: string): Promi
 interface LinkAccess {
   row: TaskRow
   projectId: string
-  /** The link does not sync right now (Tasks off, no reachable connection, deleted task); deliveries are ignored. */
+  /**
+   * The link does not sync right now (Tasks off, no reachable connection whose content may be shared, deleted task):
+   * deliveries are ignored, so nothing is updated, commented or notified.
+   */
   paused: boolean
 }
 
@@ -225,6 +253,8 @@ async function linkAccess(
     .select({
       installationRowId: githubRepoConnection.installationRowId,
       accessLostAt: githubRepoConnection.accessLostAt,
+      repoVisibility: githubRepoConnection.repoVisibility,
+      contentSharedAt: githubRepoConnection.contentSharedAt,
       suspendedAt: githubInstallation.suspendedAt,
     })
     .from(githubRepoConnection)
@@ -238,7 +268,8 @@ async function linkAccess(
     )
   const own = link.installationRowId === installation.id
   if (!own && !connections.some((item) => item.installationRowId === installation.id)) return null
-  const reachable = connections.some((item) => !item.accessLostAt && !item.suspendedAt)
+  // Synced only through a connection that reaches the repository and may share its content with the project (S1).
+  const reachable = connections.some((item) => !item.accessLostAt && !item.suspendedAt && connectionSharesContent(item))
   const tasksOn = isModuleEnabled(found.settings as Record<string, unknown> | null, 'tasksEnabled')
   return { row: found.row, projectId, paused: !reachable || !tasksOn || Boolean(found.row.deletedAt) }
 }
@@ -696,11 +727,19 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   const route = await resolveIssueProject(ctx.installation.installationId, repo.id, labelNames(issue))
   if (!route.connection) return
   const [connection] = await tx
-    .select({ autoImport: githubRepoConnection.autoImport, organizationId: project.organizationId, name: project.name })
+    .select({
+      autoImport: githubRepoConnection.autoImport,
+      repoVisibility: githubRepoConnection.repoVisibility,
+      contentSharedAt: githubRepoConnection.contentSharedAt,
+      organizationId: project.organizationId,
+      name: project.name,
+    })
     .from(githubRepoConnection)
     .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
     .where(eq(githubRepoConnection.id, route.connection.id))
   if (connection?.autoImport !== true || connection.organizationId !== ctx.installation.organizationId) return
+  // A private or internal repository's issues reach the project only after an admin confirmed sharing them (S1).
+  if (!connectionSharesContent(connection)) return
   const projectId = route.connection.projectId
   const remote = issueToFields(issue)
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)

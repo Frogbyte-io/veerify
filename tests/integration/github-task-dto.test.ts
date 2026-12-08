@@ -59,6 +59,7 @@ describe('GitHub state on the task DTO (real Postgres)', () => {
       repoFullName: 'acme/web',
       isDefault: true,
       autoImport: true,
+      repoVisibility: 'public',
     })
     const now = new Date()
     await db.insert(account).values({
@@ -130,6 +131,16 @@ describe('GitHub state on the task DTO (real Postgres)', () => {
       badges: ['not_syncing'],
     })
     await db.update(githubRepoConnection).set({ accessLostAt: null }).where(eq(githubRepoConnection.id, connectionId))
+    // A repository that became private stops syncing until an admin confirms sharing it.
+    await db
+      .update(githubRepoConnection)
+      .set({ repoVisibility: 'private' })
+      .where(eq(githubRepoConnection.id, connectionId))
+    expect((await getTask(fx.proj.id, linked.id))!.github!.pausedReason).toBe('not_shared')
+    await db
+      .update(githubRepoConnection)
+      .set({ repoVisibility: 'public' })
+      .where(eq(githubRepoConnection.id, connectionId))
     await db
       .update(githubInstallation)
       .set({ suspendedAt: new Date() })
