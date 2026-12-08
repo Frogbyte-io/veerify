@@ -89,7 +89,9 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
         throw new Error('connection lost')
       })) as any)
     try {
-      await expect(deliver('installation', { action: 'suspend', installation: { id: linked } }, id)).rejects.toThrow()
+      await expect(deliver('installation', { action: 'suspend', installation: { id: linked } }, id)).rejects.toThrow(
+        'connection lost'
+      )
     } finally {
       spy.mockRestore()
     }
