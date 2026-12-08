@@ -213,6 +213,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { isGithubNotConfigured } from '~/lib/github-install'
+import { mergeLabelDrafts } from '~/lib/github-repos'
 
 /** Tasks settings: the project's GitHub repositories, their label filters and default, and the repository picker. */
 export default {
@@ -262,12 +263,16 @@ export default {
   },
 
   methods: {
-    apply(connections) {
+    /**
+     * `keepDrafts`: a reload after a write keeps label filters still being edited in other rows (they stay editable
+     * while it runs); `savedId` is the connection whose label filter the write saved, which shows the saved value.
+     */
+    apply(connections, { keepDrafts = false, savedId = null } = {}) {
+      this.labels = mergeLabelDrafts(keepDrafts ? this.connections : [], this.labels, connections, savedId)
       this.connections = connections
-      this.labels = Object.fromEntries(connections.map((item) => [item.id, item.labelFilter || '']))
     },
 
-    async load() {
+    async load(options = {}) {
       const projectId = this.projectId
       this.isLoading = true
       this.error = null
@@ -276,7 +281,7 @@ export default {
         const response = await $fetch(`${this.api}/connections`)
         if (projectId !== this.projectId) return
         this.canManage = response.data.canManage
-        this.apply(response.data.connections)
+        this.apply(response.data.connections, options)
       } catch (err) {
         if (projectId !== this.projectId) return
         if (isGithubNotConfigured(err)) this.notConfigured = true
@@ -313,7 +318,7 @@ export default {
         await $fetch(`${this.api}/connections`, { method: 'POST', body: { repoId: repo.repoId } })
         toast.success(`Connected ${repo.fullName}`)
         this.pickerOpen = false
-        await this.load()
+        await this.load({ keepDrafts: true })
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not connect the repository'))
       } finally {
@@ -330,7 +335,7 @@ export default {
       try {
         await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'PATCH', body })
         toast.success(success)
-        await this.load()
+        await this.load({ keepDrafts: true, savedId: 'labelFilter' in body ? connection.id : null })
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the repository'))
       } finally {
@@ -363,7 +368,7 @@ export default {
         await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' })
         this.disconnecting = null
         toast.success(`Disconnected ${connection.repoFullName}`)
-        await this.load()
+        await this.load({ keepDrafts: true })
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not disconnect the repository'))
       } finally {
