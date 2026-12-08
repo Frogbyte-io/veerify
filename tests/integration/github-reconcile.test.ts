@@ -444,41 +444,37 @@ describe('GitHub reconcile (real Postgres)', () => {
   })
 
   describe('review round 2 (07B2)', () => {
-    it('S1: a since listing longer than one sweep continues page by page until it is complete', async () => {
+    it('S1 (round 2): a since walk over many pages reaches the newest issue in one sweep, by keyset', async () => {
       const past = (index: number) => new Date(Date.now() - 50 * 60_000 + index * 1000).toISOString()
       for (let index = 0; index < 340; index++)
         github.addIssue(repo, { title: `Bulk ${index}`, updated_at: past(index) })
       const last = github.addIssue(repo, {
-        title: 'Newest, after the cap',
+        title: 'Newest, after three pages',
         assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
         updated_at: past(400),
       })
       const before = new Date(Date.now() - 60 * 60_000)
       await db
         .update(githubRepoConnection)
-        .set({ sinceSweptAt: before, sinceCursor: null })
+        .set({ sinceSweptAt: before })
         .where(eq(githubRepoConnection.id, connectionId))
       await reconcileSweep()
-      let [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
-      expect(connection!.sinceCursor).toMatchObject({ page: 3 })
-      expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
-      expect(await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, last.node_id))).toHaveLength(
-        0
-      )
-      await reconcileSweep()
-      ;[connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
-      expect(connection!.sinceCursor).toBeNull()
-      expect(connection!.sinceSweptAt!.getTime()).toBeGreaterThan(before.getTime())
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.sinceSweptAt!.toISOString()).toBe(new Date(last.updated_at).toISOString())
       expect(await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, last.node_id))).toHaveLength(
         1
       )
+      // Every page after the first asked from the newest `updated_at` seen, never by page number.
+      const listings = github.calls.filter((call) => call.path === `/repositories/${repoId}/issues`)
+      expect(listings.every((call) => call.query.get('page') === '1')).toBe(true)
+      expect(new Set(listings.map((call) => call.query.get('since'))).size).toBe(listings.length)
     }, 60_000)
 
     it('S2: a connection that stopped importing during the sweep keeps its watermark', async () => {
       const before = new Date(Date.now() - 60 * 60_000)
       await db
         .update(githubRepoConnection)
-        .set({ sinceSweptAt: before, sinceCursor: null })
+        .set({ sinceSweptAt: before })
         .where(eq(githubRepoConnection.id, connectionId))
       github.addIssue(repo, { title: 'Any' })
       github.beforeAnswer(
@@ -509,7 +505,7 @@ describe('GitHub reconcile (real Postgres)', () => {
       })
       await db
         .update(githubRepoConnection)
-        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000), sinceCursor: null, contentSharedAt: new Date() })
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000), contentSharedAt: new Date() })
         .where(eq(githubRepoConnection.id, connectionId))
       // Private when the sweep starts (with a confirmation on record for this connection, so it is listed) …
       repo.visibility = 'private'
@@ -575,9 +571,10 @@ describe('GitHub reconcile (real Postgres)', () => {
   describe('review round 3 (07B2)', () => {
     const past = (index: number) => new Date(Date.now() - 40 * 60_000 + index * 1000).toISOString()
 
-    it('T1: a connection that joins later starts from its own watermark, not another one’s cursor', async () => {
+    it('T1: connections at different checkpoints are walked separately, each from its own', async () => {
       const otherConnection = randomUUID()
-      const before = new Date(Date.now() - 60 * 60_000)
+      const older = new Date(Date.now() - 60 * 60_000)
+      const newer = new Date(Date.now() - 20 * 60_000)
       await db.insert(githubRepoConnection).values({
         id: otherConnection,
         projectId: fx.other.id,
@@ -586,53 +583,107 @@ describe('GitHub reconcile (real Postgres)', () => {
         repoFullName: 'acme/web',
         autoImport: true,
         repoVisibility: 'public',
-        sinceSweptAt: before,
+        sinceSweptAt: older,
       })
       await db
         .update(githubRepoConnection)
-        .set({ sinceSweptAt: before, sinceCursor: { since: before.toISOString(), page: 3 } })
+        .set({ sinceSweptAt: newer })
         .where(eq(githubRepoConnection.id, connectionId))
       try {
         github.addIssue(repo, { title: 'Any', updated_at: past(1) })
         await reconcileSweep()
         const listings = github.calls.filter((call) => call.path === `/repositories/${repoId}/issues`)
-        // Two listings: the resumed one (page 3) and the joining connection's own, from page 1.
-        expect(listings.map((call) => call.query.get('page')).sort()).toEqual(['1', '3'])
+        expect(listings.map((call) => call.query.get('since')).sort()).toEqual(
+          [older.toISOString(), newer.toISOString()].sort()
+        )
       } finally {
         await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, otherConnection))
-        await db
-          .update(githubRepoConnection)
-          .set({ sinceCursor: null })
-          .where(eq(githubRepoConnection.id, connectionId))
       }
     })
 
-    it('T2: an issue skipped because another moved between pages is listed again by the next sweep', async () => {
+    it('T2: an edit between pages never makes the walk skip an issue', async () => {
       const issues: ReturnType<typeof github.addIssue>[] = []
-      for (let index = 0; index < 150; index++)
+      for (let index = 0; index < 450; index++) {
         issues.push(github.addIssue(repo, { title: `Page ${index}`, updated_at: past(index) }))
-      const shiftedIssue = issues[100]!
-      shiftedIssue.assignees = [{ id: gh.member.id, login: gh.member.login, avatar_url: null }]
-      const before = new Date(Date.now() - 60 * 60_000)
+      }
+      const watched = [issues[100]!, issues[101]!, issues[250]!, issues[449]!]
+      for (const issue of watched) issue.assignees = [{ id: gh.member.id, login: gh.member.login, avatar_url: null }]
       await db
         .update(githubRepoConnection)
-        .set({ sinceSweptAt: before, sinceCursor: null })
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
         .where(eq(githubRepoConnection.id, connectionId))
+      let listings = 0
       github.beforeAnswer(
-        (call) => call.path === `/repositories/${repoId}/issues` && call.query.get('page') === '2',
+        (call) => call.path === `/repositories/${repoId}/issues` && ++listings === 2,
         () => {
-          // Issue 1 is edited while page 2 is asked for: it moves to the end, and issue 101 slips onto page 1.
+          // Issue 1 is edited while the second page is asked for: it moves to the end of the order.
           issues[0]!.updated_at = new Date().toISOString()
         }
       )
       await reconcileSweep()
-      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
-      expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
-      await reconcileSweep()
-      expect(
-        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, shiftedIssue.node_id))
-      ).toHaveLength(1)
-    }, 60_000)
+      for (const issue of watched) {
+        expect(
+          await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+        ).toHaveLength(1)
+      }
+    }, 90_000)
+
+    it('T2: a window with a recent edit in every sweep still moves its checkpoint on', async () => {
+      const issue = github.addIssue(repo, { title: 'Busy', updated_at: past(1) })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+        .where(eq(githubRepoConnection.id, connectionId))
+      let previous = 0
+      for (let sweep = 0; sweep < 3; sweep++) {
+        issue.updated_at = new Date(Date.now() - 30 * 60_000 + sweep * 60_000).toISOString()
+        await reconcileSweep()
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.sinceSweptAt!.getTime()).toBeGreaterThan(previous)
+        previous = connection!.sinceSweptAt!.getTime()
+      }
+    })
+
+    it('S1 (final): each checkpoint group reads the visibility right before its own listing', async () => {
+      const otherConnection = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: otherConnection,
+        projectId: fx.other.id,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        autoImport: true,
+        repoVisibility: 'public',
+        sinceSweptAt: new Date(Date.now() - 60 * 60_000),
+      })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 20 * 60_000) })
+        .where(eq(githubRepoConnection.id, connectionId))
+      let repositoryReads = 0
+      github.afterApplied(
+        (call) => call.path === `/repositories/${repoId}` && ++repositoryReads === 3,
+        () => {
+          // Made private once the first group has read its page and checked after it.
+          repo.visibility = 'private'
+        }
+      )
+      try {
+        github.addIssue(repo, { title: 'Any', updated_at: past(1) })
+        await reconcileSweep()
+        // The second group read the visibility again (private) and listed nothing.
+        expect(github.calls.filter((call) => call.path === `/repositories/${repoId}/issues`)).toHaveLength(1)
+      } finally {
+        await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, otherConnection))
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public' })
+          .where(eq(githubRepoConnection.id, connectionId))
+      }
+    })
 
     it('T3: a repository GitHub reports public while the connection stores private gets its repository read', async () => {
       await db

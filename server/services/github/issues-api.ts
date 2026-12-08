@@ -212,34 +212,25 @@ export async function listIssuesCreatedSince(ctx: CallContext, repoId: number, s
   return { issues, complete: false }
 }
 
+export const ISSUE_PAGE_SIZE = 100
+
 /**
- * Open issues of the repository updated at or after `since`, oldest first, from page `startPage` on (100 per page; pull
- * requests count too). `nextPage` is where a listing cut short by `maxPages` continues (with the same `since`), or
- * null when it is complete.
+ * One page of the repository's open issues updated at or after `since` (inclusive), oldest first (pull requests are
+ * in the list too). The "since" sweep pages by keyset: the next request asks from the newest `updated_at` seen, so an
+ * issue edited meanwhile only moves later and nothing slips behind; `page` is used only within a single timestamp
+ * that fills a whole page.
  */
-export async function listOpenIssuesUpdatedSince(
-  ctx: CallContext,
-  repoId: number,
-  since: Date,
-  options: { startPage?: number; maxPages?: number } = {}
-) {
-  const issues: GithubIssuePayload[] = []
-  const first = Math.max(1, options.startPage ?? 1)
-  const last = first + (options.maxPages ?? 3) - 1
-  for (let page = first; page <= last; page++) {
-    const batch =
-      (await cachedGet<GithubIssuePayload[]>(ctx, `${repoPath(repoId)}/issues`, {
-        state: 'open',
-        since: since.toISOString(),
-        sort: 'updated',
-        direction: 'asc',
-        per_page: 100,
-        page,
-      })) ?? []
-    issues.push(...batch)
-    if (batch.length < 100) return { issues, nextPage: null }
-  }
-  return { issues, nextPage: last + 1 }
+export async function listOpenIssuesPage(ctx: CallContext, repoId: number, since: Date, page = 1) {
+  return (
+    (await cachedGet<GithubIssuePayload[]>(ctx, `${repoPath(repoId)}/issues`, {
+      state: 'open',
+      since: since.toISOString(),
+      sort: 'updated',
+      direction: 'asc',
+      per_page: ISSUE_PAGE_SIZE,
+      page,
+    })) ?? []
+  )
 }
 
 /** The repositories the installation token can reach (`GET /installation/repositories`); `complete` when all pages fit. */

@@ -142,16 +142,11 @@ export const githubRepoConnection = pgTable(
      */
     visibilityRevision: integer('visibility_revision').notNull().default(0),
     /**
-     * When the reconcile's "since" sweep (Stage 07B2) last listed the repository's recently updated open issues; the
-     * next sweep lists from 5 minutes before it, so an issue whose `opened` or `assigned` delivery was missed is
-     * imported anyway.
+     * The reconcile's "since" checkpoint (Stage 07B2): the newest `updated_at` (GitHub's own clock) up to which every open
+     * issue of the repository was run through the import rule for this connection. The next sweep lists from it
+     * (inclusive), page by page with the newest `updated_at` seen as the next `since`, so nothing slips behind it.
      */
     sinceSweptAt: timestamp('since_swept_at'),
-    /**
-     * A "since" listing that did not fit in one sweep: the `since` it was asked with and the page to continue at. The
-     * watermark moves only once the listing is complete, so a dense window is walked page by page across sweeps.
-     */
-    sinceCursor: jsonb('since_cursor').$type<{ since: string; page: number } | null>(),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')

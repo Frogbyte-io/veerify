@@ -16,7 +16,13 @@ import { safeErrorFields } from '~/server/utils/safe-error'
 import { readGithubAppConfig, type GithubAppConfig } from './config'
 import { issueFingerprints, type IssueFingerprintNode } from './graphql'
 import { GithubApiError } from './http'
-import { getRepository, listInstallationRepositories, listOpenIssuesUpdatedSince, type CallContext } from './issues-api'
+import {
+  getRepository,
+  ISSUE_PAGE_SIZE,
+  listInstallationRepositories,
+  listOpenIssuesPage,
+  type CallContext,
+} from './issues-api'
 import { enqueueSyncOp, queueLinkReads } from './outbox'
 import { backgroundReadsPausedUntil } from './quota'
 import { adoptMovedRepositories, bumpRepositoryAccess, lockInstallationsForMove } from './repo-access'
@@ -37,7 +43,7 @@ import { installationToken } from './tokens'
  * - a fingerprint of every linked issue due a look (state, `updatedAt`, assignees, labels; comment count and newest
  *   comment), in GraphQL batches of 25 node ids, up to 4 at once; a changed fingerprint queues a full read
  *   (`issue_read` / `comments_read`, run by the worker), an unknown node queues the read that tells deleted from moved;
- * - the "since" sweep: open issues of auto-import repositories updated since the last sweep (minus 5 minutes) run
+ * - the "since" sweep: open issues of auto-import repositories updated since each connection's checkpoint run
  *   through the import rule, so a missed `opened` or `assigned` still makes the task, and pending creates whose echo
  *   was missed are adopted.
  */
@@ -50,7 +56,8 @@ const MAX_LINKS_PER_SWEEP = 2_000
 const ACTIVE_MS = 30 * 60_000
 const CLOSED_POLL_MS = 24 * 60 * 60_000
 const UNREADABLE_MS = 15 * 60_000
-const SINCE_OVERLAP_MS = 5 * 60_000
+/** Pages one walk reads at most (keyset pages of 100); the next sweep continues from the checkpoint. */
+const MAX_SINCE_PAGES = 10
 const FIRST_SINCE_MS = 24 * 60 * 60_000
 
 export interface ReconcileSummary {
@@ -408,11 +415,11 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
     if (backgroundReadsPausedUntil(installation.id)) break
     const token = await installationToken(config, installation.id, { repositoryIds: [repoId] })
     const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
-    const before = await repositoryVisibility(ctx, repoId)
-    if (!before) continue
+    const first = await repositoryVisibility(ctx, repoId)
+    if (!first) continue
     // GitHub says public where a connection still stores something stricter: the revision-checked repository read is
     // what may make it public again (a sweep never does), so it is queued (T3).
-    if (before.visibility === 'public') {
+    if (first.visibility === 'public') {
       const stale = candidates.filter((item) => item.repoVisibility !== 'public')
       if (stale.length) {
         await db.transaction(async (tx) => {
@@ -420,23 +427,35 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
         })
       }
     }
-    // Only connections that may share the repository's content as GitHub reports it now take part (and only theirs
-    // watermark moves); none: nothing of it is listed. Connections are listed together only when they stopped at the
-    // same point (T1): one that joins later starts from its own watermark.
-    const eligibleNow = candidates.filter((item) => deliverySharesContent(item, before.visibility))
-    const groups = new Map<string, typeof eligibleNow>()
-    for (const item of eligibleNow) {
-      const key = JSON.stringify([item.sinceCursor ?? null, item.sinceSweptAt?.getTime() ?? null])
+    // Connections are listed together only when they stopped at the same checkpoint (T1): one that joins later starts
+    // from its own.
+    const groups = new Map<number | null, typeof candidates>()
+    for (const item of candidates) {
+      const key = item.sinceSweptAt?.getTime() ?? null
       groups.set(key, [...(groups.get(key) ?? []), item])
     }
-    for (const connections of groups.values()) {
+    for (const group of groups.values()) {
+      if (backgroundReadsPausedUntil(installation.id)) break
+      // The visibility right before this group's listing (S1), never an earlier group's: only connections that may
+      // share the content as GitHub reports it now take part, and only theirs checkpoint moves.
+      const before = await repositoryVisibility(ctx, repoId)
+      if (!before) break
+      const connections = group.filter((item) => deliverySharesContent(item, before.visibility))
+      if (!connections.length) continue
       looked += await sweepRepository(installation, ctx, repoId, connections, before, now)
     }
   }
   return looked
 }
 
-/** One "since" listing of a repository for connections that stopped at the same point, applied and checkpointed. */
+/**
+ * One "since" walk of a repository for connections that stopped at the same checkpoint (T2): pages of open issues by
+ * `updated_at` ascending, each next page asked from the newest `updated_at` seen (keyset), so an issue edited during the
+ * walk only moves later (and is applied again, harmlessly) and nothing slips behind the cursor; issues seen with the
+ * same `updated_at` are not applied twice. Only a page filled by one single `updated_at` continues by page number
+ * within that timestamp. The checkpoint becomes the newest `updated_at` fully processed (the next walk starts there,
+ * inclusive), and moves only for connections that could take every issue (S2), under the repository lock.
+ */
 async function sweepRepository(
   installation: GithubInstallationRow,
   ctx: CallContext,
@@ -446,48 +465,60 @@ async function sweepRepository(
   now: Date
 ): Promise<number> {
   let looked = 0
-  // A listing that did not fit in an earlier sweep continues where it stopped (same `since`); otherwise from the
-  // oldest watermark minus the overlap (a day back the first time).
-  const cursor = connections.find((item) => item.sinceCursor)?.sinceCursor ?? null
-  const sweptUntil = Math.min(...connections.map((item) => item.sinceSweptAt?.getTime() ?? 0))
-  const since = cursor
-    ? new Date(cursor.since)
-    : new Date(sweptUntil ? sweptUntil - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
-  const listedAt = Date.now()
-  const { issues, nextPage } = await listOpenIssuesUpdatedSince(ctx, repoId, since, {
-    startPage: cursor?.page ?? 1,
-  })
-  // An issue updated while the pages were read moves to the end and shifts the others back: one of them may have
-  // been skipped between two pages (T2). Then the checkpoint stays and the next sweep lists this window again.
-  const pages = Math.ceil(issues.length / 100)
-  const shifted = pages > 1 && issues.some((issue) => Date.parse(issue.updated_at) >= listedAt - 1_000)
-  // The visibility again, after the listing. The stricter of the two is applied: content listed while the
-  // repository was (or became) private needs the sharing confirmation; it is fetched again by a later sweep once
-  // both say public.
-  const after = await repositoryVisibility(ctx, repoId)
-  if (!after) return looked
-  const visibility = stricter(before.visibility, after.visibility)
-  let applied = true
-  for (const issue of issues) {
-    if (issue.pull_request) continue
-    looked++
-    const result = await applyAsInstallation(
-      installation.id,
-      { action: 'opened', issue, repository: { id: repoId, full_name: after.fullName, visibility } },
-      async (tx, applyCtx) => {
-        applyCtx.action = 'opened'
-        // Suspended meanwhile: nothing is applied, so the watermark must not pass this issue.
-        if (applyCtx.installation.suspendedAt) return false
-        await applyIssueEvent(tx, applyCtx)
-        return true
+  const checkpoint = connections[0]!.sinceSweptAt
+  let since = checkpoint ?? new Date(now.getTime() - FIRST_SINCE_MS)
+  let page = 1
+  let visibility = before.visibility
+  let processedUpTo: Date | null = null
+  const seen = new Set<string>()
+  walk: for (let request = 0; request < MAX_SINCE_PAGES; request++) {
+    const batch = await listOpenIssuesPage(ctx, repoId, since, page)
+    // The visibility again, after the page: the strictest seen applies (content listed while the repository was, or
+    // became, private needs the sharing confirmation; it is listed again once GitHub says public before and after).
+    const after = await repositoryVisibility(ctx, repoId)
+    if (!after) break
+    visibility = stricter(visibility, after.visibility)
+    for (const issue of batch) {
+      const key = `${issue.id}:${issue.updated_at}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      if (issue.pull_request) continue
+      looked++
+      const result = await applyAsInstallation(
+        installation.id,
+        { action: 'opened', issue, repository: { id: repoId, full_name: after.fullName, visibility } },
+        async (tx, applyCtx) => {
+          applyCtx.action = 'opened'
+          // Suspended meanwhile: nothing is applied, so the checkpoint must not pass this issue.
+          if (applyCtx.installation.suspendedAt) return false
+          await applyIssueEvent(tx, applyCtx)
+          return true
+        }
+      )
+      if (!result?.result) {
+        // Everything before this issue was processed; it is listed again from here (inclusive).
+        const at = new Date(issue.updated_at)
+        processedUpTo = at.getTime() > since.getTime() ? at : since
+        break walk
       }
-    )
-    if (!result?.result) {
-      applied = false
+    }
+    const newest = batch.reduce((max, issue) => Math.max(max, Date.parse(issue.updated_at) || 0), 0)
+    if (batch.length < ISSUE_PAGE_SIZE) {
+      processedUpTo = newest > since.getTime() ? new Date(newest) : since
       break
     }
+    if (newest > since.getTime()) {
+      since = new Date(newest)
+      page = 1
+    } else {
+      // A whole page with one single `updated_at` (the cursor's own): the rest of that timestamp by page number.
+      page++
+    }
+    // Everything before the cursor was processed; issues at the cursor itself are listed again next time (inclusive).
+    processedUpTo = since
   }
-  if (!applied || shifted) return looked
+  if (!processedUpTo || (checkpoint && processedUpTo.getTime() <= checkpoint.getTime())) return looked
+  const reached = processedUpTo
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, installation.organizationId, [repoId])
     const [row] = await tx
@@ -497,8 +528,9 @@ async function sweepRepository(
       .for('share')
     if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
     // Each connection moves on only when it could take every listed issue from start to end: still of this
-    // installation, reaching the repository, importing automatically, in a project with Tasks on, and allowed to share
-    // the content as listed. Any other keeps its watermark, so what it skipped is listed again for it.
+    // installation, at the same checkpoint, reaching the repository, importing automatically, in a project with Tasks
+    // on, and allowed to share the content as listed. Any other keeps its checkpoint, so what it skipped is listed
+    // again for it.
     const current = await tx
       .select({ connection: githubRepoConnection, settings: project.settings })
       .from(githubRepoConnection)
@@ -514,6 +546,7 @@ async function sweepRepository(
       .filter(
         ({ connection, settings }) =>
           connection.installationRowId === installation.id &&
+          (connection.sinceSweptAt?.getTime() ?? null) === (checkpoint?.getTime() ?? null) &&
           !connection.accessLostAt &&
           connection.autoImport === true &&
           isModuleEnabled(settings as Record<string, unknown> | null, 'tasksEnabled') &&
@@ -523,12 +556,7 @@ async function sweepRepository(
     if (!eligible.length) return
     await tx
       .update(githubRepoConnection)
-      .set(
-        nextPage
-          ? // One page back: issues updated meanwhile move to the end and can shift the rest back by a few.
-            { sinceCursor: { since: since.toISOString(), page: nextPage - 1 } }
-          : { sinceSweptAt: now, sinceCursor: null }
-      )
+      .set({ sinceSweptAt: reached })
       .where(inArray(githubRepoConnection.id, eligible))
   })
   return looked

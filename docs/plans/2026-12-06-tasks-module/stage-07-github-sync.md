@@ -431,20 +431,32 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B2 since sweep by keyset (extra Sol check, 2026-12-08)
+
+- **Keyset paging (T2, S2):** the since walk lists open issues by `updated_at` ascending and asks each next page from
+  the newest `updated_at` seen (`since` is inclusive), never by page number, so an issue edited during the walk only
+  moves later (it is seen again; the same id and `updated_at` is applied once) and nothing slips behind the cursor; no
+  window is replayed forever. A walk reads at most 10 pages per sweep. The checkpoint (`since_swept_at`) is the newest
+  `updated_at` fully processed, in GitHub's clock (no overlap needed: the next walk starts there, inclusive); after an
+  issue that could not be applied it is that issue's `updated_at`. `since_cursor` is gone (migration `0096` regenerated).
+- **Identical timestamps:** a page filled by one single `updated_at` (the cursor's own) continues by page number within
+  that timestamp only. Known limit: more than 100 issues updated in the same second, with an edit among them during the
+  walk, could shift one past a page boundary inside that second; more than 1,000 in one second would keep the walk on
+  that second. Neither is realistic for issue traffic.
+- **Visibility per group (S1):** each checkpoint group reads the repository's visibility right before its own listing
+  and uses it for eligibility; after every page the visibility is read again and the strictest seen applies.
+
 ## 07B2 review round 3 (Sol, 2026-12-08; last round, fixed after it)
 
 - **Checkpoints per connection (T1):** connections of a repository are listed together only when they stopped at the same
   point (cursor and watermark); one that becomes eligible later starts from its own watermark.
-- **Pages that moved (T2):** a multi-page listing during which an issue was updated (it moves to the end and can push
-  another past a page boundary) keeps its checkpoint, and the next sweep lists the window again.
+- **Pages that moved (T2):** replaced by keyset paging (below).
 - **Public again (T3):** when GitHub reports public and a connection still stores something stricter, the sweep queues
   that connection's `repo_read` (revision-checked), the only path back to public.
 
 ## 07B2 review round 2 (Sol, 2026-12-08)
 
-- **Since cursor (S1):** a listing that does not fit in one sweep stores its `since` and the page to continue at
-  (`github_repo_connection.since_cursor`, migration `0096`, one page back for issues that moved meanwhile); the
-  watermark moves only once a listing is complete. The installation listing follows every page (up to 1,000).
+- **Since cursor (S1):** replaced by keyset paging (below). The installation listing follows every page (up to 1,000).
 - **Per-connection watermark (S2):** only connections that could take every listed issue (still of the installation,
   reaching the repository, importing automatically, Tasks on, allowed to share the content as listed), both when the
   listing started and when the watermark is written, move on; the others keep theirs and list again.
