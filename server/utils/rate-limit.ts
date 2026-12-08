@@ -42,12 +42,14 @@ const SAFE_METHODS = new Set(['GET', 'HEAD'])
  * The limit actually applied to this request. Safe reads (GET/HEAD) that use the shared default
  * bucket (no `identifier` or `subject`) move to the larger `rateLimits.read` bucket, so polling
  * and page loads don't spend the write budget. Named buckets, explicit subjects and anything
- * stricter than `rateLimits.standard` are applied unchanged.
+ * stricter than `rateLimits.standard` (fewer requests or a longer window) are applied unchanged.
  */
 export function effectiveRateLimit(event: H3Event, config: RateLimitConfig): RateLimitConfig {
   const sharedDefault = config.identifier === undefined && config.subject === undefined
   const method = (event.method ?? event.node.req.method ?? '').toUpperCase()
-  if (sharedDefault && SAFE_METHODS.has(method) && config.maxRequests >= rateLimits.standard.maxRequests) {
+  const notStricter =
+    config.maxRequests >= rateLimits.standard.maxRequests && config.windowSeconds <= rateLimits.standard.windowSeconds
+  if (sharedDefault && SAFE_METHODS.has(method) && notStricter) {
     return rateLimits.read
   }
   return config

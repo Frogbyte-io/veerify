@@ -227,10 +227,12 @@ describe('separate read bucket', () => {
     const named = { ...rateLimits.relaxed, identifier: 'public-review-go' }
     const subject = { ...rateLimits.standard, subject: 'key-1' }
     const stricter = { maxRequests: 10, windowSeconds: 60 }
+    const longerWindow = { maxRequests: 60, windowSeconds: 3600 }
 
     expect(effectiveRateLimit(get, named)).toBe(named)
     expect(effectiveRateLimit(get, subject)).toBe(subject)
     expect(effectiveRateLimit(get, stricter)).toBe(stricter)
+    expect(effectiveRateLimit(get, longerWindow)).toBe(longerWindow)
     expect(effectiveRateLimit(get, rateLimits.strict)).toBe(rateLimits.strict)
   })
 
@@ -251,5 +253,39 @@ describe('separate read bucket', () => {
       statusCode: 429,
       data: { error: { details: { maxRequests: 300, windowSeconds: 60 } } },
     })
+  })
+})
+
+describe('read bucket on real h3 events', () => {
+  afterEach(() => {
+    setRateLimitStore(null)
+  })
+
+  it("classifies by the request method on Nitro's local fetch path (the /mcp bridge)", async () => {
+    const { fetchNodeRequestHandler } = await import('node-mock-http')
+    const { createApp, eventHandler, toNodeListener } = await import('h3')
+    const consume = vi.fn(async () => true)
+    setRateLimitStore({ name: 'fake', consume })
+    const app = createApp().use(
+      eventHandler(async (event) => {
+        await requireRateLimit(event, rateLimits.standard)
+        return { ok: true }
+      })
+    )
+    // Nitro passes its h3 listener the same way (the mock response types differ only nominally).
+    const listener = toNodeListener(app) as unknown as Parameters<typeof fetchNodeRequestHandler>[0]
+    const headers = { 'x-forwarded-for': '198.51.100.4' }
+
+    for (const method of ['GET', 'HEAD', 'POST', 'DELETE']) {
+      const response = await fetchNodeRequestHandler(listener, '/api/projects', { method, headers })
+      expect(response.status, method).toBe(200)
+    }
+
+    expect(consume.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      'read:198.51.100.4',
+      'read:198.51.100.4',
+      'default:198.51.100.4',
+      'default:198.51.100.4',
+    ])
   })
 })
