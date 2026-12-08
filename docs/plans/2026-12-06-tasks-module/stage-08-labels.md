@@ -220,15 +220,17 @@ the 07B / 07C plans.
 ### Task 2: Labels on tasks
 
 **Files:** `server/services/tasks/tasks.ts` (`TaskDto.labels: { id, name, color }[]` sorted by name, loaded in one
-query per list; `labelIds` on create and update), `server/utils/task-input.ts` (`labelIds`: up to 20 ids),
+query per list; `labelIds` on create and update, or `addLabelIds` / `removeLabelIds` on update so two tabs don't
+undo each other), `server/utils/task-input.ts` (`labelIds`: up to 20 ids; not with the deltas),
 `server/services/tasks/transfer.ts` (labels by name), `recurrence.ts` (copy), `activity.ts` (`labels_changed`),
 `listTasks` (`labels` query: `none` or ids, any of); tests `tests/integration/task-labels.test.ts` (extended),
 `tests/integration/tasks.test.ts` (DTO).
 
-- [ ] Tests: create and update with `labelIds` (the full set) store it and record one `labels_changed`; a label of
-      another project or a personal task with labels → 400; more than 20 → 400; moving to a project with a label of the
-      same name keeps it, others are dropped and listed in the activity; moving to personal drops all; the next
-      occurrence of a recurring task has the labels; `labels=none` and `labels=a,b` filter correctly.
+- [ ] Tests: create and update with `labelIds` (the full set), or update with `addLabelIds` / `removeLabelIds`,
+      store it and record one `labels_changed`; a label of another project or a personal task with labels → 400; more
+      than 20 → 400; moving to a project with a label of the same name keeps it, others are dropped and listed in the
+      activity; moving to personal drops all; the next occurrence of a recurring task has the labels; `labels=none` and
+      `labels=a,b` filter correctly.
 - [ ] Implement; commit `feat(tasks): put labels on tasks`.
 
 ### Task 3: Views

@@ -145,8 +145,8 @@ function dueConditions(filter: DueFilter | undefined, today: string | undefined)
 }
 
 /**
- * A `labels` filter: `['none']` for tasks without labels, else tasks carrying any of the ids. Ids that are not labels
- * of the space (a deleted label) simply match nothing.
+ * A `labels` filter: `['none']` for tasks without labels, else tasks carrying any of the ids. The caller drops ids that
+ * are not labels of the project (`liveFilterLabelIds`), so a filter of only deleted labels filters nothing.
  */
 function labelsCondition(labels: string[]): SQL {
   if (labels.length === 1 && labels[0] === 'none') {
