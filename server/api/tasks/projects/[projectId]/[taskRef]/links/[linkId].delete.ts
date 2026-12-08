@@ -5,8 +5,10 @@
  *     tags: [Tasks]
  *     summary: Remove a task link
  *     description: >
- *       Removes an external link from the task. Any project member; the Tasks tool must be on. Requires
- *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Removes an external link from the task. Project tasks: any project member, with the Tasks tool on. With
+ *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks
+ *       setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer
+ *       vfy_usr_...`).
  *     operationId: removeTaskLink
  *     security:
  *       - cookieAuth: []
@@ -15,7 +17,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -27,18 +29,18 @@
  *     responses:
  *       200: { description: "Removed" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "No access to this project, or Tasks is off" }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: "Project, task or link not found" }
  */
 import { removeTaskLink } from '~/server/services/tasks/links'
 import { createSuccessResponse } from '~/server/utils/response'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 
 export default defineEventHandler(async (event) => {
-  const { project, task } = await loadRouteTask(event)
+  const { space, task } = await loadSpaceRouteTask(event)
   const linkId = getRouterParam(event, 'linkId') ?? ''
-  await removeTaskLink(task.id, linkId)
-  await publishTasksChanged(project.id)
+  await removeTaskLink(space, task.id, linkId)
+  await publishTasksChanged(space)
   return createSuccessResponse({ id: linkId })
 })

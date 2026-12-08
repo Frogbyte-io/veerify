@@ -53,7 +53,7 @@ describe('task comments and mentions (real Postgres)', () => {
     await expect(
       createTaskComment(f.proj.id, t.id, f.ownerId, { body: `hey ${mention(f.outsiderId)}` })
     ).rejects.toMatchObject({ statusCode: 400 })
-    expect(await listTaskComments(t.id)).toEqual([])
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
   })
 
   it('mentioning an org member who cannot open a restricted project is rejected with 400', async () => {
@@ -112,21 +112,21 @@ describe('task comments and mentions (real Postgres)', () => {
       deleteTaskComment(f.proj.id, t.id, other.comment.id, { id: f.memberId, canManage: false })
     ).rejects.toMatchObject({ statusCode: 403 })
     await deleteTaskComment(f.proj.id, t.id, comment.id, { id: f.ownerId, canManage: true })
-    expect((await listTaskComments(t.id)).map((c) => c.id)).toEqual([other.comment.id])
+    expect((await listTaskComments(f.proj.id, t.id)).map((c) => c.id)).toEqual([other.comment.id])
   })
 
   it('a deleted comment is hidden, cannot be edited, and leaves comment_deleted activity', async () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Delete me' })
     const { comment } = await createTaskComment(f.proj.id, t.id, f.memberId, { body: mention(f.ownerId) })
     await deleteTaskComment(f.proj.id, t.id, comment.id, { id: f.memberId, canManage: false })
-    expect(await listTaskComments(t.id)).toEqual([])
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
     const [row] = await db.select().from(taskComment).where(eq(taskComment.id, comment.id))
     expect(row!.deletedAt).not.toBeNull()
     expect(await db.select().from(taskMention).where(eq(taskMention.commentId, comment.id))).toEqual([])
     await expect(updateTaskComment(f.proj.id, t.id, comment.id, f.memberId, { body: 'again' })).rejects.toMatchObject({
       statusCode: 404,
     })
-    const activity = await listTaskActivity(t.id)
+    const activity = await listTaskActivity(f.proj.id, t.id)
     expect(activity.at(-1)).toMatchObject({ kind: 'comment_deleted', data: { commentId: comment.id } })
   })
 
@@ -136,7 +136,7 @@ describe('task comments and mentions (real Postgres)', () => {
     await expect(createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' })).rejects.toMatchObject({
       statusCode: 404,
     })
-    expect(await listTaskComments(t.id)).toEqual([])
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
   })
 
   it('a comment started while a delete holds the task lock waits for it and then is 404', async () => {
@@ -149,7 +149,7 @@ describe('task comments and mentions (real Postgres)', () => {
       () => createTaskComment(f.proj.id, t.id, f.ownerId, { body: 'late' })
     )
     expect(commented).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
-    expect(await listTaskComments(t.id)).toEqual([])
+    expect(await listTaskComments(f.proj.id, t.id)).toEqual([])
   })
 
   it('filterProjectAccess keeps only people who can open the project', async () => {

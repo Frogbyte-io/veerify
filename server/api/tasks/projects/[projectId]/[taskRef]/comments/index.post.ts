@@ -5,9 +5,11 @@
  *     tags: [Tasks]
  *     summary: Comment on a task
  *     description: >
- *       Adds a comment. People mentioned as `@[Name](user:<id>)` must be able to open the project and are
- *       notified (also in internal comments). Any project member; the Tasks tool must be on. Requires
- *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Adds a comment. People mentioned as `@[Name](user:<id>)` must be able to open the project and are notified
+ *       (also in internal comments). Project tasks: any project member, with the Tasks tool on. With `projectId` =
+ *       `personal`: the caller's own personal task (`ME-n`) only, without project membership or the Tasks setting;
+ *       mentions are refused with 400. Requires authentication: a session cookie or a personal API key
+ *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: createTaskComment
  *     security:
  *       - cookieAuth: []
@@ -16,7 +18,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -35,22 +37,22 @@
  *       201: { description: "Comment created. Comment: id, taskId, author, githubAuthor, body, internal, createdAt, updatedAt" }
  *       400: { description: "Validation failed, or a mentioned person cannot open the project" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "No access to this project, or Tasks is off" }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: "Project or task not found" }
  */
 import { createTaskComment } from '~/server/services/tasks/comments'
 import { createSuccessResponse } from '~/server/utils/response'
 import { createTaskCommentSchema } from '~/server/utils/task-input'
 import { notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
-import { loadRouteTask } from '~/server/utils/task-route'
+import { loadSpaceRouteTask } from '~/server/utils/task-route'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project, task } = await loadRouteTask(event)
+  const { session, project, space, task } = await loadSpaceRouteTask(event)
   const body = await validateBody(event, createTaskCommentSchema)
-  const { comment, mentionedUserIds } = await createTaskComment(project.id, task.id, session.user.id, body)
-  await publishTasksChanged(project.id)
-  if (mentionedUserIds.length) {
+  const { comment, mentionedUserIds } = await createTaskComment(space, task.id, session.user.id, body)
+  await publishTasksChanged(space)
+  if (project && mentionedUserIds.length) {
     await notifyTaskMentioned({
       task,
       projectId: project.id,

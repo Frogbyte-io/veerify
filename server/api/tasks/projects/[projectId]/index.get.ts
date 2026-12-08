@@ -7,9 +7,11 @@
  *     description: >
  *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and
  *       position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`,
- *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Any project member;
- *       the Tasks tool must be on. Requires authentication: a session cookie or a personal API key
- *       (`Authorization: Bearer vfy_usr_...`).
+ *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done
+ *       tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on.
+ *       With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the
+ *       Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization:
+ *       Bearer vfy_usr_...`).
  *     operationId: listTasks
  *     security:
  *       - cookieAuth: []
@@ -18,7 +20,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: query
  *         name: status
  *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
@@ -44,17 +46,17 @@
  *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project not found }
  */
 import { listTasks } from '~/server/services/tasks/tasks'
 import { createSuccessResponse } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { listTasksQuerySchema } from '~/server/utils/task-input'
 import { validateQuery } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project } = await requireTasksAccess(event)
+  const { session, space } = await requireTaskSpace(event)
   const query = validateQuery(event, listTasksQuerySchema)
-  return createSuccessResponse(await listTasks(project.id, session.user.id, query))
+  return createSuccessResponse(await listTasks(space, session.user.id, query))
 })

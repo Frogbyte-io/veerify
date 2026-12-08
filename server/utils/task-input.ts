@@ -44,10 +44,23 @@ export const updateTaskSchema = createTaskSchema
   .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
+/**
+ * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
+ * with 400 instead of the schema dropping them silently.
+ */
+export const updatePersonalTaskSchema = createTaskSchema
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
   beforeId: z.string().min(1).nullable().optional(),
   afterId: z.string().min(1).nullable().optional(),
+})
+
+/** Where a task moves: `personal` (the caller's personal tasks) or a project id. */
+export const transferTaskSchema = z.object({
+  to: z.string().trim().min(1, 'Choose where to move the task'),
 })
 
 export const listTasksQuerySchema = z.object({
@@ -66,6 +79,23 @@ export const listTasksQuerySchema = z.object({
   // Tasks linked to this feedback post
   feedback: z.string().min(1).optional(),
 })
+
+const paging = {
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+  offset: z.coerce.number().int().min(0).default(0),
+}
+
+/** My tasks: `assignee` me (personal tasks count as mine), anyone or none; `project` an id or `personal`. */
+export const myTasksQuerySchema = z.object({
+  assignee: z.enum(['me', 'anyone', 'none']).default('me'),
+  project: z.string().min(1).optional(),
+  status: listTasksQuerySchema.shape.status,
+  type: listTasksQuerySchema.shape.type,
+  ...paging,
+})
+
+/** All projects: the project board filters (no epic or feedback, which belong to one project) and paging. */
+export const allTasksQuerySchema = listTasksQuerySchema.omit({ epic: true, feedback: true }).extend(paging)
 
 export const updateTaskSettingsSchema = z
   .object({
@@ -127,6 +157,8 @@ export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>
+export type MyTasksQuery = z.infer<typeof myTasksQuerySchema>
+export type AllTasksQuery = z.infer<typeof allTasksQuerySchema>
 export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
 export type CreateEpicInput = z.infer<typeof createEpicSchema>
 export type UpdateEpicInput = z.infer<typeof updateEpicSchema>

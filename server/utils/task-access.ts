@@ -1,8 +1,10 @@
 // Imported explicitly rather than relying on Nuxt's auto-import, so this module can be unit tested.
 import { createError, getRouterParam, type H3Event } from 'h3'
 import { isModuleEnabled } from '~/lib/modules'
+import { PERSONAL_SPACE } from '~/lib/tasks'
+import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { requireAuth } from './auth-middleware'
-import { requireProjectRole } from './project-access'
+import { requireProjectRole, type ProjectRow } from './project-access'
 import { createErrorResponse, ErrorCode } from './response'
 
 function forbidden(message: string): never {
@@ -34,4 +36,22 @@ export async function requireTasksAccess(event: H3Event, options: { admin?: bool
   }
   if (options.admin && role !== 'admin') forbidden('Only project admins can change task settings')
   return { session, project, role, canManage: role === 'admin' }
+}
+
+/**
+ * Like `requireTasksAccess`, but `:projectId` may also be `personal`: the caller's own personal space (never
+ * anyone else's), where they manage everything. `space` is the project id for a project, so services take it as is.
+ */
+export async function requireTaskSpace(event: H3Event): Promise<{
+  session: Awaited<ReturnType<typeof requireAuth>>
+  space: SpaceRef
+  project: ProjectRow | null
+  canManage: boolean
+}> {
+  if (getRouterParam(event, 'projectId') === PERSONAL_SPACE) {
+    const session = await requireAuth(event)
+    return { session, space: personalSpace(session.user.id), project: null, canManage: true }
+  }
+  const { session, project, canManage } = await requireTasksAccess(event)
+  return { session, space: project.id, project, canManage }
 }

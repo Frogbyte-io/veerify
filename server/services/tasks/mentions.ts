@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
-import { taskMention } from '~/server/database/schema/tasks'
+import { user } from '~/server/database/schema/auth'
+import { task, taskComment, taskMention } from '~/server/database/schema/tasks'
 import { parseMentions } from '~/lib/task-mentions'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -25,7 +26,7 @@ function badRequest(message: string): never {
  */
 export async function syncTaskMentions(
   tx: Tx,
-  params: { projectId: string; taskId: string; commentId: string | null; body: string }
+  params: { projectId: string; taskId: string; commentId: string | null; body: string; previousBody?: string }
 ): Promise<string[]> {
   const { projectId, taskId, commentId } = params
   const wanted = [...new Set(parseMentions(params.body).map((mention) => mention.id))]
@@ -43,7 +44,10 @@ export async function syncTaskMentions(
   const removed = stored.filter((id) => !wanted.includes(id))
   if (removed.length) await tx.delete(taskMention).where(and(scope, inArray(taskMention.mentionedUserId, removed)))
 
-  const added = wanted.filter((id) => !stored.includes(id))
+  // New means neither stored nor already in the text before this edit (a mention of someone since deleted, or
+  // one carried over from another project, has no row but is not new).
+  const before = new Set(parseMentions(params.previousBody ?? '').map((mention) => mention.id))
+  const added = wanted.filter((id) => !stored.includes(id) && !before.has(id))
   if (!added.length) return []
   if ((await filterProjectAccess(projectId, added, tx)).length !== added.length) {
     badRequest('Mentioned person cannot open this project')
@@ -55,4 +59,53 @@ export async function syncTaskMentions(
     .onConflictDoNothing()
     .returning({ userId: taskMention.mentionedUserId })
   return inserted.map((row) => row.userId)
+}
+
+/**
+ * Personal tasks cannot mention people (nobody else can open them): a mention in `next` that `previous` did not
+ * have is 400. Mentions already in the text (a comment written while the task was in a project) may stay.
+ */
+export function assertNoNewMentions(previous: string, next: string): void {
+  const before = new Set(parseMentions(previous).map((mention) => `${mention.kind}:${mention.id}`))
+  if (parseMentions(next).some((mention) => !before.has(`${mention.kind}:${mention.id}`))) {
+    badRequest('Personal tasks cannot mention people')
+  }
+}
+
+/**
+ * Stores mention rows for the mentions already in a task's description and live comments, without access checks
+ * or notifications. Used when a personal task moves into a project: its texts may still carry mentions from an
+ * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them.
+ */
+export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void> {
+  const [row] = await tx.select({ description: task.description }).from(task).where(eq(task.id, taskId))
+  const comments = await tx
+    .select({ id: taskComment.id, body: taskComment.body })
+    .from(taskComment)
+    .where(and(eq(taskComment.taskId, taskId), isNull(taskComment.deletedAt)))
+  const texts = [
+    { commentId: null as string | null, body: row?.description ?? '' },
+    ...comments.map((c) => ({ commentId: c.id, body: c.body })),
+  ]
+  const values = texts.flatMap(({ commentId, body }) =>
+    [...new Set(parseMentions(body).map((mention) => mention.id))].map((userId) => ({
+      id: randomUUID(),
+      taskId,
+      commentId,
+      kind: 'user',
+      mentionedUserId: userId,
+    }))
+  )
+  if (!values.length) return
+  // People deleted since keep their name in the text but get no row.
+  const existing = new Set(
+    (
+      await tx
+        .select({ id: user.id })
+        .from(user)
+        .where(inArray(user.id, [...new Set(values.map((value) => value.mentionedUserId))]))
+    ).map((row) => row.id)
+  )
+  const kept = values.filter((value) => existing.has(value.mentionedUserId))
+  if (kept.length) await tx.insert(taskMention).values(kept).onConflictDoNothing()
 }

@@ -1,8 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, eq, gte, inArray, isNull, max, ne, notExists, exists, or, type SQL } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  max,
+  ne,
+  notExists,
+  exists,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { user } from '~/server/database/schema/auth'
+import { organization, user } from '~/server/database/schema/auth'
+import { project } from '~/server/database/schema/feedback'
 import {
   epic,
   task,
@@ -17,6 +34,7 @@ import {
   formatTaskKey,
   needsRebalance,
   parseTaskRef,
+  PERSONAL_TASK_KEY,
   positionBetween,
   TASK_STATUSES,
   type TaskPriority,
@@ -27,15 +45,27 @@ import { hasProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskInput, ListTasksQuery, MoveTaskInput, UpdateTaskInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import { allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
+import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
 import { linkTaskFeedback } from './feedback-links'
-import { syncTaskMentions } from './mentions'
+import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
+import {
+  lockTaskSpaces,
+  personalSpace,
+  spaceColumns,
+  spaceWhere,
+  toSpace,
+  type SpaceRef,
+  type TaskSpace,
+} from './space'
 
 export type TaskDto = {
   id: string
-  projectId: string
+  /** Null for a personal task. */
+  projectId: string | null
+  /** The owner of a personal task; null for a project task. */
+  ownerUserId: string | null
   number: number
   key: string
   type: TaskType
@@ -55,6 +85,8 @@ export type TaskDto = {
 
 const POSITION_STEP = 1024
 const DAY_MS = 24 * 60 * 60 * 1000
+/** Done personal tasks drop off the Personal board after this many days (projects set their own). */
+const PERSONAL_DONE_RETENTION_DAYS = 14
 
 function badRequest(message: string): never {
   throw createError({
@@ -75,6 +107,19 @@ function notFound(): never {
 async function getSettings(projectId: string) {
   const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
   return row ?? null
+}
+
+/** The key prefix and Done retention of a space; null for a project whose Tasks settings do not exist yet. */
+export async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRetentionDays: number } | null> {
+  if (space.kind === 'personal') return { key: PERSONAL_TASK_KEY, doneRetentionDays: PERSONAL_DONE_RETENTION_DAYS }
+  return getSettings(space.projectId)
+}
+
+/** Personal tasks have no assignees, epics or feedback links. */
+function assertPersonalFields(input: { assigneeIds?: string[]; epicId?: string | null; feedbackId?: string }) {
+  if (input.assigneeIds?.length || input.epicId || input.feedbackId) {
+    badRequest('Personal tasks have no assignees, epics or feedback links')
+  }
 }
 
 async function assertAssignable(projectId: string, assigneeIds: string[] | undefined) {
@@ -111,7 +156,8 @@ function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | nu
   return previous?.status === 'done' ? previous.completedAt : new Date()
 }
 
-async function toDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
+/** DTOs for rows of one or many spaces; `keyOf` gives each row's key prefix (VEER, ME). */
+async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise<TaskDto[]> {
   const ids = rows.map((row) => row.id)
   const assignees = ids.length
     ? await db
@@ -131,8 +177,9 @@ async function toDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
   return rows.map((row) => ({
     id: row.id,
     projectId: row.projectId,
+    ownerUserId: row.ownerUserId,
     number: row.number,
-    key: formatTaskKey(key, row.number),
+    key: formatTaskKey(keyOf(row), row.number),
     type: row.type as TaskType,
     status: row.status as TaskStatus,
     priority: row.priority as TaskPriority,
@@ -145,7 +192,7 @@ async function toDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
     epicId: row.epicId,
     epic: (() => {
       const found = epics.find((item) => item.id === row.epicId)
-      return found ? { id: found.id, key: formatEpicKey(key, found.number), title: found.title } : null
+      return found ? { id: found.id, key: formatEpicKey(keyOf(row), found.number), title: found.title } : null
     })(),
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
@@ -154,28 +201,30 @@ async function toDtos(key: string, rows: TaskRow[]): Promise<TaskDto[]> {
   }))
 }
 
-async function toDto(projectId: string, row: TaskRow): Promise<TaskDto> {
-  const settings = await getSettings(projectId)
-  const [dto] = await toDtos(settings?.key ?? '', [row])
+/** The DTO of a task row of `space`. */
+export async function taskToDto(space: TaskSpace, row: TaskRow): Promise<TaskDto> {
+  const key = (await spaceInfo(space))?.key ?? ''
+  const [dto] = await toDtos([row], () => key)
   return dto!
 }
 
-async function lastPosition(tx: Tx, projectId: string, status: TaskStatus): Promise<number | null> {
+/** The last position in a status column of the space, or null when the column is empty. */
+export async function lastPosition(tx: Tx, space: TaskSpace, status: TaskStatus): Promise<number | null> {
   const [row] = await tx
     .select({ value: max(task.position) })
     .from(task)
-    .where(and(eq(task.projectId, projectId), eq(task.status, status), isNull(task.deletedAt)))
+    .where(and(spaceWhere(space), eq(task.status, status), isNull(task.deletedAt)))
   return row?.value ?? null
 }
 
 export { lockProjectTasks }
 
-/** The live task, read after `lockProjectTasks`; 404 when it is missing or deleted. */
-async function lockedTaskRow(tx: Tx, projectId: string, taskId: string): Promise<TaskRow> {
+/** The live task of the space, read after locking it; 404 when it is missing, deleted or elsewhere. */
+export async function lockedTaskRow(tx: Tx, space: TaskSpace, taskId: string): Promise<TaskRow> {
   const [row] = await tx
     .select()
     .from(task)
-    .where(and(eq(task.id, taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
+    .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
   if (!row) notFound()
   return row
 }
@@ -203,7 +252,7 @@ export async function createTaskDetailed(
     await lockProjectTasks(tx, project.id)
     await assertProjectEpic(tx, project.id, input.epicId)
     const number = await allocateTaskNumber(tx, project.id)
-    const position = positionBetween(await lastPosition(tx, project.id, status), null)
+    const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
     const [inserted] = await tx
       .insert(task)
       .values({
@@ -237,15 +286,48 @@ export async function createTaskDetailed(
     return inserted!
   })
 
-  const [dto] = await toDtos(settings.key, [row])
+  const [dto] = await toDtos([row], () => settings.key)
   return { task: dto!, mentionedUserIds }
 }
 
-export async function listTasks(projectId: string, actorUserId: string, query: ListTasksQuery): Promise<TaskDto[]> {
-  const settings = await getSettings(projectId)
+/** Creates a task in the user's personal space (`ME-n`); no assignees, epic, feedback link or mentions. */
+export async function createPersonalTask(userId: string, input: CreateTaskInput): Promise<TaskDto> {
+  assertPersonalFields(input)
+  assertNoNewMentions('', input.description ?? '')
+  const space = personalSpace(userId)
+  const status = input.status ?? 'backlog'
+  const row = await db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [space])
+    const number = await allocatePersonalTaskNumber(tx, userId)
+    const position = positionBetween(await lastPosition(tx, space, status), null)
+    const [inserted] = await tx
+      .insert(task)
+      .values({
+        id: randomUUID(),
+        ...spaceColumns(space),
+        number,
+        type: input.type ?? 'task',
+        status,
+        priority: input.priority ?? 'none',
+        title: input.title,
+        description: input.description ?? '',
+        position,
+        createdByUserId: userId,
+        completedAt: completedAtFor(status, null),
+      })
+      .returning()
+    await recordTaskActivity(tx, inserted!.id, userId, [{ kind: 'created', data: {} }])
+    return inserted!
+  })
+  return taskToDto(space, row)
+}
+
+export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: ListTasksQuery): Promise<TaskDto[]> {
+  const space = toSpace(spaceRef)
+  const settings = await spaceInfo(space)
   if (!settings) return []
 
-  const conditions: SQL[] = [eq(task.projectId, projectId), isNull(task.deletedAt)]
+  const conditions: SQL[] = [spaceWhere(space), isNull(task.deletedAt)]
   if (query.status?.length) conditions.push(inArray(task.status, query.status))
   if (query.type) conditions.push(eq(task.type, query.type))
   if (query.priority) conditions.push(eq(task.priority, query.priority))
@@ -286,39 +368,44 @@ export async function listTasks(projectId: string, actorUserId: string, query: L
     .orderBy(asc(task.position))
   const statusOrder = (status: string) => TASK_STATUSES.indexOf(status as TaskStatus)
   rows.sort((a, b) => statusOrder(a.status) - statusOrder(b.status) || a.position - b.position)
-  return toDtos(settings.key, rows)
+  return toDtos(rows, () => settings.key)
 }
 
-/** A task by id or `KEY-N` (any case), or null. Deleted tasks are never returned. */
-export async function getTask(projectId: string, ref: string): Promise<TaskDto | null> {
-  const settings = await getSettings(projectId)
+/** A task of the space by id or `KEY-N` (any case), or null. Deleted tasks are never returned. */
+export async function getTask(spaceRef: SpaceRef, ref: string): Promise<TaskDto | null> {
+  const space = toSpace(spaceRef)
+  const settings = await spaceInfo(space)
   if (!settings) return null
   const parsed = parseTaskRef(ref)
   const match = parsed && parsed.key === settings.key ? eq(task.number, parsed.number) : eq(task.id, ref)
   const [row] = await db
     .select()
     .from(task)
-    .where(and(eq(task.projectId, projectId), isNull(task.deletedAt), match))
+    .where(and(spaceWhere(space), isNull(task.deletedAt), match))
   if (!row) return null
-  const [dto] = await toDtos(settings.key, [row])
+  const [dto] = await toDtos([row], () => settings.key)
   return dto!
 }
 
 export async function updateTask(
-  projectId: string,
+  spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  patch: UpdateTaskInput
+  patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string }
 ): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
-  await assertAssignable(projectId, patch.assigneeIds)
+  const space = toSpace(spaceRef)
+  const projectId = space.kind === 'project' ? space.projectId : null
+  if (projectId) await assertAssignable(projectId, patch.assigneeIds)
+  else assertPersonalFields(patch)
 
-  const { assigneeIds, ...fields } = patch
+  const { assigneeIds, feedbackId: _feedbackId, ...fields } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
-    await lockProjectTasks(tx, projectId)
-    const existing = await lockedTaskRow(tx, projectId, taskId)
-    await assertProjectEpic(tx, projectId, patch.epicId)
+    await lockTaskSpaces(tx, [space])
+    const existing = await lockedTaskRow(tx, space, taskId)
+    if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
+    else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
     const current = await assigneeIdsOf(tx, taskId)
     const [updated] = await tx
       .update(task)
@@ -327,7 +414,7 @@ export async function updateTask(
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
         // A card patched into another column goes to its end; reordering is the move endpoint's job.
         ...(fields.status && fields.status !== existing.status
-          ? { position: positionBetween(await lastPosition(tx, projectId, fields.status), null) }
+          ? { position: positionBetween(await lastPosition(tx, space, fields.status), null) }
           : {}),
         updatedAt: new Date(),
       })
@@ -352,36 +439,36 @@ export async function updateTask(
       actorUserId,
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
-    if (fields.description !== undefined) {
+    if (projectId && fields.description !== undefined) {
       mentionedUserIds = await syncTaskMentions(tx, {
         projectId,
         taskId,
         commentId: null,
         body: fields.description,
+        previousBody: existing.description,
       })
     }
     return updated!
   })
 
-  return { task: await toDto(projectId, row), addedAssigneeIds, mentionedUserIds }
+  return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds }
 }
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */
 export async function moveTask(
-  projectId: string,
+  spaceRef: SpaceRef,
   taskId: string,
   input: MoveTaskInput,
   actorUserId: string | null = null
 ): Promise<TaskDto> {
+  const space = toSpace(spaceRef)
   const row = await db.transaction(async (tx) => {
-    await lockProjectTasks(tx, projectId)
-    const existing = await lockedTaskRow(tx, projectId, taskId)
+    await lockTaskSpaces(tx, [space])
+    const existing = await lockedTaskRow(tx, space, taskId)
     const column = await tx
       .select({ id: task.id, position: task.position })
       .from(task)
-      .where(
-        and(eq(task.projectId, projectId), eq(task.status, input.status), isNull(task.deletedAt), ne(task.id, taskId))
-      )
+      .where(and(spaceWhere(space), eq(task.status, input.status), isNull(task.deletedAt), ne(task.id, taskId)))
       .orderBy(asc(task.position), asc(task.number))
     const indexOf = (id: string) => {
       const index = column.findIndex((card) => card.id === id)
@@ -424,40 +511,126 @@ export async function moveTask(
     return updated!
   })
 
-  return toDto(projectId, row)
+  return taskToDto(space, row)
 }
 
-export async function softDeleteTask(projectId: string, taskId: string): Promise<void> {
+export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {
+  const space = toSpace(spaceRef)
   await db.transaction(async (tx) => {
     // Same lock as create/update/move, so a delete never lands between their read and write.
-    await lockProjectTasks(tx, projectId)
+    await lockTaskSpaces(tx, [space])
     const deleted = await tx
       .update(task)
       .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(task.id, taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
+      .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
       .returning({ id: task.id })
     if (!deleted.length) notFound()
   })
 }
 
-/** The live task named by `KEY-N` among the organization's projects, or null. Callers still check project access. */
-export async function findTaskByKey(
-  organizationId: string,
-  ref: string
-): Promise<{ projectId: string; taskId: string; key: string } | null> {
-  const parsed = parseTaskRef(ref)
-  if (!parsed) return null
-  const [row] = await db
-    .select({ projectId: task.projectId, taskId: task.id })
-    .from(task)
-    .innerJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
-    .where(
-      and(
-        eq(taskProjectSettings.organizationId, organizationId),
-        eq(taskProjectSettings.key, parsed.key),
-        eq(task.number, parsed.number),
-        isNull(task.deletedAt)
-      )
+/** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */
+export type AcrossFilters = {
+  status?: TaskStatus[]
+  type?: TaskType
+  priority?: TaskPriority
+  assignee?: string
+  /** Hide Done tasks older than each project's own Done retention (14 days for personal tasks). */
+  board?: boolean
+}
+
+/**
+ * Tasks of many projects, plus the personal tasks of `personalOwnerId` when given, in one query (and one each for
+ * assignees and epics), newest update first. With `assignee: 'me'` a personal task counts as the caller's;
+ * `none` leaves personal tasks out. Callers pass only project ids the actor can open with Tasks on.
+ */
+export async function listTasksAcross(params: {
+  projectIds: string[]
+  personalOwnerId: string | null
+  actorUserId: string
+  filters: AcrossFilters
+  limit: number
+  offset: number
+}): Promise<{ tasks: TaskDto[]; hasMore: boolean }> {
+  const { projectIds, personalOwnerId, actorUserId, filters, limit, offset } = params
+  const spaces: SQL[] = []
+  if (projectIds.length) spaces.push(inArray(task.projectId, projectIds))
+  if (personalOwnerId) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, personalOwnerId))!)
+  if (!spaces.length) return { tasks: [], hasMore: false }
+
+  const assignedTo = (userId: string) =>
+    exists(
+      db
+        .select()
+        .from(taskAssignee)
+        .where(and(eq(taskAssignee.taskId, task.id), eq(taskAssignee.userId, userId)))
     )
-  return row ? { ...row, key: formatTaskKey(parsed.key, parsed.number) } : null
+  const conditions: SQL[] = [or(...spaces)!, isNull(task.deletedAt)]
+  if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
+  if (filters.type) conditions.push(eq(task.type, filters.type))
+  if (filters.priority) conditions.push(eq(task.priority, filters.priority))
+  if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
+  else if (filters.assignee === 'none') {
+    conditions.push(
+      isNotNull(task.projectId),
+      notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id)))
+    )
+  } else if (filters.assignee && filters.assignee !== 'anyone') conditions.push(assignedTo(filters.assignee))
+  if (filters.board) {
+    // Stored timestamps are UTC wall times (`timestamp` without zone), so the cutoff is computed the same way.
+    const now = sql`${new Date().toISOString()}::timestamp`
+    const retention = sql`coalesce(${taskProjectSettings.doneRetentionDays}, ${PERSONAL_DONE_RETENTION_DAYS})`
+    conditions.push(
+      or(
+        ne(task.status, 'done'),
+        isNull(task.completedAt),
+        sql`${task.completedAt} >= ${now} - ${retention} * interval '1 day'`
+      )!
+    )
+  }
+
+  const rows = await db
+    .select({ task, key: taskProjectSettings.key })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(and(...conditions))
+    .orderBy(desc(task.updatedAt), asc(task.id))
+    .limit(limit + 1)
+    .offset(offset)
+  const page = rows.slice(0, limit)
+  const keyById = new Map(page.map((row) => [row.task.id, row.key ?? (row.task.projectId ? '' : PERSONAL_TASK_KEY)]))
+  return {
+    tasks: await toDtos(
+      page.map((row) => row.task),
+      (row) => keyById.get(row.id) ?? ''
+    ),
+    hasMore: rows.length > limit,
+  }
+}
+
+/** A project as cross-project task lists show it: name, task key (null before its first task) and workspace. */
+export type TaskProjectRef = {
+  id: string
+  name: string
+  key: string | null
+  organizationId: string
+  organizationName: string
+}
+
+/** Refs for the given projects, in the given order, in one query. */
+export async function listTaskProjectRefs(projectIds: string[]): Promise<TaskProjectRef[]> {
+  if (!projectIds.length) return []
+  const rows = await db
+    .select({
+      id: project.id,
+      name: project.name,
+      key: taskProjectSettings.key,
+      organizationId: project.organizationId,
+      organizationName: organization.name,
+    })
+    .from(project)
+    .innerJoin(organization, eq(organization.id, project.organizationId))
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, project.id))
+    .where(inArray(project.id, projectIds))
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  return projectIds.map((id) => byId.get(id)).filter((row): row is TaskProjectRef => Boolean(row))
 }

@@ -43,6 +43,16 @@ export type TaskLinkKind = (typeof TASK_LINK_KINDS)[number]
 
 export const TASK_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/
 
+/** The space segment that stands for the caller's own personal tasks, in place of a project id. */
+export const PERSONAL_SPACE = 'personal'
+
+/** Personal tasks show as `ME-12`; no project may use this key, so `ME-n` always means the caller's own task. */
+export const PERSONAL_TASK_KEY = 'ME'
+
+export function isReservedTaskKey(key: string): boolean {
+  return key === PERSONAL_TASK_KEY
+}
+
 const POSITION_STEP = 1024
 
 export function formatTaskKey(key: string, number: number): string {
@@ -79,7 +89,8 @@ export function deriveTaskKey(projectName: string): string {
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 4)
   if (!/^[A-Z]/.test(key)) key = `T${key}`
-  return key.padEnd(2, 'X')
+  key = key.padEnd(2, 'X')
+  return isReservedTaskKey(key) ? `${key}X` : key
 }
 
 /** A sort position between two neighbours (null when there is none on that side). */

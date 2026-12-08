@@ -6,10 +6,11 @@
  *     summary: Move a task on the board
  *     description: >
  *       Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be
- *       tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it
- *       wins if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the
- *       column. Moving into Done sets `completedAt`, moving out clears it. Any project member; the
- *       Tasks tool must be on. Requires authentication: a session cookie or a personal API key
+ *       tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it wins
+ *       if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the column.
+ *       Moving into Done sets `completedAt`, moving out clears it. Project tasks: any project member, with the Tasks
+ *       tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and
+ *       the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key
  *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: moveTask
  *     security:
@@ -19,7 +20,7 @@
  *       - in: path
  *         name: projectId
  *         required: true
- *         schema: { type: string }
+ *         schema: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *       - in: path
  *         name: taskRef
  *         required: true
@@ -39,20 +40,20 @@
  *       200: { description: The moved task }
  *       400: { description: Validation failed, or a neighbour is not in the target column }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
 import { getTask, moveTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
-import { requireTasksAccess } from '~/server/utils/task-access'
+import { requireTaskSpace } from '~/server/utils/task-access'
 import { moveTaskSchema } from '~/server/utils/task-input'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, project } = await requireTasksAccess(event)
+  const { session, space } = await requireTaskSpace(event)
   const body = await validateBody(event, moveTaskSchema)
-  const existing = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
+  const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!existing) {
     throw createError({
       statusCode: 404,
@@ -60,7 +61,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const task = await moveTask(project.id, existing.id, body, session.user.id)
-  await publishTasksChanged(project.id)
+  const task = await moveTask(space, existing.id, body, session.user.id)
+  await publishTasksChanged(space)
   return createSuccessResponse(task)
 })

@@ -43,7 +43,11 @@ export const taskProjectSettings = pgTable(
   },
   (table) => ({
     orgKeyIdx: uniqueIndex('task_project_settings_org_key_idx').on(table.organizationId, table.key),
-    keyCheck: check('task_project_settings_key_check', sql`${table.key} ~ '^[A-Z][A-Z0-9]{1,9}$'`),
+    // `ME` is reserved for personal tasks (`ME-12`).
+    keyCheck: check(
+      'task_project_settings_key_check',
+      sql`${table.key} ~ '^[A-Z][A-Z0-9]{1,9}$' and ${table.key} <> 'ME'`
+    ),
     retentionCheck: check(
       'task_project_settings_done_retention_days_check',
       sql`${table.doneRetentionDays} between 1 and 365`
@@ -59,13 +63,24 @@ export const taskCounter = pgTable('task_counter', {
   nextNumber: integer('next_number').notNull().default(1),
 })
 
+/** Per-user next personal task number (`ME-12`), allocated like `taskCounter`. */
+export const taskPersonalCounter = pgTable('task_personal_counter', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => user.id, { onDelete: 'cascade' }),
+  nextNumber: integer('next_number').notNull().default(1),
+})
+
+/**
+ * A task lives in a project (`projectId`) or in its owner's personal space (`ownerUserId`), never both.
+ * Personal tasks are private to their owner, including from workspace owners and admins.
+ */
 export const task = pgTable(
   'task',
   {
     id: text('id').primaryKey(),
-    projectId: text('project_id')
-      .notNull()
-      .references(() => project.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => project.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'cascade' }),
     number: integer('number').notNull(),
     epicId: text('epic_id').references((): AnyPgColumn => epic.id, { onDelete: 'set null' }),
     // 'bug' | 'story' | 'task'
@@ -90,6 +105,8 @@ export const task = pgTable(
   },
   (table) => ({
     projectNumberIdx: uniqueIndex('task_project_number_idx').on(table.projectId, table.number),
+    ownerNumberIdx: uniqueIndex('task_owner_number_idx').on(table.ownerUserId, table.number),
+    spaceCheck: check('task_space_check', sql`(${table.projectId} is null) <> (${table.ownerUserId} is null)`),
     projectStatusPositionIdx: index('task_project_status_position_idx').on(
       table.projectId,
       table.status,
@@ -261,6 +278,34 @@ export const taskLink = pgTable(
   },
   (table) => ({
     taskIdx: index('task_link_task_idx').on(table.taskId),
+  })
+)
+
+/**
+ * The old key of a task that moved between a project and a personal space (`projectId` + `number` or
+ * `ownerUserId` + `number`), so links to it keep working for whoever can still open the task.
+ */
+export const taskKeyRedirect = pgTable(
+  'task_key_redirect',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => project.id, { onDelete: 'cascade' }),
+    ownerUserId: text('owner_user_id').references(() => user.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectNumberIdx: uniqueIndex('task_key_redirect_project_idx').on(table.projectId, table.number),
+    ownerNumberIdx: uniqueIndex('task_key_redirect_owner_idx').on(table.ownerUserId, table.number),
+    spaceCheck: check(
+      'task_key_redirect_space_check',
+      sql`(${table.projectId} is null) <> (${table.ownerUserId} is null)`
+    ),
   })
 )
 

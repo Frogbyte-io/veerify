@@ -582,6 +582,13 @@
       "when": 1796744559618,
       "tag": "0082_sturdy_bushwacker",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1796744752341,
+      "tag": "0083_zippy_brother_voodoo",
+      "breakpoints": true
     }
   ]
 }
