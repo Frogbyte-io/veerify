@@ -20,13 +20,17 @@ integration moves onto the App and is then removed.
   - GitHub state on the task DTO, card badges (conflict, unassigned, broken, not syncing), the issue link on the task
     page; the auto-import question in the connect flow and the one-time banner for existing connections;
     `taskHasGithubLink` made real; delivery pruning.
-- **07B — outbound sync, conflicts and reconcile** (`agent/TASKS-07B-push`, stacked on 07A):
+- **07B — outbound sync and conflicts** (`agent/TASKS-07B-push`, stacked on 07A):
   - `github_sync_op` (a Postgres outbox) and its worker: field pushes, comment create / edit / delete, close on
-    delete, with the acting user's token or the installation token, retries, backoff and the quota guard;
+    delete, with the acting user's token or the installation token, retries, backoff and the quota guard; the queued
+    reads (`issue_read`, `comments_read`, `repo_read`);
   - "Create GitHub issue" from a task (task page and quick-create);
-  - conflict notification and the resolve dialog;
+  - conflict notification and the resolve dialog.
+- **07B2 — reconcile and installation hardening** (`agent/TASKS-07B2-reconcile`, stacked on 07B; split off at the
+  ~3000-line budget, decided 2026-12-08):
   - the `tasks:github-reconcile` job (fingerprints, aliased GraphQL batches, pacing, ETags) and the "since" sweep
-    that catches missed `opened` / `assigned` deliveries.
+    that catches missed `opened` / `assigned` deliveries;
+  - the 07A follow-ups S20, S21, S13, S17, S23 and S9 (installation lifecycle under the repository locks).
 - **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B):
   - the pick-and-import page;
   - feedback → GitHub on the App: a per-project choice of **task + GitHub issue** or **GitHub issue only**
@@ -389,6 +393,44 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Activity from GitHub** has the mapped user as actor (else none) and `data.source = 'github'`, `data.login`; the
   activity list shows `login (GitHub)` without a mapped user.
 
+## Decisions made while building 07B (2026-12-08)
+
+- **Split:** 07B (worker, pushes, create, conflicts) reached the ~3000-line budget, so the reconcile and the
+  installation-lifecycle follow-ups ship as **07B2** on a stacked branch.
+- **One migration** (`0095`) adds the push and reconcile columns of `task_github_issue` (`sync_error`,
+  `sync_error_at`, `fingerprint`, `next_read_at`, `read_failures`, `comments_full_read_at`) and `github_sync_op.revision`
+  / `last_status`. **No `pending_nonce`:** a comment echo adopts its `pending` row by text (07A), the worker's write-back
+  links by GitHub's comment id, and a twin row an echo adopted with that id goes back to `pending` for its own answer.
+- **Ops are deleted when done.** Coalescing bumps `revision`; the worker deletes an op only at the revision it claimed,
+  so a change made while it was being sent runs it again. Ops of paused links wait 15 minutes without counting an
+  attempt (never dropped); a broken link's ops end.
+- **One handler per subject:** `issue_push` and `issue_close` push the task as it is (a deleted task only closes its
+  issue, with `state_reason: not_planned`); `comment_push` and `comment_delete` make the issue show the comment as it is
+  (public and live → created or edited; internal or deleted → deleted).
+- **Push = read through the inbound handler first:** the worker applies the issue it read as a delivery whose action is
+  `read` (merging GitHub's changes into the task, recording conflicts), then writes only the fields left on the
+  Veerify side. A delivery or read that finds Veerify-side changes (made before 07B or while paused) queues an
+  `issue_push` (07A's "first sweep").
+- **User token fallback** also on 403 and 404 (a person without access to the repository), once, then the
+  installation token.
+- **Comment edits:** a comment posted with the installation token (it has the via-Veerify line) is edited with it; any
+  other with its author's token, else the installation token.
+- **Lost answers:** a create (issue or comment) whose request failed without an answer (network, 5xx) looks for what it
+  may have created (issues of the repository since the link was written with the posted title; comments by text)
+  before posting again.
+- **Created issues:** the posted values are the pending link's snapshot (adoption by repository and title); labels
+  GitHub dropped (a person without push access) are snapshotted as `''`, so the push that follows adds them with the
+  installation token. A task's existing comments are not copied to a new issue; comments written while it is being
+  created go out once it exists.
+- **Resolving a conflict sets the field's snapshot to GitHub's side** (the plan said "left at the old base", which
+  would make the push see both sides changed again): taking GitHub's converges, keeping Veerify's or an edit is pushed.
+- **`comments_read`:** comments from before the issue became a task notify nobody; synced comments that are gone from
+  GitHub are deleted locally.
+- **301 on an issue:** the read resolves the repository by id; a new name is followed (connections and links renamed),
+  the same name means the issue itself moved: broken `transferred` (07B2's reconcile may follow it).
+- **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
+  `issue_read` for its links.
+
 ## Review round 1 (Sol, 2026-12-08)
 
 - **Private content (S1):** `github_repo_connection.repo_visibility` (from the picker, then every delivery) and
@@ -613,7 +655,7 @@ tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-rep
       GitHub and tasks integration tests, `tests/e2e/tasks-github*.spec.ts` and `tests/e2e/tasks.spec.ts` with
       `--workers=2`.
 
-# Part 07B — outbound sync, conflicts and reconcile (`agent/TASKS-07B-push`, stacked on 07A)
+# Part 07B — outbound sync and conflicts (`agent/TASKS-07B-push`, stacked on 07A; Task 4 → 07B2)
 
 ### Task 1: Outbox, worker, tokens and limits
 

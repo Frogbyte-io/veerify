@@ -155,7 +155,7 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
   or labeled later is imported then. One task per issue, always.
 - **Updates.** Title, body, open / closed (closed → Done, reopened → Todo), type, priority and assignees follow
   GitHub, merged against the last synced snapshot: a field changed on both sides is a conflict and neither side is
-  overwritten. Comments sync both ways from Stage 07B; GitHub comments arrive now, never as internal comments. An issue
+  overwritten. Comments sync both ways; GitHub comments arrive as public task comments, never internal ones. An issue
   closed on GitHub completes the feedback linked to its task (`closed` for "not planned").
 - **Deleted and transferred issues** keep their task with a broken-link badge, unless the issue moved to another
   repository connected to the same project, which the task follows.
@@ -168,6 +168,30 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
 - **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
   shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
 - GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).
+
+## Issue sync (Veerify → GitHub)
+
+Task and comment changes on a linked task go to its issue through an outbox (`github_sync_op`, written with the
+change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`):
+
+- **Worker.** Runs right after a change commits (in-process) and every minute (`tasks:github-sync`, or
+  `GET /api/cron/tasks-github-sync`). Ops are claimed with `for update skip locked`, so several instances never send
+  one twice; a burst of edits is one op, and title / description edits wait 3 seconds. Each push reads the issue
+  first, applies GitHub's changes to the task, and writes only what is left (labels and assignees are added and
+  removed one by one, never replaced; GitHub-only assignees and other labels stay).
+- **Which token.** A change goes out with the GitHub token of the person who made it (a comment: its author) when they
+  signed in with GitHub, else with the App's installation token; comments then start with `**Name** (via Veerify):`.
+  Reads, label creation and repository reads always use the installation token. Tokens never reach logs or the
+  database.
+- **Failures** retry with GitHub's `Retry-After` / rate-limit reset, else 60 s doubling to 15 minutes, and are never
+  dropped; the task shows "Sync pending" with the reason. A change GitHub refuses (422, or a title over 256
+  characters) is not retried and shows until the field changes. Below 10% of an installation's rate limit, background
+  reads wait for the reset; pushes still go.
+- **Create GitHub issue** on a task (task page, or "Also create GitHub issue" in quick-create) creates and links an
+  issue in one of the project's connected repositories. Deleting a linked task closes its issue (not planned).
+  Internal comments never leave; making a synced comment internal deletes it on GitHub.
+- **Conflicts** (a field changed on both sides) notify the task's assignees ("GitHub sync" notification setting) and
+  are resolved on the task page: keep Veerify's value, take GitHub's, or write a new title or description.
 
 ## Local development
 
