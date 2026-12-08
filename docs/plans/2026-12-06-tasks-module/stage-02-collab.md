@@ -30,7 +30,7 @@ Routes stay thin (`requireTasksAccess` + a shared `loadRouteTask` helper), servi
 
 - `createError()` for every server error, with `data: createErrorResponse(ErrorCode.X, msg)`; success bodies via `createSuccessResponse(data)`; POST that creates returns 201.
 - Every route file starts with an `@openapi` block (tags `[Tasks]`, the auth sentence and `security` list of `index.post.ts`); then `yarn openapi:generate`, commit `server/generated/openapi-routes.ts`; `yarn openapi:check` passes.
-- Schema changes only via `yarn db:generate` (next migration `0079`). Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (next migration `0082`). Never hand-edit SQL.
 - Ids `text` filled with `crypto.randomUUID()`; enums `text` + `check()`; timestamps `timestamp(...).$defaultFn(() => new Date()).notNull()`.
 - Epic statuses: `open`, `closed` (default `open`). Comment body 1..20000 chars. Link kinds: `url` only (`TASK_LINK_KINDS`), `http:`/`https:` URLs ≤ 2000 chars, title ≤ 200.
 - Notification type `task_mention`, preference key `taskMentions`, default `true`.
