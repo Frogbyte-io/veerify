@@ -86,13 +86,18 @@ async function deleteOrganizationIfExists(request: APIRequestContext, slug: stri
   expect(response.ok()).toBeTruthy()
 }
 
-type ActiveContext = { organizationId: string; projectId: string }
+// `scope` is 'all' when the user works in All projects; `projectId` is then their last single project.
+type ActiveContext = { organizationId: string; projectId: string; scope: 'project' | 'all' }
 
 async function getActiveContext(request: APIRequestContext): Promise<ActiveContext> {
   const response = await request.get('/api/projects/active')
   expect(response.ok()).toBeTruthy()
   const data = (await response.json()).data
-  return { organizationId: data.organization.id, projectId: data.project.id }
+  return {
+    organizationId: data.organization.id,
+    projectId: data.project.id,
+    scope: data.scope === 'all' ? 'all' : 'project',
+  }
 }
 
 type TemporaryWorkspace = { id: string; slugs: string[] }
@@ -127,6 +132,10 @@ async function restoreActiveContext(
     })
     .catch(() => undefined)
   await request.post('/api/projects/active', { data: { projectId: original.projectId } }).catch(() => undefined)
+  // Selecting a project switches to single-project mode; put the user back in All projects if they started there.
+  if (original.scope === 'all') {
+    await request.post('/api/projects/active', { data: { scope: 'all' } }).catch(() => undefined)
+  }
 }
 
 async function cleanupTemporaryOrganizations(request: APIRequestContext) {
