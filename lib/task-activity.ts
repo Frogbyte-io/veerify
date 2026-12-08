@@ -111,6 +111,13 @@ function names(value: unknown): string {
   return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
 }
 
+/** `, dropping the label "a"` / `, dropping the labels "a" and "b"`, or nothing. */
+function droppedText(value: unknown): string {
+  const dropped = names(value)
+  if (!dropped) return ''
+  return `, dropping the ${Array.isArray(value) && value.length > 1 ? 'labels' : 'label'} ${dropped}`
+}
+
 function people(ids: unknown, name: (userId: string) => string): string {
   const list = (Array.isArray(ids) ? ids : []).map((id) => name(String(id)))
   return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
@@ -152,12 +159,10 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
     case 'comment_deleted':
       return 'deleted a comment'
     case 'moved_to_project': {
-      const dropped = names(entry.data.droppedLabels)
-      return `moved it to ${String(to)}${dropped ? `, dropping the labels ${dropped}` : ''}`
+      return `moved it to ${String(to)}${droppedText(entry.data.droppedLabels)}`
     }
     case 'moved_to_personal': {
-      const dropped = names(entry.data.droppedLabels)
-      return `moved it to personal tasks as ${String(to)}${dropped ? `, dropping the labels ${dropped}` : ''}`
+      return `moved it to personal tasks as ${String(to)}${droppedText(entry.data.droppedLabels)}`
     }
     case 'labels_changed': {
       const added = names(entry.data.added)

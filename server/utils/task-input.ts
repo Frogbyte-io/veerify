@@ -71,6 +71,11 @@ function labelsOneWay(
   if (value.labelIds !== undefined && (value.addLabelIds !== undefined || value.removeLabelIds !== undefined)) {
     ctx.addIssue({ code: 'custom', path: ['labelIds'], message: 'Send labelIds, or addLabelIds / removeLabelIds' })
   }
+  const added = Array.isArray(value.addLabelIds) ? value.addLabelIds : []
+  const removed = Array.isArray(value.removeLabelIds) ? value.removeLabelIds : []
+  if (added.some((id) => removed.includes(id))) {
+    ctx.addIssue({ code: 'custom', path: ['removeLabelIds'], message: 'A label cannot be added and removed at once' })
+  }
 }
 
 function notEmpty(value: object, ctx: z.RefinementCtx) {
