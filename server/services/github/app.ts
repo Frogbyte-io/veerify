@@ -1,6 +1,9 @@
 import { createSign } from 'node:crypto'
+import { createConsola } from 'consola'
 import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
+
+const logger = createConsola().withTag('veerify').withTag('github')
 
 /**
  * Talking to GitHub as the App: the App JWT, installation tokens, and the OAuth calls the install check needs.
@@ -74,7 +77,10 @@ export async function exchangeOAuthCode(config: GithubAppConfig, code: string, r
     accept: 'application/json',
     body: { client_id: config.clientId, client_secret: config.clientSecret, code, redirect_uri: redirectUri },
   })
-  return data?.access_token || null
+  if (data?.access_token) return data.access_token
+  // GitHub answers 200 with an error code (e.g. redirect_uri_mismatch, bad_verification_code); the code is safe to log.
+  logger.warn('GitHub refused the OAuth code', { error: typeof data?.error === 'string' ? data.error : 'unknown' })
+  return null
 }
 
 const MAX_INSTALLATION_PAGES = 20

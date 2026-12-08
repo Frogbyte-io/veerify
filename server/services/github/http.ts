@@ -15,6 +15,13 @@ export class GithubApiError extends Error {
   }
 }
 
+/** Why a request never got an answer: a code such as ENOTFOUND or TimeoutError, never a message or body. */
+function networkReason(error: unknown): string {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause
+  if (cause && typeof cause.code === 'string') return cause.code
+  return error instanceof Error ? error.name : 'unknown'
+}
+
 export const GITHUB_API_VERSION = '2022-11-28'
 const TIMEOUT_MS = 15_000
 
@@ -81,8 +88,11 @@ export async function githubRequest<T = unknown>(
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-  } catch {
-    throw new GithubApiError(0, `GitHub could not be reached (${request.method ?? 'GET'} ${url.pathname})`)
+  } catch (error) {
+    throw new GithubApiError(
+      0,
+      `GitHub could not be reached (${request.method ?? 'GET'} ${url.pathname}): ${networkReason(error)}`
+    )
   }
 
   if (!response.ok) {
