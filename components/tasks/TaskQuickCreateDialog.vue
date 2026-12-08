@@ -236,13 +236,13 @@ export default {
       this.githubConnectionId = rememberGithubConnection(projectId, usable)
     },
     /** The task exists; its issue is asked for separately, so a refusal there never loses the task. */
-    async requestIssue(task) {
+    async requestIssue(task, destination, connectionId) {
       try {
-        await $fetch(`/api/tasks/projects/${this.destination}/${task.id}/github/issue`, {
+        await $fetch(`/api/tasks/projects/${destination}/${task.id}/github/issue`, {
           method: 'POST',
-          body: { connectionId: this.githubConnectionId },
+          body: { connectionId },
         })
-        rememberGithubConnection(this.destination, this.githubConnections, this.githubConnectionId)
+        rememberGithubConnection(destination, this.githubConnections, connectionId)
       } catch (err) {
         toast.error(apiErrorMessage(err, `${task.key} was created, but its GitHub issue was not`))
       }
@@ -261,9 +261,12 @@ export default {
       if (!this.title.trim() || this.saving) return
       this.saving = true
       this.error = null
+      // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
+      const destination = this.destination
+      const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
       try {
         // Personal tasks have no assignees or epic.
-        const response = await $fetch(`/api/tasks/projects/${this.destination}`, {
+        const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',
           body: {
             title: this.title.trim(),
@@ -278,7 +281,7 @@ export default {
           },
         })
         toast.success(`Created ${response.data.key}`)
-        if (this.createIssue && !this.isPersonal && this.githubConnectionId) await this.requestIssue(response.data)
+        if (issueConnectionId) await this.requestIssue(response.data, destination, issueConnectionId)
         // A first personal task makes My tasks and Personal tasks worth showing in the sidebar.
         if (this.isPersonal) markTasksPresent()
         this.$emit('created', response.data)

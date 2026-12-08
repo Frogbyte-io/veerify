@@ -90,6 +90,7 @@ webhook receiver), 06B (repo connections, routing) and 06C (login on the App, en
 
 **07 — Sync.** Ships as 07A (`issues` / `issue_comment` webhooks → tasks and comments, the link and snapshot
 tables, auto-import, badges), 07B (outbound pushes as the acting user through an outbox, conflict detection and
-resolve dialog), 07B2 (the efficient reconcile job from `design.md`, installation lifecycle hardening), 07C (pick-and-import page, feedback → task + issue on
+resolve dialog, create issue), 07B2 (the reconcile job and since sweep from `design.md`, installation lifecycle
+hardening), 07C (pick-and-import page, feedback → task + issue on
 the App, migrating the old feedback integration's settings and links) and 07D (removing the old integration and
 `GITHUB_CLIENT_*` once the legacy report is empty; user decision 2026-12-08).

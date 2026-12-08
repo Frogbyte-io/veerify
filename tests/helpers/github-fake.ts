@@ -167,10 +167,10 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     hooks.push({ match, run, after: true })
   }
 
-  let currentAs = 'none'
-  function json(status: number, body: unknown, headers: Record<string, string> = {}) {
+  /** A response; rate-limit headers go only to calls made `as` the token they are set for (per call, never shared). */
+  function baseJson(as: string, status: number, body: unknown, headers: Record<string, string> = {}) {
     const all: Record<string, string> = { 'content-type': 'application/json', ...headers }
-    if (rateLimit && (!rateLimitFor || rateLimitFor === currentAs)) {
+    if (rateLimit && (!rateLimitFor || rateLimitFor === as)) {
       all['x-ratelimit-limit'] = String(rateLimit.limit)
       all['x-ratelimit-remaining'] = String(rateLimit.remaining)
       all['x-ratelimit-reset'] = String(rateLimit.reset)
@@ -183,6 +183,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   }
 
   function handle(call: FakeCall, init: RequestInit, actor: { id: number; login: string; avatar_url: string | null }) {
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+      baseJson(call.as, status, body, headers)
     const { method, path } = call
     const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path)
     if (method === 'POST' && mint) {
@@ -405,7 +407,6 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       as,
     }
     calls.push(call)
-    currentAs = as
     const hook = hooks.find((item) => item.match(call))
     if (hook) hooks.splice(hooks.indexOf(hook), 1)
     if (hook && !hook.after) await hook.run(call)
@@ -413,9 +414,13 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     const actor = as.startsWith('user:') ? userRef(as.slice(5)) : BOT
     if (failure) {
       failures.splice(failures.indexOf(failure), 1)
-      if (failure.apply) handle(call, init, actor)
+      if (failure.apply) {
+        // Applied on GitHub, the answer lost: an after-hook still sees the call applied.
+        handle(call, init, actor)
+        if (hook?.after) await hook.run(call)
+      }
       if (failure.status === 0) throw new TypeError('fetch failed')
-      return json(failure.status, { message: 'failed' }, failure.headers ?? {})
+      return baseJson(as, failure.status, { message: 'failed' }, failure.headers ?? {})
     }
     const response = handle(call, init, actor)
     if (hook?.after) await hook.run(call)

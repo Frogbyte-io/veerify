@@ -1,3 +1,5 @@
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import type { GithubAppConfig } from './config'
 import type { GithubAuth } from './http'
 import { installationToken } from './tokens'
@@ -20,8 +22,13 @@ async function betterAuthToken(userId: string): Promise<string | null> {
     const { auth } = await import('~/lib/auth')
     const result = await auth.api.getAccessToken({ body: { providerId: 'github', userId } })
     return typeof result?.accessToken === 'string' && result.accessToken ? result.accessToken : null
-  } catch {
-    // No GitHub account, no token stored, or the refresh failed: the installation token writes instead.
+  } catch (error) {
+    // No GitHub account, no token stored, or the refresh failed: the installation token writes instead. Logged by name
+    // and code only (never a token or message), so failing user tokens show up.
+    createLogger('github').warn('GitHub user token unavailable; writing with the installation token', {
+      userId,
+      ...safeErrorFields(error),
+    })
     return null
   }
 }

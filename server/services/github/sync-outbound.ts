@@ -58,7 +58,13 @@ import { mergeComment } from './merge'
 import { assertLeaseIn, enqueueSyncOp, holdLease, type SyncOpRow } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId } from './people'
 import { lockWorkspaceRepositories } from './repo-lock'
-import { attemptListingSince, attemptMarkerOf, stripAttemptMarker, withAttemptMarker } from './attempts'
+import {
+  attemptListingSince,
+  attemptMarkerOf,
+  stripAttemptMarker,
+  withAttemptMarker,
+  writtenByAttempt,
+} from './attempts'
 import { applyAsInstallation } from './sync-apply'
 import {
   applyCommentEvent,
@@ -736,7 +742,9 @@ async function recoverEarlierCreate(
     attemptListingSince(link.createAttemptAt!)
   )
   const candidates = issues.filter((item) => !item.pull_request)
-  const ours = candidates.find((item) => attemptMarkerOf(item.body) === link.createAttemptId)
+  const ours = candidates.find(
+    (item) => attemptMarkerOf(item.body) === link.createAttemptId && writtenByAttempt(item, link.createAttemptBy)
+  )
   if (ours) {
     // Its visibility again, after the listing: content listed after a change to private is never applied.
     const confirmed = await verifyRepository(config, sync)
@@ -995,7 +1003,9 @@ async function findPostedComment(
     link.issueNumber!,
     attemptListingSince(row.postAttemptAt)
   )
-  const found = comments.find((item) => attemptMarkerOf(item.body) === row.postAttemptId)
+  const found = comments.find(
+    (item) => attemptMarkerOf(item.body) === row.postAttemptId && writtenByAttempt(item, row.postAttemptBy)
+  )
   if (found) return found
   return complete ? 'absent' : 'unknown'
 }

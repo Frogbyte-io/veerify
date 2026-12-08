@@ -144,8 +144,8 @@ export async function createLabel(ctx: CallContext, repoId: number, name: string
   try {
     await send(ctx, 'POST', `${repoPath(repoId)}/labels`, { name, color })
   } catch (error) {
-    // 422: it exists already (created meanwhile).
-    if ((error as { status?: number }).status !== 422) throw error
+    // 422 is also any other validation failure: only a label that now exists (created meanwhile) counts as done.
+    if ((error as { status?: number }).status !== 422 || !(await labelExists(ctx, repoId, name))) throw error
   }
 }
 

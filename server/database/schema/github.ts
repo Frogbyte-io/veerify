@@ -316,13 +316,13 @@ export const taskGithubComment = pgTable(
       .references(() => taskGithubIssue.id, { onDelete: 'cascade' }),
     /** Null only while `pending`. */
     githubCommentId: bigint('github_comment_id', { mode: 'number' }).unique(),
-    /** `pending` | `linked` | `deleting` (Veerify is deleting it on GitHub) | `deleted` */
+    /** `pending` | `linked` | `deleting` (Veerify is deleting it, or it was hidden while its post was in flight) | `deleted` */
     state: text('state').notNull().default('linked'),
     snapBody: text('snap_body').notNull().default(''),
     remoteUpdatedAt: timestamp('remote_updated_at'),
     /**
-     * While `pending`: when the worker started posting the comment and the GitHub login it posted as; only a comment by
-     * that login, created since then, with the posted text, is adopted as this one.
+     * While `pending`: when the worker started posting the comment, the GitHub login it posted as and the attempt's id
+     * (`post_attempt_id`); only a comment carrying that id's marker and written by that login is adopted as this one.
      */
     postAttemptAt: timestamp('post_attempt_at'),
     postAttemptBy: text('post_attempt_by'),

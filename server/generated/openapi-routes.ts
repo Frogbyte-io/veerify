@@ -19657,7 +19657,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Resolve a GitHub sync conflict",
-      "description": "For fields changed differently in Veerify and on the linked GitHub issue (`github.conflictFields` of the task), keeps Veerify's value (`veerify`), takes GitHub's (`github`), or sets a new one (`edit`, title and description only, written as in Veerify). The task gets the chosen value and the issue is updated to match in the background; if GitHub changed the field again meanwhile, a new conflict is shown. Fields that are no longer in conflict are ignored (409 when none of the given ones are). Project tasks only: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "For fields changed differently in Veerify and on the linked GitHub issue (`github.conflictFields` of the task), keeps Veerify's value (`veerify`), takes GitHub's (`github`), or sets a new one (`edit` with `value`, title and description only, written as in Veerify; `@login` of project members becomes a mention). Taking GitHub's open / closed state changes the status, notifies followers and starts a recurring task's next occurrence. The task gets the chosen value and the issue is updated to match in the background; if GitHub changed the field again meanwhile, a new conflict is shown. Fields that are no longer in conflict are ignored (409 when none of the given ones are). Project tasks only: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "resolveTaskGithubConflict",
       "security": [
         {
@@ -19716,7 +19716,8 @@ export const openapiPaths = {
                       },
                       "value": {
                         "type": "string",
-                        "maxLength": 50000
+                        "maxLength": 50000,
+                        "description": "Required with choice edit (title or description, as written in Veerify); omitted otherwise"
                       }
                     }
                   }
@@ -19743,7 +19744,7 @@ export const openapiPaths = {
           "description": "Project or task not found, or the task has no GitHub issue"
         },
         "409": {
-          "description": "The issue is not syncing, or none of the fields are in conflict"
+          "description": "The issue is not syncing, none of the fields are in conflict, or the GitHub issue moved during the request (retry)"
         }
       }
     }

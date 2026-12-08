@@ -102,7 +102,10 @@ export async function loadGithubConnections(projectId: string): Promise<TaskGith
   }
 }
 
-/** Connections a new issue can be created in: reachable, and allowed to share their issues with the project. */
+/**
+ * Connections offered for a new issue: not access-lost, and allowed to share their issues with the project. (A suspended
+ * installation is not visible here; the create request then answers 409 with that reason.)
+ */
 export function usableGithubConnections(connections: TaskGithubConnection[]): TaskGithubConnection[] {
   return connections.filter((item) => !item.accessLost && item.contentShared)
 }

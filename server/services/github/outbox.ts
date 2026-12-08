@@ -293,12 +293,19 @@ export function retryAt(
 }
 
 /** A failed attempt: counted, scheduled again, with Veerify's own message and the HTTP status. */
-export async function failOp(op: SyncOpRow, input: { message: string; status: number; at: Date }): Promise<void> {
+export async function failOp(
+  op: SyncOpRow,
+  input: { message: string; status: number; at: Date; rateLimited?: boolean }
+): Promise<void> {
   await db
     .update(githubSyncOp)
     .set({
       attempts: op.attempts + 1,
-      notBefore: input.at,
+      // A change queued while this attempt was in flight (a newer revision) keeps its own, earlier due time, unless
+      // GitHub asked to wait (a rate limit): the backoff is for this attempt, not for the edit made meanwhile.
+      notBefore: input.rateLimited
+        ? input.at
+        : sql`case when ${githubSyncOp.revision} = ${op.revision} then ${input.at}::timestamp else least(${input.at}::timestamp, ${githubSyncOp.notBefore}) end`,
       lastError: input.message.slice(0, 500),
       lastStatus: input.status,
       lockedUntil: null,

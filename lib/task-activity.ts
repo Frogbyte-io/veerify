@@ -163,7 +163,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
         ? `moved the GitHub issue to ${String(to)}, a repository this project is not connected to`
         : `moved the GitHub issue to ${String(to)}`
     case 'github_issue_requested':
-      return `created a GitHub issue in ${String(entry.data.repo ?? '')}`.trim()
+      return `requested a GitHub issue in ${String(entry.data.repo ?? '')}`.trim()
     case 'github_conflict_resolved':
       return 'resolved a GitHub sync conflict'
     default:

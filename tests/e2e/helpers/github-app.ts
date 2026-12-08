@@ -252,7 +252,7 @@ function issueRoute(
   }
   if (sub === '/comments' && method === 'POST') {
     const created = {
-      id: Date.now(),
+      id: store.comments.reduce((max, comment) => Math.max(max, comment.id), 0) + 1,
       repo: name,
       issueNumber: issue.number,
       body: body.body,

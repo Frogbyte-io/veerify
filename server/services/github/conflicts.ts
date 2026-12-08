@@ -10,7 +10,13 @@ import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { syncTaskMentions } from '~/server/services/tasks/mentions'
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
-import { assigneeIdsOf, completedAtFor, lastPosition, snapshotOf } from '~/server/services/tasks/tasks'
+import {
+  assigneeIdsOf,
+  completedAtFor,
+  lastPosition,
+  snapshotOf,
+  startNextOccurrence,
+} from '~/server/services/tasks/tasks'
 import { lockGithubIssues } from './issue-lock'
 import { fromGithubMarkdown, githubMentionLogins } from './mapping'
 import { enqueueSyncOp } from './outbox'
@@ -82,7 +88,9 @@ async function valueFor(
     }
     if (field === 'description') {
       if (resolution.value.length > 50_000) fail(400, 'The description is too long')
-      return { description: resolution.value }
+      // The dialog offers the GitHub-form text (`@login`) to edit: mentions of people in the project become mentions
+      // again (Veerify-form mentions typed in are left as they are).
+      return { description: await veerifyMarkdown(tx, row.projectId!, resolution.value) }
     }
     fail(400, `Only the title and the description can be edited`)
   }
@@ -115,8 +123,9 @@ export async function resolveTaskConflict(input: {
   taskId: string
   actorUserId: string
   resolutions: ConflictResolutions
-}): Promise<{ mentionedUserIds: string[] }> {
+}): Promise<{ mentionedUserIds: string[]; statusChanged: boolean }> {
   let mentionedUserIds: string[] = []
+  let statusChanged = false
   // The link may move (a transfer) between reading its address and locking it: then the locks are for the old address
   // and the whole transaction starts over with the new one.
   for (let tries = 0; ; tries++) {
@@ -146,14 +155,14 @@ export async function resolveTaskConflict(input: {
         .from(task)
         .where(and(eq(task.id, input.taskId), eq(task.projectId, input.projectId), isNull(task.deletedAt)))
       if (!row) fail(404, 'Task not found')
-      mentionedUserIds = await applyResolution(tx, input, row, link)
+      ;({ mentionedUserIds, statusChanged } = await applyResolution(tx, input, row, link))
       return false
     })
     if (!moved) break
     if (tries >= 2) fail(409, 'The task’s GitHub issue moved; try again')
   }
   kickSyncOps()
-  return { mentionedUserIds }
+  return { mentionedUserIds, statusChanged }
 }
 
 async function applyResolution(
@@ -161,7 +170,7 @@ async function applyResolution(
   input: { projectId: string; actorUserId: string; resolutions: ConflictResolutions },
   row: TaskRow,
   link: typeof taskGithubIssue.$inferSelect
-): Promise<string[]> {
+): Promise<{ mentionedUserIds: string[]; statusChanged: boolean }> {
   let mentionedUserIds: string[] = []
   const open = row.conflict?.fields ?? {}
   const fields = (Object.keys(input.resolutions) as (keyof ConflictResolutions)[]).filter((field) => open[field])
@@ -203,6 +212,11 @@ async function applyResolution(
       previousBody: row.description,
     })
   }
+  // Into Done like any status change: a recurring task starts its next occurrence.
+  const statusChanged = updated!.status !== row.status
+  if (statusChanged && updated!.status === 'done') {
+    await startNextOccurrence(tx, projectSpace(input.projectId), updated!, input.actorUserId)
+  }
   await enqueueSyncOp(tx, { kind: 'issue_push', taskId: row.id, actorUserId: input.actorUserId })
-  return mentionedUserIds
+  return { mentionedUserIds, statusChanged }
 }
