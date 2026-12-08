@@ -41,6 +41,14 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
 
+## Open follow-ups
+
+- **Dev-server stall in parallel e2e runs** (found 2026-12-07, not pinned down): with all seven Tasks spec files in
+  parallel (7 workers) against `yarn dev`, a first page load took about 46 s (each of a few hundred unbundled modules
+  served in 3-6 s), and some pages never finished loading within 120 s, e.g. a pending `/api/dashboard/bootstrap`
+  request. The production build passes the same runs, so for now full parallel runs use it and `yarn dev` runs use
+  `--workers=2` (`docs/agent/workflows.md`). Next step: a trace of a fully stuck page to see which request hangs.
+
 ## Stage outlines
 
 **01B — Core UI.** Tasks item in the project section of `lib/sidebar-nav.ts` with a Settings sub-item

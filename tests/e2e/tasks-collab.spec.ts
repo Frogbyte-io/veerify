@@ -1,15 +1,19 @@
 import { expect, test, type Page } from '@playwright/test'
 import { loginViaProgrammaticPage } from './helpers/auth'
-import { deleteProjectViaApi } from './helpers/projects'
+import {
+  cleanupTasksTestUsers,
+  createTasksTestUser,
+  PAGE_LOAD,
+  TEST_TIMEOUT,
+  testUserOrganizationIds,
+  type TasksTestUser,
+} from './helpers/tasks-user'
 
 /**
  * Tasks collaboration (Stage 02B): epics, comments with Internal, mentions, feedback links with
  * "Create task" and "Mark linked feedback completed", links and the task mentions toggle.
  * The tests share one project and run serially.
  */
-const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
-const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
-
 const RUN = Date.now()
 const PROJECT_SLUG = `e2e-tasks-collab-${RUN}`
 
@@ -17,10 +21,21 @@ let projectId = ''
 let otherProjectId = ''
 const OTHER_SLUG = `e2e-tasks-collab-b-${RUN}`
 
-test.describe.configure({ mode: 'serial' })
+// API reads pass `maxRetries: 1`: Playwright then retries only ECONNRESET, a keep-alive socket the server closed
+// just as it was reused under parallel load. Writes never retry.
+
+// The Tasks spec files run in parallel against one dev server, so each step is slower than alone.
+test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
+
+let owner: TasksTestUser
+
+// This file's own user and workspace: spec files run in parallel and must not share a user's active workspace.
+test.beforeAll(async ({ browser }) => {
+  owner = await createTasksTestUser(browser, 'collab')
+})
 
 async function login(page: Page) {
-  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  await loginViaProgrammaticPage(page, owner)
   if (projectId) {
     const response = await page.request.post('/api/projects/active', { data: { projectId } })
     expect(response.ok(), await response.text()).toBeTruthy()
@@ -35,13 +50,13 @@ async function createTask(page: Page, data: Record<string, unknown>) {
 
 async function openTask(page: Page, key: string) {
   await page.goto(`/tasks/${key}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-comments')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('task-comments')).toBeVisible({ timeout: PAGE_LOAD })
 }
 
 test.beforeAll(async ({ browser }) => {
   const page = await browser.newPage()
   try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    await loginViaProgrammaticPage(page, owner)
     const created = await page.request.post('/api/projects', {
       data: { name: `E2E Tasks Collab ${RUN}`, slug: PROJECT_SLUG },
     })
@@ -54,16 +69,13 @@ test.beforeAll(async ({ browser }) => {
   }
 })
 
-test.afterAll(async ({ browser }) => {
-  if (!projectId) return
-  const page = await browser.newPage()
-  try {
-    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-    await deleteProjectViaApi(page.request, PROJECT_SLUG)
-    if (otherProjectId) await deleteProjectViaApi(page.request, OTHER_SLUG)
-  } finally {
-    await page.close()
-  }
+test.afterAll(async () => {
+  if (!owner) return
+  // Hard deletes: this file's workspaces (projects, tasks, views, inbox rows) and users (personal tasks too).
+  await cleanupTasksTestUsers({
+    organizationIds: [...(await testUserOrganizationIds(owner.userId))],
+    userIds: [owner.userId],
+  })
 })
 
 test('create an epic, assign a task to it and filter the board by it', async ({ page }) => {
@@ -75,7 +87,7 @@ test('create an epic, assign a task to it and filter the board by it', async ({ 
 
   await page.goto('/tasks/epics', { waitUntil: 'domcontentloaded' })
   // The first page of a fresh dev server can wait for Vite's dependency optimisation.
-  await expect(page.getByTestId('epic-create-title')).toBeVisible({ timeout: 90_000 })
+  await expect(page.getByTestId('epic-create-title')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('epic-create-title').fill('Launch')
   await page.getByTestId('epic-create').click()
   const row = page.locator('[data-testid^="epic-row-"]').filter({ hasText: 'Launch' })
@@ -91,7 +103,7 @@ test('create an epic, assign a task to it and filter the board by it', async ({ 
 
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-card-${inside.key}`).getByTestId('task-card-epic')).toHaveText('Launch', {
-    timeout: 30_000,
+    timeout: PAGE_LOAD,
   })
   await page.getByTestId('tasks-filter-epic').selectOption({ label: `${epicKey} Launch` })
   await expect(page).toHaveURL(/epic=/)
@@ -99,7 +111,7 @@ test('create an epic, assign a task to it and filter the board by it', async ({ 
   await expect(page.getByTestId(`task-card-${outside.key}`)).toHaveCount(0)
 
   await page.goto(`/tasks/epics/${epicKey}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId(`epic-task-${inside.key}`)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId(`epic-task-${inside.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('epic-progress-text')).toHaveText('0 of 1 done')
 })
 
@@ -122,7 +134,7 @@ test('comments can be internal or not', async ({ page }) => {
   const internal = page.locator('[data-testid^="task-comment-"]').filter({ hasText: 'Only for us' })
   await expect(internal.getByTestId('task-comment-internal-badge')).toBeVisible()
 
-  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/comments`)
+  const stored = await page.request.get(`/api/tasks/projects/${projectId}/${task.key}/comments`, { maxRetries: 1 })
   const comments = (await stored.json()).data as { body: string; internal: boolean }[]
   expect(comments.map((c) => [c.body, c.internal])).toEqual([
     ['Visible to the team and later GitHub', false],
@@ -132,7 +144,7 @@ test('comments can be internal or not', async ({ page }) => {
 
 test('typing @ opens the picker and the mention renders as a chip after saving', async ({ page }) => {
   await login(page)
-  const session = await (await page.request.get('/api/auth/session')).json()
+  const session = await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json()
   const me = session.data.user as { id: string; name: string }
   const task = await createTask(page, { title: 'Mention someone' })
   await openTask(page, task.key)
@@ -179,7 +191,7 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   const feedbackId = (await created.json()).data.id as string
 
   await page.goto(`/feedback/${feedbackId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('feedback-create-task')).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('feedback-create-task')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('feedback-create-task').click()
   const linked = page.getByTestId('feedback-linked-tasks').locator('[data-testid^="feedback-linked-task-"]')
   await expect(linked).toHaveCount(1)
@@ -193,7 +205,7 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   await expect(page).toHaveURL(new RegExp(`project=${projectId}`))
 
   await expect(page.getByTestId(`task-feedback-${feedbackId}`)).toContainText(`Dark mode please ${RUN}`, {
-    timeout: 30_000,
+    timeout: PAGE_LOAD,
   })
   await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
   await page.getByTestId('task-status').selectOption('done')
@@ -201,7 +213,7 @@ test('Create task on a feedback post links it, and Done offers to complete the p
   await expect(page.getByTestId(`task-feedback-status-${feedbackId}`)).toHaveText('Completed')
   await expect(page.getByTestId('task-complete-feedback-prompt')).toHaveCount(0)
 
-  const post = await page.request.get(`/api/feedback/${feedbackId}`)
+  const post = await page.request.get(`/api/feedback/${feedbackId}`, { maxRetries: 1 })
   expect((await post.json()).data.status).toBe('completed')
 
   // Another post can be found and linked with the keyboard only.
@@ -252,7 +264,7 @@ test('notification settings offer a task mentions toggle', async ({ page }) => {
   await login(page)
   await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
   const toggle = page.getByTestId('pref-task-mentions')
-  await expect(toggle).toBeVisible({ timeout: 30_000 })
+  await expect(toggle).toBeVisible({ timeout: PAGE_LOAD })
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   // The page also saves the browser timezone for reminders: wait for this toggle's own save.
   const saved = page.waitForResponse(
@@ -263,10 +275,8 @@ test('notification settings offer a task mentions toggle', async ({ page }) => {
   )
   await toggle.click()
   expect((await saved).ok()).toBeTruthy()
-  const prefs = await (await page.request.get('/api/notifications/preferences')).json()
+  const prefs = await (await page.request.get('/api/notifications/preferences', { maxRetries: 1 })).json()
   expect(prefs.data.taskMentions).toBe(false)
-  // Leave the shared test user as it was.
-  await page.request.put('/api/notifications/preferences', { data: { taskMentions: true } })
 })
 
 /** Client-side navigation, so the task page instance is kept when only the query changes. */
@@ -292,31 +302,33 @@ test('changing only ?project= on a task page loads that project task and saves t
 
   // A task id is a valid ref too, so these URLs share one path and differ only in the project.
   await page.goto(`/tasks/${inA.id}?project=${projectId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-title')).toHaveValue('Task in A', { timeout: 60_000 })
+  await expect(page.getByTestId('task-title')).toHaveValue('Task in A', { timeout: PAGE_LOAD })
   await routerPush(page, `/tasks/${inA.id}?project=${otherProjectId}`)
-  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-title')).toHaveCount(0)
 
   await page.goto(`/tasks/${inB.id}?project=${projectId}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: PAGE_LOAD })
   await routerPush(page, `/tasks/${inB.id}?project=${otherProjectId}`)
-  await expect(page.getByTestId('task-title')).toHaveValue('Task in B', { timeout: 30_000 })
+  await expect(page.getByTestId('task-title')).toHaveValue('Task in B', { timeout: PAGE_LOAD })
 
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH')
   await page.getByTestId('task-title').fill('Task in B, renamed')
   await page.getByTestId('task-title').press('Enter')
   const response = await saved
   expect(response.url()).toContain(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
-  const stored = await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)
+  const stored = await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`, { maxRetries: 1 })
   expect((await stored.json()).data.title).toBe('Task in B, renamed')
 
   // A delete dialog left open does not survive the switch, so it cannot delete the next task.
   await page.getByTestId('task-delete').click()
   await expect(page.getByTestId('task-delete-confirm')).toBeVisible()
   await routerPush(page, `/tasks/${inB.id}?project=${projectId}`)
-  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('task-not-found')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-delete-confirm')).toHaveCount(0)
-  expect((await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`)).ok()).toBeTruthy()
+  expect(
+    (await page.request.get(`/api/tasks/projects/${otherProjectId}/${inB.id}`, { maxRetries: 1 })).ok()
+  ).toBeTruthy()
 })
 
 test('a title edit queued behind a pending save is still saved after leaving the page', async ({ page }) => {
@@ -338,10 +350,14 @@ test('a title edit queued behind a pending save is still saved after leaving the
   await title.press('Enter')
 
   await page.getByRole('link', { name: 'Back to tasks' }).click()
-  await expect(page.getByTestId('tasks-page')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('tasks-page')).toBeVisible({ timeout: PAGE_LOAD })
   await held[0]!.continue()
 
   await expect
-    .poll(async () => (await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`)).json()).data.title)
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`, { maxRetries: 1 })).json()).data
+          .title
+    )
     .toBe('Second edit')
 })
