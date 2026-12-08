@@ -129,11 +129,18 @@ test('a down monitor shows an open incident that members can acknowledge', async
   })
   expect(created.status()).toBe(201)
   const monitorId = (await created.json()).data.id as string
-  // Not overdue until the interval has passed: backdate the monitor instead of waiting a real minute.
+  // Not overdue until the interval has passed: instead of waiting a real minute, move the stored
+  // creation time back by just over the interval (60s, no grace). First check the API stored "now",
+  // so a future-dated createdAt or extra grace in the check would still fail this test.
   // (The overdue arithmetic itself is unit-tested in tests/status-evaluate.test.ts.)
+  const [stored] = await db
+    .select({ createdAt: statusMonitor.createdAt })
+    .from(statusMonitor)
+    .where(eq(statusMonitor.id, monitorId))
+  expect(Math.abs(Date.now() - stored!.createdAt.getTime())).toBeLessThan(15_000)
   await db
     .update(statusMonitor)
-    .set({ createdAt: new Date(Date.now() - 2 * 60_000) })
+    .set({ createdAt: new Date(stored!.createdAt.getTime() - 61_000) })
     .where(eq(statusMonitor.id, monitorId))
   const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
   expect(check.ok(), await check.text()).toBeTruthy()
