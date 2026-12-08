@@ -23,13 +23,13 @@ feature:
   - `routeIssue()` (label filter, default, Tasks on) and the DB resolver Stage 07 calls;
   - `installation_repositories` events mark connections whose repo was removed;
   - the repositories section of the GitHub card.
-- **06C — login on the App, old integration removed** (`agent/TASKS-06C-github-login`, stacked on 06B):
+- **06C — login on the App** (`agent/TASKS-06C-github-login`, stacked on 06B):
   - "Sign in with GitHub" on the App's client (`GITHUB_APP_CLIENT_*`), better-auth OAuth token encryption and a
     backfill that encrypts existing plaintext tokens;
   - Connect / Disconnect GitHub in Settings, `user.githubId` / `githubLogin` filled in, the
     `github_app_authorization` revoke event;
-  - the old integration removed: `github_integration`, the old `github_issue_link`, its routes, utils, tests, the
-    Feedback settings GitHub tab, the feedback "Create GitHub issue" action, and `GITHUB_CLIENT_*`.
+  - the old feedback GitHub integration (`github_integration`, `GITHUB_CLIENT_*`) stays (user decision); Stage 07
+    ports issue creation from feedback onto the App and then removes it.
 
 **Tech Stack:** Nuxt 3 server (h3), Drizzle ORM + Postgres 17, zod v4, better-auth 1.5, vitest (unit +
 `tests/integration` with a mocked `fetch`), Playwright, Options API pages and components.
@@ -69,8 +69,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     for installations no workspace has linked yet. The link transaction inserts-or-locks it: deleted → refused
     (`removed`); a suspend or unsuspend reported after the flow read GitHub wins over that read. A webhook that comes
     while a link is being written waits on the same row and then applies to the linked row.
-  - The old `github_integration` / `github_issue_link` stay until 06C drops them in one migration (the new
-    `github_issue_link` shape is Stage 07's, so the name is free by then).
+  - The old `github_integration` / `github_issue_link` stay through 06C (user decision); Stage 07 removes them once
+    issue creation from feedback runs on the App (the new `github_issue_link` shape is Stage 07's).
 - **Install flow (interactive session, workspace owner/admin only):**
   1. `POST /api/workspace/github/install` takes the `organizationId` the page shows (never the session's active
      workspace, which another tab can switch), checks the caller administers that workspace, binds it into the state,
@@ -165,15 +165,13 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     sign-in isn't available on this server" (`runtimeConfig.public.githubLogin`, decided 2026-12-07), and GitHub
     users sign in with a magic link or password reset on the same email; no account is lost. The deploy
     note in `docs/github-app.md` says to set the App env first.
-  - `account.encryptOAuthTokens: true`; better-auth still reads plaintext rows, and a backfill
-    (`scripts/encrypt-oauth-tokens.ts`, run by `yarn db:migrate` like the domain backfill, idempotent) encrypts
-    existing access, refresh and id tokens in place.
+  - `account.encryptOAuthTokens: true`; better-auth still reads plaintext rows, and an idempotent backfill at
+    server start encrypts existing access, refresh and id tokens in place (details in the 06C decisions).
   - The `github_app_authorization` `revoked` event deletes the stored tokens of that GitHub user (they stay able to
     sign in; Stage 07 falls back to the installation token).
   - Old OAuth-app tokens are not migrated: they belong to another client and are replaced on next sign-in.
-- **Old integration removal (06C):** design.md says it has no users; one migration drops both tables. The feedback
-  "Create GitHub issue" action and the GitHub column of the feedback CSV export go away until Stage 07 brings back
-  "Create task + issue" through `task_feedback_link` → `github_issue_link`.
+- **Old integration (feedback → GitHub issues):** kept by 06C (user decision); Stage 07 ports it onto the App and
+  then removes it (see Stage 07 below).
 
 ## Decisions on the open questions (2026-12-07)
 
@@ -232,8 +230,8 @@ development if you want to try it locally). Never commit any of these values.
    - `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`;
    - `GITHUB_APP_PRIVATE_KEY` — the `.pem` content with newlines written as `\n`, or `base64 -w0 key.pem`;
    - `GITHUB_APP_WEBHOOK_SECRET` — the webhook secret from step 1.
-4. **When 06C deploys:** remove `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, and delete the old OAuth app on GitHub
-   once GitHub sign-in works on the App.
+4. **When 06C deploys:** keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: only sign-in moves
+   to the App; the feedback GitHub integration keeps using the old app until Stage 07 retires it.
 5. **Local development:** a dev App with `http://localhost:3000/...` callback and setup URLs, and a tunnel for the
    webhook (for example `smee.io` or Tailscale Funnel) pointing at `/api/github/app/webhook`.
 
@@ -412,16 +410,81 @@ test `tests/github-app-config.test.ts`.
 - [ ] Admin connects a repository from the picker (search), sets a label filter, makes another default, disconnects;
       a member sees the list read-only; a repository removed on GitHub (signed webhook) shows "Access lost".
 
-# Part 06C — login on the App, old integration removed (`agent/TASKS-06C-github-login`, stacked on 06B)
+# Part 06C — login on the App (`agent/TASKS-06C-github-login`, stacked on 06B)
 
-Outline; detailed when 06B is reviewed.
+## 06C decisions (builder's call, recorded here)
 
-- `lib/auth.ts`: GitHub provider on `GITHUB_APP_CLIENT_*`, `account.encryptOAuthTokens`, `mapProfileToUser` filling
-  `githubId` / `githubLogin`; `scripts/encrypt-oauth-tokens.ts` in `db:migrate`; without the App env, login and signup
-  show the button disabled with "GitHub sign-in isn't available on this server".
-- Settings → Security: Connected accounts (Connect / Disconnect GitHub through better-auth account linking).
-- Webhook: `github_app_authorization.revoked`.
-- Remove the old integration (tables, routes, utils, tests, Feedback settings GitHub tab, Create GitHub issue,
-  export column, `GITHUB_CLIENT_*`, docs).
-- Tests: an existing GitHub account row signs in to the same user (mocked GitHub), the backfill encrypts and is
-  idempotent, Playwright for Connected accounts and the disabled button with its note.
+- **One App config for login too.** `lib/auth.ts` registers better-auth's GitHub provider with the App's client id
+  and secret only when the whole App config is valid (`readGithubAppConfig()`, the same six variables); otherwise no
+  GitHub provider exists. Sign-in no longer reads `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`; they and the old
+  OAuth app stay through Stage 07 for the feedback GitHub integration.
+- **The pages ask the server.** `GET /api/public/auth/providers` (public, no data beyond `{ github: boolean }`) tells
+  login, signup and Settings whether GitHub sign-in works, at runtime (a prebuilt image picks up its env). Without it
+  the button stays, disabled, with "GitHub sign-in isn't available on this server" (decided).
+- **Existing GitHub users keep their Veerify user.** better-auth looks the account up by `providerId = 'github'` and
+  `accountId` = the numeric GitHub user id before anything else, and the App's OAuth answers with the same id as the
+  old OAuth app. Covered by an integration test that signs in through better-auth's real callback (mocked GitHub)
+  with an account row the old app wrote (plaintext token) and a changed GitHub email.
+- **Token encryption: better-auth's own (`account.encryptOAuthTokens: true`)** (approved by the user 2026-12-08), keyed
+  from `BETTER_AUTH_SECRET`. Key versions come from env (`BETTER_AUTH_SECRET_VERSION`, `BETTER_AUTH_SECRET_PREV` with
+  `BETTER_AUTH_SECRET_PREV_VERSION`, `server/utils/auth-secrets.ts`) so a key keeps its version across rotation; a
+  previous secret without an explicit current version is refused at startup. Not `server/utils/secrets.ts`
+  (`SECRETS_ENCRYPTION_KEY`): better-auth itself reads, refreshes and rewrites these tokens (sign-in, `getAccessToken`
+  for Stage 07), so they must be in the format it decrypts. better-auth still reads plaintext rows.
+- **Backfill:** `server/services/auth/oauth-token-backfill.ts` encrypts plaintext access, refresh and id tokens of
+  `account` rows in place with better-auth's own encryption, 100 rows at a time, each with a compare-and-set update
+  (only if the stored value is still the plaintext it read), so concurrent app instances and reruns are safe. A
+  token already encrypted (better-auth's envelope, or its legacy hex format) is skipped. A Nitro plugin runs it once
+  at server start, in the background; it logs a fixed message and counts only (a failed write's error message, which carries the
+  bound tokens, is never logged). (Not in `yarn db:migrate`: the auth config
+  needs the Nuxt aliases that the migration scripts do not load.)
+- **Tokens stay on the server:** better-auth's HTTP endpoints `/get-access-token` and `/refresh-token` are disabled
+  (`disabledPaths`), so no browser can read or refresh a user's GitHub tokens; server code (Stage 07) uses
+  `auth.api.getAccessToken`, which the block does not affect.
+- **One GitHub identity, one Veerify user:** a partial unique index on `account (provider_id, account_id) where
+provider_id = 'github'` (migration `0093`), so racing OAuth callbacks cannot link one GitHub id twice. Migration
+  `0092` (custom SQL) runs first and stops with an explanation and a query to list them if duplicates already exist.
+- **No implicit linking** (`accountLinking.disableImplicitLinking`): a GitHub sign-in whose verified email matches a
+  Veerify user without a GitHub account is refused, not linked; linking only happens explicitly from Settings. This
+  also means a password user who never connected GitHub cannot start using "Sign in with GitHub" without connecting
+  it in Settings first.
+- **Connected accounts** (Settings → Security): shows whether GitHub is connected (with the GitHub login), Connect
+  (better-auth `linkSocial`, back to Settings) and Disconnect (`unlinkAccount`; better-auth refuses to remove the last
+  way to sign in). Linking a GitHub account whose email differs from the Veerify email is allowed
+  (`allowDifferentEmails`): the user is signed in and consents on GitHub.
+- **`user.githubId` / `githubLogin`:** whenever a GitHub account is created, linked from Settings or signs in,
+  `githubId` follows the account row and `githubLogin` comes from the profile better-auth's GitHub provider read on
+  github.com in that same callback (handed over by `mapProfileToUser`, keyed by the GitHub id); no token is sent
+  anywhere else, also not to a `GITHUB_API_URL` override; both are cleared when it is unlinked.
+- **`github_app_authorization` `revoked`:** the webhook clears the stored tokens of that GitHub user's account rows
+  (the user can still sign in; Stage 07 falls back to the installation token).
+- **Old feedback integration kept (user decision 2026-12-08):** "We still want to be able to automatically create GitHub
+  issues from feedback." 06C does not remove `github_integration` / the old `github_issue_link`, their routes, the
+  Feedback settings GitHub tab, the feedback list and CSV GitHub column or auto-created issues. That integration keeps
+  using the old OAuth app (`GITHUB_CLIENT_*`, callback `/api/auth/callback/github/integration`); only sign-in moves to
+  the App. Stage 07 ports it (below) and only then removes it.
+
+### Deploy steps (also in `docs/github-app.md`)
+
+1. Register the App and set the six `GITHUB_APP_*` variables (06A) — before or with the 06C deploy.
+2. Add the App's sign-in callback (`/api/auth/callback/github`) to its Callback URLs.
+3. If the deployment already sets `BETTER_AUTH_SECRET_PREV`, set `BETTER_AUTH_SECRET_VERSION=1` and
+   `BETTER_AUTH_SECRET_PREV_VERSION=0` before deploying (the app refuses to start otherwise); version 2 is only for
+   actually replacing the current key later.
+4. Deploy 06C. GitHub users sign in on the App; GitHub asks them to authorize once. Tokens are encrypted at start.
+5. Keep `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` and the old OAuth app: the feedback GitHub integration still uses
+   them. Stage 07 retires them.
+
+# Stage 07 — what it inherits from Stage 06 (user decision 2026-12-08)
+
+The old feedback GitHub integration stays until Stage 07 has replaced it:
+
+1. **Auto-create a GitHub issue from feedback on the App:** a per-project setting next to the 06B repository
+   connections (which connected repository new feedback goes to, and whether to create issues automatically), issues
+   created with the installation token (or the acting user's token), linked through `task_feedback_link` →
+   `github_issue_link` or an equivalent feedback link.
+2. **Migrate the old settings:** for each `github_integration` row, find the matching repository among the
+   workspace's installations, create the connection and the auto-create setting, and carry the existing feedback ↔
+   issue links over; projects whose repository the App cannot reach are reported, not dropped.
+3. **Only then remove** the old integration: `github_integration`, the old `github_issue_link`, its routes and UI,
+   `GITHUB_CLIENT_*`, and tell deployments to delete the old OAuth app.

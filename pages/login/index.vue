@@ -4,10 +4,7 @@
       <div class="grid gap-5">
         <!-- Social Sign In Buttons -->
         <div class="flex flex-col gap-3">
-          <Button type="button" variant="outline" class="w-full" :disabled="isLoading" @click="handleGitHubSignIn">
-            <Icon name="lucide:github" class="w-4 h-4" />
-            Continue with GitHub
-          </Button>
+          <AuthGithubButton :disabled="isLoading" @click="handleGitHubSignIn" />
         </div>
 
         <!-- Divider -->

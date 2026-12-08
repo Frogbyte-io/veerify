@@ -7,6 +7,13 @@ import * as schema from '../server/database/schema/index'
 import { isReservedSlug } from '../server/utils/reserved-slugs'
 import { claimImportedActivityInBackground, isVerificationPath } from '../server/services/imports/claim'
 import { restoreLastContext } from '../server/utils/last-context'
+import { betterAuthSecrets } from '../server/utils/auth-secrets'
+import { readGithubAppConfig } from '../server/services/github/config'
+import {
+  forgetGithubIdentity,
+  recordGithubIdentity,
+  rememberGithubProfile,
+} from '../server/services/auth/github-identity'
 import {
   sendEmailVerificationEmail,
   sendMagicLinkEmail,
@@ -61,6 +68,11 @@ if (!betterAuthSecret) {
   throw new Error('BETTER_AUTH_SECRET is required in production')
 }
 
+// "Sign in with GitHub" runs on the Veerify GitHub App's OAuth client (docs/github-app.md), and only when the whole
+// App config is valid. Existing GitHub users keep their Veerify user: better-auth finds their account row by the
+// numeric GitHub user id (`account.accountId`), which is the same for the App as it was for the old OAuth app.
+const githubApp = readGithubAppConfig()
+
 function resolveInvitationBaseUrl(request?: Request) {
   if (request?.url) {
     try {
@@ -109,15 +121,9 @@ export const auth = betterAuth({
   // `secret` is kept as legacy fallback for decrypting bare-hex payloads created before 1.5.
   // New data is encrypted using the envelope format defined by `secrets` below.
   secret: betterAuthSecret,
-  // Versioned secrets for non-destructive rotation.
-  // First entry = current key (encrypts all new data).
-  // Remaining entries = decryption-only (previous key versions).
-  // To rotate: generate a new secret, set it as BETTER_AUTH_SECRET, move the old one to
-  // BETTER_AUTH_SECRET_PREV, then bump the version numbers here.
-  secrets: [
-    { version: 1, value: betterAuthSecret },
-    ...(process.env.BETTER_AUTH_SECRET_PREV ? [{ version: 0, value: process.env.BETTER_AUTH_SECRET_PREV }] : []),
-  ],
+  // Versioned secrets for non-destructive rotation: each key keeps its version for as long as data encrypted with it
+  // exists (OAuth tokens, two-factor secrets). Versions come from env; rotation steps in server/utils/auth-secrets.ts.
+  secrets: betterAuthSecrets(betterAuthSecret),
   database: drizzleAdapter(db, {
     provider: 'pg',
     schema: {
@@ -140,7 +146,12 @@ export const auth = betterAuth({
   // Fire-and-forget: a failed claim is logged and never blocks sign-up or verification. The claim is idempotent.
   // Workspace membership changes go through /api/orgs/{slug}/... (server/services/organization-membership.ts), which
   // applies stricter rules under a workspace lock; Better-Auth's own write endpoints would bypass both.
+  // OAuth tokens never reach a browser: `/get-access-token` and `/refresh-token` return a user's decrypted access token
+  // (and refresh it) over HTTP. Server code still uses them through `auth.api.getAccessToken` /
+  // `auth.api.refreshToken`, which bypass the router this list applies to.
   disabledPaths: [
+    '/get-access-token',
+    '/refresh-token',
     '/organization/invite-member',
     '/organization/update-member-role',
     '/organization/remove-member',
@@ -159,6 +170,16 @@ export const auth = betterAuth({
     },
     // A new sign-in starts where the user left off: the workspace and project (or All projects) they
     // used last. server/utils/project-context.ts validates and repairs it on first use.
+    // `user.githubId` follows the user's GitHub account row (server/services/auth/github-identity.ts).
+    account: {
+      create: { after: async (account) => recordGithubIdentity(account) },
+      update: {
+        after: async (account) => {
+          if (account.providerId && account.accountId && account.userId) await recordGithubIdentity(account)
+        },
+      },
+      delete: { after: async (account) => forgetGithubIdentity(account) },
+    },
     session: {
       create: {
         before: async (newSession) => {
@@ -166,6 +187,29 @@ export const auth = betterAuth({
           return restored ? { data: restored } : undefined
         },
       },
+    },
+  },
+  user: {
+    additionalFields: {
+      // Filled from the GitHub profile on sign-up with GitHub; never from client input.
+      githubId: { type: 'string', required: false, input: false },
+      githubLogin: { type: 'string', required: false, input: false },
+    },
+  },
+  account: {
+    // OAuth access, refresh and id tokens are stored encrypted with better-auth's versioned secrets (`secrets`
+    // below, from BETTER_AUTH_SECRET); better-auth still reads rows written before this, and
+    // server/plugins/encrypt-oauth-tokens.ts encrypts those at start.
+    encryptOAuthTokens: true,
+    accountLinking: {
+      enabled: true,
+      // Never link a GitHub identity to an existing user because the emails match (an account pre-registered under
+      // someone's email would otherwise receive their GitHub sign-in). Linking only happens explicitly, by the
+      // signed-in user, from Settings → Security (better-auth `linkSocial`).
+      disableImplicitLinking: true,
+      // Settings → Security links a GitHub account to the signed-in user, who consents on GitHub; its email may
+      // differ from the Veerify email.
+      allowDifferentEmails: true,
     },
   },
   session: {
@@ -203,12 +247,20 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     afterEmailVerification: async (user) => claimImportedActivityInBackground(user),
   },
-  socialProviders: {
-    github: {
-      clientId: process.env.GITHUB_CLIENT_ID as string,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET as string,
-    },
-  },
+  socialProviders: githubApp
+    ? {
+        github: {
+          clientId: githubApp.clientId,
+          clientSecret: githubApp.clientSecret,
+          // Called with the profile GitHub returned in every callback (sign-in and Connect GitHub): remember its
+          // login for the account hooks of that callback, which have no profile.
+          mapProfileToUser: (profile) => {
+            rememberGithubProfile(profile)
+            return { githubId: String(profile.id), githubLogin: profile.login }
+          },
+        },
+      }
+    : {},
   plugins: [
     organization({
       allowUserToCreateOrganization: true,

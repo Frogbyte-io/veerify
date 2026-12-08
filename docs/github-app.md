@@ -2,7 +2,7 @@
 
 Veerify talks to GitHub through one GitHub App. A workspace admin installs it on a GitHub account or organization from
 **Workspace settings → GitHub**; project admins then connect repositories to projects (Stage 06B), and tasks sync with
-issues (Stage 07). From Stage 06C, "Sign in with GitHub" also runs on this App.
+issues (Stage 07). "Sign in with GitHub" and Settings → Security → Connected accounts run on this App too.
 
 Plan and decisions: `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`. Code: `server/services/github/`.
 
@@ -78,6 +78,53 @@ from the installation's settings on GitHub. Uninstalling or suspending on GitHub
 Known limitation: on the confirmation page path, GitHub checks the user's admin rights on the account once, when they
 press Continue. If those rights are removed on GitHub in the few minutes before they press Connect, the link still
 goes through (the install flow expires after 15 minutes).
+
+## Sign in with GitHub
+
+The login and signup pages and **Settings → Security → Connected accounts** use the App's OAuth client (better-auth's
+GitHub provider, callback `/api/auth/callback/github`). Without a valid App config the GitHub button stays, disabled,
+with "GitHub sign-in isn't available on this server".
+
+- A user is matched to GitHub by the numeric GitHub user id, never by email, so people who signed in with the old
+  GitHub OAuth app keep their Veerify user (GitHub asks them to authorize the App once).
+- OAuth tokens are stored encrypted with better-auth's versioned secrets (`BETTER_AUTH_SECRET`). Each key keeps its
+  version (see "Secret key versions" below, also for deployments that already set `BETTER_AUTH_SECRET_PREV`). Tokens
+  stored in plaintext before are encrypted by a background job each server start launches (it does not hold up
+  startup, so they can stay plaintext for a short while after the server is ready; idempotent; logs counts only).
+- A GitHub sign-in is never linked to an existing Veerify user because the emails match: people connect GitHub
+  themselves in Settings → Security. One GitHub account belongs to one Veerify user (unique index).
+- Revoking the App's authorization on GitHub deletes the stored tokens of that user (webhook
+  `github_app_authorization`).
+
+### Secret key versions (upgrading)
+
+From this version, `BETTER_AUTH_SECRET` keys carry explicit versions (`BETTER_AUTH_SECRET_VERSION`, default 1, and
+`BETTER_AUTH_SECRET_PREV_VERSION`, default one below), because encrypted data records the version of its key.
+
+- **No `BETTER_AUTH_SECRET_PREV` set today:** nothing to do (the key is version 1).
+- **`BETTER_AUTH_SECRET_PREV` already set** (an earlier rotation): the app refuses to start until versions are set.
+  Keep both secrets and set `BETTER_AUTH_SECRET_VERSION=1` and `BETTER_AUTH_SECRET_PREV_VERSION=0` before deploying:
+  those are the versions their data already carries. Do not apply the rotation recipe to this pair.
+- **Replacing the key later:** move the current secret to `BETTER_AUTH_SECRET_PREV` with its version
+  (`BETTER_AUTH_SECRET_PREV_VERSION`), set the new secret and raise `BETTER_AUTH_SECRET_VERSION` by one (2 the first
+  time).
+
+### Moving sign-in off the old GitHub OAuth app
+
+Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`). That app also
+runs the feedback GitHub integration (Feedback settings → GitHub, issues created from feedback), which stays on it
+until Stage 07 moves it onto the App. To switch sign-in:
+
+1. Register the App and set the six `GITHUB_APP_*` variables (above), with `/api/auth/callback/github` among its
+   Callback URLs. Do this before or together with deploying the version where sign-in uses the App.
+2. Deploy. GitHub users sign in through the App; GitHub asks each of them once to authorize it. Their account rows are
+   found by GitHub user id, so nobody gets a second Veerify user.
+3. **Keep** `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and **do not delete the old OAuth app**: the feedback
+   integration still uses them (its callback is `/api/auth/callback/github/integration`). Only Stage 07, once issue
+   creation from feedback runs on the App and the old settings are migrated, retires the old app.
+
+If the deploy happens without the App variables, GitHub sign-in is disabled until they are set; GitHub users can sign
+in with a magic link or "Forgot password" on the same email in the meantime.
 
 ## Repositories and routing
 

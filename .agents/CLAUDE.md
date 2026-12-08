@@ -188,7 +188,8 @@ Better-Auth (lib/auth.ts)
 - Initialised with `betterAuth()` using the Drizzle adapter
 - Tables mapped: `user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`, `twoFactor`
 - `emailAndPassword` enabled with hooks for `sendVerificationEmail` and `sendResetPassword`
-- OAuth (GitHub) is stubbed but commented out — uncomment and add `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` env vars to enable
+- GitHub sign-in runs on the Veerify GitHub App's OAuth client (`GITHUB_APP_*`, `docs/github-app.md`); without a valid
+  App config the provider is off and the button is disabled. OAuth tokens are stored encrypted (`encryptOAuthTokens`).
 - Plugins: `organization` and `twoFactor`
 
 ### Client Side — `lib/auth-client.ts`
@@ -256,7 +257,9 @@ Projects post events to Discord through incoming webhooks (Project settings → 
 
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
 `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code in `server/services/github/`, tables in
-`server/database/schema/github.ts`. The old per-project OAuth integration (`github_integration`) goes away in Stage 06C.
+`server/database/schema/github.ts`. GitHub sign-in uses the same App (`lib/auth.ts`). The older feedback GitHub
+integration (`github_integration`, `GITHUB_CLIENT_*`, Feedback settings → GitHub) stays until Stage 07 moves issue
+creation from feedback onto the App.
 
 - Env `GITHUB_APP_*` (six variables): all set and valid, or GitHub is off (`requireGithubApp()` answers 503).
 - An installation is linked to a workspace only by the verified install flow (`installations.ts`): never from an id

@@ -3113,7 +3113,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App webhook receiver",
-      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation` and `installation_repositories`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
+      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories` and `github_app_authorization`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
       "operationId": "githubAppWebhook",
       "parameters": [
         {
@@ -12309,6 +12309,21 @@ export const openapiPaths = {
         },
         "409": {
           "description": "All projects needs two or more projects the caller can open"
+        }
+      }
+    }
+  },
+  "/api/public/auth/providers": {
+    "get": {
+      "tags": [
+        "Auth"
+      ],
+      "summary": "Sign-in providers available on this server",
+      "description": "Whether \"Sign in with GitHub\" works on this server (it needs the Veerify GitHub App to be set up). The login, signup and settings pages use it to show the GitHub button enabled or disabled. Public, no authentication.\n",
+      "operationId": "getAuthProviders",
+      "responses": {
+        "200": {
+          "description": "{ success: true, data: { github: boolean } }"
         }
       }
     }

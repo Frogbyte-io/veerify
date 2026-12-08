@@ -3,6 +3,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { account } from '../../server/database/schema/auth'
 import {
   githubInstallation,
   githubInstallationState,
@@ -208,6 +209,41 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
     expect(
       await db.select().from(githubInstallation).where(eq(githubInstallation.installationId, unlinked))
     ).toHaveLength(0)
+  })
+
+  it('drops the stored tokens of a GitHub user who revoked the App’s authorization', async () => {
+    const githubUserId = linked + 500
+    const rowId = randomUUID()
+    await db.insert(account).values({
+      id: rowId,
+      accountId: String(githubUserId),
+      providerId: 'github',
+      userId: fx.memberId,
+      accessToken: 'encrypted-access',
+      refreshToken: 'encrypted-refresh',
+      idToken: 'encrypted-id',
+      accessTokenExpiresAt: new Date(),
+      refreshTokenExpiresAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    const other = { ...(await db.select().from(account).where(eq(account.id, rowId)))[0] }
+    await expect(
+      deliver('github_app_authorization', { action: 'revoked', sender: { id: githubUserId + 1, login: 'someone' } })
+    ).resolves.toBe('processed')
+    expect((await db.select().from(account).where(eq(account.id, rowId)))[0].accessToken).toBe(other.accessToken)
+
+    await deliver('github_app_authorization', { action: 'revoked', sender: { id: githubUserId, login: 'octo' } })
+    const [row] = await db.select().from(account).where(eq(account.id, rowId))
+    expect(row).toMatchObject({
+      accessToken: null,
+      refreshToken: null,
+      idToken: null,
+      accessTokenExpiresAt: null,
+      refreshTokenExpiresAt: null,
+    })
+    // The account itself stays: the user can still sign in with GitHub.
+    expect(row.accountId).toBe(String(githubUserId))
   })
 
   it('acknowledges issue events without storing them', async () => {
