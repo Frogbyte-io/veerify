@@ -142,7 +142,8 @@ const ids = {
 }
 const keys = { server: '', off: '' }
 let ipCounter = 0
-const nextIp = () => `203.0.113.${(ipCounter++ % 250) + 1}-${runId}`
+// A real IP (the client-IP parser ignores anything else), unique per run via the run id.
+const nextIp = () => `2001:db8:${runId.slice(0, 4)}:${runId.slice(4, 8)}::${(ipCounter++).toString(16)}`
 const email = (label: string) => `${label}-${randomUUID().slice(0, 6)}@reader.example.test`
 
 interface CallOptions {

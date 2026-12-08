@@ -39,7 +39,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createLogger } from '~/server/utils/logger'
-import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
+import { getClientIp } from '~/server/utils/client-ip'
+import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse } from '~/server/utils/response'
 import {
   cleanMetadata,
