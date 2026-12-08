@@ -1,0 +1,37 @@
+import { eq } from 'drizzle-orm'
+import type { db } from '~/server/database/drizzle'
+import { taskCounter } from '~/server/database/schema/tasks'
+
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Next task number for a project, gap-free under concurrency (same algorithm as
+ * `allocateConversationDisplayId` in `server/utils/support-counter.ts`). Call inside the transaction that
+ * inserts the task, so the row lock holds until the insert commits.
+ */
+export async function allocateTaskNumber(tx: Tx, projectId: string): Promise<number> {
+  const [existing] = await tx.select().from(taskCounter).where(eq(taskCounter.projectId, projectId)).for('update')
+  if (existing) {
+    await tx
+      .update(taskCounter)
+      .set({ nextNumber: existing.nextNumber + 1 })
+      .where(eq(taskCounter.projectId, projectId))
+    return existing.nextNumber
+  }
+
+  const inserted = await tx
+    .insert(taskCounter)
+    .values({ projectId, nextNumber: 2 })
+    .onConflictDoNothing()
+    .returning({ projectId: taskCounter.projectId })
+  if (inserted.length > 0) return 1
+
+  // Lost the race to create the row: the winner has committed by now, so it is visible.
+  const [row] = await tx.select().from(taskCounter).where(eq(taskCounter.projectId, projectId)).for('update')
+  if (!row) throw new Error(`task_counter row for project ${projectId} vanished between insert and re-select`)
+  await tx
+    .update(taskCounter)
+    .set({ nextNumber: row.nextNumber + 1 })
+    .where(eq(taskCounter.projectId, projectId))
+  return row.nextNumber
+}

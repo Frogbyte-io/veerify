@@ -1,0 +1,75 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}/{taskRef}:
+ *   patch:
+ *     tags: [Tasks]
+ *     summary: Update a task
+ *     description: >
+ *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
+ *       added assignees are notified). Moving into Done sets `completedAt`, moving out clears it. To reorder on the
+ *       board use the move endpoint. Any project member; the Tasks tool must be on. Requires authentication: a
+ *       session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: updateTask
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: taskRef
+ *         required: true
+ *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             minProperties: 1
+ *             properties:
+ *               title: { type: string, minLength: 1, maxLength: 300 }
+ *               description: { type: string, maxLength: 50000, description: Markdown }
+ *               type: { type: string, enum: [bug, story, task] }
+ *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *               priority: { type: string, enum: [none, low, medium, high, urgent] }
+ *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *     responses:
+ *       200: { description: The updated task }
+ *       400: { description: Validation failed, or an assignee cannot open the project }
+ *       401: { description: Not authenticated }
+ *       403: { description: No access to this project, or Tasks is off }
+ *       404: { description: Project or task not found }
+ */
+import { getTask, updateTask } from '~/server/services/tasks/tasks'
+import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { requireTasksAccess } from '~/server/utils/task-access'
+import { updateTaskSchema } from '~/server/utils/task-input'
+import { notifyTaskAssigned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { validateBody } from '~/server/utils/validation'
+
+export default defineEventHandler(async (event) => {
+  const { session, project } = await requireTasksAccess(event)
+  const body = await validateBody(event, updateTaskSchema)
+  const existing = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
+  if (!existing) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
+    })
+  }
+  const { task, addedAssigneeIds } = await updateTask(project.id, existing.id, session.user.id, body)
+  await publishTasksChanged(project.id)
+  if (addedAssigneeIds.length) {
+    await notifyTaskAssigned({
+      task,
+      projectId: project.id,
+      assigneeIds: addedAssigneeIds,
+      actor: { id: session.user.id, name: session.user.name },
+    })
+  }
+  return createSuccessResponse(task)
+})

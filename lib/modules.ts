@@ -17,6 +17,7 @@ export interface VeerifyModule {
     | 'marketingEnabled'
     | 'statusEnabled'
     | 'newsletterEnabled'
+    | 'tasksEnabled'
   label: string
   icon: string
   /** One-line description in the project Tools tab and the "Add tool" flow */
@@ -96,6 +97,14 @@ export const MODULES: readonly VeerifyModule[] = [
     dataLabel: 'newsletter lists and subscribers',
     default: false,
     settingsUrl: '/newsletter/settings',
+  },
+  {
+    key: 'tasksEnabled',
+    label: 'Tasks',
+    icon: 'lucide:square-check-big',
+    description: "Plan and track your team's work on a board",
+    dataLabel: 'tasks',
+    default: false,
   },
 ]
 

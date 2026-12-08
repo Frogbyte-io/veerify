@@ -22,6 +22,7 @@ export type NotificationType =
   | 'reply_failed'
   /** Someone joined the workspace through a signup domain; sent to its owners and admins. Ungated. */
   | 'member_joined'
+  | 'task_assigned'
 
 /**
  * Which user preference key gates each notification type.
@@ -41,6 +42,7 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   new_comment: 'newComments',
   conversation_assigned: 'conversationAssigned',
   conversation_mention: 'conversationMentions',
+  task_assigned: 'taskAssigned',
 }
 
 /** The slice of `user.settings` this module reads. */

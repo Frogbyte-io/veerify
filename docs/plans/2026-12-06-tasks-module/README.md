@@ -1,0 +1,70 @@
+# Tasks module — Plan Index
+
+**Goal:** A task module in Veerify for small teams: board, list, timeline, My tasks, saved views,
+personal tasks, epics, per-project keys (`VEER-31`) and two-way GitHub issue sync.
+
+**Created:** December 6, 2026
+
+**Read `design.md` first.** It is the approved design: data model, sync rules and every decision made
+while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it and do not re-argue it.
+
+---
+
+## How this program ships
+
+- **Base branch: `main`.** Each stage is one or more PRs. Each PR is cut from the previous stage's
+  branch until that one merges, so PRs stack; rebase onto `main` once the one below merges.
+- **Branch names:** `agent/TASKS-<stage>-<slug>`, for example `agent/TASKS-01A-core-api`.
+- **Every PR is reviewed with sol-loop** (an outside model reviews the diff in rounds) before it is
+  opened, and its description says so.
+- **Gates:** `yarn harness:verify` must pass. UI changes need Playwright coverage (`.agents/CLAUDE.md`).
+- **Detailed plans are written per stage, when the stage starts**, against the code as it is then.
+  Later stages below are outlines on purpose: their exact files depend on what earlier stages ship.
+
+## Stage map
+
+| Stage | Title                                                                       | Depends on | Plan                                           | Status  |
+| ----- | --------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | Active  |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | outline below                                  | Next    |
+| 02    | Epics, comments, `@` mentions, feedback links, activity log                 | 01B        | outline                                        | Blocked |
+| 03    | Personal space, My tasks, All projects, moving tasks                        | 01B        | outline                                        | Blocked |
+| 04    | Saved views and Timeline                                                    | 03         | outline                                        | Blocked |
+| 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02, 03     | outline                                        | Blocked |
+| 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked |
+| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02, 06     | outline                                        | Blocked |
+
+**First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
+(comments, mentions). **07 is the differentiator** next to Veerify's feedback.
+
+## Stage outlines
+
+**01B — Core UI.** Tasks item in the project section of `lib/sidebar-nav.ts` with a Settings sub-item
+(hidden in All projects, like Inbox settings). `/tasks`: board (five columns, drag and drop, Veerify card
+style) and list (sortable table incl. Done), filters for assignee, type, priority. `/tasks/[key]`: full
+task page with Back to the originating view. Quick-create dialog on `N` and a "New task" button on task
+pages (no header button). `/tasks/settings`: key, Done retention. Live updates through realtime.
+
+**02 — Collaboration.** `epic` table and pages with progress; `taskComment` with the internal toggle;
+`@` mentions as structured nodes plus `taskMention` and notifications; `taskFeedbackLink` with
+"Create task" on a feedback post and "mark linked feedback completed" on Done; a task activity log and a
+list of external links on a task (agent hooks 2 and 3 in `design.md`).
+
+**03 — Personal and cross-project.** `task.projectId` nullable plus `ownerUserId` with a check
+constraint; personal-task access branch; Personal page; My tasks across every accessible project;
+All projects (Alt+0) grouped by project; move between personal and projects with key redirects.
+
+**04 — Views.** `taskView` table, view tabs on project Tasks, All projects and My tasks; Only me /
+Everyone in the workspace; creator and admins edit; Timeline layout with drag to move and resize.
+
+**05 — Time.** Start and due dates in the UI, due grouping, recurrence rules creating the next
+occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and follow notifications,
+"Create task" on an Inbox conversation.
+
+**06 — GitHub App.** Move GitHub sign-in and the project repo-connect flow (both use `GITHUB_CLIENT_*` today) onto the
+App's OAuth client with encrypted tokens; App env and `docs/github-app.md`;
+installation and `githubRepoConnection` settings in `/tasks/settings`.
+
+**07 — Sync.** HMAC webhook route, idempotent processing, routing, auto-import, outbound pushes as the
+acting user, conflict detection and resolve dialog, comment sync, the efficient reconcile job from
+`design.md` ("Efficient reads, borrowed from T3 Code's PR sync"), pick-and-import page.

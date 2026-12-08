@@ -1,0 +1,66 @@
+/**
+ * @openapi
+ * /api/tasks/projects/{projectId}/{taskRef}/move:
+ *   post:
+ *     tags: [Tasks]
+ *     summary: Move a task on the board
+ *     description: >
+ *       Puts the task into `status` between `beforeId` (the card above) and `afterId` (the card below); both must be
+ *       tasks already in that column. Placement uses the column as stored: right below `beforeId` when given (it
+ *       wins if the anchors are stale or out of order), otherwise right above `afterId`, otherwise the end of the
+ *       column. Moving into Done sets `completedAt`, moving out clears it. Any project member; the
+ *       Tasks tool must be on. Requires authentication: a session cookie or a personal API key
+ *       (`Authorization: Bearer vfy_usr_...`).
+ *     operationId: moveTask
+ *     security:
+ *       - cookieAuth: []
+ *       - userApiKeyAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: projectId
+ *         required: true
+ *         schema: { type: string }
+ *       - in: path
+ *         name: taskRef
+ *         required: true
+ *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [status]
+ *             properties:
+ *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
+ *               beforeId: { type: string, nullable: true }
+ *               afterId: { type: string, nullable: true }
+ *     responses:
+ *       200: { description: The moved task }
+ *       400: { description: Validation failed, or a neighbour is not in the target column }
+ *       401: { description: Not authenticated }
+ *       403: { description: No access to this project, or Tasks is off }
+ *       404: { description: Project or task not found }
+ */
+import { getTask, moveTask } from '~/server/services/tasks/tasks'
+import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { requireTasksAccess } from '~/server/utils/task-access'
+import { moveTaskSchema } from '~/server/utils/task-input'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { validateBody } from '~/server/utils/validation'
+
+export default defineEventHandler(async (event) => {
+  const { project } = await requireTasksAccess(event)
+  const body = await validateBody(event, moveTaskSchema)
+  const existing = await getTask(project.id, getRouterParam(event, 'taskRef') ?? '')
+  if (!existing) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
+    })
+  }
+  const task = await moveTask(project.id, existing.id, body)
+  await publishTasksChanged(project.id)
+  return createSuccessResponse(task)
+})
