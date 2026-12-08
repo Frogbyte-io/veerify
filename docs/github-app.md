@@ -79,6 +79,17 @@ Known limitation: on the confirmation page path, GitHub checks the user's admin 
 press Continue. If those rights are removed on GitHub in the few minutes before they press Connect, the link still
 goes through (the install flow expires after 15 minutes).
 
+## Repositories and routing
+
+Project admins connect repositories in **Tasks settings → GitHub repositories**. The picker lists the repositories
+the workspace's connected GitHub accounts give the app access to (read from GitHub with each installation's token,
+up to 1,000 repositories per installation); Veerify connects a repository only if GitHub lists it for the workspace.
+The first project that connects a repository is its default; another project can take the default over.
+
+A new issue goes to the project whose connection's label filter (one label name, any case) matches one of the
+issue's labels, the oldest connection first; otherwise to the repository's default project; otherwise nowhere.
+Repositories removed from the app's access on GitHub show "Access lost" and route nothing until they are added back.
+
 ## Webhooks
 
 `POST /api/github/app/webhook` checks `X-Hub-Signature-256` on the raw body (HMAC-SHA256, constant-time) before
@@ -91,3 +102,9 @@ Register a separate dev App with `http://localhost:3000/...` callback and setup 
 machine with a tunnel (for example `npx smee-client --url https://smee.io/<channel> --target
 http://localhost:3000/api/github/app/webhook`). Tests never call GitHub: they use a generated key and a stubbed
 `fetch` (`tests/helpers/github-mock.ts`).
+
+The GitHub Playwright specs need a server started by Playwright: only that server gets the fake App (whatever
+`GITHUB_APP_*` your `.env` holds). With `PLAYWRIGHT_BASE_URL`, or another server already listening on
+`PLAYWRIGHT_PORT`, they stop before any GitHub action with an explanation: with `PLAYWRIGHT_BASE_URL` at once, and
+otherwise each spec first sends a ping signed with the fake App's per-run webhook secret, which only the server
+Playwright started in that run accepts.

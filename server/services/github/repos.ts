@@ -1,0 +1,413 @@
+import { randomUUID } from 'node:crypto'
+import { createError } from 'h3'
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { member } from '~/server/database/schema/auth'
+import { project, projectMember } from '~/server/database/schema/feedback'
+import {
+  githubInstallation,
+  githubRepoConnection,
+  type GithubInstallationRow,
+  type GithubRepoConnectionRow,
+} from '~/server/database/schema/github'
+import { isModuleEnabled } from '~/lib/modules'
+import { resolveProjectRole } from '~/server/utils/project-access'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import type { GithubAppConfig } from './config'
+import { GithubApiError, githubRequest } from './http'
+import { installationToken } from './tokens'
+
+/**
+ * Repository connections per project (Stage 06B; decisions in the Stage 06 plan). The client only ever names a GitHub
+ * repository id: the server connects it only when an installation linked to the project's own workspace lists it,
+ * and every write runs under the installation row's lock with the project admin re-checked inside the transaction.
+ */
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+const PER_PAGE = 100
+const MAX_PAGES = 10
+export const LABEL_FILTER_MAX = 50
+
+function fail(statusCode: number, code: string, message: string): never {
+  const statusMessage: Record<number, string> = {
+    400: 'Bad Request',
+    403: 'Forbidden',
+    404: 'Not Found',
+    409: 'Conflict',
+    502: 'Bad Gateway',
+  }
+  throw createError({ statusCode, statusMessage: statusMessage[statusCode], data: createErrorResponse(code, message) })
+}
+
+/** GitHub could not be reached or refused us: 502 `GITHUB_UNAVAILABLE`, nothing written. */
+async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call()
+  } catch (error) {
+    if (!(error instanceof GithubApiError)) throw error
+    fail(502, ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.')
+  }
+}
+
+export interface AvailableRepository {
+  repoId: number
+  fullName: string
+  private: boolean
+  /** The GitHub account (installation) it is reachable through. */
+  accountLogin: string
+  /** Already connected to this project. */
+  connected: boolean
+}
+
+interface ListedRepository {
+  repoId: number
+  fullName: string
+  private: boolean
+  installation: GithubInstallationRow
+}
+
+/** Every repository the workspace's active installations can access, read from GitHub with each one's token. */
+async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
+  const installations = await db
+    .select()
+    .from(githubInstallation)
+    .where(eq(githubInstallation.organizationId, organizationId))
+    .orderBy(asc(githubInstallation.createdAt), asc(githubInstallation.id))
+  const listed: ListedRepository[] = []
+  for (const installation of installations) {
+    if (installation.suspendedAt) continue
+    const token = await installationToken(config, installation.id)
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const { data } = await githubRequest<{
+        repositories?: { id: number; full_name: string; private?: boolean }[]
+      }>(config, {
+        path: '/installation/repositories',
+        auth: { kind: 'installation', token },
+        query: { per_page: PER_PAGE, page },
+      })
+      const repositories = data?.repositories ?? []
+      for (const repo of repositories) {
+        if (!Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string') continue
+        listed.push({ repoId: repo.id, fullName: repo.full_name, private: Boolean(repo.private), installation })
+      }
+      if (repositories.length < PER_PAGE) break
+    }
+  }
+  return listed
+}
+
+/** The repository picker: what the project's workspace can connect, marked when already connected here. */
+export async function listAvailableRepositories(
+  config: GithubAppConfig,
+  proj: { id: string; organizationId: string }
+): Promise<AvailableRepository[]> {
+  const listed = await fromGithub(() => listWorkspaceRepositories(config, proj.organizationId))
+  const connected = new Set(
+    (
+      await db
+        .select({ repoId: githubRepoConnection.repoId })
+        .from(githubRepoConnection)
+        .where(eq(githubRepoConnection.projectId, proj.id))
+    ).map((row) => row.repoId)
+  )
+  return listed
+    .map((repo) => ({
+      repoId: repo.repoId,
+      fullName: repo.fullName,
+      private: repo.private,
+      accountLogin: repo.installation.accountLogin,
+      connected: connected.has(repo.repoId),
+    }))
+    .sort((a, b) => a.fullName.localeCompare(b.fullName))
+}
+
+/**
+ * Locks the installation row (all connection writes for its repositories serialize on it) and checks it is still
+ * linked to `organizationId` and not suspended.
+ */
+async function lockInstallation(
+  tx: Tx,
+  installationRowId: string,
+  organizationId: string,
+  options: { allowSuspended?: boolean } = {}
+) {
+  const [row] = await tx
+    .select()
+    .from(githubInstallation)
+    .where(eq(githubInstallation.id, installationRowId))
+    .for('update')
+  if (!row || row.organizationId !== organizationId) {
+    fail(409, ErrorCode.CONFLICT, 'That GitHub account was disconnected from the workspace')
+  }
+  if (row.suspendedAt && !options.allowSuspended) {
+    fail(409, ErrorCode.CONFLICT, 'That GitHub installation is suspended')
+  }
+  return row
+}
+
+/**
+ * Re-checks, inside the write's transaction, that `userId` administers the project and Tasks is on, with the rows
+ * that decide it locked (`for share`) so a concurrent demotion waits for this write or is seen by it.
+ */
+async function lockProjectAdmin(tx: Tx, projectId: string, userId: string) {
+  const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
+  if (!proj) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
+  await tx
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.organizationId, proj.organizationId), eq(member.userId, userId)))
+    .for('share')
+  await tx
+    .select({ id: projectMember.id })
+    .from(projectMember)
+    .where(and(eq(projectMember.projectId, projectId), eq(projectMember.userId, userId)))
+    .for('share')
+  if ((await resolveProjectRole(proj, userId, tx)) !== 'admin') {
+    fail(403, ErrorCode.FORBIDDEN, 'Only project admins can change GitHub repositories')
+  }
+  if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+    fail(403, ErrorCode.FORBIDDEN, 'Tasks is not enabled for this project')
+  }
+  return proj
+}
+
+export interface ConnectionDto {
+  id: string
+  repoId: number
+  repoFullName: string
+  labelFilter: string | null
+  isDefault: boolean
+  /** Not the default, and another project of the workspace is (not named: it may be restricted). */
+  defaultElsewhere: boolean
+  accessLost: boolean
+  createdAt: string
+}
+
+/** The project's connections in connection order. */
+export async function listConnections(projectId: string): Promise<ConnectionDto[]> {
+  const rows = await db
+    .select()
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.projectId, projectId))
+    .orderBy(asc(githubRepoConnection.createdAt), asc(githubRepoConnection.id))
+  const repoIds = [...new Set(rows.map((row) => row.repoId))]
+  // Defaults are per repository of an installation: the same repository id under another installation (transferred
+  // to another GitHub account) has defaults of its own.
+  const defaults = new Set(
+    repoIds.length
+      ? (
+          await db
+            .select({ installationRowId: githubRepoConnection.installationRowId, repoId: githubRepoConnection.repoId })
+            .from(githubRepoConnection)
+            .where(and(inArray(githubRepoConnection.repoId, repoIds), eq(githubRepoConnection.isDefault, true)))
+        ).map((row) => defaultKey(row))
+      : []
+  )
+  return rows.map((row) => toDto(row, defaults.has(defaultKey(row))))
+}
+
+function defaultKey(row: { installationRowId: string; repoId: number }): string {
+  return `${row.installationRowId}:${row.repoId}`
+}
+
+/** The connections that share `row`'s default: the same repository through the same installation. */
+function sameRepository(row: { installationRowId: string; repoId: number }) {
+  return and(
+    eq(githubRepoConnection.installationRowId, row.installationRowId),
+    eq(githubRepoConnection.repoId, row.repoId)
+  )
+}
+
+function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): ConnectionDto {
+  return {
+    id: row.id,
+    repoId: row.repoId,
+    repoFullName: row.repoFullName,
+    labelFilter: row.labelFilter,
+    isDefault: row.isDefault,
+    defaultElsewhere: !row.isDefault && repoHasDefault,
+    accessLost: Boolean(row.accessLostAt),
+    createdAt: row.createdAt.toISOString(),
+  }
+}
+
+/**
+ * Connects repository `repoId` to the project. Only a repository an installation of the project's own workspace lists
+ * on GitHub (404 otherwise); the first connection of a repository becomes its default.
+ */
+class AccessChanged extends Error {}
+
+export async function connectRepository(
+  config: GithubAppConfig,
+  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
+): Promise<ConnectionDto> {
+  // GitHub's answer is only as current as the installation's repository access revision read before it (the rows
+  // listWorkspaceRepositories loads first). A webhook changing access since then (a removal committing between the
+  // listing and the lock) bumps it: list again once, then give up with a retryable 409.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await connectListedRepository(config, input)
+    } catch (error) {
+      if (!(error instanceof AccessChanged)) throw error
+      if (attempt >= 2) {
+        fail(409, ErrorCode.CONFLICT, 'The GitHub app’s repository access just changed. Please try again.')
+      }
+    }
+  }
+}
+
+async function connectListedRepository(
+  config: GithubAppConfig,
+  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
+): Promise<ConnectionDto> {
+  const listed = await fromGithub(() => listWorkspaceRepositories(config, input.project.organizationId))
+  const repo = listed.find((item) => item.repoId === input.repoId)
+  if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
+
+  return db.transaction(async (tx) => {
+    const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
+    if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
+    await lockProjectAdmin(tx, input.project.id, input.userId)
+    const [existing] = await tx
+      .select({ id: githubRepoConnection.id })
+      .from(githubRepoConnection)
+      .where(and(eq(githubRepoConnection.projectId, input.project.id), eq(githubRepoConnection.repoId, repo.repoId)))
+    if (existing) fail(409, ErrorCode.CONFLICT, 'This repository is already connected to the project')
+    const [currentDefault] = await tx
+      .select({ id: githubRepoConnection.id })
+      .from(githubRepoConnection)
+      .where(
+        and(
+          sameRepository({ installationRowId: repo.installation.id, repoId: repo.repoId }),
+          eq(githubRepoConnection.isDefault, true)
+        )
+      )
+    const [row] = await tx
+      .insert(githubRepoConnection)
+      .values({
+        id: randomUUID(),
+        projectId: input.project.id,
+        installationRowId: repo.installation.id,
+        repoId: repo.repoId,
+        repoFullName: repo.fullName,
+        isDefault: !currentDefault,
+        createdByUserId: input.userId,
+      })
+      .returning()
+    return toDto(row, true)
+  })
+}
+
+/** A label filter as given: trimmed, 1–50 characters; empty or `null` clears it. */
+export function parseLabelFilter(value: unknown): string | null {
+  if (value === null) return null
+  if (typeof value !== 'string') fail(400, ErrorCode.VALIDATION_ERROR, 'The label filter must be text')
+  const label = value.trim()
+  if (!label) return null
+  if (label.length > LABEL_FILTER_MAX) {
+    fail(400, ErrorCode.VALIDATION_ERROR, `A label filter has at most ${LABEL_FILTER_MAX} characters`)
+  }
+  return label
+}
+
+/** Loads a connection of the project, then runs `write` with its installation and the project admin locked. */
+async function withLockedConnection<T>(
+  proj: { id: string; organizationId: string },
+  userId: string,
+  connectionId: string,
+  options: { allowSuspended?: boolean },
+  write: (tx: Tx, connection: GithubRepoConnectionRow) => Promise<T>
+): Promise<T> {
+  const [found] = await db
+    .select({ installationRowId: githubRepoConnection.installationRowId })
+    .from(githubRepoConnection)
+    .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
+  if (!found) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
+  return db.transaction(async (tx) => {
+    // The installation row lock comes first, like every connection write, with the workspace and suspension checked
+    // under it. (A removed installation took its connections with it: 409, and a reload shows them gone.)
+    await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
+    await lockProjectAdmin(tx, proj.id, userId)
+    const [connection] = await tx
+      .select()
+      .from(githubRepoConnection)
+      .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
+    if (!connection) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
+    return write(tx, connection)
+  })
+}
+
+/** Changes the label filter and/or makes the connection its repository's default (moving the flag). */
+export async function updateConnection(
+  proj: { id: string; organizationId: string },
+  userId: string,
+  connectionId: string,
+  changes: { labelFilter?: string | null; isDefault?: boolean }
+): Promise<ConnectionDto> {
+  if (changes.isDefault === false) {
+    fail(400, ErrorCode.VALIDATION_ERROR, 'Make another connection the default instead')
+  }
+  return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
+    const now = new Date()
+    if (changes.isDefault && !connection.isDefault && connection.accessLostAt) {
+      // A connection that cannot take issues must not displace a default that can.
+      fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')
+    }
+    if (changes.isDefault && !connection.isDefault) {
+      // Clear the old default first: the partial unique index allows one per repository of an installation.
+      await tx
+        .update(githubRepoConnection)
+        .set({ isDefault: false, updatedAt: now })
+        .where(and(sameRepository(connection), eq(githubRepoConnection.isDefault, true)))
+    }
+    const [row] = await tx
+      .update(githubRepoConnection)
+      .set({
+        ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
+        ...(changes.isDefault ? { isDefault: true } : {}),
+        updatedAt: now,
+      })
+      .where(eq(githubRepoConnection.id, connection.id))
+      .returning()
+    const [repoDefault] = row.isDefault
+      ? [row]
+      : await tx
+          .select({ id: githubRepoConnection.id })
+          .from(githubRepoConnection)
+          .where(and(sameRepository(row), eq(githubRepoConnection.isDefault, true)))
+    return toDto(row, Boolean(repoDefault))
+  })
+}
+
+/**
+ * Disconnects a repository from the project; a default hands the flag to the oldest remaining connection that still
+ * has access (or, if none has, to the oldest one, so the repository has a default once access is back).
+ */
+export async function disconnectRepository(
+  proj: { id: string; organizationId: string },
+  userId: string,
+  connectionId: string
+): Promise<void> {
+  // Cleaning up works while the installation is suspended on GitHub; changes to routing do not.
+  await withLockedConnection(proj, userId, connectionId, { allowSuspended: true }, async (tx, connection) => {
+    await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id))
+    if (!connection.isDefault) return
+    const [next] = await tx
+      .select({ id: githubRepoConnection.id })
+      .from(githubRepoConnection)
+      .where(and(sameRepository(connection), ne(githubRepoConnection.id, connection.id)))
+      .orderBy(
+        asc(sql`${githubRepoConnection.accessLostAt} is not null`),
+        asc(githubRepoConnection.createdAt),
+        asc(githubRepoConnection.id)
+      )
+      .limit(1)
+    if (next) {
+      await tx
+        .update(githubRepoConnection)
+        .set({ isDefault: true, updatedAt: new Date() })
+        .where(eq(githubRepoConnection.id, next.id))
+    }
+  })
+}

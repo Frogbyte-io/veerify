@@ -3,7 +3,9 @@ import { vi } from 'vitest'
 
 /**
  * A fake GitHub for tests: a test App config (fresh RSA key) and a `fetch` stub that answers by method + path.
- * No real GitHub, key or secret is ever used.
+ * No real GitHub, key or secret is ever used. Tests build their config from `TEST_GITHUB_ENV` (never from
+ * `process.env`, which may hold a real dev App), and `stubGithubEnv()` overrides every GitHub App variable and
+ * GitHub URL (not the older OAuth login's `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET`, which the App code never reads).
  */
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
@@ -18,6 +20,9 @@ export const TEST_GITHUB_ENV: Record<string, string> = {
   GITHUB_APP_CLIENT_SECRET: 'test-client-secret',
   GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: 'pkcs1', format: 'pem' }).toString(),
   GITHUB_APP_WEBHOOK_SECRET: TEST_GITHUB_WEBHOOK_SECRET,
+  // Hosts that never resolve (RFC 2606): a call that a test forgot to mock fails here, never reaching GitHub.
+  GITHUB_WEB_URL: 'https://github.invalid',
+  GITHUB_API_URL: 'https://api.github.invalid',
 }
 
 /** Sets the test App env for the current test file (restored by `vi.unstubAllEnvs()`). */

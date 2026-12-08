@@ -4,7 +4,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { db } from '../../server/database/drizzle'
 import { member } from '../../server/database/schema/auth'
-import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '../../server/database/schema/github'
+import {
+  githubInstallation,
+  githubInstallationState,
+  githubRepoConnection,
+  githubWebhookDelivery,
+} from '../../server/database/schema/github'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { newInstallState, type InstallState } from '../../server/services/github/install-state'
 import {
@@ -140,7 +145,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
       expect.objectContaining({
         installationId: ids[0],
         suspended: false,
-        settingsUrl: `https://github.com/organizations/acct-${ids[0]}/settings/installations/${ids[0]}`,
+        settingsUrl: `https://github.invalid/organizations/acct-${ids[0]}/settings/installations/${ids[0]}`,
       })
     )
   })
@@ -354,6 +359,112 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     expect((await rows(lifeIds[3]))[0].suspendedAt).toBeNull()
   })
 
+  it('a relink that sees the switch to all repositories before its webhook restores lost connections', async () => {
+    const installationId = randomInt(1e12, 2 ** 47)
+    ids.push(installationId)
+    fakeGithub({ userInstallations: [installationId] })
+    const first = pending(fx.ownerId, installationId)
+    await expect(
+      completeInstall(config, first, fx.ownerId, { code: 'good-code', state: first.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    const [linkedRow] = await rows(installationId)
+    expect(linkedRow.repositorySelection).toBe('selected')
+    const connectionId = randomUUID()
+    await db.insert(githubRepoConnection).values({
+      id: connectionId,
+      projectId: fx.proj.id,
+      installationRowId: linkedRow.id,
+      repoId: installationId + 1,
+      repoFullName: 'acme/lost',
+      isDefault: true,
+      accessLostAt: new Date(),
+    })
+
+    // On GitHub the installation now covers all repositories; the admin relinks before that webhook arrives.
+    fakeGithub({
+      userInstallations: [installationId],
+      appInstallations: { [installationId]: { repository_selection: 'all' } },
+    })
+    const again = pending(fx.ownerId, installationId)
+    await expect(
+      completeInstall(config, again, fx.ownerId, { code: 'good-code', state: again.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    const [relinked] = await rows(installationId)
+    expect(relinked.repositorySelection).toBe('all')
+    expect(relinked.repositoryAccessRevision).toBe(linkedRow.repositoryAccessRevision + 1)
+    const connection = async () =>
+      (await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId)))[0]
+    expect((await connection()).accessLostAt).toBeNull()
+
+    // The late webhook reports `all` again: nothing more changes.
+    const track = (id: string) => (deliveries.push(id), id)
+    await expect(
+      handleWebhookDelivery({
+        deliveryId: track(randomUUID()),
+        event: 'installation',
+        payload: {
+          action: 'new_permissions_accepted',
+          installation: { id: installationId, repository_selection: 'all' },
+        },
+      })
+    ).resolves.toBe('processed')
+    expect((await rows(installationId))[0].repositoryAccessRevision).toBe(relinked.repositoryAccessRevision)
+    expect((await connection()).accessLostAt).toBeNull()
+  })
+
+  it('a relink keeps a newer webhook’s removal when GitHub’s answer (all repositories) is older', async () => {
+    const installationId = randomInt(1e12, 2 ** 47)
+    ids.push(installationId)
+    fakeGithub({
+      userInstallations: [installationId],
+      appInstallations: { [installationId]: { repository_selection: 'all' } },
+    })
+    const first = pending(fx.ownerId, installationId)
+    await expect(
+      completeInstall(config, first, fx.ownerId, { code: 'good-code', state: first.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+    const [linkedRow] = await rows(installationId)
+    expect(linkedRow.repositorySelection).toBe('all')
+    const repoId = installationId + 1
+    const connectionId = randomUUID()
+    await db.insert(githubRepoConnection).values({
+      id: connectionId,
+      projectId: fx.proj.id,
+      installationRowId: linkedRow.id,
+      repoId,
+      repoFullName: 'acme/narrowed',
+      isDefault: true,
+    })
+
+    // The relink reads `all` from GitHub; before it takes the lock, a webhook narrows the installation to selected
+    // repositories and removes this one.
+    const deliveryId = randomUUID()
+    deliveries.push(deliveryId)
+    fakeGithub({
+      userInstallations: [installationId],
+      appInstallations: { [installationId]: { repository_selection: 'all' } },
+      duringGithubCheck: () =>
+        handleWebhookDelivery({
+          deliveryId,
+          event: 'installation_repositories',
+          payload: {
+            action: 'removed',
+            installation: { id: installationId, repository_selection: 'selected' },
+            repositories_removed: [{ id: repoId }],
+          },
+        }).then(() => undefined),
+    })
+    const again = pending(fx.ownerId, installationId)
+    await expect(
+      completeInstall(config, again, fx.ownerId, { code: 'good-code', state: again.nonce }, REDIRECT)
+    ).resolves.toBe('connected')
+
+    const [relinked] = await rows(installationId)
+    expect(relinked.repositorySelection).toBe('selected')
+    const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+    expect(connection.accessLostAt).not.toBeNull()
+  })
+
   it('refuses an installation of another App', async () => {
     fakeGithub({ userInstallations: [ids[1]], appInstallations: { [ids[1]]: { app_id: 1 } } })
     const state = pending(fx.ownerId, ids[1])
@@ -441,7 +552,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     expect(row.suspendedAt).not.toBeNull()
     expect((await listInstallations(fx.orgId, config)).find((i) => i.installationId === ids[0])).toMatchObject({
       suspended: true,
-      settingsUrl: `https://github.com/settings/installations/${ids[0]}`,
+      settingsUrl: `https://github.invalid/settings/installations/${ids[0]}`,
     })
   })
 
@@ -457,7 +568,7 @@ describe('GitHub App installations (real Postgres, fake GitHub)', () => {
     // The owner's session may be active in any workspace: only the requested one counts.
     const { state, url } = await startInstall(config, fx.ownerId, fx.orgId)
     expect(state).toMatchObject({ userId: fx.ownerId, organizationId: fx.orgId })
-    expect(url).toBe(`https://github.com/apps/veerify-test/installations/new?state=${state.nonce}`)
+    expect(url).toBe(`https://github.invalid/apps/veerify-test/installations/new?state=${state.nonce}`)
     await expect(startInstall(config, fx.ownerId, fx.otherOrgId)).rejects.toMatchObject({ statusCode: 403 })
     await expect(startInstall(config, fx.memberId, fx.orgId)).rejects.toMatchObject({ statusCode: 403 })
     await expect(startInstall(config, fx.outsiderId, fx.otherOrgId)).resolves.toMatchObject({

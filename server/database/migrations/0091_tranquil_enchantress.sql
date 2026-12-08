@@ -1,0 +1,1 @@
+ALTER TABLE "github_installation" ADD COLUMN "repository_access_revision" integer DEFAULT 0 NOT NULL;

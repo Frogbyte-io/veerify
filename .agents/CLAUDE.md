@@ -265,6 +265,9 @@ Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
   `github_installation` row itself; they stay in memory and are never stored, logged or returned. Call GitHub through `githubRequest()`.
 - `/api/github/app/webhook` verifies `X-Hub-Signature-256` on the raw body before parsing and applies each
   `X-GitHub-Delivery` once (`github_webhook_delivery`, written in the same transaction as the effect).
+- Repository connections (`repos.ts`, `github_repo_connection`): connect only repositories an installation of the
+  project's own workspace lists on GitHub; every write locks the `github_installation` row first and re-checks the
+  project admin in the transaction. One default project per repository. Issue routing: `routing.ts`.
 
 ### Status monitors
 
@@ -566,6 +569,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `GET/POST/HEAD /api/public/heartbeat/[token]`                                                | Public   | Heartbeat ping for a heartbeat monitor; 30/min per URL, 300/min per client                                                                                                                                             |
 | `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)              | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                                                                                                                        |
 | `/api/workspace/github` (+ `/install`, `/installations/[installationId]`)                    | Required | Workspace owners/admins; connecting and disconnecting need a browser session. Members: 403                                                                                                                             |
+| `/api/tasks/projects/[projectId]/github/connections` (+ `/[id]`), `…/github/repositories`    | Required | Members read connections; project admins list repositories (picker), connect, edit and disconnect                                                                                                                      |
 | `GET /api/tasks/projects/[projectId]/github`                                                 | Required | Project members: connected GitHub accounts of the workspace (Tasks settings status line)                                                                                                                               |
 | `/api/github/app/*` (`setup`, `authorize`, `pending`, `confirm`, `webhook`)                  | Mixed    | `setup`/`authorize`: signed install cookie and OAuth check; `pending`/`confirm`: browser session (`confirm` same-origin); `webhook`: public, HMAC-signed (`docs/github-app.md`)                                        |
 | `POST /api/orgs/[slug]/invitations` (+ `DELETE /[invitationId]`)                             | Required | Owners/admins invite and revoke, keys too; only owners invite or revoke an `owner`                                                                                                                                     |

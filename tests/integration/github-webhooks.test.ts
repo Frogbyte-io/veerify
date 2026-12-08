@@ -3,7 +3,12 @@ import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '../../server/database/schema/github'
+import {
+  githubInstallation,
+  githubInstallationState,
+  githubRepoConnection,
+  githubWebhookDelivery,
+} from '../../server/database/schema/github'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { taskFixture } from './task-fixtures'
 
@@ -62,6 +67,77 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
       repositories_added: [{ id: 5, full_name: 'acme/web' }],
     })
     expect((await row()).repositorySelection).toBe('selected')
+  })
+
+  it('marks connections whose repository was removed from the installation, and clears it when added back', async () => {
+    const installationRow = (await row()).id
+    const repos = { kept: linked + 100, removed: linked + 101 }
+    await db.insert(githubRepoConnection).values(
+      Object.values(repos).map((repoId) => ({
+        id: randomUUID(),
+        projectId: fx.proj.id,
+        installationRowId: installationRow,
+        repoId,
+        repoFullName: `acme/${repoId}`,
+        isDefault: true,
+      }))
+    )
+    const lost = async () =>
+      Object.fromEntries(
+        (
+          await db
+            .select()
+            .from(githubRepoConnection)
+            .where(eq(githubRepoConnection.installationRowId, installationRow))
+        ).map((item) => [item.repoId, Boolean(item.accessLostAt)])
+      )
+
+    await deliver('installation_repositories', {
+      action: 'removed',
+      installation: { id: linked, repository_selection: 'selected' },
+      repositories_removed: [{ id: repos.removed, full_name: 'acme/removed' }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: false, [repos.removed]: true })
+
+    await deliver('installation_repositories', {
+      action: 'added',
+      installation: { id: linked, repository_selection: 'selected' },
+      repositories_added: [{ id: repos.removed, full_name: 'acme/removed' }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: false, [repos.removed]: false })
+
+    await deliver('installation_repositories', {
+      action: 'removed',
+      installation: { id: linked, repository_selection: 'selected' },
+      repositories_removed: [{ id: repos.kept }, { id: repos.removed }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: true, [repos.removed]: true })
+    // Deliveries that keep reporting `selected` change nothing on their own.
+    await deliver('installation', {
+      action: 'new_permissions_accepted',
+      installation: { id: linked, repository_selection: 'selected' },
+    })
+    expect(await lost()).toEqual({ [repos.kept]: true, [repos.removed]: true })
+    // Switching the installation to all repositories gives access back to every connection, once.
+    await deliver('installation', {
+      action: 'new_permissions_accepted',
+      installation: { id: linked, repository_selection: 'all' },
+    })
+    expect(await lost()).toEqual({ [repos.kept]: false, [repos.removed]: false })
+
+    // Still `all`: a later removal is kept, and another delivery reporting `all` does not restore it.
+    await deliver('installation_repositories', {
+      action: 'removed',
+      installation: { id: linked, repository_selection: 'all' },
+      repositories_removed: [{ id: repos.removed }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: false, [repos.removed]: true })
+    await deliver('installation_repositories', {
+      action: 'removed',
+      installation: { id: linked, repository_selection: 'all' },
+      repositories_removed: [{ id: repos.kept }],
+    })
+    expect(await lost()).toEqual({ [repos.kept]: true, [repos.removed]: true })
   })
 
   it('applies a delivery once: a redelivery is a duplicate', async () => {

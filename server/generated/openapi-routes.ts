@@ -20497,6 +20497,305 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/github/connections": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List the project's GitHub repositories",
+      "description": "The repositories connected to the project, in connection order: label filter, whether it is the repository's default project (or another project is), and whether access was lost on GitHub. `canManage` is true for project admins. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskGithubConnections",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost })"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Connect a GitHub repository to the project",
+      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "connectTaskGithubRepository",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "repoId"
+              ],
+              "properties": {
+                "repoId": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The connection"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found, or the repository is not available to the workspace"
+        },
+        "409": {
+          "description": "Already connected, or the GitHub account was disconnected or suspended meanwhile"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/connections/{connectionId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Disconnect a GitHub repository from the project",
+      "description": "Removes the connection. When it was the repository's default, the oldest remaining connection of the repository that still has access becomes the default (the oldest one, if none has). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskGithubConnection",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "connectionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Disconnected"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The GitHub account was disconnected from the workspace"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Change a GitHub repository connection",
+      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskGithubConnection",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "connectionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "labelFilter": {
+                  "type": "string",
+                  "nullable": true,
+                  "maxLength": 50
+                },
+                "isDefault": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The connection"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The GitHub account was disconnected or suspended, or the app lost access to the repository (make default)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/repositories": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List repositories the project can connect",
+      "description": "The GitHub repositories the GitHub accounts connected to the project's workspace give access to, read from GitHub with each installation's token (suspended installations are left out), each marked `connected` when it is already connected to this project. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskGithubRepositories",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "repositories[] ({ repoId, fullName, private, accountLogin, connected })"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/settings": {
     "get": {
       "tags": [

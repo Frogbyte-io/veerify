@@ -1,7 +1,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubInstallation, githubInstallationState, githubWebhookDelivery } from '~/server/database/schema/github'
+import {
+  githubInstallation,
+  githubInstallationState,
+  githubRepoConnection,
+  githubWebhookDelivery,
+} from '~/server/database/schema/github'
+import { applyRepositorySelection, bumpRepositoryAccess } from './repo-access'
 import { forgetInstallationTokens } from './tokens'
 
 /**
@@ -43,13 +49,56 @@ function accountDetails(installation: InstallationPayload) {
   if (account && typeof account.login === 'string' && account.login) details.accountLogin = account.login
   if (account && (account.type === 'User' || account.type === 'Organization')) details.accountType = account.type
   if (account && safeId(account.id)) details.accountId = safeId(account.id)!
-  if (installation.repository_selection === 'all' || installation.repository_selection === 'selected') {
-    details.repositorySelection = installation.repository_selection
-  }
   return details
 }
 
 const LIFECYCLE_ACTIONS = new Set(['deleted', 'suspend', 'unsuspend'])
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+function repositoryIds(value: unknown): number[] {
+  if (!Array.isArray(value)) return []
+  return value.map((repo) => safeId((repo as { id?: unknown })?.id)).filter((id): id is number => id !== null)
+}
+
+/**
+ * Repository access of a linked installation's connections (Stage 06B): repositories removed from the installation
+ * on GitHub mark their connections `access_lost_at`; added ones clear it. (A switch to all repositories is handled
+ * before, by `applyRepositorySelection`, on that transition only.) Connections stay, so a project's setup survives a
+ * removal made by mistake.
+ */
+async function markRepositoryAccess(
+  tx: Tx,
+  installationRowId: string,
+  event: string,
+  action: string | null,
+  payload: Record<string, unknown>
+) {
+  const now = new Date()
+  if (event !== 'installation_repositories') return
+  const removed = repositoryIds(payload.repositories_removed)
+  const added = repositoryIds(payload.repositories_added)
+  if (action === 'removed' && removed.length) {
+    await tx
+      .update(githubRepoConnection)
+      .set({ accessLostAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(githubRepoConnection.installationRowId, installationRowId),
+          inArray(githubRepoConnection.repoId, removed),
+          isNull(githubRepoConnection.accessLostAt)
+        )
+      )
+  }
+  if (action === 'added' && added.length) {
+    await tx
+      .update(githubRepoConnection)
+      .set({ accessLostAt: null, updatedAt: now })
+      .where(
+        and(eq(githubRepoConnection.installationRowId, installationRowId), inArray(githubRepoConnection.repoId, added))
+      )
+  }
+}
 
 function suspendedAtOf(installation: InstallationPayload, fallback: Date): Date {
   const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : fallback
@@ -119,6 +168,11 @@ export async function handleWebhookDelivery(input: {
       .update(githubInstallation)
       .set({ ...update, updatedAt: new Date() })
       .where(eq(githubInstallation.id, row.id))
+    // A selection change (bumps the access revision; a switch to `all` clears lost markers), then the delivery's
+    // own added/removed repositories (which bump the revision too).
+    await applyRepositorySelection(tx, row, installation.repository_selection)
+    await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
+    if (input.event === 'installation_repositories') await bumpRepositoryAccess(tx, row.id)
     return action === 'suspend' ? row.id : false
   })
 
