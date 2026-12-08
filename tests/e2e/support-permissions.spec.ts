@@ -670,7 +670,11 @@ test.describe.serial('support permission-aware navigation', () => {
 
   test('settings ignores a stale mutation reload after an inbox switch', async ({ browser }) => {
     const page = await openAs(browser, 'projectAdmin')
-    let listCalls = 0
+    // The initial inbox list may load before or after the route is installed, so hold the
+    // first list reload that follows the save rather than counting calls from page load.
+    await expect(page.locator('#general-name')).toHaveValue(fixture.primaryInboxName)
+    let saved = false
+    let heldReload = false
     let releaseReload!: () => void
     let reloadStarted!: () => void
     const reloadReady = new Promise<void>((resolve) => {
@@ -680,8 +684,8 @@ test.describe.serial('support permission-aware navigation', () => {
       releaseReload = resolve
     })
     await page.route('**/api/support/inboxes?*', async (route) => {
-      listCalls += 1
-      if (listCalls === 1) return route.continue()
+      if (!saved || heldReload) return route.continue()
+      heldReload = true
       reloadStarted()
       await reloadRelease
       await route.fulfill({
@@ -700,6 +704,7 @@ test.describe.serial('support permission-aware navigation', () => {
     })
 
     await page.locator('#general-name').fill(`${fixture.primaryInboxName} updated`)
+    saved = true
     await page.getByTestId('support-inbox-settings-save').click()
     await reloadReady
     await page.locator('#inbox-switcher').selectOption(fixture.forbiddenInboxId)
