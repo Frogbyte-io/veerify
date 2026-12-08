@@ -11,6 +11,7 @@ import type { H3Event } from 'h3'
 import { eq, and, gt } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { anonymousSession } from '~/server/database/schema/feedback'
+import { getClientIp } from './client-ip'
 
 const COOKIE_NAME = 'veerify_anon_session'
 const SESSION_TTL_DAYS = 90
@@ -100,8 +101,7 @@ export async function getOrCreateAnonSession(event: H3Event): Promise<AnonSessio
   const now = new Date()
   const expiresAt = getExpiresAt()
 
-  const ipAddress =
-    getHeader(event, 'x-forwarded-for')?.split(',')[0]?.trim() || event.node.req.socket?.remoteAddress || null
+  const ipAddress = getClientIp(event) ?? null
   const userAgent = getHeader(event, 'user-agent') || null
 
   await db.insert(anonymousSession).values({

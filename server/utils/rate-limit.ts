@@ -10,6 +10,7 @@
 
 import type { H3Event } from 'h3'
 import { getRateLimitStore } from '~/server/services/rate-limit'
+import { getClientIp } from './client-ip'
 import { ErrorCode, createErrorResponse } from './response'
 
 export interface RateLimitConfig {
@@ -71,24 +72,6 @@ export async function requireRateLimit(event: H3Event, config: RateLimitConfig):
       }),
     })
   }
-}
-
-/**
- * The original client IP: the first X-Forwarded-For entry, else the socket remote address.
- * Also used by `/mcp` to forward the caller's IP on in-process API calls.
- *
- * @param event - H3 event
- * @returns The client IP, or undefined when none is known
- */
-export function getClientIp(event: H3Event): string | undefined {
-  const forwarded = event.node.req.headers['x-forwarded-for']
-  const ip = forwarded
-    ? Array.isArray(forwarded)
-      ? forwarded[0]
-      : forwarded.split(',')[0].trim()
-    : event.node.req.socket?.remoteAddress
-
-  return ip || undefined
 }
 
 /**

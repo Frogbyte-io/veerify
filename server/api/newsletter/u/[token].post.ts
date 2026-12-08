@@ -36,7 +36,8 @@
  *       404: { description: "Invalid link, or the subscriber was deleted (text/html)" }
  *       429: { description: Too many requests }
  */
-import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
+import { getClientIp } from '~/server/utils/client-ip'
+import { requireRateLimit } from '~/server/utils/rate-limit'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
 import { escapeHtmlText } from '~/server/utils/marketing-notice-page'
 import { loadPreferences, unsubscribe } from '~/server/services/newsletter/preferences'

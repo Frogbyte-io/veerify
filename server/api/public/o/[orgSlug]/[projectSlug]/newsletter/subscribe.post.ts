@@ -40,7 +40,8 @@
  *       429: { description: Rate limit exceeded }
  */
 import { resolvePublicProject } from '~/server/utils/project-access'
-import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
+import { getClientIp } from '~/server/utils/client-ip'
+import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createSuccessResponse } from '~/server/utils/response'
 import { findProjectLists, isNewsletterOn, listNotFound } from '~/server/services/newsletter/lists'
 import {

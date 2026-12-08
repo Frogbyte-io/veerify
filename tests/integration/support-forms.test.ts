@@ -76,7 +76,8 @@ const now = new Date()
 const keys = { server: '', other: '', revoked: '', app: '' }
 let ipCounter = 0
 /** A fresh caller IP per request unless a test wants to share one, so buckets never leak between tests. */
-const nextIp = () => `198.51.100.${(ipCounter++ % 250) + 1}-${runId}`
+// A real IP (the client-IP parser ignores anything else), unique per run via the run id.
+const nextIp = () => `2001:db8:${runId.slice(0, 4)}:${runId.slice(4, 8)}::${(ipCounter++).toString(16)}`
 
 const contactFields = [
   { key: 'name', label: 'Name', type: 'text', required: true },
@@ -750,7 +751,7 @@ describe('browser endpoint', () => {
   })
 
   it('limits one visitor to 5 submissions per form in 10 minutes', async () => {
-    const ip = `192.0.2.50-${runId}`
+    const ip = nextIp()
     const statuses: number[] = []
     for (let i = 0; i < 6; i++) statuses.push((await submitFromBrowser(publicId, { ip })).status)
     expect(statuses).toEqual([201, 201, 201, 201, 201, 429])
