@@ -20,6 +20,7 @@ import {
   type ProjectRow,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import type { Tx } from './counter'
 
 /** Views one owner may keep in one tab set (a project's Tasks page, All projects or My tasks of a workspace). */
 export const TASK_VIEWS_PER_OWNER = 50
@@ -51,11 +52,16 @@ export type TaskViewPatch = Partial<TaskViewInput>
  * A project view's config as stored: `parseViewConfig`, then its `labels` filter keeps only labels the project still
  * has (a deleted label drops out the next time the view is saved; reads ignore it meanwhile).
  */
-async function storedConfig(scope: TaskViewScope, projectId: string | null, raw: unknown): Promise<TaskViewConfig> {
+async function storedConfig(
+  scope: TaskViewScope,
+  projectId: string | null,
+  raw: unknown,
+  executor: Tx | typeof db = db
+): Promise<TaskViewConfig> {
   const config = parseViewConfig(scope, raw)
   const ids = splitViewSet(config.filters.labels)
   if (scope !== 'project' || !projectId || !ids.length || ids[0] === 'none') return config
-  const known = await db
+  const known = await executor
     .select({ id: taskLabel.id })
     .from(taskLabel)
     .where(and(eq(taskLabel.projectId, projectId), inArray(taskLabel.id, ids)))
@@ -246,7 +252,9 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
     values.config = await storedConfig(
       scope,
       found.row.projectId,
-      patch.config !== undefined ? patch.config : locked.config
+      patch.config !== undefined ? patch.config : locked.config,
+      // The transaction's own connection: a second one while holding the row lock could starve the pool.
+      tx
     )
     const [updated] = await tx.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
     if (!updated) viewNotFound()

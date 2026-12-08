@@ -10,6 +10,7 @@ import {
   sortLabels,
 } from '~/lib/task-labels'
 import { describeTaskActivity } from '~/lib/task-activity'
+import { apiErrorCode } from '~/lib/api-error'
 import {
   createTaskLabelSchema,
   listTasksQuerySchema,
@@ -111,6 +112,10 @@ describe('label input', () => {
     expect(createTaskLabelSchema.safeParse({ name: 'x', color: 'blue' }).success).toBe(false)
     expect(updateTaskLabelSchema.safeParse({}).success).toBe(false)
     expect(updateTaskLabelSchema.parse({ color: '#000000' })).toEqual({ color: '#000000' })
+  })
+
+  it('reads UNKNOWN_LABEL from the error shape $fetch gives the client', () => {
+    expect(apiErrorCode({ data: { data: { success: false, error: { code: 'UNKNOWN_LABEL' } } } })).toBe('UNKNOWN_LABEL')
   })
 
   it('takes labelIds or addLabelIds / removeLabelIds on update, not both', () => {

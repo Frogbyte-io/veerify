@@ -288,6 +288,9 @@ const tasksPageMixin = {
 
     /** A label made from a picker: kept in the list (by name) until the next refresh. */
     onLabelCreated(this: Host, label: { id: string; name: string; color: string }) {
+      // A list read started before the create would drop the new label (and a draft's selection of it): reading
+      // again supersedes it (`loadLabels` only applies its latest request).
+      this.loadLabels()
       if (this.labels.some((item: { id: string }) => item.id === label.id)) return
       this.labels = [...this.labels, { taskCount: 0, ...label }].sort((a, b) =>
         a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })

@@ -135,7 +135,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorCode, apiErrorMessage } from '~/lib/api-error'
 import {
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -277,7 +277,7 @@ export default {
         this.$emit('update:open', false)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not create the task')
-        if (err?.data?.error?.code === 'UNKNOWN_LABEL') await this.pruneDeletedLabels()
+        if (apiErrorCode(err) === 'UNKNOWN_LABEL') await this.pruneDeletedLabels()
       } finally {
         this.saving = false
       }
