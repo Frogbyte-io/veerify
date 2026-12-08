@@ -64,7 +64,7 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
   - `github_webhook_delivery`: `delivery_id` (primary key, GitHub's `X-GitHub-Delivery`), `event`, `action`,
     `installation_id`, `processed_at`. 06 stores only the events it handles; Stage 07 adds issue
     events and a pruning job.
-  - `github_installation_state` (migration `0086`): `installation_id` (primary key), `deleted_at`, `suspended_at`,
+  - `github_installation_state` (migration `0089`): `installation_id` (primary key), `deleted_at`, `suspended_at`,
     `updated_at`: the last lifecycle state an `installation` webhook (deleted / suspend / unsuspend) reported, also
     for installations no workspace has linked yet. The link transaction inserts-or-locks it: deleted → refused
     (`removed`); a suspend or unsuspend reported after the flow read GitHub wins over that read. A webhook that comes
@@ -240,7 +240,7 @@ development if you want to try it locally). Never commit any of these values.
   `GITHUB_NOT_CONFIGURED` in `ErrorCode` (06B adds `GITHUB_UNAVAILABLE` for GitHub outages); success via `createSuccessResponse(data)`.
 - Every route file has an `@openapi` block (tags `[Tasks]` for project routes, `[GitHub]` for the App endpoints),
   then `yarn openapi:generate`; `yarn openapi:check` passes.
-- Schema changes only via `yarn db:generate` (06A: `0085`, `0086`), then `yarn db:migrate`. Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (06A: `0088`, `0089`), then `yarn db:migrate`. Never hand-edit SQL.
 - No GitHub token, key, secret or code in logs, errors, responses or the database (except better-auth's encrypted
   account tokens in 06C).
 - Options API only, `<Skeleton>` while loading, `components/ui` untouched, every UI workflow in Playwright.
@@ -265,7 +265,7 @@ development if you want to try it locally). Never commit any of these values.
 
 ### Task 1: Config, schema and errors
 
-**Files:** `server/services/github/config.ts`, `server/database/schema/github.ts` (+ `index.ts`; migrations `0085`, and `0086` for `github_installation_state`),
+**Files:** `server/services/github/config.ts`, `server/database/schema/github.ts` (+ `index.ts`; migrations `0088`, and `0089` for `github_installation_state`),
 `server/utils/response.ts` (`GITHUB_NOT_CONFIGURED`), `.env.example`;
 test `tests/github-app-config.test.ts`.
 
