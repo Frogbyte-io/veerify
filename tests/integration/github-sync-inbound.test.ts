@@ -176,7 +176,14 @@ describe('GitHub inbound sync (real Postgres)', () => {
   afterAll(async () => {
     await db
       .delete(githubIssueMarker)
-      .where(inArray(githubIssueMarker.repoId, [...Object.values(repo).map((item) => item.id), base + 18, base + 99]))
+      .where(
+        inArray(githubIssueMarker.repoId, [
+          ...Object.values(repo).map((item) => item.id),
+          base + 18,
+          base + 19,
+          base + 99,
+        ])
+      )
     if (deliveries.length) {
       await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
     }
@@ -1061,6 +1068,86 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(writerResult).not.toBeNull()
       await expect(delivering).resolves.toBe('processed')
       expect((await taskOf(issue))!.title).toBe('After the writer')
+    })
+
+    it('a late public delivery after a private one unlocks nothing: only a read from GitHub may', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const { title } = (await taskOf(issue))!
+      const [connection] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      await db
+        .delete(githubSyncOp)
+        .where(and(eq(githubSyncOp.connectionId, connection.id), eq(githubSyncOp.kind, 'repo_read')))
+      await deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'Private title' }),
+        repository: { ...repo.web, visibility: 'private' },
+        sender: member,
+      })
+      // Then one saying public (late, or sent before the change): the repository stays private, nothing syncs.
+      await deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'Public again?' }),
+        repository: { ...repo.web, visibility: 'public' },
+        sender: member,
+      })
+      const [after] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id))
+      expect(after.repoVisibility).toBe('private')
+      expect((await taskOf(issue))!.title).toBe(title)
+      // The repository is read again from GitHub (07B) instead.
+      const reads = await db
+        .select()
+        .from(githubSyncOp)
+        .where(and(eq(githubSyncOp.connectionId, connection.id), eq(githubSyncOp.kind, 'repo_read')))
+      expect(reads).toHaveLength(1)
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'public' })
+        .where(eq(githubRepoConnection.id, connection.id))
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connection.id))
+    })
+
+    it('a transfer marks its destination private through another installation of the workspace', async () => {
+      const destinationRepo = { id: base + 19, full_name: 'acme/dest-second', visibility: 'private' }
+      const destinationId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: destinationId,
+        projectId: fx.proj.id,
+        installationRowId: rows.second,
+        repoId: destinationRepo.id,
+        repoFullName: destinationRepo.full_name,
+        isDefault: true,
+        autoImport: true,
+        repoVisibility: 'public',
+      })
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const moved = newIssue({ assignees: [member], title: issue.title })
+      await issuesEvent('transferred', issue, repo.web, {
+        changes: { new_issue: moved, new_repository: destinationRepo },
+      })
+      expect(await linkOf(moved)).toMatchObject({ repoId: destinationRepo.id, installationRowId: rows.second })
+      const [destination] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(eq(githubRepoConnection.id, destinationId))
+      expect(destination.repoVisibility).toBe('private')
+      // So the link is paused until an admin confirms sharing it.
+      const before = (await taskOf(moved))!.title
+      await deliver(
+        'issues',
+        {
+          action: 'edited',
+          issue: next(moved, { title: 'Destination edit' }),
+          repository: { id: destinationRepo.id, full_name: destinationRepo.full_name },
+          sender: member,
+        },
+        inst.second
+      )
+      expect((await taskOf(moved))!.title).toBe(before)
     })
 
     it('waits for a concurrent visibility change before deciding whether a delivery may sync', async () => {

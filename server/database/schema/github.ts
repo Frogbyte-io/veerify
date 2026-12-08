@@ -291,11 +291,16 @@ export const githubSyncOp = pgTable(
   'github_sync_op',
   {
     id: text('id').primaryKey(),
-    /** `issue_create` | `issue_push` | `issue_close` | `comment_push` | `comment_delete` | `issue_read` | `comments_read` | `feedback_issue` */
+    /**
+     * `issue_create` | `issue_push` | `issue_close` | `comment_push` | `comment_delete` | `issue_read` |
+     * `comments_read` | `feedback_issue` | `repo_read`
+     */
     kind: text('kind').notNull(),
     taskId: text('task_id').references(() => task.id, { onDelete: 'cascade' }),
     feedbackId: text('feedback_id').references(() => feedback.id, { onDelete: 'cascade' }),
     taskCommentId: text('task_comment_id'),
+    /** For `repo_read`: the connection whose repository is read again (its visibility, from GitHub itself). */
+    connectionId: text('connection_id').references(() => githubRepoConnection.id, { onDelete: 'cascade' }),
     githubCommentId: bigint('github_comment_id', { mode: 'number' }),
     actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
     notBefore: timestamp('not_before')
@@ -317,12 +322,13 @@ export const githubSyncOp = pgTable(
       table.kind,
       sql`coalesce(${table.taskId}, '')`,
       sql`coalesce(${table.feedbackId}, '')`,
-      sql`coalesce(${table.taskCommentId}, '')`
+      sql`coalesce(${table.taskCommentId}, '')`,
+      sql`coalesce(${table.connectionId}, '')`
     ),
     dueIdx: index('github_sync_op_due_idx').on(table.notBefore),
     kindCheck: check(
       'github_sync_op_kind_check',
-      sql`${table.kind} in ('issue_create','issue_push','issue_close','comment_push','comment_delete','issue_read','comments_read','feedback_issue')`
+      sql`${table.kind} in ('issue_create','issue_push','issue_close','comment_push','comment_delete','issue_read','comments_read','feedback_issue','repo_read')`
     ),
   })
 )

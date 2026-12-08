@@ -423,6 +423,20 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   comment deleted before its issue is imported leaves a marker (S5); issue states compare field by field (S6);
   notification failures log name, code and type only (S3).
 
+## Review round 3 (Sol, 2026-12-08)
+
+- **Visibility is one-way from webhooks (S1, S15):** a delivery may only make a connection more restrictive (public or
+  unknown → private / internal), on every workspace connection of the repository it concerns, a transfer's
+  destination under any installation included. A delivery saying public never unlocks: a stored private, internal or
+  unknown connection gets a `repo_read` op (`github_sync_op.connection_id`) for 07B's worker, which reads the
+  repository with the installation token. Public again only from that read, the picker's listing or an admin's
+  confirmation.
+- **Lock order (S13):** every delivery first locks the workspace's connections of its repositories (destination
+  included), in row id order, then issue locks, then the task space.
+- **Transfers (S12):** a link that follows a transfer reserves the old address (repo + number + old node id), tied to
+  the link, so a late import-eligible delivery from there creates nothing.
+- **Realtime (S14)** compares GitHub-only assignees on every shown field (avatar included).
+
 ## Follow-ups (declined in review, 2026-12-08)
 
 - **Repository move ordering (S9, round 2):** when the source installation's `removed` commits after the destination's

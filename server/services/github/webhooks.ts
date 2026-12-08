@@ -18,6 +18,7 @@ import {
 import { visibilityOf } from './sharing'
 import {
   applyCommentEvent,
+  applyDeliveredVisibility,
   applyIssueEvent,
   publishProjectsAfter,
   refreshRepositoryName,
@@ -257,7 +258,20 @@ export async function handleWebhookDelivery(input: {
           moveLocks
         )
         // After the adoption, so moved connections take the name they have under this installation.
-        for (const repo of added) publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
+        for (const repo of added) {
+          publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
+          // Only ever tightened from a webhook (`applyDeliveredVisibility`); the installation row is locked above.
+          const connections = await tx
+            .select({
+              id: githubRepoConnection.id,
+              projectId: githubRepoConnection.projectId,
+              repoVisibility: githubRepoConnection.repoVisibility,
+            })
+            .from(githubRepoConnection)
+            .where(and(eq(githubRepoConnection.installationRowId, row.id), eq(githubRepoConnection.repoId, repo.id)))
+            .for('no key update')
+          publishProjectsAfter({ after }, await applyDeliveredVisibility(tx, connections, repo.visibility))
+        }
       }
     }
     return action === 'suspend' ? row.id : false

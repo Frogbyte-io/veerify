@@ -163,6 +163,8 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
   the project. For anything but a public repository a project admin must confirm that when connecting it (or later,
   from the banner in Tasks settings); until then nothing of it is imported or synced. Connections made before this
   have an unknown visibility and need the same confirmation. A repository made private stops syncing until confirmed.
+  Webhooks only ever make a stored visibility more restrictive; a repository becomes public again in Veerify only from
+  GitHub itself (the repository picker, or a read of the repository) or an admin's confirmation.
 - **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
   shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
 - GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).

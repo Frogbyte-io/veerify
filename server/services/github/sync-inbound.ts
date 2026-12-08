@@ -140,31 +140,17 @@ function issueRef(repoFullName: string, number: number | null): string {
 
 /**
  * Every delivery names its repository by id: the stored name follows a rename with the next event (paths are always
- * built from the stored name), and so does its visibility. Only the connections and links of the installation the name came through change: a
+ * built from the stored name). Only the connections and links of the installation the name came through change: a
  * repository moved to another account (and renamed there) never renames another installation's (or workspace's) rows.
+ * The visibility is not refreshed here: see `applyDeliveredVisibility`.
  */
 export async function refreshRepositoryName(
   tx: Tx,
   installationRowId: string,
-  repo: Pick<Repository, 'id' | 'fullName'> & { visibility?: RepoVisibility | null }
+  repo: Pick<Repository, 'id' | 'fullName'>
 ): Promise<Set<string>> {
   const now = new Date()
   const changed = new Set<string>()
-  if (repo.visibility) {
-    // The visibility follows too: a repository made private stops syncing until an admin confirms sharing it.
-    const visibility = await tx
-      .update(githubRepoConnection)
-      .set({ repoVisibility: repo.visibility, updatedAt: now })
-      .where(
-        and(
-          eq(githubRepoConnection.installationRowId, installationRowId),
-          eq(githubRepoConnection.repoId, repo.id),
-          or(isNull(githubRepoConnection.repoVisibility), ne(githubRepoConnection.repoVisibility, repo.visibility))
-        )
-      )
-      .returning({ projectId: githubRepoConnection.projectId })
-    for (const row of visibility) changed.add(row.projectId)
-  }
   await tx
     .update(githubRepoConnection)
     .set({ repoFullName: repo.fullName, updatedAt: now })
@@ -232,6 +218,39 @@ export async function lockRepositoryConnections(
     )
     .orderBy(asc(githubRepoConnection.id))
     .for('no key update', { of: githubRepoConnection })
+}
+
+/**
+ * What a webhook may do to a stored visibility: make it more restrictive only. A delivery saying private or internal
+ * marks public (or unknown) connections so; one saying public never unlocks anything (it may be late, or older than a
+ * change to private): a connection stored private, internal or unknown gets a `repo_read` op instead, so 07B's worker
+ * reads the repository from GitHub with the installation token, the only source (with the picker's listing and an
+ * admin's explicit confirmation) that may make it public. Returns the projects whose connections changed.
+ */
+export async function applyDeliveredVisibility(
+  tx: Tx,
+  connections: { id: string; projectId: string; repoVisibility: string | null }[],
+  incoming: RepoVisibility | null
+): Promise<Set<string>> {
+  const changed = new Set<string>()
+  if (!incoming) return changed
+  const now = new Date()
+  for (const connection of connections) {
+    if (incoming !== 'public') {
+      if (connection.repoVisibility !== null && connection.repoVisibility !== 'public') continue
+      await tx
+        .update(githubRepoConnection)
+        .set({ repoVisibility: incoming, updatedAt: now })
+        .where(eq(githubRepoConnection.id, connection.id))
+      changed.add(connection.projectId)
+    } else if (connection.repoVisibility !== 'public') {
+      await tx
+        .insert(githubSyncOp)
+        .values({ id: randomUUID(), kind: 'repo_read', connectionId: connection.id })
+        .onConflictDoNothing()
+    }
+  }
+  return changed
 }
 
 /**
@@ -369,7 +388,31 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
       : null
   // One lock order for every delivery: repository metadata rows first, then the issue locks, then the task space.
   // A transfer locks and refreshes its destination here too, before any issue lock.
-  await lockRepositoryConnections(tx, ctx.installation, [repo.id, ...(moved?.repo ? [moved.repo.id] : [])])
+  const locked = await lockRepositoryConnections(tx, ctx.installation, [
+    repo.id,
+    ...(moved?.repo ? [moved.repo.id] : []),
+  ])
+  // Visibility only ever tightens from a delivery, on every connection of the workspace it concerns: the transfer's
+  // destination too, whichever installation of the workspace it is connected through.
+  publishProjectsAfter(
+    ctx,
+    await applyDeliveredVisibility(
+      tx,
+      locked.filter((connection) => connection.repoId === repo.id),
+      repo.visibility
+    )
+  )
+  if (moved?.repo) {
+    const destination = moved.repo
+    publishProjectsAfter(
+      ctx,
+      await applyDeliveredVisibility(
+        tx,
+        locked.filter((connection) => connection.repoId === destination.id),
+        destination.visibility
+      )
+    )
+  }
   publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
   if (moved?.repo) publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, moved.repo))
   await lockGithubIssues(tx, [
@@ -984,7 +1027,8 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   const repo = parseRepository(ctx.payload.repository)
   const comment = parseComment(ctx.payload.comment)
   if (!issue || !repo || !comment || issue.pull_request || ctx.installation.suspendedAt) return
-  await lockRepositoryConnections(tx, ctx.installation, [repo.id])
+  const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
+  publishProjectsAfter(ctx, await applyDeliveredVisibility(tx, locked, repo.visibility))
   publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
   await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
   const link = await findLink(tx, issue.node_id, repo.id, issue.number)
