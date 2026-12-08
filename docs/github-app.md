@@ -1,0 +1,93 @@
+# GitHub App
+
+Veerify talks to GitHub through one GitHub App. A workspace admin installs it on a GitHub account or organization from
+**Workspace settings → GitHub**; project admins then connect repositories to projects (Stage 06B), and tasks sync with
+issues (Stage 07). From Stage 06C, "Sign in with GitHub" also runs on this App.
+
+Plan and decisions: `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`. Code: `server/services/github/`.
+
+## Register the App
+
+Self-hosters register their own App; app.veerify.io uses Frogbyte's. Replace `https://veerify.example.com` with your
+dashboard URL (`BETTER_AUTH_URL`).
+
+1. GitHub → Settings → Developer settings → GitHub Apps → **New GitHub App** (for an organization: Organization
+   settings → Developer settings → GitHub Apps).
+2. Fill in:
+
+   | Setting                                                | Value                                                     |
+   | ------------------------------------------------------ | --------------------------------------------------------- |
+   | GitHub App name                                        | `Veerify` (or `Veerify Staging`, `Veerify Dev`)           |
+   | Homepage URL                                           | `https://veerify.example.com`                             |
+   | Callback URL 1                                         | `https://veerify.example.com/api/auth/callback/github`    |
+   | Callback URL 2                                         | `https://veerify.example.com/api/github/app/authorize`    |
+   | Expire user authorization tokens                       | On                                                        |
+   | Request user authorization (OAuth) during installation | **Off**                                                   |
+   | Enable Device Flow                                     | Off                                                       |
+   | Setup URL                                              | `https://veerify.example.com/api/github/app/setup`        |
+   | Redirect on update                                     | On                                                        |
+   | Webhook → Active                                       | On                                                        |
+   | Webhook URL                                            | `https://veerify.example.com/api/github/app/webhook`      |
+   | Webhook secret                                         | A random value, for example `openssl rand -hex 32`        |
+   | Repository permissions                                 | Issues: **Read and write**; Metadata: **Read-only**       |
+   | Organization permissions                               | Members: **Read-only**                                    |
+   | Account permissions                                    | Email addresses: **Read-only**                            |
+   | Subscribe to events                                    | **Issues**, **Issue comment**                             |
+   | Where can this GitHub App be installed?                | Any account (or "Only on this account" for a private App) |
+
+   Installation, installation repositories and authorization-revoked events reach every App without a checkbox.
+
+3. After saving: note the **App ID** and the **Client ID**, **generate a client secret**, and **generate a private
+   key** (a `.pem` file downloads).
+
+## Environment
+
+Set all six, or GitHub stays off (Workspace settings → GitHub then says GitHub is not set up, and the App routes answer 503):
+
+| Variable                    | Value                                                                     |
+| --------------------------- | ------------------------------------------------------------------------- |
+| `GITHUB_APP_ID`             | The numeric App ID                                                        |
+| `GITHUB_APP_SLUG`           | The slug in the App's public URL `https://github.com/apps/<slug>`         |
+| `GITHUB_APP_CLIENT_ID`      | The Client ID                                                             |
+| `GITHUB_APP_CLIENT_SECRET`  | The client secret                                                         |
+| `GITHUB_APP_PRIVATE_KEY`    | The `.pem` content with newlines written as `\n`, or `base64 -w0 key.pem` |
+| `GITHUB_APP_WEBHOOK_SECRET` | The webhook secret                                                        |
+
+A partial or invalid set (for example a non-numeric App ID or a key that is not an RSA private key) logs one warning
+naming the problem, never the values. Keep these out of the repository; rotate the client secret, private key or
+webhook secret on GitHub and update the env together.
+
+## How installing works
+
+1. **Connect GitHub** (workspace owners and admins, browser session) sets a 15-minute signed cookie and opens GitHub's
+   install page.
+2. GitHub returns to the **Setup URL** with an installation id. Veerify keeps it only as a candidate and, when GitHub
+   brings back the flow's `state`, sends the browser through GitHub's OAuth page (no prompt when the user already
+   authorized the App). Without `state` (for example after saving an existing installation's settings) Veerify asks on a
+   page (`/workspace/github-confirm`) that shows only the target workspace; Continue runs GitHub's OAuth check, and
+   only after it the page shows the verified account and links it when the user confirms.
+3. The **OAuth callback** links the installation only if the OAuth `state` matches the cookie, the same user is still a
+   workspace admin, GitHub lists the installation among the user's installations, the App JWT reads it as this
+   App's, and the user administers its account (is that personal account, or an active admin of that organization;
+   this is what needs the Members permission). Veerify then asks GitHub to revoke the OAuth token (best effort) and never stores it; nothing from the browser is
+   trusted.
+
+One installation belongs to one workspace. Disconnecting in Veerify keeps the App installed on GitHub; uninstall it
+from the installation's settings on GitHub. Uninstalling or suspending on GitHub reaches Veerify by webhook.
+
+Known limitation: on the confirmation page path, GitHub checks the user's admin rights on the account once, when they
+press Continue. If those rights are removed on GitHub in the few minutes before they press Connect, the link still
+goes through (the install flow expires after 15 minutes).
+
+## Webhooks
+
+`POST /api/github/app/webhook` checks `X-Hub-Signature-256` on the raw body (HMAC-SHA256, constant-time) before
+parsing, and applies each `X-GitHub-Delivery` once (`github_webhook_delivery`); a failed delivery can be redelivered
+from the App's **Advanced** tab. Issue and comment events are acknowledged with 202 until Stage 07 handles them.
+
+## Local development
+
+Register a separate dev App with `http://localhost:3000/...` callback and setup URLs, and forward webhooks to your
+machine with a tunnel (for example `npx smee-client --url https://smee.io/<channel> --target
+http://localhost:3000/api/github/app/webhook`). Tests never call GitHub: they use a generated key and a stubbed
+`fetch` (`tests/helpers/github-mock.ts`).

@@ -23,20 +23,22 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 
 ## Stage map
 
-| Stage | Title                                                                       | Depends on | Plan                                           | Status  |
-| ----- | --------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
-| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | PR #129 |
-| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | PR #132 |
-| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B        | [stage-02-collab.md](stage-02-collab.md)       | PR #134 |
-| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A        | [stage-02-collab.md](stage-02-collab.md)       | PR #136 |
-| 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02         | [stage-03-personal.md](stage-03-personal.md)   | PR #137 |
-| 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A        | [stage-03-personal.md](stage-03-personal.md)   | PR #138 |
-| 04A   | Saved views: table, access, routes, tabs on three pages                     | 03B        | [stage-04-views.md](stage-04-views.md)         | PR #139 |
-| 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A        | [stage-04-views.md](stage-04-views.md)         | PR #140 |
-| 05A   | Due dates in the UI and due grouping, following, due-date reminders         | 04B        | [stage-05-extras.md](stage-05-extras.md)       | PR #142 |
-| 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)       | Active  |
-| 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked |
-| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                        | Blocked |
+| Stage | Title                                                                       | Depends on | Plan                                             | Status  |
+| ----- | --------------------------------------------------------------------------- | ---------- | ------------------------------------------------ | ------- |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md)   | PR #129 |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)     | PR #132 |
+| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B        | [stage-02-collab.md](stage-02-collab.md)         | PR #134 |
+| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A        | [stage-02-collab.md](stage-02-collab.md)         | PR #136 |
+| 03A   | Personal space, My tasks, All projects, moving tasks — server               | 02         | [stage-03-personal.md](stage-03-personal.md)     | PR #137 |
+| 03B   | Personal space, My tasks, All projects, moving tasks — UI                   | 03A        | [stage-03-personal.md](stage-03-personal.md)     | PR #138 |
+| 04A   | Saved views: table, access, routes, tabs on three pages                     | 03B        | [stage-04-views.md](stage-04-views.md)           | PR #139 |
+| 04B   | Timeline: start and due dates, timeline layout with drag and resize         | 04A        | [stage-04-views.md](stage-04-views.md)           | PR #140 |
+| 05A   | Due dates in the UI and due grouping, following, due-date reminders         | 04B        | [stage-05-extras.md](stage-05-extras.md)         | PR #142 |
+| 05B   | Recurring tasks, custom reminders, task from an Inbox conversation          | 05A        | [stage-05-extras.md](stage-05-extras.md)         | Active  |
+| 06A   | GitHub App: config, installations (verified install flow), webhook receiver | 05B        | [stage-06-github-app.md](stage-06-github-app.md) | Active  |
+| 06B   | GitHub App: repo connections per project, issue routing                     | 06A        | [stage-06-github-app.md](stage-06-github-app.md) | Planned |
+| 06C   | GitHub App: login on the App, encrypted tokens, old integration removed     | 06B        | [stage-06-github-app.md](stage-06-github-app.md) | Planned |
+| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                          | Blocked |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
@@ -78,7 +80,8 @@ occurrence on Done, `taskReminder` sent by the scheduler, `taskFollower` and fol
 
 **06 — GitHub App.** Move GitHub sign-in and the project repo-connect flow (both use `GITHUB_CLIENT_*` today) onto the
 App's OAuth client with encrypted tokens; App env and `docs/github-app.md`;
-installation and `githubRepoConnection` settings in `/tasks/settings`.
+installation and `githubRepoConnection` settings in `/tasks/settings`. Ships as 06A (config, verified installs,
+webhook receiver), 06B (repo connections, routing) and 06C (login on the App, old integration removed).
 
 **07 — Sync.** HMAC webhook route, idempotent processing, routing, auto-import, outbound pushes as the
 acting user, conflict detection and resolve dialog, comment sync, the efficient reconcile job from
