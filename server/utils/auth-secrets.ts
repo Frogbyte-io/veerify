@@ -34,7 +34,9 @@ function parseVersion(raw: string | undefined, name: string, fallback: number): 
 
 export function betterAuthSecrets(current: string, env: NodeJS.ProcessEnv = process.env): VersionedSecret[] {
   const version = parseVersion(env.BETTER_AUTH_SECRET_VERSION, 'BETTER_AUTH_SECRET_VERSION', 1)
-  const previous = env.BETTER_AUTH_SECRET_PREV?.trim()
+  // Both secrets are used exactly as given, like the config before versioned keys: a key with trailing whitespace or a
+  // newline must keep decrypting what it encrypted. Only an unset or empty variable means no previous key.
+  const previous = env.BETTER_AUTH_SECRET_PREV
   if (!previous) return [{ version, value: current }]
 
   if (!env.BETTER_AUTH_SECRET_VERSION?.trim()) {

@@ -74,6 +74,35 @@ describe('betterAuthSecrets', () => {
     await expect(symmetricDecrypt({ key: upgraded, data: fromPrevious })).resolves.toBe('gho_previous')
   })
 
+  it('uses both secrets exactly as given: a previous key ending in a newline still decrypts its data', async () => {
+    // Values as a secrets file or `echo` often leaves them; the config before versioned keys used them verbatim.
+    const previousWithNewline = `${OLD}
+`
+    const currentWithSpace = `${NEW} `
+    const fromPrevious = await symmetricEncrypt({
+      key: secretConfig([{ version: 0, value: previousWithNewline }]),
+      data: 'gho_previous_newline',
+    })
+    const fromCurrent = await symmetricEncrypt({
+      key: secretConfig([{ version: 1, value: currentWithSpace }]),
+      data: 'gho_current_space',
+    })
+    const secrets = betterAuthSecrets(currentWithSpace, {
+      BETTER_AUTH_SECRET_VERSION: '1',
+      BETTER_AUTH_SECRET_PREV: previousWithNewline,
+      BETTER_AUTH_SECRET_PREV_VERSION: '0',
+    })
+    expect(secrets).toEqual([
+      { version: 1, value: currentWithSpace },
+      { version: 0, value: previousWithNewline },
+    ])
+    const upgraded = secretConfig(secrets)
+    await expect(symmetricDecrypt({ key: upgraded, data: fromPrevious })).resolves.toBe('gho_previous_newline')
+    await expect(symmetricDecrypt({ key: upgraded, data: fromCurrent })).resolves.toBe('gho_current_space')
+    // An empty previous secret is no previous secret.
+    expect(betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_PREV: '' })).toEqual([{ version: 1, value: NEW }])
+  })
+
   it('a token encrypted before a rotation still decrypts after it', async () => {
     const before = secretConfig(betterAuthSecrets(OLD, {}))
     const stored = await symmetricEncrypt({ key: before, data: 'gho_token_from_before' })
