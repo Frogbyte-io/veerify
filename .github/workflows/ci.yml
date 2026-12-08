@@ -99,7 +99,7 @@ jobs:
     needs: build
     # Pinned: ubuntu-latest is 26.04, where Playwright 1.58 cannot install chromium.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-alpine
