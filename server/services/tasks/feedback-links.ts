@@ -155,7 +155,7 @@ export async function completeFeedbackForGithubClose(
   stateReason: string | null | undefined
 ): Promise<{ before: FeedbackRow; updated: FeedbackRow }[]> {
   const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
-  if (!(await allowedFeedbackStatuses(projectId)).includes(status)) return []
+  if (!(await allowedFeedbackStatuses(projectId, tx)).includes(status)) return []
   const pending = await tx
     .select({ post: feedback })
     .from(taskFeedbackLink)

@@ -71,7 +71,8 @@ import { connectionSharesContent, visibilityOf, type RepoVisibility } from './sh
 /**
  * GitHub → Veerify (Stage 07A, `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`, "Inbound"). Runs inside
  * the webhook delivery's transaction (the delivery row is already written), makes no GitHub calls, and leaves what
- * must wait for the commit (notifications, realtime) in `after`. Lock order: delivery row → issue lock → task space.
+ * must wait for the commit (notifications, realtime) in `after`. Every query until then goes through `tx`, never the
+ * global `db`: a second pool connection held by each concurrent delivery can exhaust the pool and deadlock it. Lock order: delivery row → issue lock → task space.
  */
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -675,7 +676,7 @@ async function applyIssueState(
     .where(eq(taskGithubIssue.id, link.id))
 
   const changedTask = updated !== existing
-  const key = formatTaskKey((await spaceInfo(space))?.key ?? '', existing.number)
+  const key = formatTaskKey((await spaceInfo(space, tx))?.key ?? '', existing.number)
   const ref = { id: existing.id, key, title: updated!.title }
   // Closed on GitHub since the last state applied (open in the snapshot, closed now), also when the task was already
   // Done here and the merge just converged. An echo of a close Veerify pushed (07B) finds the snapshot closed already.
@@ -724,7 +725,7 @@ async function applyIssueState(
  */
 async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePayload, repo: Repository, sender: Sender) {
   if (issue.state === 'closed') return
-  const route = await resolveIssueProject(ctx.installation.installationId, repo.id, labelNames(issue))
+  const route = await resolveIssueProject(ctx.installation.installationId, repo.id, labelNames(issue), tx)
   if (!route.connection) return
   const [connection] = await tx
     .select({
@@ -745,11 +746,10 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
   if (!mapped.size) return
 
-  const settings = await ensureTaskSettings({
-    id: projectId,
-    organizationId: connection.organizationId,
-    name: connection.name,
-  })
+  const settings = await ensureTaskSettings(
+    { id: projectId, organizationId: connection.organizationId, name: connection.name },
+    tx
+  )
   const space = projectSpace(projectId)
   await lockTaskSpaces(tx, [space])
   const { userId: creatorId, notifyAs } = await actorFor(tx, projectId, sender)
@@ -957,7 +957,7 @@ function commentAuthor(comment: GithubCommentPayload): Sender & { avatarUrl: str
 
 async function taskRefOf(tx: Tx, projectId: string, taskId: string) {
   const [row] = await tx.select({ number: task.number, title: task.title }).from(task).where(eq(task.id, taskId))
-  const key = formatTaskKey((await spaceInfo(projectSpace(projectId)))?.key ?? '', row?.number ?? 0)
+  const key = formatTaskKey((await spaceInfo(projectSpace(projectId), tx))?.key ?? '', row?.number ?? 0)
   return { id: taskId, key, title: row?.title ?? '' }
 }
 

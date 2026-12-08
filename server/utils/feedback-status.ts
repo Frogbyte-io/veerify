@@ -16,8 +16,11 @@ const logger = createLogger('feedback')
 export type FeedbackRow = typeof feedback.$inferSelect
 
 /** The status values a project's feedback may take: its custom statuses, else the system ones. */
-export async function allowedFeedbackStatuses(projectId: string): Promise<string[]> {
-  const customStatuses = await db.select().from(feedbackStatus).where(eq(feedbackStatus.projectId, projectId))
+export async function allowedFeedbackStatuses(
+  projectId: string,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<string[]> {
+  const customStatuses = await executor.select().from(feedbackStatus).where(eq(feedbackStatus.projectId, projectId))
   return customStatuses.length > 0 ? customStatuses.map((s) => s.value) : SYSTEM_STATUSES.map((s) => s.value)
 }
 

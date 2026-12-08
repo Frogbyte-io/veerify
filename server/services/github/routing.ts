@@ -46,10 +46,16 @@ export function routeIssue<T extends RoutableConnection>(connections: T[], label
  * Routes an issue of repository `repoId` delivered by GitHub installation `installationId` (the webhook's): loads the
  * repository's connections through that installation in connection order, leaves out connections whose repository
  * access was lost and projects with Tasks off, and applies `routeIssue`. Connections of the same repository id under
- * another installation (before a transfer to another GitHub account) never take its issues.
+ * another installation (before a transfer to another GitHub account) never take its issues. Inside a transaction (a
+ * webhook delivery), pass it as `executor`: a second pool connection there can deadlock a busy pool.
  */
-export async function resolveIssueProject(installationId: number, repoId: number, labels: string[]) {
-  const rows = await db
+export async function resolveIssueProject(
+  installationId: number,
+  repoId: number,
+  labels: string[],
+  executor: Pick<typeof db, 'select'> = db
+) {
+  const rows = await executor
     .select({
       id: githubRepoConnection.id,
       projectId: githubRepoConnection.projectId,

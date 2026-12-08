@@ -142,15 +142,18 @@ function dueConditions(filter: DueFilter | undefined, today: string | undefined)
   return conditions
 }
 
-async function getSettings(projectId: string) {
-  const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
+async function getSettings(projectId: string, executor: Pick<typeof db, 'select'> = db) {
+  const [row] = await executor.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
   return row ?? null
 }
 
 /** The key prefix and Done retention of a space; null for a project whose Tasks settings do not exist yet. */
-export async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRetentionDays: number } | null> {
+export async function spaceInfo(
+  space: TaskSpace,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<{ key: string; doneRetentionDays: number } | null> {
   if (space.kind === 'personal') return { key: PERSONAL_TASK_KEY, doneRetentionDays: PERSONAL_DONE_RETENTION_DAYS }
-  return getSettings(space.projectId)
+  return getSettings(space.projectId, executor)
 }
 
 /** Personal tasks have no assignees, epics or feedback links. */
