@@ -7,6 +7,7 @@ import { account, user } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
 import {
   githubInstallation,
+  githubIssueMarker,
   githubRepoConnection,
   githubSyncOp,
   githubWebhookDelivery,
@@ -170,6 +171,12 @@ describe('GitHub inbound sync (real Postgres)', () => {
   })
 
   afterAll(async () => {
+    await db.delete(githubIssueMarker).where(
+      inArray(
+        githubIssueMarker.repoId,
+        Object.values(repo).map((item) => item.id)
+      )
+    )
     if (deliveries.length) {
       await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
     }
@@ -286,6 +293,25 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(results).toEqual(['processed', 'processed'])
       const links = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
       expect(links).toHaveLength(1)
+    })
+
+    it('a late opened does not import an issue already closed or deleted on GitHub', async () => {
+      // Closed (and, separately, deleted) before the delayed `opened` arrives.
+      const closed = newIssue({ assignees: [member] })
+      const closedLater = next(closed, { state: 'closed', state_reason: 'completed' })
+      await issuesEvent('closed', closedLater)
+      await issuesEvent('opened', closed)
+      expect(await linkOf(closed)).toBeNull()
+      const deleted = newIssue({ assignees: [member] })
+      await issuesEvent('deleted', next(deleted))
+      await issuesEvent('opened', deleted)
+      await issuesEvent('assigned', next(deleted))
+      expect(await linkOf(deleted)).toBeNull()
+      // Reopened afterwards: newer than the close, so it is imported.
+      const reopened = next(closedLater, { state: 'open', state_reason: 'reopened' })
+      await issuesEvent('reopened', reopened)
+      await issuesEvent('assigned', next(reopened))
+      expect(await linkOf(closed)).not.toBeNull()
     })
   })
 
@@ -726,6 +752,13 @@ describe('GitHub inbound sync (real Postgres)', () => {
       const deleted = (await syncedComment(comment.id))!
       expect(deleted.comment.deletedAt).not.toBeNull()
       expect(deleted.link.state).toBe('deleted')
+    })
+
+    it('a comment deleted before its late created makes nothing', async () => {
+      const comment = newComment()
+      await commentEvent('deleted', comment)
+      await commentEvent('created', comment)
+      expect(await syncedComment(comment.id)).toBeNull()
     })
 
     it('ignores pull request comments and comments on unlinked issues', async () => {

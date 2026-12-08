@@ -313,3 +313,36 @@ export const githubSyncOp = pgTable(
     ),
   })
 )
+
+/**
+ * What a delivery said about an issue or comment Veerify has no task or comment for yet (Stage 07): `issue_closed` /
+ * `issue_deleted` for an unlinked issue, `comment_deleted` for a comment of a linked issue Veerify has not seen.
+ * GitHub does not deliver in order, so a late `opened` / `created` checks these before creating anything. Kept as
+ * long as deliveries are (`tasks:github-deliveries-prune`).
+ */
+export const githubIssueMarker = pgTable(
+  'github_issue_marker',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind').notNull(),
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    issueNumber: integer('issue_number').notNull(),
+    issueNodeId: text('issue_node_id'),
+    githubCommentId: bigint('github_comment_id', { mode: 'number' }),
+    /** The `updated_at` of the issue or comment in the delivery that left the marker. */
+    remoteAt: timestamp('remote_at').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    issueIdx: index('github_issue_marker_issue_idx').on(table.repoId, table.issueNumber),
+    nodeIdx: index('github_issue_marker_node_idx').on(table.issueNodeId),
+    commentIdx: index('github_issue_marker_comment_idx').on(table.githubCommentId),
+    createdIdx: index('github_issue_marker_created_idx').on(table.createdAt),
+    kindCheck: check(
+      'github_issue_marker_kind_check',
+      sql`${table.kind} in ('issue_closed','issue_deleted','comment_deleted')`
+    ),
+  })
+)

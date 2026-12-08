@@ -1,6 +1,6 @@
 import { lt } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubWebhookDelivery } from '~/server/database/schema/github'
+import { githubIssueMarker, githubWebhookDelivery } from '~/server/database/schema/github'
 import { defineScheduledTask } from '../registry'
 
 export const GITHUB_DELIVERIES_PRUNE_TASK_NAME = 'tasks:github-deliveries-prune'
@@ -8,14 +8,21 @@ export const GITHUB_DELIVERIES_PRUNE_TASK_NAME = 'tasks:github-deliveries-prune'
 /** How long processed GitHub webhook deliveries are remembered (GitHub redelivers for 3 days). */
 export const GITHUB_DELIVERY_RETENTION_DAYS = 7
 
-/** Deletes processed GitHub webhook delivery ids older than the retention. */
-export async function pruneGithubDeliveries(now = new Date()): Promise<{ deleted: number }> {
+/**
+ * Deletes processed GitHub webhook delivery ids older than the retention, and the issue markers (late-delivery
+ * tombstones) kept as long.
+ */
+export async function pruneGithubDeliveries(now = new Date()): Promise<{ deleted: number; markers: number }> {
   const cutoff = new Date(now.getTime() - GITHUB_DELIVERY_RETENTION_DAYS * 24 * 60 * 60 * 1000)
   const deleted = await db
     .delete(githubWebhookDelivery)
     .where(lt(githubWebhookDelivery.processedAt, cutoff))
     .returning({ deliveryId: githubWebhookDelivery.deliveryId })
-  return { deleted: deleted.length }
+  const markers = await db
+    .delete(githubIssueMarker)
+    .where(lt(githubIssueMarker.createdAt, cutoff))
+    .returning({ id: githubIssueMarker.id })
+  return { deleted: deleted.length, markers: markers.length }
 }
 
 /** Daily. */

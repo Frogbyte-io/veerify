@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+import { and, eq, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
+  githubIssueMarker,
   githubRepoConnection,
   githubSyncOp,
   taskGithubComment,
@@ -262,7 +263,11 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   const sender = parseSender(ctx.payload.sender)
   const link = await findLink(tx, issue.node_id, repo.id, issue.number)
   if (!link) {
-    if (IMPORT_ACTIONS.has(ctx.action ?? '')) await importIssue(tx, ctx, issue, repo, sender)
+    if (ctx.action === 'closed' || ctx.action === 'deleted' || ctx.action === 'reopened') {
+      await markUnlinkedIssue(tx, ctx.action, issue, repo)
+    } else if (IMPORT_ACTIONS.has(ctx.action ?? '') && (await mayCreateFromDelivery(tx, issue, repo))) {
+      await importIssue(tx, ctx, issue, repo, sender)
+    }
     return
   }
 
@@ -329,6 +334,61 @@ async function deliveryIsCurrent(
     .values({ id: randomUUID(), kind: 'issue_read', taskId: link.taskId })
     .onConflictDoNothing()
   return false
+}
+
+function markersOfIssue(issue: GithubIssuePayload, repo: Repository) {
+  return or(
+    eq(githubIssueMarker.issueNodeId, issue.node_id),
+    and(eq(githubIssueMarker.repoId, repo.id), eq(githubIssueMarker.issueNumber, issue.number))
+  )!
+}
+
+/**
+ * An unlinked issue was closed, deleted or reopened. GitHub may deliver its `opened` later than this, so the last
+ * state is remembered (`github_issue_marker`) for `mayCreateFromDelivery`.
+ */
+async function markUnlinkedIssue(tx: Tx, action: string, issue: GithubIssuePayload, repo: Repository) {
+  const at = new Date(issue.updated_at)
+  const closedMarkers = and(markersOfIssue(issue, repo), eq(githubIssueMarker.kind, 'issue_closed'))
+  if (action === 'reopened') {
+    // Open again since that close: the close no longer stops an import.
+    await tx.delete(githubIssueMarker).where(and(closedMarkers, lte(githubIssueMarker.remoteAt, at)))
+    return
+  }
+  if (action === 'closed')
+    await tx.delete(githubIssueMarker).where(and(closedMarkers, lt(githubIssueMarker.remoteAt, at)))
+  await tx.insert(githubIssueMarker).values({
+    id: randomUUID(),
+    kind: action === 'deleted' ? 'issue_deleted' : 'issue_closed',
+    repoId: repo.id,
+    issueNumber: issue.number,
+    issueNodeId: issue.node_id,
+    remoteAt: at,
+  })
+}
+
+/**
+ * Whether a delivery may still create a task for an unlinked issue: never for a deleted issue, and not when a close
+ * newer than (or as new as) this delivery was seen already (a late `opened`). An older close was undone by whatever
+ * this newer delivery shows, so it is forgotten.
+ */
+async function mayCreateFromDelivery(tx: Tx, issue: GithubIssuePayload, repo: Repository): Promise<boolean> {
+  const markers = await tx
+    .select()
+    .from(githubIssueMarker)
+    .where(and(markersOfIssue(issue, repo), inArray(githubIssueMarker.kind, ['issue_closed', 'issue_deleted'])))
+  const at = new Date(issue.updated_at).getTime()
+  if (markers.some((marker) => marker.kind === 'issue_deleted')) return false
+  if (markers.some((marker) => marker.remoteAt.getTime() >= at)) return false
+  if (markers.length) {
+    await tx.delete(githubIssueMarker).where(
+      inArray(
+        githubIssueMarker.id,
+        markers.map((marker) => marker.id)
+      )
+    )
+  }
+  return true
 }
 
 async function breakLink(
@@ -768,7 +828,20 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   if (synced && synced.link.issueLinkId !== link.id) return
 
   if (ctx.action === 'deleted') {
-    if (!synced || synced.link.state === 'deleted') return
+    if (!synced) {
+      // Deleted before its `created` reached Veerify: remember it, so the late `created` makes nothing.
+      await tx.insert(githubIssueMarker).values({
+        id: randomUUID(),
+        kind: 'comment_deleted',
+        repoId: repo.id,
+        issueNumber: issue.number,
+        issueNodeId: issue.node_id,
+        githubCommentId: comment.id,
+        remoteAt: new Date(comment.updated_at),
+      })
+      return
+    }
+    if (synced.link.state === 'deleted') return
     await deleteSyncedComment(tx, ctx, { synced, sender, projectId })
     return
   }
@@ -777,6 +850,12 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     await editSyncedComment(tx, ctx, { synced, comment, projectId })
     return
   }
+  const [deletedEarlier] = await tx
+    .select({ id: githubIssueMarker.id })
+    .from(githubIssueMarker)
+    .where(and(eq(githubIssueMarker.kind, 'comment_deleted'), eq(githubIssueMarker.githubCommentId, comment.id)))
+    .limit(1)
+  if (deletedEarlier) return
   const remoteBody = comment.body ?? ''
   const [pending] = await tx
     .select({ taskCommentId: taskGithubComment.taskCommentId })
