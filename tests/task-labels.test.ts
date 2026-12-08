@@ -16,6 +16,8 @@ import {
   allTasksQuerySchema,
   updateTaskLabelSchema,
   createTaskSchema,
+  updateTaskSchema,
+  updatePersonalTaskSchema,
 } from '~/server/utils/task-input'
 
 const state = vi.hoisted(() => ({
@@ -109,6 +111,12 @@ describe('label input', () => {
     expect(createTaskLabelSchema.safeParse({ name: 'x', color: 'blue' }).success).toBe(false)
     expect(updateTaskLabelSchema.safeParse({}).success).toBe(false)
     expect(updateTaskLabelSchema.parse({ color: '#000000' })).toEqual({ color: '#000000' })
+  })
+
+  it('takes labelIds or addLabelIds / removeLabelIds on update, not both', () => {
+    expect(updateTaskSchema.safeParse({ addLabelIds: ['a'], removeLabelIds: ['b'] }).success).toBe(true)
+    expect(updateTaskSchema.safeParse({ labelIds: ['a'], addLabelIds: ['b'] }).success).toBe(false)
+    expect(updatePersonalTaskSchema.parse({ addLabelIds: ['a'] }).addLabelIds).toEqual(['a'])
   })
 
   it('takes up to 20 unique labelIds on a task', () => {

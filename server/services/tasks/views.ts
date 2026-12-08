@@ -233,9 +233,12 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
   const values: Partial<typeof taskView.$inferInsert> = { updatedAt: new Date() }
   if (patch.name !== undefined) values.name = patch.name
   if (patch.visibility !== undefined) values.visibility = patch.visibility
-  if (patch.config !== undefined) {
-    values.config = await storedConfig(found.row.scope as TaskViewScope, found.row.projectId, patch.config)
-  }
+  // Every save stores a canonical config: a rename or re-share also drops labels deleted since.
+  values.config = await storedConfig(
+    found.row.scope as TaskViewScope,
+    found.row.projectId,
+    patch.config !== undefined ? patch.config : found.row.config
+  )
   const [row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
   if (!row) viewNotFound()
   // Re-shared as private by an admin: it is the owner's alone from now on.

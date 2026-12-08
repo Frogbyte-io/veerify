@@ -206,7 +206,7 @@ describe('task labels (real Postgres)', () => {
       expect(cleared.task.labels).toEqual([])
     })
 
-    it('labels=none and labels=a,b filter the list (any of); a deleted label id matches nothing', async () => {
+    it('labels=none and labels=a,b filter the list (any of); deleted label ids are ignored', async () => {
       const a = await createLabel(f.proj.id, f.memberId, { name: 'filter a' })
       const b = await createLabel(f.proj.id, f.memberId, { name: 'filter b' })
       const c = await createLabel(f.proj.id, f.memberId, { name: 'filter c' })
@@ -224,7 +224,8 @@ describe('task labels (real Postgres)', () => {
       expect(await ids(['none'])).toEqual([bare.id])
       expect(await ids([])).toHaveLength(4)
       await deleteLabel(f.proj.id, a.id)
-      expect(await ids([a.id])).toEqual([])
+      // Only deleted ids: no filter at all (a saved view keeps working); mixed: the live ones count.
+      expect(await ids([a.id])).toHaveLength(4)
       expect(await ids([a.id, c.id])).toEqual(expect.arrayContaining([withBC.id, withC.id]))
     })
 
@@ -239,7 +240,7 @@ describe('task labels (real Postgres)', () => {
       await updateTask(f.proj.id, created.id, f.memberId, { status: 'done' })
       const [next] = await db.select().from(task).where(eq(task.previousTaskId, created.id))
       expect(next).toBeTruthy()
-      const labels = await labelsByTask([next!.id])
+      const labels = await labelsByTask([next!])
       expect(labels.get(next!.id)?.map((l) => l.name)).toEqual(['weekly chore'])
     })
 
@@ -262,8 +263,57 @@ describe('task labels (real Postgres)', () => {
       const created = await createTask(f.proj, f.memberId, { title: 'Relabel', labelIds: [keep.id, drop.id] })
       const result = await db.transaction((tx) => relabelForMove(tx, created.id, f.other.id))
       expect(result).toEqual({ kept: ['shared name'], dropped: ['Only here'] })
-      const labels = await labelsByTask([created.id])
+      const labels = await labelsByTask([{ id: created.id, projectId: f.other.id }])
       expect(labels.get(created.id)?.map((l) => l.id)).toEqual([target.id])
+    })
+  })
+
+  describe('review fixes', () => {
+    it('addLabelIds / removeLabelIds change one label against the stored set', async () => {
+      const a = await createLabel(f.proj.id, f.memberId, { name: 'delta a' })
+      const b = await createLabel(f.proj.id, f.memberId, { name: 'delta b' })
+      const created = await createTask(f.proj, f.memberId, { title: 'Delta', labelIds: [a.id] })
+      // Tab 1 adds b; tab 2, still seeing only a, removes a: b stays.
+      await updateTask(f.proj.id, created.id, f.memberId, { addLabelIds: [b.id] })
+      const { task: after } = await updateTask(f.proj.id, created.id, f.ownerId, { removeLabelIds: [a.id] })
+      expect(after.labels.map((l) => l.id)).toEqual([b.id])
+      const foreign = await createLabel(f.other.id, f.memberId, { name: 'delta foreign' })
+      expect(await failure(updateTask(f.proj.id, created.id, f.ownerId, { addLabelIds: [foreign.id] }))).toEqual({
+        status: 400,
+        code: 'UNKNOWN_LABEL',
+      })
+      const mine = await createPersonalTask(f.memberId, { title: 'Personal delta' })
+      expect(
+        await failure(
+          updateTask({ kind: 'personal', userId: f.memberId }, mine.id, f.memberId, { addLabelIds: [a.id] })
+        )
+      ).toMatchObject({ status: 400 })
+    })
+
+    it('a task only ever shows labels of the project it was read in, and none when personal', async () => {
+      const own = await createLabel(f.proj.id, f.memberId, { name: 'hydrate own' })
+      const foreign = await createLabel(f.other.id, f.memberId, { name: 'hydrate foreign' })
+      const created = await createTask(f.proj, f.memberId, { title: 'Hydrate', labelIds: [own.id] })
+      // As if the task had moved and been relabelled between reading its row and reading its labels.
+      await db.insert(taskLabelAssignment).values({ taskId: created.id, labelId: foreign.id })
+      const read = await labelsByTask([{ id: created.id, projectId: f.proj.id }])
+      expect(read.get(created.id)?.map((l) => l.id)).toEqual([own.id])
+      expect((await labelsByTask([{ id: created.id, projectId: null }])).get(created.id)).toBeUndefined()
+      await db.delete(taskLabelAssignment).where(eq(taskLabelAssignment.labelId, foreign.id))
+    })
+
+    it('a label filter whose labels are all deleted filters nothing; none still filters', async () => {
+      const gone = await createLabel(f.proj.id, f.memberId, { name: 'filter gone' })
+      const bare = await createTask(f.proj, f.memberId, { title: 'gone bare' })
+      const tagged = await createTask(f.proj, f.memberId, { title: 'gone tagged', labelIds: [gone.id] })
+      await deleteLabel(f.proj.id, gone.id)
+      const ids = (await listTasks(f.proj.id, f.memberId, { labels: [gone.id] })).map((t) => t.id)
+      expect(ids).toEqual(expect.arrayContaining([bare.id, tagged.id]))
+      const none = (await listTasks(f.proj.id, f.memberId, { labels: ['none'] })).map((t) => t.id)
+      expect(none).toEqual(expect.arrayContaining([bare.id, tagged.id]))
+      const keep = await createLabel(f.proj.id, f.memberId, { name: 'filter keep' })
+      await updateTask(f.proj.id, tagged.id, f.memberId, { labelIds: [keep.id] })
+      expect((await listTasks(f.proj.id, f.memberId, { labels: ['none'] })).map((t) => t.id)).not.toContain(tagged.id)
     })
   })
 
@@ -297,6 +347,12 @@ describe('task labels (real Postgres)', () => {
       expect(emptied.config.filters.labels).toBe('')
       const none = await updateTaskView(f.memberId, view.id, { config: { filters: { labels: 'none' } } })
       expect(none.config.filters.labels).toBe('none')
+      // A rename alone also drops labels deleted since the last save.
+      const c = await createLabel(f.proj.id, f.memberId, { name: 'view c' })
+      await updateTaskView(f.memberId, view.id, { config: { filters: { labels: c.id } } })
+      await deleteLabel(f.proj.id, c.id)
+      const renamed = await updateTaskView(f.memberId, view.id, { name: 'Renamed' })
+      expect(renamed.config.filters.labels).toBe('')
     })
   })
 })

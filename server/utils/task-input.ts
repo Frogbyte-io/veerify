@@ -58,6 +58,21 @@ function datesInOrder(value: { startDate?: string | null; dueDate?: string | nul
   }
 }
 
+/** Labels by delta: added to / removed from the set as it is when the write runs (not with `labelIds`). */
+const labelDelta = {
+  addLabelIds: labelIds.optional(),
+  removeLabelIds: labelIds.optional(),
+}
+
+function labelsOneWay(
+  value: { labelIds?: unknown; addLabelIds?: unknown; removeLabelIds?: unknown },
+  ctx: z.RefinementCtx
+) {
+  if (value.labelIds !== undefined && (value.addLabelIds !== undefined || value.removeLabelIds !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['labelIds'], message: 'Send labelIds, or addLabelIds / removeLabelIds' })
+  }
+}
+
 function notEmpty(value: object, ctx: z.RefinementCtx) {
   if (Object.keys(value).length === 0) ctx.addIssue({ code: 'custom', message: 'Nothing to update' })
 }
@@ -86,9 +101,13 @@ export const updateTaskSchema = createTaskObject
   .omit({ feedbackId: true, inboxConversationId: true })
   .partial()
   // Linking is its own endpoint: refuse instead of silently dropping it.
-  .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
+  .extend({
+    feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
+    ...labelDelta,
+  })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
+  .superRefine(labelsOneWay)
 
 /**
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
@@ -97,8 +116,10 @@ export const updateTaskSchema = createTaskObject
 export const updatePersonalTaskSchema = createTaskObject
   .omit({ inboxConversationId: true })
   .partial()
+  .extend(labelDelta)
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
+  .superRefine(labelsOneWay)
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),

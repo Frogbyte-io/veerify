@@ -91,6 +91,7 @@
                 testid="task-create-label-picker"
                 @change="labelIds = $event"
                 @created="$emit('label-created', $event)"
+                @creating="labelCreating = $event"
               />
             </div>
           </div>
@@ -121,7 +122,7 @@
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
-            <Button type="submit" :disabled="!title.trim() || saving" data-testid="task-create-submit">
+            <Button type="submit" :disabled="!title.trim() || saving || labelCreating" data-testid="task-create-submit">
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
@@ -185,6 +186,8 @@ export default {
       status: this.defaultStatus,
       assigneeIds: [],
       labelIds: [],
+      // A label is being created from the picker: the task waits for it.
+      labelCreating: false,
       epicId: '',
       dueDate: '',
       repeat: '',
@@ -206,6 +209,12 @@ export default {
     },
   },
   watch: {
+    // A label deleted meanwhile (the list refreshes on tasks.changed) leaves the selection instead of failing the create.
+    labels(list) {
+      if (!list) return
+      const known = new Set(list.map((label) => label.id))
+      if (this.labelIds.some((id) => !known.has(id))) this.labelIds = this.labelIds.filter((id) => known.has(id))
+    },
     destination(value) {
       const offered = this.personalTitle.slice(0, 300)
       if (!offered) return
@@ -240,7 +249,7 @@ export default {
         : [...this.assigneeIds, userId]
     },
     async submit() {
-      if (!this.title.trim() || this.saving) return
+      if (!this.title.trim() || this.saving || this.labelCreating) return
       this.saving = true
       this.error = null
       try {

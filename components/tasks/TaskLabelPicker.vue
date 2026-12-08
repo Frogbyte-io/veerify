@@ -82,7 +82,8 @@ import { LABELS_PER_TASK, labelNameKey, normalizeLabelName } from '~/lib/task-la
 
 /**
  * Picks a task's labels from the project's: search, checkboxes, and `Create label "X"` for a name that is not there
- * yet (any project member may create one). Emits the full new set of ids; the caller saves it.
+ * yet (any project member may create one). Emits `change` with the full new set of ids and the delta
+ * (`{ add }` / `{ remove }`), and `creating` while a new label is being made; the caller saves.
  */
 export default {
   name: 'TaskLabelPicker',
@@ -97,7 +98,7 @@ export default {
     disabled: { type: Boolean, default: false },
     testid: { type: String, default: 'task-label-picker' },
   },
-  emits: ['change', 'created'],
+  emits: ['change', 'created', 'creating'],
   data() {
     return { open: false, search: '', creating: false, max: LABELS_PER_TASK }
   },
@@ -134,7 +135,8 @@ export default {
       if (this.selected.includes(id)) {
         this.$emit(
           'change',
-          this.selected.filter((item) => item !== id)
+          this.selected.filter((item) => item !== id),
+          { remove: [id] }
         )
         return
       }
@@ -142,22 +144,24 @@ export default {
         toast.error(`A task can have up to ${LABELS_PER_TASK} labels`)
         return
       }
-      this.$emit('change', [...this.selected, id])
+      this.$emit('change', [...this.selected, id], { add: [id] })
     },
     async create() {
       const name = this.createName
       if (!name || this.creating || this.disabled) return
       this.creating = true
+      this.$emit('creating', true)
       try {
         const response = await $fetch(`${this.api}/labels`, { method: 'POST', body: { name } })
         const label = response.data
         this.$emit('created', label)
         this.clearSearch()
-        if (!this.full) this.$emit('change', [...this.selected, label.id])
+        if (!this.full) this.$emit('change', [...this.selected, label.id], { add: [label.id] })
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not create the label'))
       } finally {
         this.creating = false
+        this.$emit('creating', false)
       }
     },
   },

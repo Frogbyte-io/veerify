@@ -63,7 +63,7 @@ import { isProjectEpic } from './epics'
 import { addTaskFollowers } from './followers'
 import { createNextOccurrence } from './recurrence'
 import { linkTaskFeedback } from './feedback-links'
-import { labelsByTask, setTaskLabels } from './labels'
+import { labelsByTask, liveFilterLabelIds, setTaskLabels } from './labels'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import {
@@ -175,13 +175,14 @@ export async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRe
 function assertPersonalFields(input: {
   assigneeIds?: string[]
   labelIds?: string[]
+  addLabelIds?: string[]
   epicId?: string | null
   feedbackId?: string
 }) {
   if (input.assigneeIds?.length || input.epicId || input.feedbackId) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
   }
-  if (input.labelIds?.length) badRequest('Personal tasks have no labels')
+  if (input.labelIds?.length || input.addLabelIds?.length) badRequest('Personal tasks have no labels')
 }
 
 /** Start on or before due, checked on the pair as it will be stored (a patch may send one side). */
@@ -254,7 +255,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .where(inArray(taskAssignee.taskId, ids))
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
     : []
-  const labels = await labelsByTask(ids)
+  const labels = await labelsByTask(rows)
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -460,7 +461,8 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
       )
     )
   }
-  if (query.labels?.length) conditions.push(labelsCondition(query.labels))
+  const labelFilter = space.kind === 'project' ? await liveFilterLabelIds(space.projectId, query.labels ?? []) : []
+  if (labelFilter.length) conditions.push(labelsCondition(labelFilter))
   if (query.assignee === 'none') {
     conditions.push(notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id))))
   } else if (query.assignee) {
@@ -522,7 +524,7 @@ export async function updateTask(
   if (projectId) await assertAssignable(projectId, patch.assigneeIds)
   else assertPersonalFields(patch)
 
-  const { assigneeIds, labelIds, feedbackId: _feedbackId, ...fields } = patch
+  const { assigneeIds, labelIds, addLabelIds, removeLabelIds, feedbackId: _feedbackId, ...fields } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false, labels: false }
@@ -573,6 +575,9 @@ export async function updateTask(
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
     if (labelIds) changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId)
+    else if (addLabelIds?.length || removeLabelIds?.length) {
+      changed.labels = await setTaskLabels(tx, space, taskId, { add: addLabelIds, remove: removeLabelIds }, actorUserId)
+    }
     if (projectId && fields.description !== undefined) {
       mentionedUserIds = await syncTaskMentions(tx, {
         projectId,

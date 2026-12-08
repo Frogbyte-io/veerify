@@ -18823,6 +18823,24 @@ export const openapiPaths = {
                   "uniqueItems": true,
                   "description": "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400"
                 },
+                "addLabelIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay"
+                },
+                "removeLabelIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Removes these labels from the task's current set (not with labelIds)"
+                },
                 "epicId": {
                   "type": "string",
                   "nullable": true,

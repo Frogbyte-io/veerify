@@ -214,17 +214,27 @@ export async function deleteLabel(projectId: string, labelId: string): Promise<{
 
 /** Each task's labels, sorted by name, in one query. */
 export async function labelsByTask(
-  taskIds: string[],
+  tasks: { id: string; projectId: string | null }[],
   executor: Tx | typeof db = db
 ): Promise<Map<string, TaskLabelRef[]>> {
   const byTask = new Map<string, TaskLabelRef[]>()
-  if (!taskIds.length) return byTask
+  // Personal tasks carry no labels. Each task only gets labels of the project it was read in: a task that moved
+  // (and was relabelled) between reading the row and this query never shows another project's labels.
+  const projectOf = new Map(tasks.filter((t) => t.projectId).map((t) => [t.id, t.projectId as string]))
+  if (!projectOf.size) return byTask
   const rows = await executor
-    .select({ taskId: taskLabelAssignment.taskId, id: taskLabel.id, name: taskLabel.name, color: taskLabel.color })
+    .select({
+      taskId: taskLabelAssignment.taskId,
+      projectId: taskLabel.projectId,
+      id: taskLabel.id,
+      name: taskLabel.name,
+      color: taskLabel.color,
+    })
     .from(taskLabelAssignment)
     .innerJoin(taskLabel, eq(taskLabel.id, taskLabelAssignment.labelId))
-    .where(inArray(taskLabelAssignment.taskId, taskIds))
+    .where(inArray(taskLabelAssignment.taskId, [...projectOf.keys()]))
   for (const row of rows) {
+    if (projectOf.get(row.taskId) !== row.projectId) continue
     const list = byTask.get(row.taskId) ?? []
     list.push({ id: row.id, name: row.name, color: row.color })
     byTask.set(row.taskId, list)
@@ -234,7 +244,7 @@ export async function labelsByTask(
 }
 
 /**
- * Sets a task's labels to exactly `labelIds` inside a transaction that already holds the task's space lock, and
+ * Sets a task's labels to exactly `labelIds` (or adds / removes some, read under the lock) inside a transaction that already holds the task's space lock, and
  * records one `labels_changed` entry with the names added and removed. Every id must be a label of the task's own
  * project (400 `UNKNOWN_LABEL`); the labels are share-locked until the write commits. Personal tasks carry none.
  * Returns whether anything changed.
@@ -243,11 +253,21 @@ export async function setTaskLabels(
   tx: Tx,
   spaceRef: SpaceRef,
   taskId: string,
-  labelIds: string[],
+  labelIds: string[] | { add?: string[]; remove?: string[] },
   actorUserId: string | null
 ): Promise<boolean> {
   const space = toSpace(spaceRef)
-  const wanted = [...new Set(labelIds)]
+  let wanted: string[]
+  if (Array.isArray(labelIds)) wanted = [...new Set(labelIds)]
+  else {
+    // Add / remove against the set as it is now (under the lock), so a concurrent edit of other labels stays.
+    const now = await tx
+      .select({ id: taskLabelAssignment.labelId })
+      .from(taskLabelAssignment)
+      .where(eq(taskLabelAssignment.taskId, taskId))
+    const remove = new Set(labelIds.remove ?? [])
+    wanted = [...new Set([...now.map((row) => row.id), ...(labelIds.add ?? [])])].filter((id) => !remove.has(id))
+  }
   if (space.kind === 'personal') {
     if (wanted.length) fail(400, ErrorCode.VALIDATION_ERROR, 'Personal tasks have no labels')
     return false
@@ -299,6 +319,19 @@ export async function setTaskLabels(
     },
   ])
   return true
+}
+
+/**
+ * The ids of a `labels` filter that are still labels of the project. A filter whose ids are all gone (deleted
+ * labels) filters nothing, like a deleted label in a saved view; `none` stays as it is.
+ */
+export async function liveFilterLabelIds(projectId: string, ids: string[]): Promise<string[]> {
+  if (!ids.length || (ids.length === 1 && ids[0] === 'none')) return ids
+  const rows = await db
+    .select({ id: taskLabel.id })
+    .from(taskLabel)
+    .where(and(eq(taskLabel.projectId, projectId), inArray(taskLabel.id, ids)))
+  return rows.map((row) => row.id)
 }
 
 /** Copies one task's labels onto another task of the same project (the next occurrence of a recurring task). */

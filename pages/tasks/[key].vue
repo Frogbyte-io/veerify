@@ -223,7 +223,7 @@
               :api="tasksApi()"
               :disabled="busy"
               testid="task-label-picker"
-              @change="save({ labelIds: $event })"
+              @change="(_ids, delta) => saveLabels(delta)"
               @created="onLabelCreated"
             />
           </div>
@@ -841,8 +841,16 @@ export default {
       return (this.task?.assignees || []).some((person) => person.id === userId)
     },
 
+    /** Adds or removes one label against the stored set, so another tab's label change is never undone. */
+    saveLabels(delta) {
+      const body = {}
+      if (delta.add?.length) body.addLabelIds = delta.add
+      if (delta.remove?.length) body.removeLabelIds = delta.remove
+      if (Object.keys(body).length) this.save(body)
+    },
+
     removeLabel(labelId) {
-      this.save({ labelIds: this.task.labels.map((label) => label.id).filter((id) => id !== labelId) })
+      this.saveLabels({ remove: [labelId] })
     },
 
     toggleAssignee(userId) {
