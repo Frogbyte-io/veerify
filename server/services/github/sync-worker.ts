@@ -121,6 +121,7 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       message,
       status,
       at: retryAt(attempts, error instanceof GithubApiError ? error : {}),
+      rateLimited: error instanceof GithubApiError && error.rateLimited,
     })
     if (showsOnTask(op)) await setSyncError(op.taskId, message, source)
     logger.warn('GitHub sync op failed', {

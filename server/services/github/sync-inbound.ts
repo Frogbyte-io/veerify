@@ -68,7 +68,7 @@ import {
   type GithubIssuePayload,
   type IssueFields,
 } from './mapping'
-import { attemptMarkerOf, stripAttemptMarker } from './attempts'
+import { attemptMarkerOf, stripAttemptMarker, writtenByAttempt } from './attempts'
 import { mergeComment, mergeIssue, type MergeResult } from './merge'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
@@ -535,8 +535,9 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
 
 /**
  * An issue Veerify created (07B): the `pending_create` link of the same repository, made through this workspace, whose
- * posted title (`snap_title`, written before the POST) is the issue's, adopts it: the link gets the issue's address and
- * ids, and the delivery then applies to it like to any linked issue. Locked with the issue lock held; the worker's
+ * create attempt the issue's hidden marker names and whose login wrote it (`create_attempt_id` / `_by`, recorded before
+ * the POST), adopts it: the link gets the issue's address and ids, and the delivery then applies to it like to any
+ * linked issue. Locked with the issue lock held; the worker's
  * write-back of the create answer takes the same lock and finds the link adopted.
  */
 export async function adoptPendingCreate(
@@ -561,7 +562,9 @@ export async function adoptPendingCreate(
     .for('update', { of: taskGithubIssue })
   // Only the attempt that made this issue: its body carries that attempt's marker.
   const marker = attemptMarkerOf(issue.body)
-  const pending = marker ? candidates.find(({ link }) => link.createAttemptId === marker) : undefined
+  const pending = marker
+    ? candidates.find(({ link }) => link.createAttemptId === marker && writtenByAttempt(issue, link.createAttemptBy))
+    : undefined
   if (!pending) return null
   const labels = labelNames(issue)
   const [adopted] = await tx
@@ -1279,7 +1282,8 @@ function parseComment(value: unknown): GithubCommentPayload | null {
 
 /**
  * An `issue_comment` delivery on a linked, syncing issue: created → a task comment (never internal), unless it is the
- * echo of one Veerify posted (a `pending` comment link with the same GitHub-form text adopts it); edited → the newer
+ * echo of one Veerify posted (the `pending` comment link whose attempt marker it carries, written by that attempt's
+ * login, adopts it); edited → the newer
  * side wins; deleted → the task comment is soft-deleted. Comments on pull requests and unlinked issues are ignored.
  */
 export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
@@ -1360,7 +1364,11 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   const marker = attemptMarkerOf(comment.body)
   const [pending] = marker
     ? await tx
-        .select({ taskCommentId: taskGithubComment.taskCommentId, state: taskGithubComment.state })
+        .select({
+          taskCommentId: taskGithubComment.taskCommentId,
+          state: taskGithubComment.state,
+          postAttemptBy: taskGithubComment.postAttemptBy,
+        })
         .from(taskGithubComment)
         .where(
           and(
@@ -1372,7 +1380,8 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
         )
         .for('update')
     : []
-  if (pending) {
+  // ... and only when the login that attempt posted as wrote it (the marker alone is readable by anyone).
+  if (pending && writtenByAttempt(comment, pending.postAttemptBy)) {
     // Ours, posted by 07B's worker: link it, create nothing and tell no one. One hidden meanwhile stays `deleting`, and
     // its delete is queued, so the copy goes from GitHub again.
     const hidden = pending.state === 'deleting'

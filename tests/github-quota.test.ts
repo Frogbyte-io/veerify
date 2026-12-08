@@ -7,11 +7,14 @@ import { failureMessage } from '../server/services/github/sync-worker'
 
 const config = { apiUrl: 'https://api.github.invalid' }
 
+/** Answers every request with `status`; returns the mock, so tests can read what was sent (headers, redirect mode). */
 function respond(status: number, headers: Record<string, string> = {}, body: unknown = {}) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response(status === 304 ? null : JSON.stringify(body), { status, headers }))
+  const fetchMock = vi.fn(
+    async (_url: URL | string, _init?: RequestInit) =>
+      new Response(status === 304 ? null : JSON.stringify(body), { status, headers })
   )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
 }
 
 afterEach(() => {
@@ -46,13 +49,18 @@ describe('GitHub rate limits and retries (Stage 07B)', () => {
   })
 
   it('answers 304 as no data when an ETag was sent, and a 301 is an error, never followed', async () => {
-    respond(304, { etag: '"a"' })
+    const cached = respond(304, { etag: '"a"' })
     const answer = await githubRequest(config, { path: '/x', auth: { kind: 'none' }, etag: '"a"' })
     expect(answer.status).toBe(304)
-    respond(301, { location: 'https://api.github.invalid/repositories/1' })
+    const sent = cached.mock.calls[0]![1]!
+    expect((sent.headers as Record<string, string>)['If-None-Match']).toBe('"a"')
+    const moved = respond(301, { location: 'https://api.github.invalid/repositories/1' })
     expect(await githubRequest(config, { path: '/x', auth: { kind: 'none' } }).catch((e) => e)).toMatchObject({
       status: 301,
     })
+    // Asked once, never followed.
+    expect(moved).toHaveBeenCalledTimes(1)
+    expect(moved.mock.calls[0]![1]!.redirect).toBe('manual')
   })
 
   it('backs off from 60 s doubling to 15 minutes, honouring Retry-After and the reset', () => {

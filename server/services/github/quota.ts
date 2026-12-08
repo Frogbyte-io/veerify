@@ -3,7 +3,7 @@ import { observeGithubQuota, type rateLimitOf } from './http'
 /**
  * The quota guard (Stage 07B): GitHub's `x-ratelimit-*` headers of every response made for an installation, kept in
  * this process's memory per installation row. Below 10% left, background reads for that installation (the reconcile,
- * comment and repository reads) wait until the window resets; pushes and creates a person caused still go (design,
+ * comment and repository reads) wait until the window resets; person-triggered pushes and creates still go (design,
  * "Rate limits and failures"). Several instances each keep their own view; GitHub's own 403 / 429 still backs off.
  */
 

@@ -504,6 +504,7 @@ export async function updateTask(
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false }
   let queued = false
+  let kickDelay = 0
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -565,10 +566,11 @@ export async function updateTask(
     if (projectId && syncedFieldsChanged(existing, updated!, changed.assignees)) {
       const typing = updated!.title !== existing.title || updated!.description !== existing.description
       queued = await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })
+      kickDelay = typing ? DEBOUNCE_MS + 250 : 0
     }
     return updated!
   })
-  if (queued) kickSyncOps()
+  if (queued) kickSyncOps(kickDelay)
 
   return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds, changed }
 }
