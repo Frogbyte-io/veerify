@@ -23,12 +23,23 @@ const tasksPageMixin = {
       gate: null as TasksGate,
       error: null as string | null,
       members: [] as { userId: string; name: string; email: string; image: string | null }[],
+      // Epic choices for filters and selects: { id, key, title, status }
+      epics: [] as { id: string; key: string; title: string; status: string }[],
+      epicsRequest: 0,
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
       unsubscribeTasks: null as null | (() => void),
       unregisterReconnect: null as null | (() => void),
     }
+  },
+
+  watch: {
+    // Epics belong to one project: drop the old choices. An answer for the old project is ignored by
+    // loadEpics; this runs after the new project's load has started, so it must not invalidate that one.
+    'project.id'(this: Host) {
+      this.epics = []
+    },
   },
 
   computed: {
@@ -127,6 +138,18 @@ const tasksPageMixin = {
       } catch {
         // Assignee choices stay empty; the board itself still works.
         if (run === this.bootstrapRun) this.members = []
+      }
+    },
+
+    async loadEpics(this: Host) {
+      if (!this.project?.id) return
+      const projectId = this.project.id
+      const request = ++this.epicsRequest
+      try {
+        const response: any = await $fetch(this.tasksApi('/epics'))
+        if (request === this.epicsRequest && this.project?.id === projectId) this.epics = response?.data || []
+      } catch {
+        // Tasks still work; a failed refresh keeps the choices already shown.
       }
     },
 

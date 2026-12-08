@@ -64,3 +64,29 @@ export function mentionsToPlainText(body: string): string {
     .map((segment) => (segment.type === 'text' ? segment.text : `@${segment.mention.name}`))
     .join('')
 }
+
+/**
+ * The `@query` being typed right before the caret (for the mention picker), or null. The `@` must start
+ * the text or follow whitespace or `(`, and the query has no spaces or mention brackets.
+ */
+export function mentionQueryAt(text: string, caret: number): { start: number; query: string } | null {
+  const match = /(^|[\s(])@([^\s@[\]()]{0,50})$/.exec(text.slice(0, caret))
+  if (!match) return null
+  return { start: caret - match[2]!.length - 1, query: match[2]! }
+}
+
+/**
+ * Replaces the `@query` from `start` to `caret` with the mention and a space (unless whitespace already
+ * follows); the caret goes after both.
+ */
+export function insertMention(
+  text: string,
+  start: number,
+  caret: number,
+  mention: Mention
+): { text: string; caret: number } {
+  const rest = text.slice(caret)
+  const spaced = /^\s/.test(rest)
+  const inserted = spaced ? formatMention(mention) : `${formatMention(mention)} `
+  return { text: text.slice(0, start) + inserted + rest, caret: start + inserted.length + (spaced ? 1 : 0) }
+}

@@ -13,7 +13,7 @@ import {
   taskListParams,
 } from '~/lib/tasks-view'
 
-const DEFAULTS = { view: 'board', assignee: '', type: '', priority: '' }
+const DEFAULTS = { view: 'board', assignee: '', type: '', priority: '', epic: '' }
 
 describe('parseTaskFilters', () => {
   it('falls back to the defaults', () => {
@@ -21,7 +21,7 @@ describe('parseTaskFilters', () => {
   })
 
   it('reads valid values', () => {
-    const query = { view: 'list', assignee: 'me', type: 'bug', priority: 'high' }
+    const query = { view: 'list', assignee: 'me', type: 'bug', priority: 'high', epic: 'none' }
     expect(parseTaskFilters(query)).toEqual(query)
   })
 
@@ -169,5 +169,16 @@ describe('field saves', () => {
   it('only overwrites a draft that still holds the value the request sent', () => {
     expect(reconcileDraftField('B', 'B', 'B saved')).toBe('B saved')
     expect(reconcileDraftField('typed after', 'B', 'B saved')).toBe('typed after')
+  })
+})
+
+describe('epic filter', () => {
+  it('keeps an epic id or none in the URL and the API params', () => {
+    const filters = parseTaskFilters({ epic: 'e1' })
+    expect(filters.epic).toBe('e1')
+    expect(taskFiltersToQuery(filters)).toEqual({ epic: 'e1' })
+    expect(taskListParams(filters)).toEqual({ epic: 'e1', board: '1' })
+    expect(taskListParams(parseTaskFilters({ view: 'list', epic: 'none' }))).toEqual({ epic: 'none' })
+    expect(parseTaskFilters({ epic: ['e1'] }).epic).toBe('')
   })
 })

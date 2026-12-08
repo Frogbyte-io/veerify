@@ -42,6 +42,14 @@
             </label>
           </div>
 
+          <label v-if="epics.length" class="block space-y-1 text-xs text-muted-foreground">
+            Epic
+            <select v-model="epicId" :class="selectClass" data-testid="task-create-epic">
+              <option value="">No epic</option>
+              <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
+            </select>
+          </label>
+
           <div v-if="members.length" class="space-y-1">
             <p class="text-xs text-muted-foreground">Assignees</p>
             <div class="flex flex-wrap gap-1.5">
@@ -94,7 +102,7 @@ import {
 const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-/** Quick-create: title, type, priority, status and assignees, then POST to the project's tasks. */
+/** Quick-create: title, type, priority, status, epic and assignees, then POST to the project's tasks. */
 export default {
   name: 'TaskQuickCreateDialog',
   props: {
@@ -102,6 +110,8 @@ export default {
     projectId: { type: String, required: true },
     members: { type: Array, default: () => [] },
     defaultStatus: { type: String, default: 'backlog' },
+    epics: { type: Array, default: () => [] },
+    defaultEpicId: { type: String, default: '' },
   },
   emits: ['update:open', 'created'],
   data() {
@@ -111,6 +121,7 @@ export default {
       priority: 'none',
       status: this.defaultStatus,
       assigneeIds: [],
+      epicId: '',
       saving: false,
       error: null,
       selectClass: SELECT_CLASS,
@@ -127,6 +138,7 @@ export default {
       this.priority = 'none'
       this.status = this.defaultStatus
       this.assigneeIds = []
+      this.epicId = this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
       this.error = null
       this.$nextTick(() => this.$refs.title?.$el?.focus?.())
     },
@@ -155,6 +167,7 @@ export default {
             priority: this.priority,
             status: this.status,
             assigneeIds: this.assigneeIds,
+            ...(this.epicId ? { epicId: this.epicId } : {}),
           },
         })
         toast.success(`Created ${response.data.key}`)

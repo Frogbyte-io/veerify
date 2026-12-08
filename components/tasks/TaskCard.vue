@@ -21,8 +21,15 @@
           >{{ task.title }}</NuxtLink
         >
       </h4>
-      <div v-if="task.assignees.length" class="flex justify-end">
-        <TaskAssignees :assignees="task.assignees" />
+      <div v-if="task.epic || task.assignees.length" class="flex items-center justify-between gap-2">
+        <span
+          v-if="task.epic"
+          class="truncate rounded-full border px-2 py-0.5 text-xs text-muted-foreground"
+          :title="task.epic.key"
+          data-testid="task-card-epic"
+          >{{ task.epic.title }}</span
+        >
+        <TaskAssignees v-if="task.assignees.length" class="ml-auto" :assignees="task.assignees" />
       </div>
     </CardContent>
   </Card>

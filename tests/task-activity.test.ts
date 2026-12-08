@@ -40,3 +40,36 @@ describe('diffTaskActivity', () => {
     expect(diffTaskActivity(base, after)[4]).toEqual({ kind: 'epic_changed', data: { from: null, to: 'e1' } })
   })
 })
+
+describe('describeTaskActivity', () => {
+  it('writes one short sentence per kind', async () => {
+    const { describeTaskActivity } = await import('~/lib/task-activity')
+    const names = (id: string) => ({ u2: 'Ann' })[id] || 'someone'
+    expect(describeTaskActivity({ kind: 'created', data: {} }, names)).toBe('created the task')
+    expect(describeTaskActivity({ kind: 'status_changed', data: { from: 'todo', to: 'done' } }, names)).toBe(
+      'moved it from Todo to Done'
+    )
+    expect(describeTaskActivity({ kind: 'priority_changed', data: { from: 'none', to: 'high' } }, names)).toBe(
+      'changed priority to High'
+    )
+    expect(describeTaskActivity({ kind: 'assignees_changed', data: { added: ['u2'], removed: ['u3'] } }, names)).toBe(
+      'assigned Ann and unassigned someone'
+    )
+    expect(describeTaskActivity({ kind: 'type_changed', data: { from: 'task', to: 'bug' } }, names)).toBe(
+      'changed type to Bug'
+    )
+    expect(describeTaskActivity({ kind: 'title_changed', data: { from: 'a', to: 'b' } }, names)).toBe(
+      'renamed it to "b"'
+    )
+    expect(describeTaskActivity({ kind: 'epic_changed', data: { from: 'e1', to: null } }, names)).toBe(
+      'removed the epic'
+    )
+    expect(describeTaskActivity({ kind: 'feedback_linked', data: { title: 'Dark mode' } }, names)).toBe(
+      'linked feedback "Dark mode"'
+    )
+    expect(describeTaskActivity({ kind: 'feedback_unlinked', data: { title: 'Dark mode' } }, names)).toBe(
+      'unlinked feedback "Dark mode"'
+    )
+    expect(describeTaskActivity({ kind: 'comment_deleted', data: {} }, names)).toBe('deleted a comment')
+  })
+})

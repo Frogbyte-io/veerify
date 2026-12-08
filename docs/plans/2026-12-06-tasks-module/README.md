@@ -23,16 +23,17 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 
 ## Stage map
 
-| Stage | Title                                                                            | Depends on | Plan                                           | Status  |
-| ----- | -------------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
-| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API        | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | PR #129 |
-| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page      | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | PR #132 |
-| 02    | Epics, comments, `@` mentions, feedback links, activity log (02A server, 02B UI) | 01B        | [stage-02-collab.md](stage-02-collab.md)       | Active  |
-| 03    | Personal space, My tasks, All projects, moving tasks                             | 01B        | outline                                        | Blocked |
-| 04    | Saved views and Timeline                                                         | 03         | outline                                        | Blocked |
-| 05    | Due dates, recurrence, reminders, following, task from Inbox                     | 02, 03     | outline                                        | Blocked |
-| 06    | GitHub App: install, login on the App, repo connections, routing                 | 01A        | outline                                        | Blocked |
-| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker      | 02, 06     | outline                                        | Blocked |
+| Stage | Title                                                                       | Depends on | Plan                                           | Status  |
+| ----- | --------------------------------------------------------------------------- | ---------- | ---------------------------------------------- | ------- |
+| 01A   | Core data and API: module toggle, `task` tables, keys, CRUD, settings API   | —          | [stage-01a-core-api.md](stage-01a-core-api.md) | PR #129 |
+| 01B   | Core UI: sidebar, board, list, task page, quick-create (`N`), settings page | 01A        | [stage-01b-core-ui.md](stage-01b-core-ui.md)   | PR #132 |
+| 02A   | Epics, comments, `@` mentions, feedback links, activity log, links — server | 01B        | [stage-02-collab.md](stage-02-collab.md)       | PR #134 |
+| 02B   | Epics, comments, `@` mentions, feedback links, activity log, links — UI     | 02A        | [stage-02-collab.md](stage-02-collab.md)       | Active  |
+| 03    | Personal space, My tasks, All projects, moving tasks                        | 01B        | outline                                        | Blocked |
+| 04    | Saved views and Timeline                                                    | 03         | outline                                        | Blocked |
+| 05    | Due dates, recurrence, reminders, following, task from Inbox                | 02B, 03    | outline                                        | Blocked |
+| 06    | GitHub App: install, login on the App, repo connections, routing            | 01A        | outline                                        | Blocked |
+| 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                        | Blocked |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.

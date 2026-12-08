@@ -1,0 +1,201 @@
+<template>
+  <section class="space-y-3" data-testid="task-comments">
+    <h2 class="text-sm font-semibold">Comments</h2>
+
+    <div v-if="loading" class="space-y-2">
+      <Skeleton v-for="n in 2" :key="n" class="h-16 w-full" />
+    </div>
+    <p v-else-if="!comments.length && !error" class="text-sm text-muted-foreground">No comments yet.</p>
+    <!-- A failed refresh keeps the comments (and an open edit) shown, with Retry above them. -->
+    <p v-if="!loading && error" class="text-sm text-destructive">
+      {{ error }} <button type="button" class="underline" @click="load()">Retry</button>
+    </p>
+
+    <article
+      v-for="comment in loading ? [] : comments"
+      :key="comment.id"
+      class="space-y-2 rounded-lg border p-3"
+      :data-testid="`task-comment-${comment.id}`"
+    >
+      <header class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span class="font-medium text-foreground">{{ authorName(comment) }}</span>
+        <span>{{ formatDate(comment.createdAt) }}</span>
+        <span v-if="isEdited(comment)">(edited)</span>
+        <Badge v-if="comment.internal" variant="secondary" data-testid="task-comment-internal-badge">Internal</Badge>
+        <span class="ml-auto flex gap-2">
+          <button v-if="isOwn(comment)" type="button" class="hover:text-foreground" @click="startEdit(comment)">
+            Edit
+          </button>
+          <button
+            v-if="isOwn(comment) || canManage"
+            type="button"
+            class="hover:text-destructive"
+            :data-testid="`task-comment-delete-${comment.id}`"
+            :disabled="deleting.includes(comment.id)"
+            @click="remove(comment)"
+          >
+            Delete
+          </button>
+        </span>
+      </header>
+      <div v-if="editing?.id === comment.id" class="space-y-2">
+        <TaskMentionTextarea
+          v-model="editing.body"
+          :members="members"
+          aria-label="Edit comment"
+          testid="task-comment-edit-input"
+        />
+        <div class="flex items-center gap-3">
+          <label class="flex items-center gap-2 text-xs">
+            <Switch v-model="editing.internal" />
+            Internal
+          </label>
+          <Button size="sm" :disabled="saving || !editing.body.trim()" @click="saveEdit">Save</Button>
+          <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
+        </div>
+      </div>
+      <TaskMentionText v-else :text="comment.body" :members="members" />
+    </article>
+
+    <form class="space-y-2" @submit.prevent="submit">
+      <TaskMentionTextarea
+        v-model="draft"
+        :members="members"
+        :disabled="posting"
+        placeholder="Write a comment. Type @ to mention someone."
+        testid="task-comment-input"
+      />
+      <div class="flex items-center justify-between gap-3">
+        <label class="flex items-center gap-2 text-xs text-muted-foreground">
+          <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
+          Internal (never leaves Veerify)
+        </label>
+        <Button type="submit" size="sm" :disabled="posting || !draft.trim()" data-testid="task-comment-submit">
+          Comment
+        </Button>
+      </div>
+    </form>
+  </section>
+</template>
+
+<script>
+import { toast } from 'vue-sonner'
+import { apiErrorMessage } from '~/lib/api-error'
+
+/** A task's comment thread with the Internal toggle and mentions. `api` is the task's API path. */
+export default {
+  name: 'TaskComments',
+  props: {
+    api: { type: String, required: true },
+    members: { type: Array, default: () => [] },
+    canManage: { type: Boolean, default: false },
+  },
+  data() {
+    return {
+      comments: [],
+      loading: true,
+      error: null,
+      request: 0,
+      currentUserId: '',
+      draft: '',
+      internal: false,
+      posting: false,
+      editing: null,
+      saving: false,
+      deleting: [],
+    }
+  },
+  watch: {
+    api() {
+      this.comments = []
+      this.error = null
+      this.loading = true
+      this.editing = null
+      this.load()
+    },
+  },
+  async mounted() {
+    $fetch('/api/auth/session')
+      .then((session) => (this.currentUserId = session?.data?.user?.id || ''))
+      .catch(() => {})
+    await this.load()
+  },
+  methods: {
+    /** Reads the thread; a newer read never shows an older answer. A failed read offers Retry. */
+    async load() {
+      const request = ++this.request
+      try {
+        const response = await $fetch(`${this.api}/comments`)
+        if (request !== this.request) return
+        this.comments = response.data || []
+        this.error = null
+        if (this.editing && !this.comments.some((comment) => comment.id === this.editing.id)) this.editing = null
+      } catch (err) {
+        if (request === this.request) this.error = apiErrorMessage(err, 'Could not load comments')
+      } finally {
+        if (request === this.request) this.loading = false
+      }
+    },
+    isEdited(comment) {
+      // Created and updated times of a new comment can differ by a millisecond.
+      return new Date(comment.updatedAt).getTime() - new Date(comment.createdAt).getTime() > 1000
+    },
+    isOwn(comment) {
+      return Boolean(this.currentUserId) && comment.author?.id === this.currentUserId
+    },
+    authorName(comment) {
+      return comment.author?.name || comment.githubAuthor?.login || 'Someone'
+    },
+    formatDate(value) {
+      return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    },
+    async submit() {
+      if (this.posting || !this.draft.trim()) return
+      this.posting = true
+      const sent = { body: this.draft, internal: this.internal }
+      try {
+        await $fetch(`${this.api}/comments`, { method: 'POST', body: sent })
+        // The composer is locked while sending, so what it holds is what was sent.
+        this.draft = ''
+        this.internal = false
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not add the comment'))
+        return
+      } finally {
+        // Unlock once the comment is saved; the refresh below runs on its own.
+        this.posting = false
+      }
+      await this.load()
+    },
+    startEdit(comment) {
+      this.editing = { id: comment.id, body: comment.body, internal: comment.internal }
+    },
+    async saveEdit() {
+      const { id, body, internal } = this.editing
+      this.saving = true
+      try {
+        await $fetch(`${this.api}/comments/${id}`, { method: 'PATCH', body: { body, internal } })
+        const current = this.editing
+        if (current?.id === id && current.body === body && current.internal === internal) this.editing = null
+        await this.load()
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not save the comment'))
+      } finally {
+        this.saving = false
+      }
+    },
+    async remove(comment) {
+      if (this.deleting.includes(comment.id)) return
+      this.deleting.push(comment.id)
+      try {
+        await $fetch(`${this.api}/comments/${comment.id}`, { method: 'DELETE' })
+        await this.load()
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not delete the comment'))
+      } finally {
+        this.deleting = this.deleting.filter((id) => id !== comment.id)
+      }
+    },
+  },
+}
+</script>

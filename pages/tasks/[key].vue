@@ -7,7 +7,7 @@
           class="text-destructive"
           :disabled="!task || busy"
           data-testid="task-delete"
-          @click="showDelete = true"
+          @click="openDelete"
         >
           <Icon name="lucide:trash-2" class="mr-2 h-4 w-4" />
           Delete
@@ -58,15 +58,34 @@
         />
         <div class="space-y-1">
           <Label for="task-description">Description</Label>
-          <Textarea
+          <TaskMentionTextarea
             id="task-description"
             v-model="draft.description"
-            class="min-h-[240px]"
-            placeholder="Add details, steps or acceptance criteria (markdown)"
-            data-testid="task-description"
+            :members="members"
+            textarea-class="min-h-[240px]"
+            placeholder="Add details, steps or acceptance criteria (markdown). Type @ to mention someone."
+            testid="task-description"
             @blur="saveDescription"
           />
+          <TaskMentionText
+            v-if="descriptionHasMentions"
+            class="rounded-md bg-muted/40 p-2 text-muted-foreground"
+            :text="task.description"
+            :members="members"
+            data-testid="task-description-preview"
+          />
         </div>
+        <TaskFeedbackLinks
+          ref="feedback"
+          :api="taskApi"
+          :project-id="project.id"
+          :project-slug="project.slug"
+          :task-status="task.status"
+          @changed="refreshActivity"
+        />
+        <TaskLinks ref="links" :api="taskApi" />
+        <TaskComments ref="comments" :api="taskApi" :members="members" :can-manage="isAdmin" />
+        <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
 
       <aside class="space-y-4 text-sm">
@@ -105,6 +124,22 @@
             </option>
           </select>
         </label>
+        <label class="block space-y-1">
+          <span class="text-xs text-muted-foreground">Epic</span>
+          <select
+            :value="task.epicId || ''"
+            :class="selectClass"
+            :disabled="epicSaving"
+            data-testid="task-epic"
+            @change="saveEpic($event.target.value || null)"
+          >
+            <option value="">No epic</option>
+            <option v-if="task.epic && !epics.some((epic) => epic.id === task.epicId)" :value="task.epicId">
+              {{ task.epic.key }} {{ task.epic.title }}
+            </option>
+            <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
+          </select>
+        </label>
         <div class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
@@ -139,7 +174,7 @@
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle class="text-destructive">Delete task</DialogTitle>
-          <DialogDescription>Delete {{ task?.key }} "{{ task?.title }}"?</DialogDescription>
+          <DialogDescription>Delete {{ deleteTarget?.key }} "{{ deleteTarget?.title }}"?</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" @click="showDelete = false">Cancel</Button>
@@ -156,6 +191,7 @@
       v-model:open="showCreate"
       :project-id="project.id"
       :members="members"
+      :epics="epics"
       @created="onCreated"
     />
   </PageContainer>
@@ -180,6 +216,7 @@ import {
   planFieldSave,
   reconcileDraftField,
 } from '~/lib/tasks-view'
+import { parseMentions } from '~/lib/task-mentions'
 
 const TEXT_FIELDS = ['title', 'description']
 
@@ -210,6 +247,14 @@ export default {
       refreshPending: false,
       showDelete: false,
       showCreate: false,
+      // The epic select waits for its save, so the last pick is the one stored.
+      epicSaving: false,
+      // The task the open delete dialog is about, fixed when it opened.
+      deleteTarget: null,
+      // Bumped when the page switches to another task in place: answers for the old one are dropped.
+      taskEpoch: 0,
+      // Text edits still queued behind a save when the page left their task, by that task's epoch.
+      detachedQueues: {},
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -221,6 +266,12 @@ export default {
   computed: {
     busy() {
       return this.deleting || this.savesInFlight > 0
+    },
+    taskApi() {
+      return this.task ? this.tasksApi(`/${this.task.id}`) : ''
+    },
+    descriptionHasMentions() {
+      return parseMentions(this.task?.description || '').length > 0
     },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
@@ -240,6 +291,29 @@ export default {
     },
   },
 
+  watch: {
+    /**
+     * Same path, other `?project=`: the page is not remounted (pages are keyed by path), so drop the old
+     * task and load the one the URL now names.
+     */
+    '$route.query.project'(next, previous) {
+      if (next === previous || !this.$route.path.startsWith('/tasks/')) return
+      this.detachTask()
+      this.task = null
+      this.taskId = null
+      this.notFound = false
+      this.draft = { title: '', description: '' }
+      this.fieldSaves = { title: { sending: null, queued: null }, description: { sending: null, queued: null } }
+      this.savesInFlight = 0
+      this.refreshPending = false
+      this.epicSaving = false
+      this.showDelete = false
+      this.deleting = false
+      this.deleteTarget = null
+      this.bootstrap()
+    },
+  },
+
   created() {
     useHead({ title: this.routeKey || 'Task' })
   },
@@ -250,18 +324,35 @@ export default {
 
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
+    // Leaving the page: a delete or save still in flight must not toast, navigate or touch state.
+    this.detachTask()
   },
 
   methods: {
     /** Called by the mixin before loading: the task may belong to another project of the workspace. */
     async resolveWantedProjectId() {
       this.notFound = false
+      // A link that names the project (e.g. from a feedback post of another workspace) is looked up there:
+      // the same key in the active workspace may be another task.
+      const project = this.$route.query.project
+      // A lookup for a task the page has since left writes nothing (its bootstrap is stale too).
+      const epoch = this.taskEpoch
       try {
+        if (typeof project === 'string' && project) {
+          // As typed: the server matches keys in any case, and ids are case-sensitive.
+          const ref = encodeURIComponent(String(this.$route.params.key || ''))
+          const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          if (epoch !== this.taskEpoch) return null
+          this.taskId = response.data.id
+          return response.data.projectId
+        }
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
+        if (epoch !== this.taskEpoch) return null
         this.taskId = response.data.taskId
         return response.data.projectId
       } catch (err) {
-        if (apiErrorStatus(err) === 404) {
+        if (epoch !== this.taskEpoch) return null
+        if (apiErrorStatus(err) === 404 || (project && apiErrorStatus(err) === 403)) {
           this.notFound = true
           return null
         }
@@ -271,18 +362,19 @@ export default {
 
     async loadTasksData() {
       if (this.notFound) return
-      await Promise.all([this.fetchTask(), this.loadMembers()])
+      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics()])
     },
 
     async fetchTask() {
       // A read that overlaps a save may carry older values: drop it and read again once saves settle.
       const version = this.writeVersion
       const request = ++this.readRequest
+      const epoch = this.taskEpoch
       try {
         // A save still queued from an earlier visit to the page reaches the server first (see patchQueue).
         await patchQueue
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
-        if (request !== this.readRequest) return
+        if (request !== this.readRequest || epoch !== this.taskEpoch) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
           // Read again: now if nothing is being typed or saved, else when that ends.
           this.refreshPending = true
@@ -291,7 +383,7 @@ export default {
         }
         this.applyTask(response.data)
       } catch (err) {
-        if (request !== this.readRequest) return
+        if (request !== this.readRequest || epoch !== this.taskEpoch) return
         if (apiErrorStatus(err) === 404) this.notFound = true
         else throw err
       }
@@ -327,6 +419,9 @@ export default {
     /** Someone changed a task of the project: refetch now, or once typing and saving are over. */
     async onTasksRealtimeChange() {
       if (!this.ready || !this.task) return
+      // Sections keep their own drafts, so they refresh right away.
+      for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load()
+      this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
     },
@@ -344,6 +439,7 @@ export default {
     /** PATCHes the task. `sent` names the text fields in `body` (see applyTask). */
     async patch(body, sent = {}) {
       if (!this.task) return false
+      const epoch = this.taskEpoch
       this.savesInFlight++
       this.writeVersion++
       // One PATCH at a time (see patchQueue): the server keeps the last choice and its response is shown last.
@@ -354,18 +450,39 @@ export default {
       try {
         await previous
         const response = await $fetch(url, { method: 'PATCH', body })
+        // The page has moved on to another task: this save still happened, on the task it was for.
+        if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
+        this.refreshActivity()
         return true
       } catch (err) {
+        if (epoch !== this.taskEpoch) return false
         toast.error(apiErrorMessage(err, 'Could not save the task'))
         // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
         return false
       } finally {
         release()
-        this.savesInFlight--
-        this.writeVersion++
-        this.runPendingRefresh()
+        if (epoch === this.taskEpoch) {
+          this.savesInFlight--
+          this.writeVersion++
+          this.runPendingRefresh()
+        }
+      }
+    },
+
+    refreshActivity() {
+      this.$refs.activity?.load()
+    },
+
+    async saveEpic(epicId) {
+      const epoch = this.taskEpoch
+      this.epicSaving = true
+      try {
+        await this.save({ epicId })
+      } finally {
+        // Not for a previous task's save: the current task's may be pending.
+        if (epoch === this.taskEpoch) this.epicSaving = false
       }
     },
 
@@ -381,8 +498,31 @@ export default {
       else this.runPendingRefresh()
     },
 
+    /** Leaves the current task: later answers are ignored, but its queued text edits are still sent. */
+    detachTask() {
+      const queued = {}
+      for (const field of TEXT_FIELDS) {
+        if (this.fieldSaves[field].queued !== null) queued[field] = this.fieldSaves[field].queued
+      }
+      if (Object.keys(queued).length) this.detachedQueues[this.taskEpoch] = queued
+      this.taskEpoch++
+    },
+
     async sendField(field, value) {
+      const epoch = this.taskEpoch
+      const url = this.tasksApi(`/${this.task.id}`)
+      const key = this.task.key
       await this.patch({ [field]: value }, { [field]: value })
+      if (epoch !== this.taskEpoch) {
+        // The page moved on while this was saving: still send the newer edit to the same task; say if it fails.
+        const queued = this.detachedQueues[epoch]?.[field]
+        if (queued === undefined) return
+        this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
+        await $fetch(url, { method: 'PATCH', body: { [field]: queued } }).catch((err) => {
+          toast.error(apiErrorMessage(err, `Could not save ${key}`))
+        })
+        return
+      }
       const next = finishFieldSave(this.fieldSaves[field])
       this.fieldSaves[field] = next.state
       if (next.send !== null) this.sendField(field, next.send)
@@ -417,17 +557,27 @@ export default {
       return value ? new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''
     },
 
+    openDelete() {
+      if (!this.task) return
+      this.deleteTarget = { id: this.task.id, key: this.task.key, title: this.task.title }
+      this.showDelete = true
+    },
+
     async remove() {
+      const target = this.deleteTarget
+      if (!target) return
+      const epoch = this.taskEpoch
       this.deleting = true
       try {
-        await $fetch(this.tasksApi(`/${this.task.id}`), { method: 'DELETE' })
-        toast.success(`${this.task.key} deleted`)
+        await $fetch(this.tasksApi(`/${target.id}`), { method: 'DELETE' })
+        if (epoch !== this.taskEpoch) return
+        toast.success(`${target.key} deleted`)
         this.showDelete = false
         await navigateTo(this.backTo)
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not delete the task'))
+        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not delete the task'))
       } finally {
-        this.deleting = false
+        if (epoch === this.taskEpoch) this.deleting = false
       }
     },
 
@@ -441,6 +591,9 @@ export default {
     /** Another project was picked in the switcher: this task belongs to the old one, so go to the board. */
     async onTasksProjectChanged() {
       if (this.ignoreProjectEvent) return
+      // This task belongs to the old project: what is in flight for it is no longer this page's.
+      this.detachTask()
+      this.showDelete = false
       await navigateTo('/tasks')
     },
 
