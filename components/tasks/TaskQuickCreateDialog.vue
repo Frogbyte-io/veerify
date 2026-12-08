@@ -4,7 +4,7 @@
       <div class="space-y-4" data-testid="task-create-dialog">
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Press Enter to create. N opens this from any task page.</DialogDescription>
+          <DialogDescription>Press Enter to create. N opens this from any task list.</DialogDescription>
         </DialogHeader>
 
         <form class="space-y-4" @submit.prevent="submit">
@@ -17,7 +17,17 @@
             data-testid="task-create-title"
           />
 
-          <label v-if="allowPersonal && projectId !== 'personal'" class="block space-y-1 text-xs text-muted-foreground">
+          <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
+            Project
+            <select v-model="destination" :class="selectClass" data-testid="task-create-project">
+              <option v-for="option in projectOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+              <option v-if="allowPersonal" value="personal">Personal (only you)</option>
+            </select>
+          </label>
+          <label
+            v-else-if="allowPersonal && projectId !== 'personal'"
+            class="block space-y-1 text-xs text-muted-foreground"
+          >
             Where
             <select v-model="destination" :class="selectClass" data-testid="task-create-destination">
               <option :value="projectId">{{ projectName || 'This project' }}</option>
@@ -66,19 +76,25 @@
             </label>
           </div>
 
-          <label v-if="epics.length && !isPersonal" class="block space-y-1 text-xs text-muted-foreground">
+          <p v-if="listsError && !isPersonal" class="text-xs text-destructive" data-testid="task-create-lists-error">
+            {{ listsError }}
+            <button type="button" class="underline" @click="loadLists(true)">Retry</button>
+          </p>
+          <label v-if="shownEpics.length && !isPersonal" class="block space-y-1 text-xs text-muted-foreground">
             Epic
             <select v-model="epicId" :class="selectClass" data-testid="task-create-epic">
               <option value="">No epic</option>
-              <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
+              <option v-for="epic in shownEpics" :key="epic.id" :value="epic.id">
+                {{ epic.key }} {{ epic.title }}
+              </option>
             </select>
           </label>
 
-          <div v-if="members.length && !isPersonal" class="space-y-1">
+          <div v-if="shownMembers.length && !isPersonal" class="space-y-1">
             <p class="text-xs text-muted-foreground">Assignees</p>
             <div class="flex flex-wrap gap-1.5">
               <button
-                v-for="person in members"
+                v-for="person in shownMembers"
                 :key="person.userId"
                 type="button"
                 :aria-pressed="assigneeIds.includes(person.userId)"
@@ -123,6 +139,7 @@ import {
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
 import { markTasksPresent } from '~/lib/tasks-presence'
+import { rememberCreateProject, taskCreateChoices } from '~/lib/task-create-target'
 
 const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -130,6 +147,10 @@ const SELECT_CLASS =
 /**
  * Quick-create: title, type, priority, status, due date, repeat, epic and assignees, then POST to the project's tasks, or to the
  * caller's personal tasks when "Personal" is picked (or `projectId` is `personal`).
+ *
+ * With `projectChoices` the dialog has a Project field: `projectId` is only the first pick. `members` and `epics`
+ * belong to `listsProjectId` (default `projectId`); for any other project the dialog loads that project's epics and
+ * assignable people itself, and drops an epic or assignees the newly picked project does not have.
  */
 export default {
   name: 'TaskQuickCreateDialog',
@@ -150,6 +171,10 @@ export default {
     personalTitle: { type: String, default: '' },
     /** Links the new task to this Inbox conversation. */
     inboxConversationId: { type: String, default: '' },
+    /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
+    projectChoices: { type: Array, default: () => [] },
+    /** The project `members` and `epics` belong to; null means `projectId`, '' means none. */
+    listsProjectId: { type: String, default: null },
   },
   emits: ['update:open', 'created'],
   data() {
@@ -163,6 +188,12 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
+      // Epics and assignable people of a picked project other than `listsProjectId`.
+      loadedEpics: [],
+      loadedMembers: [],
+      listsFor: '',
+      listsRequest: 0,
+      listsError: '',
       saving: false,
       error: null,
       selectClass: SELECT_CLASS,
@@ -175,9 +206,35 @@ export default {
     isPersonal() {
       return this.destination === 'personal'
     },
+    projectOptions() {
+      const options = taskCreateChoices(this.projectChoices)
+      // The project the dialog opened for stays pickable even when the list does not carry it.
+      if (options.length && this.projectId !== 'personal' && !options.some((option) => option.id === this.projectId)) {
+        options.unshift({ id: this.projectId, label: this.projectName || 'This project' })
+      }
+      return options
+    },
+    propsProjectId() {
+      return this.listsProjectId === null ? this.projectId : this.listsProjectId
+    },
+    usesPropLists() {
+      return Boolean(this.propsProjectId) && this.destination === this.propsProjectId
+    },
+    listsReady() {
+      return this.usesPropLists || this.listsFor === this.destination
+    },
+    shownEpics() {
+      if (this.isPersonal) return []
+      return this.usesPropLists ? this.epics : this.listsFor === this.destination ? this.loadedEpics : []
+    },
+    shownMembers() {
+      if (this.isPersonal) return []
+      return this.usesPropLists ? this.members : this.listsFor === this.destination ? this.loadedMembers : []
+    },
   },
   watch: {
-    destination(value) {
+    destination(value, previous) {
+      if (previous !== undefined && value !== previous) this.onProjectChanged()
       const offered = this.personalTitle.slice(0, 300)
       if (!offered) return
       if (value === 'personal' && !this.title.trim()) this.title = offered
@@ -193,8 +250,10 @@ export default {
       this.assigneeIds = []
       this.dueDate = ''
       this.repeat = ''
-      this.epicId = this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
+      this.epicId =
+        this.usesPropLists && this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
       this.error = null
+      this.loadLists()
       this.$nextTick(() => this.$refs.title?.$el?.focus?.())
     },
   },
@@ -203,6 +262,44 @@ export default {
     onOpenChange(value) {
       if (!value && this.saving) return
       this.$emit('update:open', value)
+    },
+    /** Another project was picked: its own epics and people load, and choices it does not have are dropped. */
+    onProjectChanged() {
+      this.loadLists()
+      this.dropMissingChoices()
+    },
+    dropMissingChoices() {
+      if (this.isPersonal) return
+      // Lists still loading: dropped once they arrive (loadLists calls this again).
+      if (!this.usesPropLists && this.listsFor !== this.destination) return
+      if (this.epicId && !this.shownEpics.some((epic) => epic.id === this.epicId)) this.epicId = ''
+      const people = new Set(this.shownMembers.map((person) => person.userId))
+      this.assigneeIds = this.assigneeIds.filter((id) => people.has(id))
+    },
+    async loadLists(force = false) {
+      const projectId = this.destination
+      if (!projectId || projectId === 'personal' || this.usesPropLists) return
+      if (!force && this.listsFor === projectId && !this.listsError) return
+      const request = ++this.listsRequest
+      this.listsError = ''
+      this.listsFor = ''
+      try {
+        const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
+        const [epics, people] = await Promise.all([$fetch(`${base}/epics`), $fetch(`${base}/assignees`)])
+        if (request !== this.listsRequest) return
+        this.loadedEpics = epics?.data || []
+        this.loadedMembers = people?.data || []
+        this.listsFor = projectId
+        this.dropMissingChoices()
+      } catch (err) {
+        if (request !== this.listsRequest) return
+        this.loadedEpics = []
+        this.loadedMembers = []
+        // Without the lists nothing project-specific is sent.
+        this.epicId = ''
+        this.assigneeIds = []
+        this.listsError = apiErrorMessage(err, 'Could not load the project’s epics and people.')
+      }
     },
     toggleAssignee(userId) {
       this.assigneeIds = this.assigneeIds.includes(userId)
@@ -225,13 +322,15 @@ export default {
             ...(this.dueDate ? { dueDate: this.dueDate } : {}),
             ...(this.repeat ? { recurrence: { freq: this.repeat, interval: 1 } } : {}),
             ...(this.inboxConversationId ? { inboxConversationId: this.inboxConversationId } : {}),
-            ...(this.isPersonal ? {} : { assigneeIds: this.assigneeIds }),
-            ...(this.epicId && !this.isPersonal ? { epicId: this.epicId } : {}),
+            // Only choices of the picked project (its lists may still be loading after a switch).
+            ...(this.isPersonal || !this.listsReady ? {} : { assigneeIds: this.assigneeIds }),
+            ...(this.epicId && !this.isPersonal && this.listsReady ? { epicId: this.epicId } : {}),
           },
         })
         toast.success(`Created ${response.data.key}`)
         // A first personal task makes My tasks and Personal tasks worth showing in the sidebar.
         if (this.isPersonal) markTasksPresent()
+        else if (this.projectOptions.length) rememberCreateProject(this.destination)
         this.$emit('created', response.data)
         this.$emit('update:open', false)
       } catch (err) {

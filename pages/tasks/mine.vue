@@ -4,7 +4,7 @@
       <template #actions>
         <Button data-testid="my-tasks-new" @click="showCreate = true">
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-          New personal task
+          New task
         </Button>
       </template>
     </PageHeader>
@@ -171,7 +171,14 @@
       />
     </div>
 
-    <TaskQuickCreateDialog v-model:open="showCreate" project-id="personal" @created="onCreated" />
+    <!-- Personal first, as before; any project in view (every workspace) can be picked instead. -->
+    <TaskQuickCreateDialog
+      v-model:open="showCreate"
+      project-id="personal"
+      allow-personal
+      :project-choices="projects"
+      @created="onCreated"
+    />
   </PageContainer>
 </template>
 

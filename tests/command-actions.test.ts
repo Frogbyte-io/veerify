@@ -80,8 +80,8 @@ describe('command palette sections', () => {
 
   it('hides project-only actions in All projects, as the sidebar does', () => {
     const all = getCommandSections(context({ visibility: { isAllProjects: true }, activeProjectId: null }))
-    // Feedback and Changelog pick the project in their own dialog; a task needs one project.
-    expect(ids(all, 'create')).toEqual(['feedback.new', 'changelog.new', 'tasks.new-personal'])
+    // Feedback, Changelog and Tasks pick the project in their own dialog.
+    expect(ids(all, 'create')).toEqual(['feedback.new', 'changelog.new', 'tasks.new', 'tasks.new-personal'])
     expect(ids(all, 'goto')).not.toContain('goto:/project/settings')
     expect(ids(all, 'goto')).not.toContain('goto:/tasks/settings')
     expect(ids(all, 'goto')).not.toContain('goto:/feedback?view=settings')

@@ -55,7 +55,15 @@
             ><Icon name="lucide:settings" class="h-4 w-4"
           /></NuxtLink>
         </Button>
-        <Button :disabled="!ready" data-testid="tasks-new" @click="openCreate('backlog')">
+        <span v-if="createBlockedReason" class="text-xs text-muted-foreground" data-testid="tasks-new-blocked">{{
+          createBlockedReason
+        }}</span>
+        <Button
+          :disabled="!canCreate"
+          :title="createBlockedReason || undefined"
+          data-testid="tasks-new"
+          @click="openCreate('backlog')"
+        >
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
           New task
         </Button>
@@ -342,11 +350,13 @@
     />
 
     <TaskQuickCreateDialog
-      v-if="project && ready"
+      v-if="project && canCreate"
       v-model:open="showCreate"
-      :project-id="project.id"
-      :project-name="project.name"
+      :project-id="createProjectId || project.id"
+      :project-name="gate === 'all' ? '' : project.name"
       allow-personal
+      :project-choices="createProjects"
+      :lists-project-id="gate === 'all' ? '' : project.id"
       :members="isPersonal ? [] : members"
       :epics="epics"
       :default-epic-id="filters.epic && filters.epic !== 'none' ? filters.epic : ''"
@@ -360,7 +370,9 @@
 import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { activeProjectStore } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
+import { defaultCreateDestination, readLastCreateProject, taskCreateChoices } from '~/lib/task-create-target'
 import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
 import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
@@ -411,6 +423,8 @@ export default {
       loadedParams: '',
       refreshPending: false,
       createStatus: 'backlog',
+      // The project quick-create opens on (picked when it opens).
+      createProjectId: '',
       refreshError: null,
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -456,6 +470,19 @@ export default {
     epicChoice() {
       return this.epics.find((epic) => epic.id === this.filters.epic) || null
     },
+    /** Projects of the active workspace quick-create may offer (the dialog keeps those with Tasks on). */
+    createProjects() {
+      return activeProjectStore.context?.projects || []
+    },
+    /** Quick-create works on a board, and in All projects once its projects are known (Personal is always there). */
+    canCreate() {
+      if (this.ready) return true
+      return this.gate === 'all' && !this.isLoading && !this.error && taskCreateChoices(this.createProjects).length > 0
+    },
+    createBlockedReason() {
+      if (this.gate !== 'all' || this.isLoading || this.canCreate) return ''
+      return 'No project in this workspace has Tasks on'
+    },
     sortedTasks() {
       return sortTasks(this.tasks, this.sort.key, this.sort.direction)
     },
@@ -464,6 +491,7 @@ export default {
       // All projects: the quick actions of its list (X, D, Esc).
       if (this.gate === 'all' && !this.isLoading) {
         return {
+          handlers: this.canCreate ? { 'tasks.new': { run: () => this.openCreate('backlog'), shortcut: ['N'] } } : {},
           actions: this.taskActionCommands().map((action) => ({
             ...action,
             run: () => this.runAllProjects(action.id),
@@ -509,6 +537,10 @@ export default {
     // Changes announced while the board was loading are read once it shows, and a waiting `?new=1` opens.
     ready(value) {
       if (value) this.runPendingRefresh()
+      this.openCreateFromQuery()
+    },
+    // All projects: `?new=1` opens quick-create once its projects are known.
+    canCreate() {
       this.openCreateFromQuery()
     },
     '$route.query'() {
@@ -722,13 +754,19 @@ export default {
     },
 
     openCreate(status) {
-      if (!this.ready) return
+      if (!this.canCreate) return
       this.createStatus = status
+      // The open project; in All projects the last project a task was created in (else the first one).
+      this.createProjectId = defaultCreateDestination({
+        current: this.gate === 'all' ? null : this.project.id,
+        choices: taskCreateChoices(this.createProjects),
+        lastUsed: readLastCreateProject(),
+      })
       this.showCreate = true
     },
 
     openCreateFromQuery() {
-      if (!this.ready || this.$route.query.new !== '1' || this.$route.path !== this.boardPath) return
+      if (!this.canCreate || this.$route.query.new !== '1' || this.$route.path !== this.boardPath) return
       const query = { ...this.$route.query }
       delete query.new
       this.$router.replace({ query })
@@ -743,8 +781,9 @@ export default {
       this.openCreate('backlog')
     },
 
-    async onCreated() {
-      await this.fetchTasks()
+    async onCreated(task) {
+      // All projects refreshes on its own (realtime); a board only shows its own project's tasks.
+      if (this.ready && this.ownsTask(task)) await this.fetchTasks()
     },
 
     onDragStart() {

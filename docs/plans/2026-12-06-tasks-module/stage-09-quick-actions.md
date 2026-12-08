@@ -14,9 +14,9 @@ on other branches; shared files (`pages/tasks/mine.vue`, `components/tasks/TaskA
 
 **Split:** about 4000 lines without tests, so two stacked PRs split by feature:
 
-- **09A — quick done, undo, bulk select, keyboard** (`agent/TASKS-09A-quick-actions`, on `main`): the restore and
-  bulk endpoints, the assignable-people endpoint, the round Done checkbox on every list and card, the Undo toast,
-  select mode with the bulk bar, `X` / `D`.
+- **09A — quick done, undo, bulk select, keyboard, project picker** (`agent/TASKS-09A-quick-actions`, on `main`): the
+  restore and bulk endpoints, the assignable-people endpoint, the round Done checkbox on every list and card, the Undo
+  toast, select mode with the bulk bar, `X` / `D`, and the Project field in quick-create.
 - **09B — board on My tasks / All projects, mobile gestures** (`agent/TASKS-09B-board-mobile`, on 09A): the
   cross-project board, swipe on list rows, the long-press (and "…") action sheet, pull to refresh.
 
@@ -42,6 +42,13 @@ User's decisions (2026-12-08), as given:
    selected task is in one project) and delete; Undo for status and delete. Server: one bulk endpoint that keeps each
    task's permission check and the space lock and reports per-task failures.
 7. **Pull to refresh** on phones for My tasks, All projects and the project board/list.
+8. **Project picker in quick-create** (added 2026-12-08, from a screenshot of All projects with "New task" greyed
+   out): a Project field in `TaskQuickCreateDialog` listing the projects the user can create tasks in (Tasks on; the
+   current workspace's projects on the board and All projects, every workspace's on My tasks, labelled with the
+   workspace when the list spans several) plus "Personal". Defaults: the open project; on All projects the most
+   recently used project, else the first; on My tasks "Personal". "New task" on All projects is always enabled,
+   disabled only when no project can take a task (with the reason shown). Epic and assignees reload for the picked
+   project and values it does not have are cleared. `N` and the palette's "New task" open the same dialog.
 
 Builder's calls (recorded here):
 
@@ -71,7 +78,8 @@ patch? }], patch? }`, at most 100 items. `projectId` is a project id or `persona
 - **Assignee choices in cross-project lists:** `GET /api/tasks/projects/{projectId}/assignees` lists the people who
   can be assigned in a project (any member with Tasks access). The existing members route works only in the active
   workspace, and My tasks spans workspaces.
-- **Selection** lives in the page, keyed by task id, and is cleared on filter, view, layout or project change. Select
+- **Selection** lives in the page, keyed by task id; tasks that leave the list (a filter, view or refresh) drop out of
+  it, and it is cleared when the project or All projects changes. Select
   mode turns on with the first selection (checkbox-style toggle shown on hover/focus in the row's key cell, `X`, or
   "Select" in the header). `Esc` clears it.
 - **Focus for `X` / `D`:** rows and cards are focusable (`tabindex="0"`, `data-task-id`); the focused task is the one
@@ -89,6 +97,16 @@ patch? }], patch? }`, at most 100 items. `projectId` is a project id or `persona
   `delayOnTouchOnly`), and a long press that never moved opens the menu instead of a drag.
 - **Action sheet** (`TaskActionsSheet`): a bottom `Sheet` opened by a long press on phones and by a "…" button (and
   right-click) on rows and cards everywhere, so every swipe action has a pointer and keyboard path.
+- **Quick-create project picker** (`lib/task-create-target.ts`): choices come from the active workspace's projects
+  (`/api/projects/active`, those with `tasksEnabled`) on the board, Personal and All projects, and from the
+  `projects` of `/api/tasks/mine` on My tasks. The last project a task was created in is remembered in this browser
+  only (`localStorage`, a convenience; it falls back to the first project). The dialog keeps using the `members` and
+  `epics` its page passes for that page's own project (`listsProjectId`) and loads `…/epics` and `…/assignees` for
+  any other pick; until they arrive nothing project-specific is sent. Statuses are the same five everywhere and labels
+  are not on `main`, so only epic and assignees depend on the project. "Personal" is always offered, so on All projects
+  (which needs two projects) the button is disabled only while loading, or when no project of the workspace has Tasks
+  on ("No project in this workspace has Tasks on"). The palette's "New task" is no longer hidden in All projects.
+  Other quick-create callers (task page, Inbox conversation) keep their fixed destination.
 - **Shortcut hints:** the palette's "This page" lists "Select task" (`X`), "Mark done" (`D`) and "Clear selection"
   (`Esc`) on every task list page. No new global shortcut.
 
@@ -159,6 +177,17 @@ projectId)` (personal → own space; project → `requireProjectRole` + `tasksEn
   assignee (single-project selections), delete, clear. Sticky at the bottom above the phone tab bar.
 - `X`, `D`, `Esc` on the project board/list, Personal, My tasks, All projects; palette "This page" actions.
 - Tests: Playwright: select two, set status, Undo; delete two, Undo restores both; `X`/`D` on focused rows.
+
+### 09A-5 Project picker in quick-create
+
+- `lib/task-create-target.ts`: `taskCreateChoices(projects)`, `defaultCreateDestination({ current, choices,
+lastUsed, preferPersonal })`, `readLastCreateProject()` / `rememberCreateProject(id)`.
+- `TaskQuickCreateDialog`: props `projectChoices`, `listsProjectId`; Project select (`task-create-project`); per-project
+  epics and assignees with Retry; drops an epic or assignees the picked project lacks.
+- `pages/tasks/index.vue` (board, Personal, All projects) and `pages/tasks/mine.vue`; palette `tasks.new` visible in
+  All projects.
+- Tests: unit (`tests/task-create-target.test.ts`, `tests/command-actions.test.ts`); Playwright: create from All
+  projects into a chosen project; switching project clears an epic the new project does not have.
 
 ### 09B-1 Board on My tasks and All projects
 
