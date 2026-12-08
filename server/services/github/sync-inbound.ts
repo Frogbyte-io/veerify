@@ -620,9 +620,10 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
           actorName: notifyAs.name,
         })
       } catch (error) {
+        // The name only: a database error's message carries the issue's content.
         logger.error('Failed to notify about an imported issue', {
           userId,
-          error: error instanceof Error ? error.message : String(error),
+          errorName: error instanceof Error ? error.name : typeof error,
         })
       }
     }

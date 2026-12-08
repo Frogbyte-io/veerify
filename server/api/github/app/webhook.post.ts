@@ -41,7 +41,7 @@
  *       503: { description: GitHub is not set up on this server }
  */
 import { requireGithubApp } from '~/server/services/github/config'
-import { handleWebhookDelivery, verifyWebhookSignature } from '~/server/services/github/webhooks'
+import { describeDeliveryError, handleWebhookDelivery, verifyWebhookSignature } from '~/server/services/github/webhooks'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
 import { createLogger } from '~/server/utils/logger'
 import { rateLimits, requireRateLimit } from '~/server/utils/rate-limit'
@@ -95,11 +95,8 @@ export default defineEventHandler(async (event) => {
     if (result === 'ignored') setResponseStatus(event, 202)
     return createSuccessResponse({ result })
   } catch (error) {
-    logger.error('GitHub webhook delivery failed', {
-      deliveryId,
-      event: name,
-      error: error instanceof Error ? error.message : String(error),
-    })
+    // Never the error message: database errors carry bound parameters (issue and comment content).
+    logger.error('GitHub webhook delivery failed', { deliveryId, event: name, ...describeDeliveryError(error) })
     throw createError({
       statusCode: 500,
       statusMessage: 'Internal Server Error',
