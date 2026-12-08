@@ -18,7 +18,9 @@
     <p
       :class="[
         'text-xs',
-        github.syncState === 'syncing' && !github.conflictFields.length ? 'text-muted-foreground' : 'text-destructive',
+        (github.syncState === 'syncing' || github.syncState === 'pending') && !github.conflictFields.length
+          ? 'text-muted-foreground'
+          : 'text-destructive',
       ]"
       data-testid="task-github-sync"
     >
