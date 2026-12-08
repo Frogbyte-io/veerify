@@ -16,10 +16,28 @@ export class GithubApiError extends Error {
 }
 
 /** Why a request never got an answer: a code such as ENOTFOUND or TimeoutError, never a message or body. */
+const NETWORK_REASONS = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'CERT_HAS_EXPIRED',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'TimeoutError',
+  'AbortError',
+  'TypeError',
+])
 function networkReason(error: unknown): string {
   const cause = (error as { cause?: { code?: unknown } } | null)?.cause
-  if (cause && typeof cause.code === 'string') return cause.code
-  return error instanceof Error ? error.name : 'unknown'
+  const code = cause && typeof cause.code === 'string' ? cause.code : error instanceof Error ? error.name : ''
+  return NETWORK_REASONS.has(code) ? code : 'unknown'
 }
 
 export const GITHUB_API_VERSION = '2022-11-28'

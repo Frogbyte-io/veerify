@@ -49,8 +49,8 @@ async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
     return await call()
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
-    // Status plus method and path only (see GithubApiError); no tokens or bodies.
-    logger.warn('GitHub request failed', { status: error.status, reason: error.message })
+    // Status plus the request route with ids replaced; no tokens, bodies or installation ids.
+    logger.warn('GitHub request failed', { status: error.status, route: error.message.replace(/\d+/g, ':id') })
     fail(502, ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.')
   }
 }

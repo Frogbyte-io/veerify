@@ -5,6 +5,16 @@ import { GithubApiError, githubRequest } from './http'
 
 const logger = createConsola().withTag('veerify').withTag('github')
 
+/** OAuth code-exchange error codes GitHub documents; safe to log as they are. */
+const OAUTH_ERROR_CODES = new Set([
+  'bad_verification_code',
+  'incorrect_client_credentials',
+  'redirect_uri_mismatch',
+  'unverified_user_email',
+  'application_suspended',
+  'access_denied',
+])
+
 /**
  * Talking to GitHub as the App: the App JWT, installation tokens, and the OAuth calls the install check needs.
  * Tokens live only in this process's memory; none is stored, logged or returned to a client.
@@ -78,8 +88,9 @@ export async function exchangeOAuthCode(config: GithubAppConfig, code: string, r
     body: { client_id: config.clientId, client_secret: config.clientSecret, code, redirect_uri: redirectUri },
   })
   if (data?.access_token) return data.access_token
-  // GitHub answers 200 with an error code (e.g. redirect_uri_mismatch, bad_verification_code); the code is safe to log.
-  logger.warn('GitHub refused the OAuth code', { error: typeof data?.error === 'string' ? data.error : 'unknown' })
+  // GitHub answers 200 with an error code. Only known codes are logged; anything else could echo input.
+  const errorCode = typeof data?.error === 'string' && OAUTH_ERROR_CODES.has(data.error) ? data.error : 'unknown'
+  logger.warn('GitHub refused the OAuth code', { error: errorCode })
   return null
 }
 
