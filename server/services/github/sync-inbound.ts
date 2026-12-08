@@ -243,6 +243,19 @@ function withSource(entries: TaskActivityEntry[], sender: Sender): TaskActivityE
   return entries.map((entry) => ({ ...entry, data: { ...entry.data, source: 'github', login: sender.login } }))
 }
 
+/** Every field the task API shows of GitHub users (id, login, avatar), in order. */
+export function sameGithubUsers(a: GithubUserRef[], b: GithubUserRef[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (user, index) =>
+        user.id === b[index]!.id &&
+        user.login === b[index]!.login &&
+        (user.avatarUrl ?? null) === (b[index]!.avatarUrl ?? null)
+    )
+  )
+}
+
 function githubUsers(issue: GithubIssuePayload): GithubUserRef[] {
   return issueAssignees(issue).map((item) => ({ id: item.id, login: item.login, avatarUrl: item.avatar_url ?? null }))
 }
@@ -735,9 +748,7 @@ async function applyIssueState(
   // when the task row did not: open boards and task pages refetch either way.
   const newGithubAssignees = githubUsers(issue)
   const githubStateChanged =
-    JSON.stringify(link.githubAssignees.map((item) => [item.id, item.login])) !==
-      JSON.stringify(newGithubAssignees.map((item) => [item.id, item.login])) ||
-    link.repoFullName !== input.repo.fullName
+    !sameGithubUsers(link.githubAssignees, newGithubAssignees) || link.repoFullName !== input.repo.fullName
   const changedTask = updated !== existing || githubStateChanged
   const key = formatTaskKey((await spaceInfo(space, tx))?.key ?? '', existing.number)
   const ref = { id: existing.id, key, title: updated!.title }

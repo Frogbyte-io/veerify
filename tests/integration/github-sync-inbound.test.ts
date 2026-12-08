@@ -373,6 +373,15 @@ describe('GitHub inbound sync (real Postgres)', () => {
         await deliver('issues', { action: 'assigned', issue, repository: repo.web, sender: member })
         expect((await taskOf(issue))!.updatedAt).toEqual(before)
         expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
+        // Only the avatar of a GitHub-only assignee changes: shown on the task page, so boards refresh too.
+        heard.length = 0
+        issue = next(issue, {
+          assignees: (issue.assignees as { id: number }[]).map((item) =>
+            item.id === stranger.id ? { ...stranger, avatar_url: 'https://avatars.example/new.png' } : item
+          ),
+        })
+        await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+        expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
       } finally {
         await unsubscribeRealtime(projectChannel(fx.proj.id), listener)
       }
