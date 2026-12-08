@@ -11,12 +11,14 @@ integration moves onto the App and is then removed.
 
 - **07A — inbound sync** (`agent/TASKS-07A-sync`, this PR, stacked on 06C):
   - `task_github_issue` (link + last-synced snapshot), `task_github_comment`, `task.conflict`,
-    `github_repo_connection.auto_import`, the default made unique per installation + repository;
+    `github_repo_connection.auto_import` (chosen explicitly per connection; builds on 06B's default per installation +
+    repository, which 06B (#146) ships as a review fix);
   - the field mapping (`server/services/github/mapping.ts`) and the three-way merge (`merge.ts`), shared with 07B;
   - `issues` and `issue_comment` webhooks → tasks and comments: auto-import, field updates, comments, deleted and
     transferred issues, repository renames and transfers between installations;
   - GitHub state on the task DTO, card badges (conflict, unassigned, broken, not syncing), the issue link on the task
-    page; `taskHasGithubLink` made real; delivery pruning.
+    page; the auto-import question in the connect flow and the one-time banner for existing connections;
+    `taskHasGithubLink` made real; delivery pruning.
 - **07B — outbound sync, conflicts and reconcile** (`agent/TASKS-07B-push`, stacked on 07A):
   - `github_sync_op` (a Postgres outbox) and its worker: field pushes, comment create / edit / delete, close on
     delete, with the acting user's token or the installation token, retries, backoff and the quota guard;
@@ -26,9 +28,12 @@ integration moves onto the App and is then removed.
     that catches missed `opened` / `assigned` deliveries.
 - **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B):
   - the pick-and-import page;
-  - feedback → task + issue on the App (manual action and the per-project auto-create setting);
-  - the legacy migration: old `github_integration` settings and feedback ↔ issue links onto the App, with a report;
-  - the feedback list and CSV read issue links through tasks.
+  - feedback → GitHub on the App: a per-project choice of **task + GitHub issue** or **GitHub issue only**
+    (`feedback_github_issue` for the latter), the manual action and auto-create; an issue closed on GitHub always
+    completes its linked feedback;
+  - the legacy migration: old `github_integration` settings and feedback ↔ issue links onto the App as "issue only",
+    with a report;
+  - the feedback list and CSV read issue links through tasks and `feedback_github_issue`.
 - **07D — remove the old integration** (`agent/TASKS-07D-legacy-removal`, stacked on 07C; merged only when the
   legacy report is empty in production or the user accepts what is left): drops `github_integration`, the old
   `github_issue_link`, their routes, UI and `GITHUB_CLIENT_*`.
@@ -75,15 +80,23 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   text last agreed), `remote_updated_at`, `pending_nonce` (07B), timestamps.
 - **`task.conflict`** (jsonb, null when clean): `{ fields: { [field]: { veerify, github, detectedAt } } }` for
   `title`, `description`, `assignees`, `type`, `priority`, `open`.
-- **`github_repo_connection.auto_import`** (bool, default `true`; existing rows `true`). Shown as a toggle in the 06B
-  repositories card now that it does something.
-- **Default per installation + repository** (06B follow-up): the partial unique index becomes
-  `(installation_row_id, repo_id) where is_default`, and `resolveIssueProject(installationRowId, repoId, labels)`
-  routes only among connections of the installation that delivered the event. After a repository moves to another
-  GitHub account, a stale connection of the old installation no longer blocks the new one from having a default.
+- **`github_repo_connection.auto_import`** (bool, **nullable, no default**; decided 2026-12-08): `null` means the admin
+  has not chosen yet and counts as off. The connect flow asks explicitly ("Import issues assigned to project members
+  automatically?" Yes / No, nothing preselected) and the connect route requires `autoImport` (zod, 400 without it).
+  Existing 06B connections stay `null` and get a one-time banner in Tasks settings → repositories, for project admins
+  ("Choose whether issues from acme/web are imported automatically", Yes / No per connection) until each is set; it can
+  be changed later with the same control. Members see the choice read-only.
+- **Default per installation + repository: not in 07A.** 06B (#146) makes the default unique per
+  `(installation_row_id, repo_id)` and routes only among the delivering installation's connections, as a review fix.
+  07A builds on that index and on `resolveIssueProject` as 06B ships it (rebase 07A onto it before Task 1).
+- **`feedback_github_issue`** (07C, decided 2026-12-08): the "GitHub issue only" link, feedback ↔ issue without a task:
+  `id`, `feedback_id` (unique, cascade), `connection_id` (set null), `installation_row_id` (set null), `repo_id`,
+  `repo_full_name`, `issue_number`, `issue_id`, `issue_node_id` (unique), `state` (`pending_create` | `linked` |
+  `broken`), `issue_open`, `issue_state_reason`, `remote_updated_at`, timestamps. Unique `(repo_id, issue_number)`.
+  It syncs only the issue's open / closed state back to the feedback; title and body are not synced afterwards.
 - **`github_sync_op`** (07B, the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
   (`issue_create`, `issue_push`, `issue_close`, `comment_push`, `comment_delete`, `issue_read`, `comments_read`,
-  `feedback_issue`), `task_id`, `task_comment_id?`, `github_comment_id?` (for deletes after the comment row is gone),
+  `feedback_issue`), `task_id?`, `feedback_id?` (for `feedback_issue`, which has no task), `task_comment_id?`, `github_comment_id?` (for deletes after the comment row is gone),
   `actor_user_id?`, `not_before`, `attempts`, `last_error` (our message, never GitHub's body), `locked_until`,
   timestamps. Partial unique `(kind, task_id, coalesce(task_comment_id, ''))` while pending, so a burst of edits is one
   row: the worker pushes whatever differs **at send time**, never a queued payload.
@@ -153,7 +166,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Linked issue** (any action but `deleted` / `transferred`): merge and apply; activity recorded with
   `data.source = 'github'` and the sender's login (actor = the mapped user or null); `publishTasksChanged`; follower
   notifications as for local edits. Labels never move a linked task to another project.
-- **Unlinked issue:** `resolveIssueProject` (06B). If a project gets it, the connection has `auto_import`, the issue is
+- **Unlinked issue:** `resolveIssueProject` (06B). If a project gets it, the connection's `auto_import` is `true` (not
+  `null`), the issue is
   open and at least one assignee maps to someone who can open that project → create the task in **Backlog** with title,
   description, type, priority and those assignees, link it, set the snapshot, queue `comments_read`, notify the mapped
   assignees (`task_imported`). `opened`, `assigned`, `labeled` and `edited` all re-check this, so an issue that gets
@@ -161,10 +175,10 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Issue no longer assigned to anyone in the project:** the task stays, assignees follow GitHub, the card shows
   "Unassigned on GitHub" (design's "unassigned" badge) when none of the issue's assignees map to the project.
 - **`deleted`:** link `broken` (`deleted`), task kept, badge "Issue deleted".
-- **`transferred`:** see open question 3. Recommended and planned: when `changes.new_repository` is connected to the
-  task's project through an installation of the same workspace, the link moves to the new issue (repo, number, ids;
-  the snapshot is kept, the task stays in its project, an activity row records it). Otherwise `broken`
-  (`transferred`). Either way the destination's `opened` delivery finds the issue already linked (by node id, or by
+- **`transferred`** (decided 2026-12-08; **supersedes design.md**, which said every transferred issue is broken):
+  when `changes.new_repository` is connected to the task's project through an installation of the same workspace, the
+  link follows the issue (repo, number, ids; the snapshot is kept, the task stays in its project, an activity row
+  records it). Otherwise `broken` (`transferred`), with the broken-link badge. Either way the destination's `opened` delivery finds the issue already linked (by node id, or by
   repo + number) and never creates a second task.
 - **`issue_comment`:** on a linked, active issue: created → a task comment (unless it is the echo of ours, below);
   edited → newest wins; deleted → soft-delete the task comment and mark the comment link `deleted`. On an unlinked
@@ -255,7 +269,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   opens (single-flight, cached ~60 s, invalidated by our writes) and after our own writes.
 - A `null` node → `GET` by repository and number: 404 → `broken` (`not_found` / `deleted`), 301 or a different
   repository → the transfer rule above.
-- **"Since" sweep for missed deliveries:** per connected repository (with `auto_import`),
+- **"Since" sweep for missed deliveries:** per connected repository (with `auto_import` true),
   `GET /repos/{repo}/issues?state=open&since=<last sweep - 5 min>&sort=updated` (ETag) runs every unlinked issue
   through the same import rule as `opened` / `assigned`, and adopts `pending_create` links. This is what catches a missed `opened` or `assigned`.
 - Ops that are past due are retried by the same job; renames are refreshed from `GET /installation/repositories` once
@@ -278,26 +292,44 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 
 ### Feedback on the App (07C)
 
-- **Per-project settings** on `task_project_settings`: `feedback_issue_connection_id` (a connection of this project;
-  set null when it goes), `feedback_auto_create` (bool), `feedback_auto_complete` (bool; see open question 2). Shown in
-  Tasks settings next to the repositories (project admins).
-- **"Create task + issue"** on a feedback post (design) replaces the old "Create GitHub issue": creates a task linked
-  to the post (`task_feedback_link`) and queues `issue_create` to the chosen connection. Shown only when Tasks is on.
-- **Auto-create:** a new feedback post in a project with `feedback_auto_create` and a connection creates, in the same
-  transaction as the post, a Backlog task (title, body plus the "View feedback on Veerify" link the old integration
-  added, created by the author when signed in) linked to the post, and a `feedback_issue` op. The public request never
-  calls GitHub (anti-goal: a GitHub outage must not break feedback), unlike the old integration's synchronous call.
-  When the issue is created the post moves from `open` to `in_progress`, as before (open question 6). Issues are created
-  with the installation token (the author is usually not a Veerify user).
-- **Precedence while both exist:** `feedback/index.post.ts` uses the App when the project has a feedback connection
-  configured; otherwise the old integration as today. Migrating a project switches the old row's `auto_create_issues`
+- **Per-project settings** (decided 2026-12-08) on `task_project_settings`: `feedback_github_mode`
+  (`off` | `task_and_issue` | `issue_only`), `feedback_issue_connection_id` (a connection of this project; set null when
+  it goes, which turns auto-create off with a warning in settings) and `feedback_auto_create` (bool). Shown in
+  **Feedback settings → GitHub** (the existing tab, rebuilt on the App; project admins), which picks among the
+  project's repository connections or connects one through the 06B service (asking the auto-import question like
+  Tasks settings). "Task + GitHub issue" needs Tasks on (the option is disabled with a note otherwise); "GitHub issue
+  only" works with Tasks off: 06B's connect check accepts a Tasks-off project for this, and routing still skips
+  Tasks-off projects, so no task is ever imported there.
+- **Manual action on a feedback post:** "Create task + issue" (design) in `task_and_issue` mode, "Create GitHub issue"
+  in `issue_only` mode; either replaces the old "Create GitHub issue" once the project uses the App.
+- **Auto-create:** a new feedback post in a project with `feedback_auto_create` and a connection, in the same
+  transaction as the post:
+  - `task_and_issue`: a Backlog task (title, body plus the "View feedback on Veerify" link the old integration added,
+    created by the author when signed in) linked to the post (`task_feedback_link`), and an `issue_create` op for the
+    task;
+  - `issue_only`: a `feedback_github_issue` row (`pending_create`) and a `feedback_issue` op, which posts the same
+    title and body.
+  - The public request never calls GitHub (anti-goal: a GitHub outage must not break feedback), unlike the old
+    integration's synchronous call. Issues are created with the installation token (the author is usually not a
+    Veerify user). When the issue exists the post moves from `open` to `in_progress`, as before (decided).
+  - Echo: the `issues.opened` for an issue-only create is adopted by its `pending_create` row (same repository and
+    title). If it is also assigned to a project member it may still be auto-imported as a task (one task per issue
+    holds); the import then links the feedback to that task too.
+- **Precedence while both exist:** `feedback/index.post.ts` uses the App when the project's `feedback_github_mode` is
+  not `off`; otherwise the old integration as today. Migrating a project switches the old row's `auto_create_issues`
   and `sync_enabled` off in the same transaction, so a post never creates two issues.
-- **Status back to feedback:** with `feedback_auto_complete`, a linked task closed **from GitHub** runs
-  `completeLinkedFeedback` (`completed`, or `closed` for `not_planned`, like the old `resolveStatusFromCloseReason`)
-  through the normal feedback status flow and its notifications. Without it, the Done dialog offers it as today.
-  The old status-label write-back on close (`resolveStatusLabel`) is not ported (open question 7).
-- **Feedback list and CSV:** the GitHub column reads `task_feedback_link` → `task_github_issue` (first linked issue),
-  falling back to the old link until 07D.
+- **Issue closed → linked feedback completed: always** (decided 2026-12-08; no setting). An issue closed on GitHub sets
+  every feedback post linked to it to `completed`, or `closed` for `not_planned` (like the old
+  `resolveStatusFromCloseReason`), through the normal feedback status flow and its notifications:
+  - `issue_only`: the `issues.closed` webhook on a `feedback_github_issue` (07C adds the handler; reconcile reads these
+    links' state in the same fingerprint batches);
+  - `task_and_issue`: the task closed **from GitHub** runs `completeLinkedFeedback` for the posts linked to it. A task
+    marked Done in Veerify keeps the Done dialog's offer (it is not a GitHub close).
+  - Posts already `completed` or `closed` are left alone. A reopened issue does not reopen feedback (the old
+    integration did not either).
+  - The old status-label write-back on close (`resolveStatusLabel`) is not ported (decided).
+- **Feedback list and CSV:** the GitHub column reads `feedback_github_issue`, else `task_feedback_link` →
+  `task_github_issue` (first linked issue), falling back to the old link until 07D.
 
 ### Legacy migration (07C) and removal (07D)
 
@@ -305,54 +337,47 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   reads):
   1. find `owner/repo` among the repositories of the project's workspace installations (`GET /installation/repositories`,
      like 06B; installation token);
-  2. connect it to the project if not connected (06B service; first connection becomes default), set
-     `feedback_issue_connection_id`, `feedback_auto_create = auto_create_issues`,
-     `feedback_auto_complete = auto_sync_status`;
-  3. for every old `github_issue_link`: resolve the issue (GraphQL by repository + number, batches of 25); if a task is
-     already linked to it, add the `task_feedback_link`; else create a task (Backlog, or Done when the issue is
-     closed; title / body from the issue; type / priority from labels) linked to the feedback and the issue, with the
-     snapshot. An issue that is gone is reported, not invented;
+  2. connect it to the project if not connected (06B service; first connection becomes default; `auto_import` stays
+     `null`, so the banner asks the admin), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
+     2026-12-08), `feedback_issue_connection_id`, `feedback_auto_create = auto_create_issues`. `auto_sync_status` is
+     not carried over: closing always completes linked feedback now;
+  3. for every old `github_issue_link`: resolve the issue (GraphQL by repository + number, batches of 25) and write a
+     `feedback_github_issue` row (`linked`, with its state); no tasks are created. An issue that is gone is reported,
+     not invented;
   4. turn the old row's `auto_create_issues` / `sync_enabled` off and **clear its stored `access_token`** (an anti-goal
      says no plaintext GitHub tokens; the old integration stores them unencrypted).
-  - Needs Tasks on: a project with Tasks off is reported (`tasks_off`), not switched on silently.
+  - Works with Tasks off ("issue only" does not need it); nothing switches Tasks on.
 - **Runs:** automatically after an installation is linked or its repositories change (for that workspace's projects
   with an old row), from a "Move to the GitHub App" button in Feedback settings → GitHub (project admins), and from
   `yarn github:legacy-migrate` (all projects; prints the report). Nothing runs at deploy without an installation,
   because the App can only reach repositories a workspace admin installed it on.
 - **Report** (`GET /api/workspace/github/legacy` for workspace admins, shown in Workspace settings → GitHub; the CLI
   reports every workspace): projects not migrated with the reason
-  (`no_installation`, `repo_not_reachable`, `tasks_off`, `issue_missing` counts). Projects the App cannot reach are
+  (`no_installation`, `repo_not_reachable`, `issue_missing` counts). Projects the App cannot reach are
   reported, never dropped (stage 06 inheritance).
 - **07D removes** `github_integration`, the old `github_issue_link` (one migration), `/api/github/issues*`,
   `/api/github/webhook`, `/api/projects/[slug]/github*`, `/api/auth/callback/github/integration`,
-  `server/utils/github-integration.ts`, `server/utils/github-webhook.ts` helpers no longer used, the Feedback settings
-  GitHub tab (replaced by a line pointing to Tasks settings), the fallback reads, `GITHUB_CLIENT_*` (`.env.example`,
+  `server/utils/github-integration.ts`, `server/utils/github-webhook.ts` helpers no longer used, the old-integration
+  parts of the Feedback settings GitHub tab and its "Move to the GitHub App" button (the App settings from 07C stay),
+  the fallback reads, `GITHUB_CLIENT_*` (`.env.example`,
   `nuxt.config.ts`, docs) and tells deployments to delete the old OAuth app (`docs/github-app.md`). Rows left in the
   report when 07D migrates are listed in the migration's notice; the user decides before merge.
 
-## Open questions (recommendation first; not settled by design.md)
+## Decisions on the open questions (2026-12-08)
 
-1. **Does auto-created feedback make a task, or only an issue?** Recommended: **task + issue** (one model; the issue
-   syncs through the task, the board shows it, the design already turns "Create GitHub issue" into "Create task +
-   issue"). Alternative: issue only, through a separate feedback ↔ issue link, which keeps the board free of every
-   public post but keeps a second sync path alive. If boards get noisy, a later option can put them in a filtered
-   "From feedback" view.
-2. **Port the old "auto sync status" (issue closed → feedback completed)?** Recommended: yes, as the per-project
-   `feedback_auto_complete`, migrated from `auto_sync_status`, default **off** for projects that never had the old
-   integration (the Done dialog already offers it).
-3. **Issue transferred to another repository:** recommended **relink** when the destination is connected to the task's
-   project in the same workspace, otherwise "broken" (design says broken; relinking is what keeps "one task per issue"
-   when the destination also imports).
-4. **Mirror In progress / Review to GitHub?** Recommended: **no** in v1; GitHub only has open / closed (design maps only
-   that). A `status:*` label could come later.
-5. **Type: `type:*` labels or GitHub's native issue types?** Recommended: **labels** in v1 (design; native types exist
-   only for organizations and need another permission).
-6. **Feedback status when an issue is auto-created:** recommended: keep the old behaviour (`open` → `in_progress` once
-   the issue exists).
-7. **The old status label added on close** (`resolveStatusLabel`, configurable in the old settings): recommended: drop
-   it; the issue's closed state and `state_reason` already say it.
-8. **New connections' `auto_import` default:** recommended **on** (the design's main flow), existing connections on.
-9. **When 07D merges:** recommended: when the production legacy report is empty, or the user accepts the rows it lists.
+1. **Auto-sent feedback — decided: selectable per project**, "task + GitHub issue" or "GitHub issue only"
+   (`feedback_github_mode`). The migration carries existing projects over as "issue only", matching today's behaviour.
+2. **Issue closed → linked feedback completed — decided: always**, no per-project setting.
+3. **Issue transferred to another repository — decided:** follow it when the new repository is connected to the same
+   project; otherwise the broken-link badge. Supersedes design.md ("a deleted or transferred issue keeps its task, with
+   a broken link badge"), which still holds for deleted issues.
+4. **Mirror In progress / Review to GitHub — decided: no.** Only open / closed syncs.
+5. **Type — decided: `type:*` labels** in v1, not GitHub's native issue types.
+6. **Feedback status when an issue is auto-created — decided:** `open` → `in_progress` once the issue exists.
+7. **The old status label added on close — decided: dropped.**
+8. **`auto_import` — decided: a per-connection setting chosen explicitly** when a repository is connected (no silent
+   default); existing 06B connections get a one-time banner to choose.
+9. **When 07D merges — decided:** when the production legacy report is empty, or the user accepts the rows it lists.
 
 ## Global Constraints
 
@@ -381,8 +406,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 4. Internal comments never leave, in every path (create, edit, toggle, reconcile) → 07B Task 2.
 5. Writes use the acting user's token or the installation token as tabled, read through `auth.api`, never logged →
    07B Task 1.
-6. The feedback auto-create never runs twice for one post (App vs old integration) and the old integration keeps
-   working until a project is migrated → 07C Tasks 2 and 3.
+6. The feedback auto-create never runs twice for one post (App vs old integration), each mode creates exactly one
+   issue, and the old integration keeps working until a project is migrated → 07C Tasks 2 and 3.
 
 ---
 
@@ -393,11 +418,12 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 **Files:** `server/database/schema/github.ts`, `server/database/schema/tasks.ts` (`conflict`), migration(s) from
 `yarn db:generate`; test `tests/integration/github-schema.test.ts`.
 
-- [ ] Tests: unique `(repo_id, issue_number)` and `issue_node_id`; one link per task; the default index per
-      installation + repository (two installations, one repository id, one default each).
-- [ ] Implement `task_github_issue`, `task_github_comment`, `task.conflict`, `github_repo_connection.auto_import`,
-      the changed default index; update `resolveIssueProject` to take the installation row and the 06B repos service
-      for the new index; commit `feat(github): issue and comment links with a sync snapshot`.
+- [ ] Before starting: 07A is rebased onto 06B's review fix (#146, default unique per installation + repository and
+      installation-scoped `resolveIssueProject`); 07A does not change that index or the resolver's signature.
+- [ ] Tests: unique `(repo_id, issue_number)` and `issue_node_id`; one link per task; `auto_import` is `null` on
+      existing connections after the migration.
+- [ ] Implement `task_github_issue`, `task_github_comment`, `task.conflict`, `github_repo_connection.auto_import`
+      (nullable, no default); commit `feat(github): issue and comment links with a sync snapshot`.
 
 ### Task 2: Mapping and merge
 
@@ -421,14 +447,14 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 
 - [ ] Integration (signed deliveries through the route, fake GitHub not called):
   - `opened` assigned to a connected member → one Backlog task with type, priority, assignees, link, snapshot,
-    `comments_read` queued, `task_imported` notification; unassigned, unrouted, `auto_import` off, Tasks off, access
-    lost → nothing; `assigned` / `labeled` later → imported then;
+    `comments_read` queued, `task_imported` notification; unassigned, unrouted, `auto_import` `false`, `auto_import`
+    not chosen yet (`null`), Tasks off, access lost → nothing; `assigned` / `labeled` later → imported then;
   - the same issue delivered twice (two delivery ids) concurrently → one task;
   - `edited` / `closed` / `reopened` / `assigned` / `unassigned` / `labeled` on a linked issue update the task, record
     activity with `source: github` and notify followers; a stale `updated_at` is skipped; a local edit plus a remote
     edit of the same field → conflict, other fields applied;
-  - `deleted` → broken; `transferred` to a connected repository → relinked, its `opened` creates nothing; to an
-    unconnected one → broken;
+  - `deleted` → broken; `transferred` to a repository connected to the same project → the link follows, its `opened`
+    creates nothing; to a repository connected only to another project, or not connected → broken;
   - an event from another workspace's installation never touches the link; a paused link ignores events;
   - rename refresh; a repository moving between two installations of one workspace moves its connections;
   - a linked task cannot move to personal space.
@@ -447,12 +473,19 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 
 **Files:** `server/services/tasks/tasks.ts` (`TaskDto.github`: repo, number, URL, state, `syncState`, badges, GitHub-only
 assignees), `components/tasks/TaskCard.vue`, `pages/tasks/[key].vue` (issue link and sync state section),
-`components/tasks/TaskGithubRepos.vue` (`auto_import` toggle), `server/services/scheduler/tasks/github-deliveries-prune.ts`;
-tests `tests/integration/github-task-dto.test.ts`, `tests/e2e/tasks-github-sync.spec.ts`.
+`components/tasks/TaskGithubRepos.vue` (the auto-import question in the connect dialog, the one-time banner for
+connections still `null`, the per-connection control), `server/api/tasks/projects/[projectId]/github/connections/index.post.ts`
+(`autoImport` required) and `[connectionId].patch.ts` (`autoImport`), `server/services/scheduler/tasks/github-deliveries-prune.ts`;
+tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-repos.test.ts` (extended),
+`tests/e2e/tasks-github-sync.spec.ts`.
 
+- [ ] Integration: connecting without `autoImport` is 400; with Yes / No stores it; only project admins change it;
+      the connections list returns `autoImport: null` for unanswered ones.
 - [ ] Playwright (fake GitHub + signed webhooks): an issue opened and assigned to the signed-in member appears on the
       board with its issue number; closing it on GitHub moves the card to Done; a deleted issue shows "Issue deleted";
-      the task page links to the issue; a paused link shows "Not syncing"; the admin toggles auto-import.
+      the task page links to the issue; a paused link shows "Not syncing"; connecting a repository cannot be submitted
+      until Yes or No is picked for auto-import; a seeded 06B connection shows the banner to an admin, answering it
+      hides the banner and an issue is imported (Yes) or not (No); a member sees the choice read-only and no banner.
 - [ ] Gates: `yarn typecheck`, `yarn lint`, `yarn format:check`, `yarn openapi:check`, `yarn harness:docs`, unit,
       GitHub and tasks integration tests, `tests/e2e/tasks-github*.spec.ts` and `tests/e2e/tasks.spec.ts` with
       `--workers=2`.
@@ -524,17 +557,32 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
       unrouted importable, import is idempotent under a concurrent webhook, non-members refused.
 - [ ] Playwright: open the picker, filter "Unassigned", import two issues, they appear in Backlog and leave the list.
 
-### Task 2: Feedback → task + issue on the App
+### Task 2: Feedback → GitHub on the App (task + issue, or issue only)
 
-**Files:** `server/database/schema/tasks.ts` (feedback settings), `server/services/tasks/settings.ts`,
-`server/services/github/feedback-issues.ts`, `server/api/feedback/index.post.ts`, a "Create task + issue" route on
-feedback, `components/tasks/TaskGithubRepos.vue` (feedback section), the feedback list / CSV queries; tests
-`tests/integration/github-feedback-issues.test.ts`, `tests/e2e/feedback-github-app.spec.ts`.
+**Files:** `server/database/schema/tasks.ts` (feedback settings), `server/database/schema/github.ts`
+(`feedback_github_issue`), `server/services/tasks/settings.ts`, `server/services/github/feedback-issues.ts`,
+`server/services/github/repos.ts` (connect allowed for a Tasks-off project from Feedback settings),
+`server/services/github/webhooks.ts` / `sync-inbound.ts` (`issues` events on `feedback_github_issue`; completing
+feedback when a linked task is closed from GitHub), `reconcile.ts` (state of feedback issue links),
+`server/api/feedback/index.post.ts`, a "Create task + issue" / "Create GitHub issue" route on feedback,
+`components/feedback/settings/FeedbackSettingsGithub.vue` (mode, repository, auto-create), the feedback list / CSV
+queries; tests `tests/integration/github-feedback-issues.test.ts`, `tests/e2e/feedback-github-app.spec.ts`.
 
-- [ ] Tests: auto-create makes one task + one issue (installation token, feedback link in the body), the post goes to
-      `in_progress`; GitHub down → the post is created, the op retries; a project still on the old integration keeps
-      using it; never both; "Create task + issue" from a post; closed from GitHub completes linked feedback only with
-      `feedback_auto_complete`; list and CSV show the issue through the task.
+- [ ] Integration:
+  - `task_and_issue` auto-create makes one task + one issue (installation token, feedback link in the body);
+    `issue_only` makes one `feedback_github_issue` + one issue and no task; in both the post goes to `in_progress`;
+  - GitHub down → the post is created, the op retries; a project still on the old integration keeps using it; never
+    both;
+  - the manual action per mode; `task_and_issue` refused (disabled) with Tasks off, `issue_only` works with Tasks off;
+  - closed on GitHub → linked feedback `completed` (`not_planned` → `closed`) in both modes, always, with the usual
+    notifications; already completed posts untouched; reopened changes nothing; a task marked Done in Veerify only
+    offers it;
+  - an issue-only issue's `opened` echo is adopted; if it is assigned to a member and imported, the feedback is linked
+    to the new task;
+  - list and CSV show the issue from either link.
+- [ ] Playwright: an admin picks "GitHub issue only" and a repository in Feedback settings → GitHub; a public post
+      creates an issue in the fake GitHub; closing it there (signed webhook) shows the post as completed; switching to
+      "Task + GitHub issue" makes the next post appear as a Backlog task.
 
 ### Task 3: Legacy migration and report
 
@@ -543,10 +591,10 @@ script), `server/api/workspace/github/legacy.get.ts`, a migrate route for projec
 `components/feedback/settings/FeedbackSettingsGithub.vue`, the hook after installation link / repository changes;
 tests `tests/integration/github-legacy-migration.test.ts`.
 
-- [ ] Tests: a reachable repository becomes a connection with the settings carried over; old links become tasks or
-      attach to an existing task; closed issues → Done; a missing issue is reported; unreachable repositories and
-      Tasks-off projects are reported and left working on the old integration; rerunning changes nothing; the old
-      token is cleared; the old row stops auto-creating.
+- [ ] Tests: a reachable repository becomes a connection (`auto_import` left `null`) with mode `issue_only` and
+      auto-create carried over; old links become `feedback_github_issue` rows with their state and no tasks; a Tasks-off
+      project migrates too; a missing issue is reported; unreachable repositories are reported and left working on the
+      old integration; rerunning changes nothing; the old token is cleared; the old row stops auto-creating.
 - [ ] Gates as in 07A plus the new specs; `docs/github-app.md` gains "Moving from the old GitHub integration".
 
 # Part 07D — remove the old integration (`agent/TASKS-07D-legacy-removal`, stacked on 07C)
