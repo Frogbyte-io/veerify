@@ -213,8 +213,10 @@ export default {
     if (this.activeViewId) {
       await views
       if (this.left) return
-      this.filters = this.viewStateFromRoute()
     }
+    // The URL watcher waits for `started`: the URL may have changed while the view's workspace was looked up (a
+    // tab picked, the view cleared), so the first load reads the URL as it is now, not as the page opened.
+    this.filters = this.viewStateFromRoute()
     this.started = true
     await this.load()
   },

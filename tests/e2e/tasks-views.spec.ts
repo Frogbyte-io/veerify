@@ -431,3 +431,63 @@ test('a link to a My tasks view of another workspace switches to that workspace'
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
   }
 })
+
+test('picking the default tab while another workspace view is looked up loads the default filters', async ({
+  page,
+}) => {
+  test.slow()
+  await login(page)
+  const org = await page.request.post('/api/orgs', {
+    data: { name: `E2E Views W4 ${RUN}`, slug: `e2e-views-w4-${RUN}` },
+  })
+  expect(org.status(), await org.text()).toBe(201)
+  const orgId = (await org.json()).data.id as string
+  orgIds.push(orgId)
+  try {
+    const toW4 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
+    expect(toW4.ok(), await toW4.text()).toBeTruthy()
+    await createProject(page.request, `E2E W4 one ${RUN}`, `e2e-views-w4a-${RUN}`)
+    const created = await page.request.post('/api/tasks/views', {
+      data: { scope: 'mine', name: `W4 anyone ${RUN}`, config: { filters: { assignee: 'anyone' } } },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const viewId = (await created.json()).data.id as string
+    const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(back.ok(), await back.text()).toBeTruthy()
+
+    // The view's workspace lookup is held until the default tab has been picked.
+    let release: () => void = () => {}
+    let asked: () => void = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const lookup = new Promise<void>((resolve) => (asked = resolve))
+    await page.route(`**/api/tasks/views/${viewId}`, async (route) => {
+      asked()
+      await held
+      await route.continue()
+    })
+    const assignees: string[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      // List loads only (the sidebar also asks /api/tasks/mine for personal tasks, without an assignee).
+      if (url.pathname === '/api/tasks/mine' && url.searchParams.has('offset')) {
+        assignees.push(url.searchParams.get('assignee') || '')
+      }
+    })
+
+    await page.goto(`/tasks/mine?view=${viewId}&assignee=anyone`, { waitUntil: 'domcontentloaded' })
+    // The page is mounted and waiting for the lookup.
+    await lookup
+    await page.getByTestId('task-view-tab-default').click({ timeout: 60_000 })
+    await expect.poll(() => viewParams(page)).toEqual({})
+    release()
+
+    // The first list load runs once the lookup is answered, with the filters of the URL as it is now.
+    await expect.poll(() => assignees.length, { timeout: 30_000 }).toBeGreaterThan(0)
+    expect(assignees).toEqual(['me'])
+    await expect(page.getByTestId('my-tasks-filter-assignee')).toHaveValue('me')
+    expect(viewParams(page)).toEqual({})
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
