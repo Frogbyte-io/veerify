@@ -82,7 +82,7 @@ nothing`) and the notification together; realtime and push go out after the comm
   - **Reminder hour and timezone:** Settings → Notifications gets an hour select (`taskReminderHour`, 0–23) next to the
     toggle. The timezone (`taskReminderTimeZone`) is the browser's, sent once per app load by the Tasks pages and the
     notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**open question 2**). Without a recorded timezone, UTC.
-- **Migration:** one migration `0083` with `task_follower` and `task_reminder`. Existing tasks get no follower rows
+- **Migration:** one migration `0086` with `task_follower` and `task_reminder`. Existing tasks get no follower rows
   (nobody followed before this stage); new activity fills them.
 
 ## Open questions (picked the simplest option; confirm or change)
@@ -99,7 +99,7 @@ nothing`) and the notification together; realtime and push go out after the comm
   `createSuccessResponse(data)`; POST that creates returns 201.
 - Every route file has an `@openapi` block (tags `[Tasks]`, the cookie/API-key sentence, `security` list; cron routes
   tag `[Internal]`); then `yarn openapi:generate`; `yarn openapi:check` passes.
-- Schema changes only via `yarn db:generate` (next migration `0083`), then `yarn db:migrate`. Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (next migration `0086`), then `yarn db:migrate`. Never hand-edit SQL.
 - Notification preferences: a new key goes into `PREFERENCE_KEY_BY_TYPE`, `DEFAULT_PREFERENCES` (GET), the zod schema
   (PUT) and `SettingsNotifications.vue` together.
 - Scheduled jobs: `defineScheduledTask` in `server/services/scheduler/tasks/`, a Nitro task in `server/tasks/`, a cron
@@ -154,7 +154,7 @@ nothing`) and the notification together; realtime and push go out after the comm
 
 ### Task 3: Following
 
-**Files:** `server/database/schema/tasks.ts` (`taskFollower`, `taskReminder`; migration `0083`),
+**Files:** `server/database/schema/tasks.ts` (`taskFollower`, `taskReminder`; migration `0086`),
 `server/services/tasks/followers.ts`, `tasks.ts` / `comments.ts` / `mentions.ts` / `transfer.ts` (auto-follow and
 cleanup), `server/api/tasks/projects/[projectId]/[taskRef]/followers.get.ts`, `follow.post.ts`, `follow.delete.ts`,
 `server/utils/task-realtime.ts` (`notifyTaskFollowers`), `server/utils/notifications.ts`, the preference routes,
