@@ -171,12 +171,9 @@ describe('GitHub inbound sync (real Postgres)', () => {
   })
 
   afterAll(async () => {
-    await db.delete(githubIssueMarker).where(
-      inArray(
-        githubIssueMarker.repoId,
-        Object.values(repo).map((item) => item.id)
-      )
-    )
+    await db
+      .delete(githubIssueMarker)
+      .where(inArray(githubIssueMarker.repoId, [...Object.values(repo).map((item) => item.id), base + 99]))
     if (deliveries.length) {
       await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
     }
@@ -613,6 +610,10 @@ describe('GitHub inbound sync (real Postgres)', () => {
         })
         const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
         expect(link).toMatchObject({ state: 'broken', brokenReason: 'transferred', repoId: repo.web.id })
+        // The issue keeps its task: the destination's `opened` (here with another node id) imports nothing.
+        const before = (await tasksInProjects()).length
+        await issuesEvent('opened', { ...moved, node_id: `${moved.node_id}_dest` }, destination)
+        expect((await tasksInProjects()).length).toBe(before)
       }
     })
 

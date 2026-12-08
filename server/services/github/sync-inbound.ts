@@ -368,7 +368,8 @@ async function markUnlinkedIssue(tx: Tx, action: string, issue: GithubIssuePaylo
 }
 
 /**
- * Whether a delivery may still create a task for an unlinked issue: never for a deleted issue, and not when a close
+ * Whether a delivery may still create a task for an unlinked issue: never for a deleted issue or the new address of a
+ * transferred issue that kept its task elsewhere, and not when a close
  * newer than (or as new as) this delivery was seen already (a late `opened`). An older close was undone by whatever
  * this newer delivery shows, so it is forgotten.
  */
@@ -376,9 +377,14 @@ async function mayCreateFromDelivery(tx: Tx, issue: GithubIssuePayload, repo: Re
   const markers = await tx
     .select()
     .from(githubIssueMarker)
-    .where(and(markersOfIssue(issue, repo), inArray(githubIssueMarker.kind, ['issue_closed', 'issue_deleted'])))
+    .where(
+      and(
+        markersOfIssue(issue, repo),
+        inArray(githubIssueMarker.kind, ['issue_closed', 'issue_deleted', 'issue_transferred'])
+      )
+    )
   const at = new Date(issue.updated_at).getTime()
-  if (markers.some((marker) => marker.kind === 'issue_deleted')) return false
+  if (markers.some((marker) => marker.kind !== 'issue_closed')) return false
   if (markers.some((marker) => marker.remoteAt.getTime() >= at)) return false
   if (markers.length) {
     await tx.delete(githubIssueMarker).where(
@@ -389,6 +395,21 @@ async function mayCreateFromDelivery(tx: Tx, issue: GithubIssuePayload, repo: Re
     )
   }
   return true
+}
+
+/**
+ * The issue moved somewhere its task cannot follow. It still has that task (one task per issue), so its new address
+ * is reserved: the destination's `opened` (whose node id may differ) never imports it as a second task.
+ */
+async function reserveTransferredIssue(tx: Tx, issue: GithubIssuePayload, repo: Repository) {
+  await tx.insert(githubIssueMarker).values({
+    id: randomUUID(),
+    kind: 'issue_transferred',
+    repoId: repo.id,
+    issueNumber: issue.number,
+    issueNodeId: issue.node_id,
+    remoteAt: new Date(issue.updated_at),
+  })
 }
 
 async function breakLink(
@@ -446,7 +467,10 @@ async function transferLink(
     )
     .limit(1)
   const taken = await findLink(tx, moved.issue.node_id, moved.repo.id, moved.issue.number)
-  if (!target || (taken && taken.id !== link.id)) return breakLink(tx, ctx, link, access, sender, 'transferred', to)
+  if (!target || (taken && taken.id !== link.id)) {
+    await reserveTransferredIssue(tx, moved.issue, moved.repo)
+    return breakLink(tx, ctx, link, access, sender, 'transferred', to)
+  }
   await refreshRepositoryName(tx, target.installationRowId, moved.repo)
   const now = new Date()
   await tx

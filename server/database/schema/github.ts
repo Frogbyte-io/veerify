@@ -316,7 +316,8 @@ export const githubSyncOp = pgTable(
 
 /**
  * What a delivery said about an issue or comment Veerify has no task or comment for yet (Stage 07): `issue_closed` /
- * `issue_deleted` for an unlinked issue, `comment_deleted` for a comment of a linked issue Veerify has not seen.
+ * `issue_deleted` for an unlinked issue, `comment_deleted` for a comment of a linked issue Veerify has not seen,
+ * `issue_transferred` for the new address of an issue whose task stayed behind (it already has a task).
  * GitHub does not deliver in order, so a late `opened` / `created` checks these before creating anything. Kept as
  * long as deliveries are (`tasks:github-deliveries-prune`).
  */
@@ -342,7 +343,7 @@ export const githubIssueMarker = pgTable(
     createdIdx: index('github_issue_marker_created_idx').on(table.createdAt),
     kindCheck: check(
       'github_issue_marker_kind_check',
-      sql`${table.kind} in ('issue_closed','issue_deleted','comment_deleted')`
+      sql`${table.kind} in ('issue_closed','issue_deleted','comment_deleted','issue_transferred')`
     ),
   })
 )
