@@ -73,8 +73,12 @@ export default {
     }
   },
   created() {
-    // Titled after the workspace alone, not "· Veerify" (app.vue); until it loads, the title from the SSR head stays
-    useHead(() => ({ title: this.orgData?.organization?.name || undefined, titleTemplate: null }))
+    // Titled after the workspace alone, not "· Veerify" (app.vue). Until it loads, the title the SSR head plugin
+    // set stays (a fallback here would replace it on hydration); an unknown workspace is "Page not found".
+    useHead(() => ({
+      title: this.orgData?.organization?.name || (this.error ? 'Page not found' : undefined),
+      titleTemplate: null,
+    }))
   },
   async mounted() {
     await this.load()
