@@ -607,6 +607,21 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect((await tasksInProjects()).length).toBe(before)
     })
 
+    it('ignores a late delivery from the old address of an issue that kept its node id when it moved', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const { id: taskId } = (await taskOf(issue))!
+      // Moved with the same node id.
+      const moved = { ...issue, number: issue.number + 10_000, updated_at: next(issue).updated_at }
+      await issuesEvent('transferred', issue, repo.web, { changes: { new_issue: moved, new_repository: repo.moved } })
+      // Late deliveries from the old repository: an edit and a delete, both newer than anything applied.
+      await issuesEvent('edited', next(issue, { title: 'Stale rename' }), { ...repo.web, full_name: 'acme/web' })
+      await issuesEvent('deleted', next(issue), repo.web)
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link).toMatchObject({ state: 'linked', repoId: repo.moved.id, issueNumber: moved.number })
+      expect((await taskOf(moved))!.title).toBe(issue.title)
+    })
+
     it('breaks the link of an issue transferred to a repository of another project or not connected', async () => {
       for (const destination of [repo.api, { id: base + 99, full_name: 'acme/elsewhere' }]) {
         const issue = newIssue({ assignees: [member] })

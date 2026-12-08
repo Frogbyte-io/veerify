@@ -200,6 +200,11 @@ async function findLink(tx: Tx, nodeId: string, repoId: number, number: number) 
   return link ?? null
 }
 
+/** Whether a delivery names the issue where its link has it now (repository id and number). */
+function atLinkAddress(link: TaskGithubIssueRow, repo: Pick<Repository, 'id'>, issue: GithubIssuePayload): boolean {
+  return link.repoId === repo.id && link.issueNumber === issue.number
+}
+
 /** The actor of a delivery: the Veerify user behind the sender when they can open the project, else the login. */
 async function actorFor(tx: Tx, projectId: string, sender: Sender) {
   const user = sender.id ? (await projectUsersByGithubId(tx, projectId, [sender.id])).get(sender.id) : undefined
@@ -302,6 +307,9 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
     }
     return
   }
+  // Found by node id but at another address: the issue moved (keeping its node id) and this is a late delivery
+  // from where it was. It neither renames nor breaks the link at its new address.
+  if (!atLinkAddress(link, repo, issue)) return
 
   const access = await linkAccess(tx, link, ctx.installation, repo.id)
   if (!access || access.paused || link.state === 'pending_create') return
@@ -890,7 +898,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     if (ctx.action === 'deleted') await markDeletedComment(tx, issue, repo, comment)
     return
   }
-  if (link.state !== 'linked') return
+  if (link.state !== 'linked' || !atLinkAddress(link, repo, issue)) return
   const access = await linkAccess(tx, link, ctx.installation, repo.id)
   if (!access || access.paused) return
   const { projectId } = access
