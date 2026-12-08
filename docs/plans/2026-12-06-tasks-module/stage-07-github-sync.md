@@ -431,6 +431,15 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B2 review round 3 (Sol, 2026-12-08; last round, fixed after it)
+
+- **Checkpoints per connection (T1):** connections of a repository are listed together only when they stopped at the same
+  point (cursor and watermark); one that becomes eligible later starts from its own watermark.
+- **Pages that moved (T2):** a multi-page listing during which an issue was updated (it moves to the end and can push
+  another past a page boundary) keeps its checkpoint, and the next sweep lists the window again.
+- **Public again (T3):** when GitHub reports public and a connection still stores something stricter, the sweep queues
+  that connection's `repo_read` (revision-checked), the only path back to public.
+
 ## 07B2 review round 2 (Sol, 2026-12-08)
 
 - **Since cursor (S1):** a listing that does not fit in one sweep stores its `since` and the page to continue at

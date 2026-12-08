@@ -410,91 +410,127 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
     const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
     const before = await repositoryVisibility(ctx, repoId)
     if (!before) continue
-    // Only connections that may share the repository's content as GitHub reports it now take part (and only theirs
-    // watermark moves); none: nothing of it is listed.
-    const connections = candidates.filter((item) => deliverySharesContent(item, before.visibility))
-    if (!connections.length) continue
-    // A listing that did not fit in an earlier sweep continues where it stopped (same `since`); otherwise from the
-    // oldest watermark minus the overlap (a day back the first time).
-    const cursor = connections.find((item) => item.sinceCursor)?.sinceCursor ?? null
-    const sweptUntil = Math.min(...connections.map((item) => item.sinceSweptAt?.getTime() ?? 0))
-    const since = cursor
-      ? new Date(cursor.since)
-      : new Date(sweptUntil ? sweptUntil - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
-    const { issues, nextPage } = await listOpenIssuesUpdatedSince(ctx, repoId, since, {
-      startPage: cursor?.page ?? 1,
-    })
-    // The visibility again, after the listing. The stricter of the two is applied: content listed while the
-    // repository was (or became) private needs the sharing confirmation; it is fetched again by a later sweep once
-    // both say public.
-    const after = await repositoryVisibility(ctx, repoId)
-    if (!after) continue
-    const visibility = stricter(before.visibility, after.visibility)
-    let applied = true
-    for (const issue of issues) {
-      if (issue.pull_request) continue
-      looked++
-      const result = await applyAsInstallation(
-        installation.id,
-        { action: 'opened', issue, repository: { id: repoId, full_name: after.fullName, visibility } },
-        async (tx, applyCtx) => {
-          applyCtx.action = 'opened'
-          // Suspended meanwhile: nothing is applied, so the watermark must not pass this issue.
-          if (applyCtx.installation.suspendedAt) return false
-          await applyIssueEvent(tx, applyCtx)
-          return true
-        }
-      )
-      if (!result?.result) {
-        applied = false
-        break
+    // GitHub says public where a connection still stores something stricter: the revision-checked repository read is
+    // what may make it public again (a sweep never does), so it is queued (T3).
+    if (before.visibility === 'public') {
+      const stale = candidates.filter((item) => item.repoVisibility !== 'public')
+      if (stale.length) {
+        await db.transaction(async (tx) => {
+          for (const item of stale) await enqueueSyncOp(tx, { kind: 'repo_read', connectionId: item.id })
+        })
       }
     }
-    if (!applied) continue
-    await db.transaction(async (tx) => {
-      await lockWorkspaceRepositories(tx, installation.organizationId, [repoId])
-      const [row] = await tx
-        .select()
-        .from(githubInstallation)
-        .where(eq(githubInstallation.id, installation.id))
-        .for('share')
-      if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
-      // Each connection moves on only when it could take every listed issue from start to end: still of this
-      // installation, reaching the repository, importing automatically, in a project with Tasks on, and allowed to share
-      // the content as listed. Any other keeps its watermark, so what it skipped is listed again for it.
-      const current = await tx
-        .select({ connection: githubRepoConnection, settings: project.settings })
-        .from(githubRepoConnection)
-        .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
-        .where(
-          inArray(
-            githubRepoConnection.id,
-            connections.map((item) => item.id)
-          )
-        )
-        .for('update', { of: githubRepoConnection })
-      const eligible = current
-        .filter(
-          ({ connection, settings }) =>
-            connection.installationRowId === installation.id &&
-            !connection.accessLostAt &&
-            connection.autoImport === true &&
-            isModuleEnabled(settings as Record<string, unknown> | null, 'tasksEnabled') &&
-            deliverySharesContent(connection, visibility)
-        )
-        .map(({ connection }) => connection.id)
-      if (!eligible.length) return
-      await tx
-        .update(githubRepoConnection)
-        .set(
-          nextPage
-            ? // One page back: issues updated meanwhile move to the end and can shift the rest back by a few.
-              { sinceCursor: { since: since.toISOString(), page: nextPage - 1 } }
-            : { sinceSweptAt: now, sinceCursor: null }
-        )
-        .where(inArray(githubRepoConnection.id, eligible))
-    })
+    // Only connections that may share the repository's content as GitHub reports it now take part (and only theirs
+    // watermark moves); none: nothing of it is listed. Connections are listed together only when they stopped at the
+    // same point (T1): one that joins later starts from its own watermark.
+    const eligibleNow = candidates.filter((item) => deliverySharesContent(item, before.visibility))
+    const groups = new Map<string, typeof eligibleNow>()
+    for (const item of eligibleNow) {
+      const key = JSON.stringify([item.sinceCursor ?? null, item.sinceSweptAt?.getTime() ?? null])
+      groups.set(key, [...(groups.get(key) ?? []), item])
+    }
+    for (const connections of groups.values()) {
+      looked += await sweepRepository(installation, ctx, repoId, connections, before, now)
+    }
   }
+  return looked
+}
+
+/** One "since" listing of a repository for connections that stopped at the same point, applied and checkpointed. */
+async function sweepRepository(
+  installation: GithubInstallationRow,
+  ctx: CallContext,
+  repoId: number,
+  connections: (typeof githubRepoConnection.$inferSelect)[],
+  before: { fullName: string; visibility: RepoVisibility },
+  now: Date
+): Promise<number> {
+  let looked = 0
+  // A listing that did not fit in an earlier sweep continues where it stopped (same `since`); otherwise from the
+  // oldest watermark minus the overlap (a day back the first time).
+  const cursor = connections.find((item) => item.sinceCursor)?.sinceCursor ?? null
+  const sweptUntil = Math.min(...connections.map((item) => item.sinceSweptAt?.getTime() ?? 0))
+  const since = cursor
+    ? new Date(cursor.since)
+    : new Date(sweptUntil ? sweptUntil - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
+  const listedAt = Date.now()
+  const { issues, nextPage } = await listOpenIssuesUpdatedSince(ctx, repoId, since, {
+    startPage: cursor?.page ?? 1,
+  })
+  // An issue updated while the pages were read moves to the end and shifts the others back: one of them may have
+  // been skipped between two pages (T2). Then the checkpoint stays and the next sweep lists this window again.
+  const pages = Math.ceil(issues.length / 100)
+  const shifted = pages > 1 && issues.some((issue) => Date.parse(issue.updated_at) >= listedAt - 1_000)
+  // The visibility again, after the listing. The stricter of the two is applied: content listed while the
+  // repository was (or became) private needs the sharing confirmation; it is fetched again by a later sweep once
+  // both say public.
+  const after = await repositoryVisibility(ctx, repoId)
+  if (!after) return looked
+  const visibility = stricter(before.visibility, after.visibility)
+  let applied = true
+  for (const issue of issues) {
+    if (issue.pull_request) continue
+    looked++
+    const result = await applyAsInstallation(
+      installation.id,
+      { action: 'opened', issue, repository: { id: repoId, full_name: after.fullName, visibility } },
+      async (tx, applyCtx) => {
+        applyCtx.action = 'opened'
+        // Suspended meanwhile: nothing is applied, so the watermark must not pass this issue.
+        if (applyCtx.installation.suspendedAt) return false
+        await applyIssueEvent(tx, applyCtx)
+        return true
+      }
+    )
+    if (!result?.result) {
+      applied = false
+      break
+    }
+  }
+  if (!applied || shifted) return looked
+  await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, installation.organizationId, [repoId])
+    const [row] = await tx
+      .select()
+      .from(githubInstallation)
+      .where(eq(githubInstallation.id, installation.id))
+      .for('share')
+    if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
+    // Each connection moves on only when it could take every listed issue from start to end: still of this
+    // installation, reaching the repository, importing automatically, in a project with Tasks on, and allowed to share
+    // the content as listed. Any other keeps its watermark, so what it skipped is listed again for it.
+    const current = await tx
+      .select({ connection: githubRepoConnection, settings: project.settings })
+      .from(githubRepoConnection)
+      .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
+      .where(
+        inArray(
+          githubRepoConnection.id,
+          connections.map((item) => item.id)
+        )
+      )
+      .for('update', { of: githubRepoConnection })
+    const eligible = current
+      .filter(
+        ({ connection, settings }) =>
+          connection.installationRowId === installation.id &&
+          !connection.accessLostAt &&
+          connection.autoImport === true &&
+          isModuleEnabled(settings as Record<string, unknown> | null, 'tasksEnabled') &&
+          deliverySharesContent(connection, visibility)
+      )
+      .map(({ connection }) => connection.id)
+    if (!eligible.length) return
+    await tx
+      .update(githubRepoConnection)
+      .set(
+        nextPage
+          ? // One page back: issues updated meanwhile move to the end and can shift the rest back by a few.
+            { sinceCursor: { since: since.toISOString(), page: nextPage - 1 } }
+          : { sinceSweptAt: now, sinceCursor: null }
+      )
+      .where(inArray(githubRepoConnection.id, eligible))
+  })
   return looked
 }
 

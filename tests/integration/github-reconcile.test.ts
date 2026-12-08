@@ -445,10 +445,13 @@ describe('GitHub reconcile (real Postgres)', () => {
 
   describe('review round 2 (07B2)', () => {
     it('S1: a since listing longer than one sweep continues page by page until it is complete', async () => {
-      for (let index = 0; index < 340; index++) github.addIssue(repo, { title: `Bulk ${index}` })
+      const past = (index: number) => new Date(Date.now() - 50 * 60_000 + index * 1000).toISOString()
+      for (let index = 0; index < 340; index++)
+        github.addIssue(repo, { title: `Bulk ${index}`, updated_at: past(index) })
       const last = github.addIssue(repo, {
         title: 'Newest, after the cap',
         assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+        updated_at: past(400),
       })
       const before = new Date(Date.now() - 60 * 60_000)
       await db
@@ -565,6 +568,89 @@ describe('GitHub reconcile (real Postgres)', () => {
           .set({ repoFullName: 'acme/web' })
           .where(eq(githubRepoConnection.id, connectionId))
         await db.update(taskGithubIssue).set({ repoFullName: 'acme/web' }).where(eq(taskGithubIssue.repoId, repoId))
+      }
+    })
+  })
+
+  describe('review round 3 (07B2)', () => {
+    const past = (index: number) => new Date(Date.now() - 40 * 60_000 + index * 1000).toISOString()
+
+    it('T1: a connection that joins later starts from its own watermark, not another one’s cursor', async () => {
+      const otherConnection = randomUUID()
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db.insert(githubRepoConnection).values({
+        id: otherConnection,
+        projectId: fx.other.id,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        autoImport: true,
+        repoVisibility: 'public',
+        sinceSweptAt: before,
+      })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before, sinceCursor: { since: before.toISOString(), page: 3 } })
+        .where(eq(githubRepoConnection.id, connectionId))
+      try {
+        github.addIssue(repo, { title: 'Any', updated_at: past(1) })
+        await reconcileSweep()
+        const listings = github.calls.filter((call) => call.path === `/repositories/${repoId}/issues`)
+        // Two listings: the resumed one (page 3) and the joining connection's own, from page 1.
+        expect(listings.map((call) => call.query.get('page')).sort()).toEqual(['1', '3'])
+      } finally {
+        await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, otherConnection))
+        await db
+          .update(githubRepoConnection)
+          .set({ sinceCursor: null })
+          .where(eq(githubRepoConnection.id, connectionId))
+      }
+    })
+
+    it('T2: an issue skipped because another moved between pages is listed again by the next sweep', async () => {
+      const issues: ReturnType<typeof github.addIssue>[] = []
+      for (let index = 0; index < 150; index++)
+        issues.push(github.addIssue(repo, { title: `Page ${index}`, updated_at: past(index) }))
+      const shiftedIssue = issues[100]!
+      shiftedIssue.assignees = [{ id: gh.member.id, login: gh.member.login, avatar_url: null }]
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before, sinceCursor: null })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues` && call.query.get('page') === '2',
+        () => {
+          // Issue 1 is edited while page 2 is asked for: it moves to the end, and issue 101 slips onto page 1.
+          issues[0]!.updated_at = new Date().toISOString()
+        }
+      )
+      await reconcileSweep()
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
+      await reconcileSweep()
+      expect(
+        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, shiftedIssue.node_id))
+      ).toHaveLength(1)
+    }, 60_000)
+
+    it('T3: a repository GitHub reports public while the connection stores private gets its repository read', async () => {
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'private', contentSharedAt: null })
+        .where(eq(githubRepoConnection.id, connectionId))
+      try {
+        await reconcileSweep()
+        const reads = await db
+          .select()
+          .from(githubSyncOp)
+          .where(and(eq(githubSyncOp.kind, 'repo_read'), eq(githubSyncOp.connectionId, connectionId)))
+        expect(reads).toHaveLength(1)
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public' })
+          .where(eq(githubRepoConnection.id, connectionId))
       }
     })
   })
