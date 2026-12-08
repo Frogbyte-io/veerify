@@ -39,7 +39,7 @@ import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { allocateTaskNumber } from '~/server/services/tasks/counter'
 import { completeFeedbackForGithubClose } from '~/server/services/tasks/feedback-links'
 import { addTaskFollowers } from '~/server/services/tasks/followers'
-import { syncTaskMentions } from '~/server/services/tasks/mentions'
+import { MAX_MENTIONS, syncTaskMentions } from '~/server/services/tasks/mentions'
 import { ensureTaskSettings } from '~/server/services/tasks/settings'
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import {
@@ -353,7 +353,18 @@ function githubUsers(issue: GithubIssuePayload): GithubUserRef[] {
 
 /** `@login` of people who can open the project become mentions; everyone else stays text. */
 async function toVeerifyMarkdown(tx: Tx, projectId: string, text: string): Promise<string> {
-  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(text))
+  const logins = githubMentionLogins(text)
+  const found = await projectUsersByLogin(tx, projectId, logins)
+  // A text mentions at most MAX_MENTIONS people (`syncTaskMentions` refuses more, which would fail the delivery on
+  // every retry): the first ones in the text become mentions, the rest stay `@login` text.
+  const users = new Map<string, { id: string; name: string }>()
+  const people = new Set<string>()
+  for (const login of logins) {
+    const person = found.get(login)
+    if (!person || (!people.has(person.id) && people.size >= MAX_MENTIONS)) continue
+    people.add(person.id)
+    users.set(login, person)
+  }
   return fromGithubMarkdown(text, (login) => users.get(login) ?? null)
 }
 

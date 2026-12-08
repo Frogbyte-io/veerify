@@ -76,5 +76,13 @@ export async function projectUsersByLogin(
       tx
     )
   )
-  return new Map(rows.filter((row) => allowed.has(row.id) && row.login).map((row) => [row.login!.toLowerCase(), row]))
+  const candidates = rows.filter((row) => allowed.has(row.id) && row.login)
+  // A login held by several people (one renamed on GitHub, another took the old name) is nobody's: it stays text.
+  const holders = new Map<string, number>()
+  for (const row of candidates) holders.set(row.login!.toLowerCase(), (holders.get(row.login!.toLowerCase()) ?? 0) + 1)
+  return new Map(
+    candidates
+      .filter((row) => holders.get(row.login!.toLowerCase()) === 1)
+      .map((row) => [row.login!.toLowerCase(), { id: row.id, name: row.name }])
+  )
 }

@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { account, user } from '../../server/database/schema/auth'
+import { account, member as orgMember, user } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
 import {
   githubInstallation,
@@ -1055,6 +1055,35 @@ describe('GitHub inbound sync (real Postgres)', () => {
       })
       expect((await syncedComment(comment.id))!.comment.body).toBe('Fourth')
       expect(await readOps()).toHaveLength(0)
+    })
+
+    it('converts at most 50 mentions, and a login two members share stays text', async () => {
+      const ids = Array.from({ length: 53 }, () => randomUUID())
+      await db.insert(user).values(
+        ids.map((id, index) => ({
+          id,
+          name: `Many ${index}`,
+          email: `${id}@example.com`,
+          githubLogin: index < 51 ? `many-${index}` : 'twin-gh',
+        }))
+      )
+      await db
+        .insert(orgMember)
+        .values(ids.map((id) => ({ id: randomUUID(), organizationId: fx.orgId, userId: id, role: 'member' })))
+      try {
+        const body = `${ids
+          .slice(0, 51)
+          .map((_, index) => `@many-${index}`)
+          .join(' ')} and @twin-gh`
+        const comment = newComment({ body })
+        await expect(commentEvent('created', comment)).resolves.toBe('processed')
+        const synced = (await syncedComment(comment.id))!
+        expect(synced.comment.body).toContain(`@[Many 49](user:${ids[49]})`)
+        expect(synced.comment.body).toContain(' @many-50 ')
+        expect(synced.comment.body).toMatch(/and @twin-gh$/)
+      } finally {
+        await db.delete(user).where(inArray(user.id, ids))
+      }
     })
 
     it('a comment deleted before its issue was imported is remembered', async () => {
