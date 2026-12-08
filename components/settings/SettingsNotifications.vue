@@ -74,6 +74,15 @@
             @update:model-value="updatePreference('conversationMentions', $event)"
           />
         </SettingsRow>
+        <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Tasks</p>
+        <SettingsRow label="Task Assigned" description="When someone assigns you a task">
+          <Switch
+            :model-value="preferences.taskAssigned"
+            aria-label="Task assignment notifications"
+            data-testid="pref-task-assigned"
+            @update:model-value="updatePreference('taskAssigned', $event)"
+          />
+        </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Marketing</p>
         <SettingsRow label="Marketing digest" description="Daily email with new mentions of your products">
           <Switch
@@ -104,6 +113,7 @@ export default {
         newComments: true,
         conversationAssigned: true,
         conversationMentions: true,
+        taskAssigned: true,
         marketingDigest: true,
       },
     }

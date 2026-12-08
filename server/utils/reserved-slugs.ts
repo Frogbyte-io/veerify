@@ -9,6 +9,7 @@ export const RESERVED_SLUGS = new Set([
   'inbox',
   'newsletter',
   'status',
+  'tasks',
   'blog',
   'mail',
   'smtp',

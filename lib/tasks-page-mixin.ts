@@ -1,0 +1,167 @@
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { loadActiveProject } from '~/lib/active-project'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
+
+/**
+ * Shared bootstrap for the Tasks pages (board, task, settings), following the Status page:
+ * load the active project (switching to `resolveWantedProjectId()` when the page asks for another
+ * one), stop at All projects or a switched-off tool, then call the page's `loadTasksData()`.
+ * Also keeps the members list (assignee choices) and the realtime subscription.
+ */
+export type TasksGate = 'none' | 'all' | 'disabled' | null
+
+// Options API mixins have no useful `this` type outside a component.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Host = any
+
+const tasksPageMixin = {
+  data() {
+    return {
+      isLoading: true,
+      project: null as Record<string, any> | null,
+      organizationRole: '' as string,
+      gate: null as TasksGate,
+      error: null as string | null,
+      members: [] as { userId: string; name: string; email: string; image: string | null }[],
+      ignoreProjectEvent: false,
+      // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
+      bootstrapRun: 0,
+      unsubscribeTasks: null as null | (() => void),
+      unregisterReconnect: null as null | (() => void),
+    }
+  },
+
+  computed: {
+    isAdmin(this: Host): boolean {
+      return this.project?.role === 'admin' || this.organizationRole === 'owner' || this.organizationRole === 'admin'
+    },
+    ready(this: Host): boolean {
+      return !this.isLoading && !!this.project && this.gate === null && !this.error
+    },
+  },
+
+  async mounted(this: Host) {
+    window.addEventListener('veerify:active-project-changed', this.onTasksProjectChanged)
+    if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(this.onTasksRealtimeChange)
+    await this.bootstrap()
+  },
+
+  beforeUnmount(this: Host) {
+    this.bootstrapRun++
+    window.removeEventListener('veerify:active-project-changed', this.onTasksProjectChanged)
+    this.stopTasksRealtime()
+    if (this.unregisterReconnect) this.unregisterReconnect()
+    this.unregisterReconnect = null
+  },
+
+  methods: {
+    async bootstrap(this: Host) {
+      const run = ++this.bootstrapRun
+      const stale = () => run !== this.bootstrapRun
+      // The previous project's updates stop now; startTasksRealtime runs again once a project loads.
+      this.stopTasksRealtime()
+      this.isLoading = true
+      this.error = null
+      this.gate = null
+      try {
+        let context = await loadActiveProject()
+        const wanted = this.resolveWantedProjectId ? await this.resolveWantedProjectId() : null
+        if (stale()) return
+        if (wanted && (wanted !== context?.project?.id || context?.scope === 'all')) {
+          await $fetch('/api/projects/active', { method: 'POST', body: { projectId: wanted } })
+          clearDashboardBootstrapCache()
+          this.ignoreProjectEvent = true
+          try {
+            window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId: wanted } }))
+          } finally {
+            this.ignoreProjectEvent = false
+          }
+          context = await loadActiveProject({ force: true })
+        }
+        if (stale()) return
+        if (!context) {
+          this.project = null
+          this.gate = 'none'
+          return
+        }
+        this.project = context.project
+        this.organizationRole = String(context.organization?.role || '')
+        if (context.scope === 'all') {
+          this.gate = 'all'
+          return
+        }
+        if (context.modules && context.modules.tasksEnabled === false) {
+          this.gate = 'disabled'
+          return
+        }
+        this.startTasksRealtime()
+        await this.loadTasksData()
+      } catch (err) {
+        if (!stale()) this.handleTasksError(err, 'Could not load tasks')
+      } finally {
+        if (!stale()) this.isLoading = false
+      }
+    },
+
+    /** A 403 "not enabled" turns into the switched-off state; anything else is an error with Retry. */
+    handleTasksError(this: Host, err: unknown, fallback: string) {
+      if (apiErrorStatus(err) === 403 && /not enabled/i.test(apiErrorMessage(err, ''))) {
+        this.gate = 'disabled'
+        this.stopTasksRealtime()
+      } else {
+        this.error = apiErrorMessage(err, fallback)
+      }
+    },
+
+    tasksApi(this: Host, path = ''): string {
+      return `/api/tasks/projects/${this.project.id}${path}`
+    },
+
+    async loadMembers(this: Host) {
+      if (!this.project?.slug) return
+      // A slower response for a project the page has since left must not replace the current list.
+      const run = this.bootstrapRun
+      try {
+        const response: any = await $fetch(`/api/projects/${encodeURIComponent(this.project.slug)}/members`)
+        if (run === this.bootstrapRun) this.members = response?.data?.members || []
+      } catch {
+        // Assignee choices stay empty; the board itself still works.
+        if (run === this.bootstrapRun) this.members = []
+      }
+    },
+
+    memberName(this: Host, userId: string | null): string {
+      return this.members.find((m: { userId: string }) => m.userId === userId)?.name || ''
+    },
+
+    startTasksRealtime(this: Host) {
+      this.stopTasksRealtime()
+      if (!import.meta.client || !this.project?.id || !this.$realtime) return
+      const projectId = this.project.id
+      this.unsubscribeTasks = this.$realtime.subscribe(`project:${projectId}`, {
+        onEvent: (envelope: { type?: string; projectId?: string }) => {
+          if (envelope.type !== 'tasks.changed' || envelope.projectId !== projectId) return
+          if (this.project?.id === projectId) this.onTasksRealtimeChange()
+        },
+        onSubscribeError: (reason: string) => {
+          console.warn(`Could not subscribe to task updates: ${reason}`)
+        },
+      })
+    },
+
+    stopTasksRealtime(this: Host) {
+      if (this.unsubscribeTasks) this.unsubscribeTasks()
+      this.unsubscribeTasks = null
+    },
+
+    /** Pages override this to refetch quietly. */
+    onTasksRealtimeChange() {},
+
+    async onTasksProjectChanged(this: Host) {
+      if (this.ignoreProjectEvent) return
+      await this.bootstrap()
+    },
+  },
+}
+
+export default tasksPageMixin

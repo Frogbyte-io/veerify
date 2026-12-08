@@ -1,0 +1,171 @@
+<template>
+  <Dialog :open="open" @update:open="onOpenChange">
+    <DialogContent class="sm:max-w-[520px]">
+      <div class="space-y-4" data-testid="task-create-dialog">
+        <DialogHeader>
+          <DialogTitle>New task</DialogTitle>
+          <DialogDescription>Press Enter to create. N opens this from any task page.</DialogDescription>
+        </DialogHeader>
+
+        <form class="space-y-4" @submit.prevent="submit">
+          <Input
+            ref="title"
+            v-model="title"
+            placeholder="Task title"
+            maxlength="300"
+            aria-label="Title"
+            data-testid="task-create-title"
+          />
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label class="space-y-1 text-xs text-muted-foreground">
+              Type
+              <select v-model="type" :class="selectClass" data-testid="task-create-type">
+                <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+            <label class="space-y-1 text-xs text-muted-foreground">
+              Priority
+              <select v-model="priority" :class="selectClass" data-testid="task-create-priority">
+                <option v-for="option in priorities" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label class="space-y-1 text-xs text-muted-foreground">
+              Status
+              <select v-model="status" :class="selectClass" data-testid="task-create-status">
+                <option v-for="option in statuses" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+          </div>
+
+          <div v-if="members.length" class="space-y-1">
+            <p class="text-xs text-muted-foreground">Assignees</p>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="person in members"
+                :key="person.userId"
+                type="button"
+                :aria-pressed="assigneeIds.includes(person.userId)"
+                :class="[
+                  'rounded-full border px-2.5 py-1 text-xs transition-colors',
+                  assigneeIds.includes(person.userId)
+                    ? 'border-primary bg-primary/10 text-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                ]"
+                :data-testid="`task-create-assignee-${person.userId}`"
+                @click="toggleAssignee(person.userId)"
+              >
+                {{ person.name }}
+              </button>
+            </div>
+          </div>
+
+          <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
+            <Button type="submit" :disabled="!title.trim() || saving" data-testid="task-create-submit">
+              <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+              Create task
+            </Button>
+          </DialogFooter>
+        </form>
+      </div>
+    </DialogContent>
+  </Dialog>
+</template>
+
+<script>
+import { toast } from 'vue-sonner'
+import { apiErrorMessage } from '~/lib/api-error'
+import {
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUSES,
+  TASK_STATUS_LABELS,
+  TASK_TYPES,
+  TASK_TYPE_LABELS,
+} from '~/lib/tasks'
+
+const SELECT_CLASS =
+  'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+/** Quick-create: title, type, priority, status and assignees, then POST to the project's tasks. */
+export default {
+  name: 'TaskQuickCreateDialog',
+  props: {
+    open: { type: Boolean, default: false },
+    projectId: { type: String, required: true },
+    members: { type: Array, default: () => [] },
+    defaultStatus: { type: String, default: 'backlog' },
+  },
+  emits: ['update:open', 'created'],
+  data() {
+    return {
+      title: '',
+      type: 'task',
+      priority: 'none',
+      status: this.defaultStatus,
+      assigneeIds: [],
+      saving: false,
+      error: null,
+      selectClass: SELECT_CLASS,
+      types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
+      priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
+      statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
+    }
+  },
+  watch: {
+    open(value) {
+      if (!value) return
+      this.title = ''
+      this.type = 'task'
+      this.priority = 'none'
+      this.status = this.defaultStatus
+      this.assigneeIds = []
+      this.error = null
+      this.$nextTick(() => this.$refs.title?.$el?.focus?.())
+    },
+  },
+  methods: {
+    /** The dialog stays open while a create is in flight, so its result always lands in this dialog. */
+    onOpenChange(value) {
+      if (!value && this.saving) return
+      this.$emit('update:open', value)
+    },
+    toggleAssignee(userId) {
+      this.assigneeIds = this.assigneeIds.includes(userId)
+        ? this.assigneeIds.filter((id) => id !== userId)
+        : [...this.assigneeIds, userId]
+    },
+    async submit() {
+      if (!this.title.trim() || this.saving) return
+      this.saving = true
+      this.error = null
+      try {
+        const response = await $fetch(`/api/tasks/projects/${this.projectId}`, {
+          method: 'POST',
+          body: {
+            title: this.title.trim(),
+            type: this.type,
+            priority: this.priority,
+            status: this.status,
+            assigneeIds: this.assigneeIds,
+          },
+        })
+        toast.success(`Created ${response.data.key}`)
+        this.$emit('created', response.data)
+        this.$emit('update:open', false)
+      } catch (err) {
+        this.error = apiErrorMessage(err, 'Could not create the task')
+      } finally {
+        this.saving = false
+      }
+    },
+  },
+}
+</script>
