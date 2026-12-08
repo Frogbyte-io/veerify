@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
@@ -202,6 +202,39 @@ export async function refreshRepositoryName(
 }
 
 /**
+ * The first locks of every delivery, before any issue lock: the connections of the workspace to the repositories it
+ * involves (a transfer's destination too, under whichever installation of the workspace), in row id order. Later reads
+ * of them (the sharing check) then never wait while an issue lock is held, and a writer holding a connection row can
+ * take an issue lock without deadlocking against a delivery. Lock order everywhere: installation rows → connection
+ * rows → issue locks → task space.
+ */
+export async function lockRepositoryConnections(
+  tx: Tx,
+  installation: Pick<GithubInstallationRow, 'organizationId'>,
+  repoIds: number[]
+) {
+  if (!repoIds.length) return []
+  return tx
+    .select({
+      id: githubRepoConnection.id,
+      projectId: githubRepoConnection.projectId,
+      installationRowId: githubRepoConnection.installationRowId,
+      repoId: githubRepoConnection.repoId,
+      repoVisibility: githubRepoConnection.repoVisibility,
+    })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        inArray(githubRepoConnection.repoId, [...new Set(repoIds)]),
+        eq(githubInstallation.organizationId, installation.organizationId)
+      )
+    )
+    .orderBy(asc(githubRepoConnection.id))
+    .for('no key update', { of: githubRepoConnection })
+}
+
+/**
  * Tells open boards of these projects to refetch after the delivery commits: what tasks show of their GitHub issue
  * (repository name, sync state) changed without their task rows changing.
  */
@@ -335,7 +368,8 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
       ? { issue: parseIssue(changes.new_issue), repo: parseRepository(changes.new_repository) }
       : null
   // One lock order for every delivery: repository metadata rows first, then the issue locks, then the task space.
-  // A transfer refreshes its destination here too, before any issue lock (through this delivery's installation).
+  // A transfer locks and refreshes its destination here too, before any issue lock.
+  await lockRepositoryConnections(tx, ctx.installation, [repo.id, ...(moved?.repo ? [moved.repo.id] : [])])
   publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
   if (moved?.repo) publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, moved.repo))
   await lockGithubIssues(tx, [
@@ -950,6 +984,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   const repo = parseRepository(ctx.payload.repository)
   const comment = parseComment(ctx.payload.comment)
   if (!issue || !repo || !comment || issue.pull_request || ctx.installation.suspendedAt) return
+  await lockRepositoryConnections(tx, ctx.installation, [repo.id])
   publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
   await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
   const link = await findLink(tx, issue.node_id, repo.id, issue.number)

@@ -1019,6 +1019,50 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(await linkOf(issue)).not.toBeNull()
     })
 
+    it('takes the connection locks before the issue lock, so a writer holding both kinds never deadlocks', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const [connection] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let holding!: () => void
+      const held = new Promise<void>((resolve) => (holding = resolve))
+      let writerResult: unknown = null
+      // A metadata writer: holds the connection row, then also needs the issue's lock.
+      const writer = db.transaction(async (tx) => {
+        await tx.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connection.id)).for('update')
+        holding()
+        await released
+        await tx.execute(sql`set local lock_timeout = '5s'`)
+        const key = `github-issue:${repo.web.id}:${issue.number}`
+        writerResult = await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
+      })
+      await held
+      const delivering = deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'After the writer' }),
+        repository: repo.web,
+        sender: member,
+      })
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        const waiting = await db.execute<{ n: number }>(
+          sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%github_repo_connection%'`
+        )
+        if ((waiting.rows[0]?.n ?? 0) > 0) break
+        if (Date.now() > deadline) throw new Error('the delivery never waited for the connection row')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      release()
+      await writer
+      expect(writerResult).not.toBeNull()
+      await expect(delivering).resolves.toBe('processed')
+      expect((await taskOf(issue))!.title).toBe('After the writer')
+    })
+
     it('waits for a concurrent visibility change before deciding whether a delivery may sync', async () => {
       const issue = newIssue({ assignees: [member] })
       await issuesEvent('opened', issue)
