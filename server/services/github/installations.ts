@@ -189,7 +189,12 @@ export async function finishVerifiedInstall(
     return await linkInstallation(state.organizationId, userId, installation, checked)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
-    logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
+    logger.warn('GitHub install failed', {
+      userId,
+      organizationId: state.organizationId,
+      status: error.status,
+      route: error.message.replace(/\d+/g, ':id'),
+    })
     return 'failed'
   }
 }
@@ -282,7 +287,12 @@ export async function completeInstall(
     return await linkInstallation(state.organizationId, userId, installation, checked)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
-    logger.warn('GitHub install failed', { userId, organizationId: state.organizationId, status: error.status })
+    logger.warn('GitHub install failed', {
+      userId,
+      organizationId: state.organizationId,
+      status: error.status,
+      route: error.message.replace(/\d+/g, ':id'),
+    })
     return 'failed'
   } finally {
     if (userToken) await revokeUserToken(config, userToken)
