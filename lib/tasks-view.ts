@@ -410,3 +410,19 @@ export function crossMoveAnchors(
     if (same(column[i]!)) return { beforeId: null, afterId: column[i]!.id }
   return { beforeId: null, afterId: null }
 }
+
+/** A short age for compact rows: `now`, `5m`, `3h`, `3d`, `2mo`, `1y`. */
+export function shortAge(iso: string | null | undefined, now: Date = new Date()): string {
+  const time = iso ? new Date(iso).getTime() : NaN
+  if (Number.isNaN(time)) return ''
+  const minutes = Math.max(0, Math.floor((now.getTime() - time) / 60000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d`
+  const months = Math.floor(days / 30)
+  if (months < 12) return `${months}mo`
+  return `${Math.floor(days / 365)}y`
+}

@@ -202,7 +202,14 @@ test.describe('on a phone', () => {
     await sheet.getByTestId('task-actions-priority-high').click()
     await expect.poll(async () => (await stored(page.request, task))?.priority).toBe('high')
 
-    await page.getByTestId(`task-actions-${task.key}`).click()
+    await expect(sheet).toBeHidden()
+    // The sheet's overlay fades out after its content; a touch before that lands on it.
+    await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0)
+    // The modal also blocks pointer events on the body until it has fully closed.
+    await page.waitForFunction(() => document.body.style.pointerEvents !== 'none')
+    await page.waitForTimeout(300)
+    const again = await centerOf(row)
+    await touch(client, { x: again.left + 120, y: again.y }, { dx: 0, dy: 0, holdMs: 800 })
     await page.getByTestId('task-actions-sheet').getByTestId('task-actions-due-tomorrow').click()
     await expect
       .poll(async () => (await stored(page.request, task)) as unknown as { dueDate: string | null })
@@ -225,6 +232,50 @@ test.describe('on a phone', () => {
     await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
     await expect(page.getByTestId(`task-card-${a.key}`)).toBeVisible()
     await shot(page, '06-my-tasks-board')
+  })
+
+  test('the list is compact: a one-line row is at most 62 px, rows are full-bleed, filters scroll sideways', async ({
+    page,
+  }) => {
+    await login(page)
+    const titles = [
+      'Fix the flaky upload retry when the connection drops halfway through a large attachment',
+      'Invoice export',
+      'Update onboarding copy',
+      'Dark mode contrast on the roadmap page needs another pass',
+      'Rotate API keys',
+    ]
+    const created = []
+    for (const [index, title] of titles.entries()) {
+      created.push(
+        await createTask(page.request, {
+          title: `${title} ${RUN}`,
+          status: index === 1 ? 'in_progress' : 'todo',
+          priority: ['high', 'none', 'urgent', 'low', 'none'][index],
+          ...(index % 2 === 0 ? { dueDate: '2026-12-24' } : {}),
+        })
+      )
+    }
+    await page.goto('/tasks/mine?assignee=anyone&group=status', { waitUntil: 'domcontentloaded' })
+    const short = page.getByTestId(`task-row-${created[4]!.key}`)
+    await expect(short).toBeVisible({ timeout: PAGE_LOAD })
+    await expect(page.getByTestId('task-mobile-header')).toBeVisible()
+    const row = (await short.boundingBox())!
+    expect(row.height).toBeLessThanOrEqual(62)
+    // Full-bleed: the row spans the screen edge to edge.
+    expect(row.x).toBeLessThanOrEqual(1)
+    expect(row.width).toBeGreaterThanOrEqual(388)
+    // The filter chips stay on one line and scroll sideways instead of wrapping.
+    const filters = page.getByTestId('my-tasks-filters')
+    const sizes = await filters.evaluate((element) => ({
+      scroll: element.scrollWidth,
+      client: element.clientWidth,
+      height: element.clientHeight,
+    }))
+    expect(sizes.scroll).toBeGreaterThan(sizes.client)
+    expect(sizes.height).toBeLessThanOrEqual(44)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await shot(page, '07-compact-list')
   })
 
   test('pull to refresh re-reads the list', async ({ page }) => {

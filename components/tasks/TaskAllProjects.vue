@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-w-0 flex-col gap-4" data-testid="tasks-all-projects">
+  <div class="flex min-w-0 flex-col gap-4 max-sm:gap-2" data-testid="tasks-all-projects">
     <TaskViewTabs
       scope="all"
       :views="taskViews"
@@ -12,8 +12,11 @@
       @deleted="onTaskViewDeleted"
       @stale="loadTaskViews({ quiet: true })"
     />
-    <div class="flex flex-wrap items-center gap-2" data-testid="tasks-all-filters">
-      <div class="flex items-center rounded-md border p-0.5">
+    <div
+      class="flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]"
+      data-testid="tasks-all-filters"
+    >
+      <div class="flex items-center rounded-md border p-0.5 max-sm:shrink-0 max-sm:rounded-full">
         <Button
           v-for="option in layouts"
           :key="option.value"
@@ -73,6 +76,7 @@
       <Button
         v-if="filters.layout !== 'timeline'"
         size="sm"
+        class="max-sm:shrink-0"
         :variant="selectMode ? 'secondary' : 'ghost'"
         :aria-pressed="selectMode"
         data-testid="tasks-all-select"
@@ -176,7 +180,7 @@ import { appendTasks, dueParams, groupTasksByProject, rereadTaskPages, taskHref 
 const PAGE = 200
 
 const SELECT_CLASS =
-  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-8 max-sm:shrink-0 max-sm:rounded-full max-sm:px-3 max-sm:text-xs'
 
 /**
  * All projects on `/tasks`: the tasks of every project in view, grouped by project (personal tasks never

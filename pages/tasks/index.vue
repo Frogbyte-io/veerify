@@ -1,6 +1,12 @@
 <template>
   <PageContainer width="full" data-testid="tasks-page">
-    <PageHeader :title="pageTitle" :description="pageDescription">
+    <TaskMobileHeader
+      :context="mobileContext"
+      :title="gate === 'all' ? 'All projects' : 'Tasks'"
+      :can-create="canCreate"
+      @new="openCreate('backlog')"
+    />
+    <PageHeader class="max-sm:hidden" :title="pageTitle" :description="pageDescription">
       <template #actions>
         <div v-if="gate !== 'all'" class="flex items-center rounded-md border p-0.5">
           <Button
@@ -84,7 +90,7 @@
       @retry="project ? reload() : bootstrap()"
     />
 
-    <div v-else class="flex min-w-0 flex-col gap-4">
+    <div v-else class="flex min-w-0 flex-col gap-4 max-sm:gap-2">
       <TaskViewTabs
         v-if="!isPersonal"
         scope="project"
@@ -99,7 +105,28 @@
         @deleted="onTaskViewDeleted"
         @stale="loadTaskViews({ quiet: true })"
       />
-      <div class="flex flex-wrap items-center gap-2" data-testid="tasks-filters">
+      <div
+        class="flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]"
+        data-testid="tasks-filters"
+      >
+        <!-- Phones: the header's layout buttons and Epics link, as chips. -->
+        <select
+          :value="filters.layout"
+          :class="[selectClass, 'sm:hidden']"
+          aria-label="Layout"
+          data-testid="tasks-layout-mobile"
+          @change="setFilter('layout', $event.target.value)"
+        >
+          <option value="board">Board</option>
+          <option value="list">List</option>
+          <option value="timeline">Timeline</option>
+        </select>
+        <NuxtLink
+          v-if="!personalPage"
+          to="/tasks/epics"
+          class="inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-xs sm:hidden"
+          >Epics</NuxtLink
+        >
         <select
           v-if="!isPersonal"
           :value="filters.assignee"
@@ -166,6 +193,7 @@
         <Button
           v-if="filters.layout !== 'timeline'"
           size="sm"
+          class="max-sm:shrink-0"
           :variant="selectMode ? 'secondary' : 'ghost'"
           :aria-pressed="selectMode"
           data-testid="tasks-select"
@@ -261,7 +289,11 @@
         />
 
         <!-- List -->
-        <Card v-else data-testid="tasks-list">
+        <Card
+          v-else
+          class="max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 max-sm:shadow-none"
+          data-testid="tasks-list"
+        >
           <CardContent class="overflow-x-auto p-0">
             <table class="hidden w-full text-sm sm:table">
               <thead class="border-b text-left text-xs text-muted-foreground">
@@ -436,7 +468,7 @@ import {
 } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
-  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-8 max-sm:shrink-0 max-sm:rounded-full max-sm:px-3 max-sm:text-xs'
 
 export default {
   name: 'TasksPage',
@@ -526,6 +558,12 @@ export default {
     createBlockedReason() {
       if (this.gate !== 'all' || this.isLoading || this.canCreate) return ''
       return 'No project in this workspace has Tasks on'
+    },
+    /** The small line over the title on phones: the project, or the workspace in All projects. */
+    mobileContext() {
+      if (this.personalPage) return 'Personal'
+      if (this.gate === 'all') return activeProjectStore.context?.organization?.name || ''
+      return this.project?.name || ''
     },
     sortedTasks() {
       return sortTasks(this.tasks, this.sort.key, this.sort.direction)

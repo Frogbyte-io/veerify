@@ -1,9 +1,15 @@
 <template>
-  <div class="space-y-4" data-testid="task-groups">
-    <Card v-for="group in groups" :key="group.id" :data-testid="`task-group-${group.id}`">
+  <!-- Phones: full-bleed groups without card borders, as many rows on screen as fit. -->
+  <div class="space-y-4 max-sm:-mx-4 max-sm:space-y-0" data-testid="task-groups">
+    <Card
+      v-for="group in groups"
+      :key="group.id"
+      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:shadow-none"
+      :data-testid="`task-group-${group.id}`"
+    >
       <CardContent class="p-0">
-        <div class="flex items-center justify-between border-b px-4 py-2">
-          <h3 class="text-sm font-semibold">{{ group.label }}</h3>
+        <div class="flex items-center justify-between border-b px-4 py-2 max-sm:bg-muted/40 max-sm:py-1">
+          <h3 class="text-sm font-semibold max-sm:text-xs max-sm:text-muted-foreground">{{ group.label }}</h3>
           <Badge variant="secondary" class="font-mono">{{ group.tasks.length }}</Badge>
         </div>
         <ul class="text-sm">

@@ -40,7 +40,7 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 06C   | GitHub App: login on the App, encrypted tokens, Connected accounts          | 06B        | [stage-06-github-app.md](stage-06-github-app.md)       | Active  |
 | 07    | GitHub sync: webhooks, outbound pushes, conflicts, reconcile, import picker | 02B, 06    | outline                                                | Blocked |
 | 09A   | Quick done, Undo, bulk select and edits, `X`/`D` shortcuts                  | 06C        | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active  |
-| 09B   | Board on My tasks / All projects, swipe, long-press menu, pull to refresh   | 09A        | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Planned |
+| 09B   | Board on My tasks / All projects, swipe, long-press menu, pull to refresh   | 09A        | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active  |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.

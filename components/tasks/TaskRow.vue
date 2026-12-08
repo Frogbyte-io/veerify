@@ -28,8 +28,12 @@
       </div>
     </div>
 
+    <!--
+      Phones: a compact issue-list row (status in the gutter, title up to two lines with its key, age top right, one
+      meta line). From sm up: one line with the key, title and columns.
+    -->
     <div
-      class="relative flex min-h-11 touch-pan-y items-center gap-3 bg-card px-4 py-2 text-sm [-webkit-touch-callout:none] hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+      class="relative flex touch-pan-y items-start gap-3 bg-card px-4 py-2 text-sm [-webkit-touch-callout:none] hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:min-h-11 sm:items-center"
       :class="[{ 'bg-primary/5': selectMode && selected }, sliding ? 'transition-transform duration-200' : '']"
       :style="offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined"
       tabindex="0"
@@ -45,32 +49,52 @@
     >
       <Checkbox
         v-if="selectMode"
+        class="mt-0.5 sm:mt-0"
         :model-value="selected"
         :aria-label="`Select ${task.key}`"
         :data-testid="`task-select-${task.key}`"
         @update:model-value="$emit('select', task)"
         @click.stop
       />
-      <TaskDoneCheck v-if="quickDone" :task="task" @toggle="$emit('toggle-done', task)" />
-      <span class="w-16 shrink-0 font-mono text-xs text-muted-foreground sm:w-20">{{ task.key }}</span>
-      <NuxtLink
-        :to="to"
-        draggable="false"
-        class="min-w-0 flex-1 truncate font-medium hover:underline"
-        :class="{ 'text-muted-foreground line-through': task.status === 'done' }"
-        :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
-        >{{ task.title }}</NuxtLink
-      >
+      <span v-if="quickDone" class="flex shrink-0 sm:mt-0">
+        <TaskDoneCheck :task="task" @toggle="$emit('toggle-done', task)" />
+      </span>
+      <span class="hidden w-20 shrink-0 font-mono text-xs text-muted-foreground sm:inline">{{ task.key }}</span>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-start gap-2">
+          <NuxtLink
+            :to="to"
+            draggable="false"
+            class="line-clamp-2 min-w-0 flex-1 font-medium leading-snug hover:underline sm:line-clamp-none sm:truncate"
+            :class="{ 'text-muted-foreground line-through': task.status === 'done' }"
+            :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
+            >{{ task.title
+            }}<span class="ml-1 font-normal text-muted-foreground no-underline sm:hidden">{{ task.key }}</span></NuxtLink
+          >
+          <span class="shrink-0 pt-0.5 text-xs text-muted-foreground sm:hidden" :title="task.updatedAt">{{ age }}</span>
+        </div>
+        <div v-if="hasMeta" class="mt-1 flex min-w-0 items-center gap-2 overflow-hidden sm:hidden">
+          <span
+            v-if="secondary"
+            class="max-w-[45%] shrink-0 truncate rounded-full border px-2 py-px text-[11px] leading-4 text-muted-foreground"
+            >{{ secondary }}</span
+          >
+          <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" class="shrink-0" />
+          <TaskDueDate :date="task.dueDate" :status="task.status" class="shrink-0" />
+          <TaskAssignees v-if="task.assignees?.length" :assignees="task.assignees" class="ml-auto shrink-0" />
+        </div>
+      </div>
       <span v-if="secondary" class="hidden shrink-0 whitespace-nowrap text-muted-foreground sm:inline">
         {{ secondary }}
       </span>
       <span class="hidden shrink-0 md:inline-flex"><TaskMeta :priority="task.priority" only="priority" labels /></span>
-      <TaskDueDate :date="task.dueDate" :status="task.status" class="shrink-0" />
+      <span class="hidden shrink-0 sm:inline-flex"><TaskDueDate :date="task.dueDate" :status="task.status" /></span>
       <span class="hidden shrink-0 sm:flex"><TaskAssignees :assignees="task.assignees || []" /></span>
+      <!-- Phones reach these through a long press; the button stays for keyboards and screen readers. -->
       <Button
         variant="ghost"
         size="icon"
-        class="h-7 w-7 shrink-0 text-muted-foreground"
+        class="h-7 w-7 shrink-0 text-muted-foreground max-sm:sr-only max-sm:focus:not-sr-only"
         :aria-label="`Actions for ${task.key}`"
         :data-testid="`task-actions-${task.key}`"
         @click.stop.prevent="$emit('actions', task)"
@@ -91,6 +115,7 @@ import {
   swipeOutcome,
   SWIPE_REVEAL_PX,
 } from '~/lib/task-gestures'
+import { shortAge } from '~/lib/tasks-view'
 
 /**
  * One task row of a list. Touch only: swipe right ticks it done (or reopens it), swipe left past 60 % deletes it and
@@ -122,6 +147,16 @@ export default {
       swallowClick: false,
       actionsAt: 0,
     }
+  },
+  computed: {
+    age() {
+      return shortAge(this.task.updatedAt)
+    },
+    hasMeta() {
+      return Boolean(
+        this.secondary || this.task.priority !== 'none' || this.task.dueDate || this.task.assignees?.length
+      )
+    },
   },
   beforeUnmount() {
     clearTimeout(this.pressTimer)

@@ -49,6 +49,15 @@ User's decisions (2026-12-08), as given:
    recently used project, else the first; on My tasks "Personal". "New task" on All projects is always enabled,
    disabled only when no project can take a task (with the reason shown). Epic and assignees reload for the picked
    project and values it does not have are cleared. `N` and the palette's "New task" open the same dialog.
+9. **Compact phone list** (added 2026-12-08, 09B; reference: a phone-width issues list): on phones the task lists of
+   My tasks, the project list and All projects fit as many rows as possible. A small header (context line over a bold
+   title, search and "+" icons) replaces the page header; views and filters are single rows of pill-shaped chips that
+   scroll sideways; each row has the status checkbox in a left gutter, the title on up to two lines with its key in
+   muted text, its age top right (`3d`, `2mo`) and one meta line (project or status pill, priority icon, due date,
+   small assignee avatars). Rows are full-bleed with hairline dividers. Layout only: the desktop layout and every quick
+   action (checkbox, swipes, long press) stay as they are. On phones the "…" button is visually hidden but stays for
+   keyboards and screen readers; the header's layout buttons and Epics link become chips in the filter row. There is
+   no back arrow: these pages have no parent page.
 
 Builder's calls (recorded here):
 

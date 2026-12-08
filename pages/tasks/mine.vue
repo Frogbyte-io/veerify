@@ -1,6 +1,11 @@
 <template>
   <PageContainer width="full" data-testid="my-tasks-page">
-    <PageHeader title="My tasks" description="Tasks from every project you can open, and your personal tasks">
+    <TaskMobileHeader context="Tasks" title="My tasks" @new="showCreate = true" />
+    <PageHeader
+      class="max-sm:hidden"
+      title="My tasks"
+      description="Tasks from every project you can open, and your personal tasks"
+    >
       <template #actions>
         <Button data-testid="my-tasks-new" @click="showCreate = true">
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
@@ -9,7 +14,7 @@
       </template>
     </PageHeader>
 
-    <div class="flex min-w-0 flex-col gap-4">
+    <div class="flex min-w-0 flex-col gap-4 max-sm:gap-2">
       <TaskViewTabs
         scope="mine"
         :views="taskViews"
@@ -22,8 +27,11 @@
         @deleted="onTaskViewDeleted"
         @stale="loadTaskViews({ quiet: true })"
       />
-      <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
-        <div class="flex items-center rounded-md border p-0.5">
+      <div
+        class="flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]"
+        data-testid="my-tasks-filters"
+      >
+        <div class="flex items-center rounded-md border p-0.5 max-sm:shrink-0 max-sm:rounded-full">
           <Button
             v-for="option in layouts"
             :key="option.value"
@@ -107,6 +115,7 @@
         <Button
           v-if="filters.layout !== 'timeline'"
           size="sm"
+          class="max-sm:shrink-0"
           :variant="selectMode ? 'secondary' : 'ghost'"
           :aria-pressed="selectMode"
           data-testid="my-tasks-select"
@@ -233,7 +242,7 @@ import {
 } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
-  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-8 max-sm:shrink-0 max-sm:rounded-full max-sm:px-3 max-sm:text-xs'
 
 /**
  * My tasks: every task the user can open in all their workspaces (projects with Tasks on) plus their personal

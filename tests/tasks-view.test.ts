@@ -12,6 +12,7 @@ import {
   parseTaskFilters,
   sortTasks,
   taskListParams,
+  shortAge,
 } from '~/lib/tasks-view'
 import { defaultViewState, viewQuery } from '~/lib/task-views'
 
@@ -451,5 +452,20 @@ describe('applyPendingMoves', () => {
     const base = columns()
     expect(applyPendingMoves(base, {})).toBe(base)
     expect(applyPendingMoves(base, { gone: { status: 'todo', beforeId: null, afterId: null } }).todo).toHaveLength(2)
+  })
+})
+
+describe('shortAge', () => {
+  const now = new Date('2026-12-08T12:00:00Z')
+  it('shortens an age like a mobile issue list', () => {
+    const ago = (ms: number) => new Date(now.getTime() - ms).toISOString()
+    expect(shortAge(ago(20_000), now)).toBe('now')
+    expect(shortAge(ago(5 * 60_000), now)).toBe('5m')
+    expect(shortAge(ago(3 * 3600_000), now)).toBe('3h')
+    expect(shortAge(ago(3 * 86400_000), now)).toBe('3d')
+    expect(shortAge(ago(65 * 86400_000), now)).toBe('2mo')
+    expect(shortAge(ago(400 * 86400_000), now)).toBe('1y')
+    expect(shortAge(null, now)).toBe('')
+    expect(shortAge(ago(-60_000), now)).toBe('now')
   })
 })
