@@ -394,7 +394,13 @@
           </div>
           <DialogFooter class="items-center gap-2 sm:justify-between">
             <p class="text-sm text-muted-foreground" aria-live="polite" data-testid="task-github-picker-count">
-              {{ progress ? `Connecting ${progress.current} of ${progress.total}…` : `${selected.length} selected` }}
+              {{
+                progress
+                  ? `Connecting ${progress.current} of ${progress.total}…`
+                  : refreshing
+                    ? 'Refreshing the list…'
+                    : `${selected.length} selected`
+              }}
             </p>
             <Button
               v-if="progress"
@@ -486,6 +492,8 @@ export default {
       notes: {},
       /** `{ current, total }` while a batch runs. */
       progress: null,
+      /** The batch's requests are done and the card is reloading. */
+      refreshing: false,
       /** The admin asked to stop the running batch after its current repository. */
       stopRequested: false,
       /** Picked private or internal repositories waiting for the admin's one sharing confirmation. */
@@ -533,6 +541,7 @@ export default {
       this.busy = null
       this.connecting = null
       this.progress = null
+      this.refreshing = false
       this.pickerOpen = false
       this.selected = []
       this.failures = {}
@@ -599,8 +608,8 @@ export default {
     },
 
     setPickerOpen(open) {
-      // Closing mid-batch would hide its results; the batch is short, so the dialog stays until it ends.
-      if (!open && this.busy === 'connect') return
+      // Closing while requests run would hide their results; Stop ends them after the current one.
+      if (!open && this.progress) return
       this.pickerOpen = open
     },
 
@@ -670,6 +679,9 @@ export default {
           }
         )
         if (batch !== this.batch) return
+        // The requests are done: Stop no longer applies and the dialog may be closed while the card reloads.
+        this.progress = null
+        this.refreshing = true
         // One reload, also when everything failed: it shows repositories connected meanwhile as connected.
         await this.load({ keepDrafts: true })
         if (batch !== this.batch) return
@@ -677,11 +689,15 @@ export default {
         this.markConnected(ok.map((result) => result.repoId))
         const connectedNow = new Set(this.connections.map((connection) => connection.repoId))
         const refused = results.filter((result) => !result.ok)
-        // Refused, but connected by someone else meanwhile: not ours, so its settings may differ from this batch's.
+        // Refused, yet connected now (by someone else meanwhile, or a request whose answer was lost): its settings may
+        // not be this batch's.
         const notes = Object.fromEntries(
           refused
             .filter((result) => connectedNow.has(result.repoId))
-            .map((result) => [result.repoId, 'Already connected by someone else; its settings were not changed.'])
+            .map((result) => [
+              result.repoId,
+              'Connected, but not by this request, so its settings may differ: check them in the list.',
+            ])
         )
         const failures = Object.fromEntries(
           refused.filter((result) => !connectedNow.has(result.repoId)).map((result) => [result.repoId, result.error])
@@ -690,7 +706,9 @@ export default {
         this.failures = failures
         this.notes = notes
         // Failed and never attempted (stopped) picks stay picked for a retry.
-        this.selected = this.selected.filter((repoId) => repoId in failures || !attempted.has(repoId))
+        this.selected = this.selected.filter(
+          (repoId) => !connectedNow.has(repoId) && (repoId in failures || !attempted.has(repoId))
+        )
         if (ok.length) {
           toast.success(ok.length === 1 ? `Connected ${ok[0].fullName}` : `Connected ${ok.length} repositories`)
         }
@@ -708,6 +726,7 @@ export default {
         if (batch === this.batch) {
           this.connecting = null
           this.progress = null
+          this.refreshing = false
           this.stopRequested = false
           this.busy = null
         }

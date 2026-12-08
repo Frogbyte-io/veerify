@@ -505,7 +505,7 @@ test('Stop ends a batch after the current repository; one connected meanwhile is
 
   // lib was refused (already connected): reported, unpicked, and its settings are the other admin's.
   const libRow = page.getByTestId(`task-github-picker-row-${batchOwner}/lib`)
-  await expect(libRow.getByTestId('task-github-picker-note')).toContainText('Already connected by someone else')
+  await expect(libRow.getByTestId('task-github-picker-note')).toContainText('Connected, but not by this request')
   await expect(page.getByTestId(`task-github-picker-row-${batchOwner}/ops`)).toContainText('Connected')
   // zen was never attempted and stays picked.
   await expect(picker('zen')).toBeChecked()
