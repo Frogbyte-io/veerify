@@ -720,6 +720,49 @@ test.describe.serial('support permission-aware navigation', () => {
     await expect(page.locator('#general-name')).toBeEnabled()
   })
 
+  test('settings waits for and reloads an inbox whose save is still running after switching back', async ({
+    browser,
+  }) => {
+    const page = await openAs(browser, 'projectAdmin')
+    await expect(page.locator('#general-name')).toHaveValue(new RegExp(`^${fixture.primaryInboxName}`))
+    // Earlier tests may have renamed the inbox; keep the fixture name as a prefix for later ones.
+    const savedName = `${await page.locator('#general-name').inputValue()} again`
+    let saved = false
+    let heldReload: Request | null = null
+    let releaseReload!: () => void
+    let reloadStarted!: () => void
+    const reloadReady = new Promise<void>((resolve) => {
+      reloadStarted = resolve
+    })
+    const reloadRelease = new Promise<void>((resolve) => {
+      releaseReload = resolve
+    })
+    await page.route('**/api/support/inboxes?*', async (route) => {
+      if (!saved || heldReload) return route.continue()
+      heldReload = route.request()
+      reloadStarted()
+      await reloadRelease
+      await route.continue()
+    })
+
+    await page.locator('#general-name').fill(savedName)
+    saved = true
+    await page.getByTestId('support-inbox-settings-save').click()
+    await reloadReady
+    await page.locator('#inbox-switcher').selectOption(fixture.forbiddenInboxId)
+    await expect(page.locator('#general-name')).toHaveValue(fixture.forbiddenInboxName)
+    await page.locator('#inbox-switcher').selectOption(fixture.primaryInboxId)
+    await expect(page.locator('#inbox-switcher')).toHaveValue(fixture.primaryInboxId)
+    // The save for this inbox is still running, so its form stays locked.
+    await expect(page.locator('#general-name')).toBeDisabled()
+
+    releaseReload()
+    // Once it finishes, the form shows the saved values rather than the list cached before the save.
+    await expect(page.locator('#general-name')).toHaveValue(savedName)
+    await expect(page.locator('#general-name')).toBeEnabled()
+    await expect(page.getByTestId('support-inbox-settings-save')).toBeDisabled()
+  })
+
   test('recovery discards a fallback inbox when status access is revoked', async ({ browser }) => {
     const page = await openAs(browser, 'agent', `/inbox/settings?inboxId=${fixture.forbiddenInboxId}`)
     await page.route('**/api/support/channel-status?*', async (route) => {

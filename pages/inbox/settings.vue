@@ -1368,7 +1368,10 @@ export default {
       generalSignature: '',
       generalEmailAddress: '',
       generalFromName: '',
-      isSavingGeneral: false,
+      // Inbox id -> sequence number of its General save in flight. Kept per inbox, so switching
+      // away frees the new inbox's form while switching back still waits for that inbox's save.
+      savingGeneralInboxIds: {},
+      generalSaveSeq: 0,
 
       // canned responses
       cannedResponseShortcode: '',
@@ -1455,6 +1458,10 @@ export default {
     availableProjectMembers() {
       const memberUserIds = new Set(this.members.map((m) => m.userId))
       return this.projectMembers.filter((tm) => !memberUserIds.has(tm.userId))
+    },
+
+    isSavingGeneral() {
+      return Boolean(this.selectedInboxId && this.savingGeneralInboxIds[this.selectedInboxId])
     },
 
     generalHasChanges() {
@@ -1662,8 +1669,10 @@ export default {
       this.isLoadingSendingStatus = false
       this.isLoadingChannel = false
       this.isLoadingCannedResponses = false
-      // A save still in flight belongs to the old context and will skip its own reset.
-      this.isSavingGeneral = false
+      // Saves and member actions still in flight belong to the old context and skip their own resets.
+      this.savingGeneralInboxIds = {}
+      this.isAddingMember = false
+      this.removingMemberId = null
     },
 
     async replaceInboxQuery(inboxId) {
@@ -2278,8 +2287,9 @@ export default {
 
     async handleInboxSwitch() {
       this.requestToken += 1
-      // The old inbox's save is now stale and will skip its own reset in `finally`.
-      this.isSavingGeneral = false
+      // The old inbox's member actions are now stale and skip their own resets in `finally`.
+      this.isAddingMember = false
+      this.removingMemberId = null
       this.isRecoveringInbox = false
       this.recoveryOwnerToken = null
       await this.replaceInboxQuery(this.selectedInboxId)
@@ -2364,10 +2374,11 @@ export default {
 
     async saveGeneral() {
       if (!this.selectedInbox) return
-      this.isSavingGeneral = true
       const token = this.requestToken
       const projectId = this.activeProjectId
       const inboxId = this.selectedInboxId
+      const saveSeq = ++this.generalSaveSeq
+      this.savingGeneralInboxIds = { ...this.savingGeneralInboxIds, [inboxId]: saveSeq }
 
       try {
         await $fetch(`/api/support/inboxes/${inboxId}`, {
@@ -2381,7 +2392,14 @@ export default {
         })
 
         const inboxesResponse = await $fetch('/api/support/inboxes', { params: { projectId } })
-        if (!this.isCurrentRequest(token, projectId, inboxId)) return
+        if (!this.isCurrentRequest(token, projectId, inboxId)) {
+          // Switched away and back while saving: the cached inbox predates this save, so refresh
+          // it before the form is enabled again.
+          if (projectId === this.activeProjectId && inboxId === this.selectedInboxId) {
+            await this.refreshInboxesAfterStaleSave(projectId, inboxId)
+          }
+          return
+        }
         this.inboxes = inboxesResponse?.data?.inboxes || []
         this.syncGeneralForm()
         toast.success('Inbox settings saved')
@@ -2394,7 +2412,25 @@ export default {
         }
         toast.error(this.extractErrorMessage(err, 'Failed to save inbox settings'))
       } finally {
-        if (this.isCurrentRequest(token, projectId, inboxId)) this.isSavingGeneral = false
+        if (this.savingGeneralInboxIds[inboxId] === saveSeq) {
+          this.savingGeneralInboxIds = Object.fromEntries(
+            Object.entries(this.savingGeneralInboxIds).filter(([id]) => id !== inboxId)
+          )
+        }
+      }
+    },
+
+    async refreshInboxesAfterStaleSave(projectId, inboxId) {
+      const token = this.requestToken
+      try {
+        const response = await $fetch('/api/support/inboxes', { params: { projectId } })
+        if (!this.isCurrentRequest(token, projectId, inboxId)) return
+        this.inboxes = response?.data?.inboxes || []
+        this.syncGeneralForm()
+      } catch (err) {
+        if (this.isCurrentRequest(token, projectId, inboxId)) {
+          toast.error(this.extractErrorMessage(err, 'Failed to reload inbox settings'))
+        }
       }
     },
 
