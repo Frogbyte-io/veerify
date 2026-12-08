@@ -16,7 +16,13 @@ import {
   lockInstallationsForMove,
 } from './repo-access'
 import { visibilityOf } from './sharing'
-import { applyCommentEvent, applyIssueEvent, refreshRepositoryName, type AfterCommit } from './sync-inbound'
+import {
+  applyCommentEvent,
+  applyIssueEvent,
+  publishProjectsAfter,
+  refreshRepositoryName,
+  type AfterCommit,
+} from './sync-inbound'
 import { forgetInstallationTokens } from './tokens'
 
 /**
@@ -251,7 +257,7 @@ export async function handleWebhookDelivery(input: {
           moveLocks
         )
         // After the adoption, so moved connections take the name they have under this installation.
-        for (const repo of added) await refreshRepositoryName(tx, row.id, repo)
+        for (const repo of added) publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
       }
     }
     return action === 'suspend' ? row.id : false

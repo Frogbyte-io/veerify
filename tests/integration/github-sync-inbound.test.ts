@@ -24,6 +24,7 @@ import {
   taskFollower,
 } from '../../server/database/schema/tasks'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
+import { projectChannel, subscribeRealtime, unsubscribeRealtime } from '../../server/services/realtime'
 import { pruneGithubDeliveries } from '../../server/services/scheduler/tasks/github-deliveries-prune'
 import { updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal } from '../../server/services/tasks/transfer'
@@ -357,6 +358,24 @@ describe('GitHub inbound sync (real Postgres)', () => {
       issue = next(issue, { labels: [{ name: 'type:story' }, { name: 'priority:urgent' }] })
       await deliver('issues', { action: 'labeled', issue, repository: repo.web, sender: member })
       expect(await taskOf(issue)).toMatchObject({ type: 'story', priority: 'urgent' })
+    })
+
+    it('tells open boards when only the GitHub side shown on the task changes', async () => {
+      const heard: unknown[] = []
+      const listener = async (envelope: unknown) => {
+        heard.push(envelope)
+      }
+      await subscribeRealtime(projectChannel(fx.proj.id), listener)
+      try {
+        // Someone who is not a Veerify user is assigned on GitHub: the task row stays, its GitHub-only assignees change.
+        const before = (await taskOf(issue))!.updatedAt
+        issue = next(issue, { assignees: [...(issue.assignees as unknown[]), stranger] })
+        await deliver('issues', { action: 'assigned', issue, repository: repo.web, sender: member })
+        expect((await taskOf(issue))!.updatedAt).toEqual(before)
+        expect(heard).toEqual([expect.objectContaining({ type: 'tasks.changed', projectId: fx.proj.id })])
+      } finally {
+        await unsubscribeRealtime(projectChannel(fx.proj.id), listener)
+      }
     })
 
     it('skips a delivery older than the state already applied', async () => {

@@ -147,11 +147,12 @@ export async function refreshRepositoryName(
   tx: Tx,
   installationRowId: string,
   repo: Pick<Repository, 'id' | 'fullName'> & { visibility?: RepoVisibility | null }
-): Promise<void> {
+): Promise<Set<string>> {
   const now = new Date()
+  const changed = new Set<string>()
   if (repo.visibility) {
     // The visibility follows too: a repository made private stops syncing until an admin confirms sharing it.
-    await tx
+    const visibility = await tx
       .update(githubRepoConnection)
       .set({ repoVisibility: repo.visibility, updatedAt: now })
       .where(
@@ -161,6 +162,8 @@ export async function refreshRepositoryName(
           or(isNull(githubRepoConnection.repoVisibility), ne(githubRepoConnection.repoVisibility, repo.visibility))
         )
       )
+      .returning({ projectId: githubRepoConnection.projectId })
+    for (const row of visibility) changed.add(row.projectId)
   }
   await tx
     .update(githubRepoConnection)
@@ -172,7 +175,7 @@ export async function refreshRepositoryName(
         ne(githubRepoConnection.repoFullName, repo.fullName)
       )
     )
-  await tx
+  const renamed = await tx
     .update(taskGithubIssue)
     .set({ repoFullName: repo.fullName, updatedAt: now })
     .where(
@@ -182,6 +185,28 @@ export async function refreshRepositoryName(
         ne(taskGithubIssue.repoFullName, repo.fullName)
       )
     )
+    .returning({ taskId: taskGithubIssue.taskId })
+  if (renamed.length) {
+    const projects = await tx
+      .selectDistinct({ projectId: task.projectId })
+      .from(task)
+      .where(
+        inArray(
+          task.id,
+          renamed.map((row) => row.taskId)
+        )
+      )
+    for (const row of projects) if (row.projectId) changed.add(row.projectId)
+  }
+  return changed
+}
+
+/**
+ * Tells open boards of these projects to refetch after the delivery commits: what tasks show of their GitHub issue
+ * (repository name, sync state) changed without their task rows changing.
+ */
+export function publishProjectsAfter(ctx: { after: AfterCommit[] }, projectIds: Iterable<string>) {
+  for (const projectId of new Set(projectIds)) ctx.after.push(() => publishTasksChanged(projectSpace(projectId)))
 }
 
 /** The link of an issue, by node id or by repository and number, locked for the delivery. */
@@ -298,8 +323,8 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
       : null
   // One lock order for every delivery: repository metadata rows first, then the issue locks, then the task space.
   // A transfer refreshes its destination here too, before any issue lock (through this delivery's installation).
-  await refreshRepositoryName(tx, ctx.installation.id, repo)
-  if (moved?.repo) await refreshRepositoryName(tx, ctx.installation.id, moved.repo)
+  publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
+  if (moved?.repo) publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, moved.repo))
   await lockGithubIssues(tx, [
     { repoId: repo.id, number: issue.number },
     ...(moved?.issue && moved.repo ? [{ repoId: moved.repo.id, number: moved.issue.number }] : []),
@@ -706,7 +731,14 @@ async function applyIssueState(
     })
     .where(eq(taskGithubIssue.id, link.id))
 
-  const changedTask = updated !== existing
+  // What the task API shows of the issue changed (GitHub-only assignees, the "Unassigned on GitHub" badge), even
+  // when the task row did not: open boards and task pages refetch either way.
+  const newGithubAssignees = githubUsers(issue)
+  const githubStateChanged =
+    JSON.stringify(link.githubAssignees.map((item) => [item.id, item.login])) !==
+      JSON.stringify(newGithubAssignees.map((item) => [item.id, item.login])) ||
+    link.repoFullName !== input.repo.fullName
+  const changedTask = updated !== existing || githubStateChanged
   const key = formatTaskKey((await spaceInfo(space, tx))?.key ?? '', existing.number)
   const ref = { id: existing.id, key, title: updated!.title }
   // Closed on GitHub since the last state applied (open in the snapshot, closed now), also when the task was already
@@ -898,7 +930,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   const repo = parseRepository(ctx.payload.repository)
   const comment = parseComment(ctx.payload.comment)
   if (!issue || !repo || !comment || issue.pull_request || ctx.installation.suspendedAt) return
-  await refreshRepositoryName(tx, ctx.installation.id, repo)
+  publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
   await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
   const link = await findLink(tx, issue.node_id, repo.id, issue.number)
   if (!link) {
