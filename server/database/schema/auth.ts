@@ -61,7 +61,7 @@ export const account = pgTable(
     updatedAt: timestamp('updated_at').notNull(),
   },
   (table) => ({
-    // One GitHub identity belongs to one Veerify user, also when two OAuth callbacks race (migration 0089 checks first).
+    // One GitHub identity belongs to one Veerify user, also when two OAuth callbacks race (migration 0092 checks first).
     githubAccountIdx: uniqueIndex('account_github_account_idx')
       .on(table.providerId, table.accountId)
       .where(sql`${table.providerId} = 'github'`),

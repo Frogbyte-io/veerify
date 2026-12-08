@@ -268,7 +268,7 @@ describe('Sign in with GitHub on the App (real Postgres, fake GitHub)', () => {
 
   it('the migration before the unique index stops with an explanation when duplicates exist', async () => {
     const check = readFileSync(
-      new URL('../../server/database/migrations/0089_github_account_duplicates_check.sql', import.meta.url),
+      new URL('../../server/database/migrations/0092_github_account_duplicates_check.sql', import.meta.url),
       'utf8'
     )
     // Inside a transaction that is rolled back: drop the index, create a duplicate, run the check.
