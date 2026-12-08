@@ -1004,6 +1004,53 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(deleted.link.state).toBe('deleted')
     })
 
+    it('an edit in the same second as the applied one applies only when it follows it, else queues a read', async () => {
+      const comment = newComment({ body: 'First' })
+      await commentEvent('created', comment)
+      const second = { ...comment, body: 'Second', updated_at: new Date((clock += 60_000)).toISOString() }
+      const third = { ...second, body: 'Third' }
+      const readOps = () =>
+        db
+          .select()
+          .from(githubSyncOp)
+          .where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comments_read')))
+      await db.delete(githubSyncOp).where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comments_read')))
+      // The later edit arrives first; the earlier one of the same second then changes nothing and asks for a read.
+      await deliver('issue_comment', {
+        action: 'edited',
+        changes: { body: { from: 'Second' } },
+        issue,
+        comment: third,
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Third')
+      await deliver('issue_comment', {
+        action: 'edited',
+        changes: { body: { from: 'First' } },
+        issue,
+        comment: second,
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Third')
+      expect(await readOps()).toHaveLength(1)
+      await db.delete(githubSyncOp).where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comments_read')))
+
+      // An edit that follows the applied text in the same second applies.
+      const fourth = { ...second, body: 'Fourth' }
+      await deliver('issue_comment', {
+        action: 'edited',
+        changes: { body: { from: 'Third' } },
+        issue,
+        comment: fourth,
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Fourth')
+      expect(await readOps()).toHaveLength(0)
+    })
+
     it('a comment deleted before its issue was imported is remembered', async () => {
       const unlinked = newIssue({ assignees: [member] })
       const comment = newComment()

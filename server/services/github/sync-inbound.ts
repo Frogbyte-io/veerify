@@ -1232,6 +1232,20 @@ async function editSyncedComment(
   if (synced.link.state === 'deleted' || synced.comment.deletedAt || synced.comment.internal) return
   const remoteAt = new Date(comment.updated_at)
   if (synced.link.remoteUpdatedAt && remoteAt.getTime() < synced.link.remoteUpdatedAt.getTime()) return
+  if (synced.link.remoteUpdatedAt?.getTime() === remoteAt.getTime()) {
+    // The same second as the applied edit: the same text is a redelivery; other text applies only when the edit
+    // starts from the applied text (`changes.body.from`). Otherwise the order is unknown: read the comments again.
+    const incoming = comment.body ?? ''
+    if (incoming === synced.link.snapBody) return
+    const changes = (ctx.payload.changes ?? {}) as { body?: { from?: unknown } }
+    if (!(ctx.action === 'edited' && changes.body?.from === synced.link.snapBody)) {
+      await tx
+        .insert(githubSyncOp)
+        .values({ id: randomUUID(), kind: 'comments_read', taskId: synced.comment.taskId })
+        .onConflictDoNothing()
+      return
+    }
+  }
   const loginOf = await githubLoginsOfUsers(
     tx,
     parseMentions(synced.comment.body).map((mention) => mention.id)
