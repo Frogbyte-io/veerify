@@ -25,11 +25,11 @@ peer. They're treated as a trusted hop, so the caller IP that `/mcp` forwards is
 `TRUSTED_PROXIES` takes a comma-separated list of IPs and CIDRs, IPv4 or IPv6. IPv4-mapped IPv6
 (`::ffff:10.0.0.1`) is matched as IPv4. Invalid entries are logged and skipped.
 
-| Value          | Meaning                                                                             |
-| -------------- | ----------------------------------------------------------------------------------- |
-| unset or empty | The default below                                                                   |
-| a list         | Trust exactly these addresses, for example `10.0.1.0/24` for Coolify's network only |
-| `none`         | Trust no proxy; always use the socket peer                                          |
+| Value          | Meaning                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| unset or empty | The default below                                                                            |
+| a list         | Trust exactly these addresses, for example `10.0.1.5,10.0.1.7` for Traefik and `cloudflared` |
+| `none`         | Trust no proxy; always use the socket peer                                                   |
 
 The default is loopback and the private ranges: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
 `192.168.0.0/16`, `::1/128`, `fc00::/7` and `fe80::/10`.
@@ -48,9 +48,24 @@ The default is loopback and the private ranges: `127.0.0.0/8`, `10.0.0.0/8`, `17
 **Risk:** anything that can reach the app port directly from a private address can set
 `X-Forwarded-For` to any value. That covers other containers on the same Docker network, hosts on
 the same LAN or VPC, and Docker's userland proxy when the app port is published with `-p` (the
-connection then appears to come from the bridge gateway, for example `172.17.0.1`). Keep the app
-port off the host and off shared networks, or set `TRUSTED_PROXIES` to the proxy's own address or
-subnet. Public clients connect from public addresses, which are never trusted, so they can't spoof.
+connection then appears to come from the bridge gateway, for example `172.17.0.1`). Public clients
+connect from public addresses, which are never trusted, so they can't spoof.
+
+## Production on Coolify
+
+Coolify's default destination is one Docker network (`coolify`) shared by every resource on the
+server. With the default, any other container on it can choose its own rate-limit bucket or fill
+someone else's. Do one of these:
+
+- **Pin the proxies (recommended):** set `TRUSTED_PROXIES` to the addresses of Traefik
+  (`coolify-proxy`) and, if it runs as a container, `cloudflared` on that network. Find them with
+  `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' coolify-proxy`.
+  These addresses can change when the containers are recreated. If that happens, requests from
+  Traefik are no longer trusted, so every visitor is keyed on Traefik's address and shares one
+  bucket. That is a 429 problem, not a spoofing problem, so re-check after proxy upgrades.
+- **Give Veerify its own destination network**, shared only with the proxy, and keep the default.
+
+The default is fine on a server that runs only Veerify and its own services.
 
 ## Cloudflare and other proxies in front of Traefik
 

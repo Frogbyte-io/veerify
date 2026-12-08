@@ -32,30 +32,64 @@ export const DEFAULT_TRUSTED_PROXIES = [
 export type TrustedProxyMatcher = (ip: string) => boolean
 
 /**
- * Normalizes an address as it appears in a socket or `X-Forwarded-For` entry: trims, drops
- * brackets, an IPv4 `:port`, an IPv6 zone id, and unwraps IPv4-mapped IPv6 (`::ffff:1.2.3.4`).
+ * Canonicalizes a bare IP so equivalent spellings share one rate-limit key: IPv6 is compressed and
+ * lower-cased, and IPv4-mapped IPv6 (`::ffff:1.2.3.4`, `::ffff:102:304`) becomes dotted IPv4.
  *
- * @returns The normalized IP, or null when the value is not an IP address
+ * @returns The canonical IP, or null when the value is not a bare IP address
+ */
+export function canonicalIp(value: string): string | null {
+  const family = isIP(value)
+  if (family === 4) return value
+  if (family !== 6 || value.includes('%')) return null
+
+  let ip: string
+  try {
+    ip = new URL(`http://[${value}]/`).hostname.slice(1, -1)
+  } catch {
+    return null
+  }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip)
+  if (!mapped) return ip
+  const high = Number.parseInt(mapped[1]!, 16)
+  const low = Number.parseInt(mapped[2]!, 16)
+  return [high >> 8, high & 255, low >> 8, low & 255].join('.')
+}
+
+function isPort(value: string | undefined): boolean {
+  return value === undefined || (/^\d{1,5}$/.test(value) && Number(value) <= 65535)
+}
+
+/**
+ * Normalizes an address as it appears in a socket or `X-Forwarded-For` entry: trims, drops
+ * brackets, a `:port` and an IPv6 zone id, then canonicalizes (see `canonicalIp`).
+ *
+ * @returns The canonical IP, or null when the value is not an IP address
  */
 export function normalizeIp(value: string): string | null {
   let ip = value.trim()
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(ip)
-  if (bracketed) ip = bracketed[1]!
-  else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(ip)) ip = ip.slice(0, ip.lastIndexOf(':'))
+  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(ip)
+  const ipv4WithPort = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/.exec(ip)
+  if (bracketed) {
+    if (!isPort(bracketed[2])) return null
+    ip = bracketed[1]!
+  } else if (ipv4WithPort) {
+    if (!isPort(ipv4WithPort[2])) return null
+    ip = ipv4WithPort[1]!
+  }
 
+  // Zone ids only exist on IPv6 (`fe80::1%eth0`).
   const zone = ip.indexOf('%')
-  if (zone !== -1) ip = ip.slice(0, zone)
-  ip = ip.toLowerCase()
-
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip)
-  if (mapped) ip = mapped[1]!
-
-  return isIP(ip) ? ip : null
+  if (zone !== -1) {
+    ip = ip.slice(0, zone)
+    if (isIP(ip) !== 6) return null
+  }
+  return canonicalIp(ip)
 }
 
 /**
  * Builds a matcher for a comma-separated list of IPs and CIDRs. `none` yields a matcher that
- * trusts nothing. Invalid entries are logged and skipped (trusting less never trusts a spoofer).
+ * trusts nothing. Entries must be bare addresses with an optional prefix (no ports, brackets or
+ * zone ids); invalid ones are logged and skipped, since trusting less never trusts a spoofer.
  */
 export function createTrustedProxyMatcher(list: string): TrustedProxyMatcher {
   const blockList = new BlockList()
@@ -68,17 +102,17 @@ export function createTrustedProxyMatcher(list: string): TrustedProxyMatcher {
 
   for (const entry of entries) {
     const [rawAddress, rawPrefix, ...rest] = entry.split('/')
-    const address = rawAddress ? normalizeIp(rawAddress) : null
+    const address = rawAddress ? canonicalIp(rawAddress) : null
     const family = address ? isIP(address) : 0
     // An IPv4-mapped CIDR (`::ffff:10.0.0.0/104`) becomes its IPv4 equivalent.
-    const mappedOffset = address && family === 4 && rawAddress!.toLowerCase().includes('::ffff:') ? 96 : 0
+    const mappedOffset = family === 4 && isIP(rawAddress!) === 6 ? 96 : 0
     const maxPrefix = family === 4 ? 32 : 128
     const prefix = rawPrefix === undefined ? maxPrefix : Number(rawPrefix) - mappedOffset
 
     if (
       !address ||
       rest.length > 0 ||
-      (rawPrefix !== undefined && !/^\d+$/.test(rawPrefix)) ||
+      (rawPrefix !== undefined && !/^\d{1,3}$/.test(rawPrefix)) ||
       !(prefix >= 0 && prefix <= maxPrefix)
     ) {
       logger.warn(`Ignoring invalid TRUSTED_PROXIES entry: ${entry}`)
@@ -117,10 +151,9 @@ export function resolveClientIp({ peer, forwardedFor, isTrusted }: ClientIpInput
   const peerIp = inProcess ? null : normalizeIp(peer)
   if (!inProcess && (!peerIp || !isTrusted(peerIp))) return peerIp ?? undefined
 
-  const hops = (Array.isArray(forwardedFor) ? forwardedFor.join(',') : (forwardedFor ?? ''))
-    .split(',')
-    .map((hop) => hop.trim())
-    .filter(Boolean)
+  // An absent or blank header is no chain; an empty slot inside one is a malformed hop.
+  const header = Array.isArray(forwardedFor) ? forwardedFor.join(',') : (forwardedFor ?? '')
+  const hops = header.trim() === '' ? [] : header.split(',')
 
   // The closest address so far that a trusted party vouched for.
   let candidate = peerIp ?? undefined
@@ -159,4 +192,16 @@ export function getClientIp(event: H3Event): string | undefined {
     forwardedFor: req.headers['x-forwarded-for'],
     isTrusted: trustedProxyMatcher(),
   })
+}
+
+/**
+ * Returns `request` with `X-Forwarded-For` replaced by the resolved client IP (or removed when it
+ * is unknown). For libraries that read the first `X-Forwarded-For` entry themselves, such as
+ * Better Auth's rate limiter and session IP, so they key on the same trusted address.
+ */
+export function withClientIpHeader(request: Request, ip: string | undefined): Request {
+  const headers = new Headers(request.headers)
+  if (ip) headers.set('x-forwarded-for', ip)
+  else headers.delete('x-forwarded-for')
+  return new Request(request, { headers, duplex: 'half' } as RequestInit)
 }

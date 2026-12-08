@@ -221,6 +221,9 @@ services:
       REDIS_URL: redis://valkey:6379
       REALTIME_DRIVER: redis
       RATE_LIMIT_STORE: redis
+      # Proxies allowed to report the client IP; empty = loopback + private ranges
+      # (covers the `caddy` service). See docs/deployment-client-ip.md.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     healthcheck:
       test: ['CMD', 'wget', '-qO-', '--spider', 'http://127.0.0.1:3000/']
       interval: 30s
