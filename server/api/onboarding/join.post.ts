@@ -29,6 +29,7 @@
  */
 import { z } from 'zod'
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
+import { requireSameOrigin } from '~/server/utils/device-http'
 import { joinWorkspaceByDomain } from '~/server/services/organization-membership'
 import { activateJoinedWorkspace } from '~/server/utils/activate-joined-workspace'
 import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
@@ -40,6 +41,8 @@ const joinSchema = z.object({
 })
 
 export default defineEventHandler(async (event) => {
+  // Cookie-authenticated membership write: refuse cross-site and same-site (workspace subdomain) requests.
+  requireSameOrigin(event)
   const session = await requireInteractiveSession(event)
   await requireRateLimit(event, rateLimits.standard)
   const body = await validateBody(event, joinSchema)
