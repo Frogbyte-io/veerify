@@ -1,0 +1,190 @@
+import { formatMention, mentionSegments } from '~/lib/task-mentions'
+import { TASK_PRIORITIES, TASK_TYPES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
+
+/**
+ * How a task and a GitHub issue map onto each other (Stage 07, field mapping table in
+ * `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`). Pure. Both sides are compared in **GitHub form**
+ * (`IssueFields`): the task's description converted with `toGithubMarkdown`, labels reduced to a type and a priority,
+ * assignees as GitHub user ids. That way a lossy conversion (a mention of someone without GitHub) never looks like an
+ * edit.
+ */
+
+/** A task's synced fields in GitHub form, or an issue's. */
+export interface IssueFields {
+  title: string
+  /** The issue body (`null` body = `''`), mentions as `@login`. */
+  description: string
+  /** Not Done / open. */
+  open: boolean
+  /** From exactly one known `type:*` label; `null` when there is none or several (unknown, leaves the task alone). */
+  type: TaskType | null
+  /** From exactly one known `priority:*` label, `none` without one; `null` with several (unknown). */
+  priority: TaskPriority | null
+  /** GitHub user ids, sorted. */
+  assignees: number[]
+}
+
+/** The parts of a GitHub issue payload the sync reads. */
+export interface GithubIssuePayload {
+  id: number
+  node_id: string
+  number: number
+  title: string
+  body?: string | null
+  state: string
+  state_reason?: string | null
+  labels?: (string | { name?: string | null })[]
+  assignees?: { id: number; login: string; avatar_url?: string | null }[] | null
+  assignee?: { id: number; login: string; avatar_url?: string | null } | null
+  updated_at: string
+  pull_request?: unknown
+}
+
+export function labelNames(issue: Pick<GithubIssuePayload, 'labels'>): string[] {
+  return (issue.labels ?? [])
+    .map((label) => (typeof label === 'string' ? label : (label?.name ?? '')))
+    .filter((name): name is string => Boolean(name))
+}
+
+/** `Type: Bug`, `type:bug` and `type : bug` are the same label for us. */
+function prefixed(label: string, prefix: 'type' | 'priority'): string | null {
+  const match = /^\s*([a-z]+)\s*:\s*(.+?)\s*$/i.exec(label)
+  if (!match || match[1]!.toLowerCase() !== prefix) return null
+  return match[2]!.toLowerCase()
+}
+
+/** Exactly one known `type:*` label sets the type; none or several → `null` (unchanged). */
+export function typeFromLabels(labels: string[]): TaskType | null {
+  const found = new Set(
+    labels
+      .map((label) => prefixed(label, 'type'))
+      .filter((value): value is TaskType => (TASK_TYPES as readonly string[]).includes(value ?? ''))
+  )
+  return found.size === 1 ? [...found][0]! : null
+}
+
+/** Exactly one known `priority:*` label sets the priority; none → `none`; several → `null` (unchanged). */
+export function priorityFromLabels(labels: string[]): TaskPriority | null {
+  const found = new Set(
+    labels
+      .map((label) => prefixed(label, 'priority'))
+      .filter(
+        (value): value is TaskPriority =>
+          value !== 'none' && (TASK_PRIORITIES as readonly string[]).includes(value ?? '')
+      )
+  )
+  if (found.size === 0) return 'none'
+  return found.size === 1 ? [...found][0]! : null
+}
+
+/** The labels Veerify keeps on an issue for a type and priority (`none` has no label). */
+export function labelsFor(type: TaskType, priority: TaskPriority): string[] {
+  return [`type:${type}`, ...(priority === 'none' ? [] : [`priority:${priority}`])]
+}
+
+export function sortedIds(ids: Iterable<number>): number[] {
+  return [...new Set(ids)].sort((a, b) => a - b)
+}
+
+/** The GitHub user ids assigned to an issue (`assignees`, or the older single `assignee`). */
+export function issueAssignees(issue: Pick<GithubIssuePayload, 'assignees' | 'assignee'>) {
+  const list = issue.assignees ?? (issue.assignee ? [issue.assignee] : [])
+  return list.filter((item) => Number.isSafeInteger(item?.id) && typeof item?.login === 'string')
+}
+
+export function issueToFields(issue: GithubIssuePayload): IssueFields {
+  const labels = labelNames(issue)
+  return {
+    title: issue.title,
+    description: issue.body ?? '',
+    open: issue.state !== 'closed',
+    type: typeFromLabels(labels),
+    priority: priorityFromLabels(labels),
+    assignees: sortedIds(issueAssignees(issue).map((item) => item.id)),
+  }
+}
+
+/**
+ * A task's fields in GitHub form. `githubIdOf` maps an assignee to their GitHub user id (none: not synced);
+ * `loginOf` gives a user's GitHub login for mentions.
+ */
+export function taskToIssueFields(
+  row: { title: string; description: string; status: TaskStatus | string; type: TaskType | string; priority: string },
+  assigneeGithubIds: number[],
+  loginOf: (userId: string) => string | null
+): IssueFields {
+  return {
+    title: row.title,
+    description: toGithubMarkdown(row.description, loginOf),
+    open: row.status !== 'done',
+    type: row.type as TaskType,
+    priority: row.priority as TaskPriority,
+    assignees: sortedIds(assigneeGithubIds),
+  }
+}
+
+/** Code spans and fenced blocks: mentions inside them are left alone both ways. */
+const CODE_PATTERN = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g
+
+function outsideCode(text: string, transform: (part: string) => string): string {
+  return text
+    .split(CODE_PATTERN)
+    .map((part, index) => (index % 2 === 1 ? part : transform(part)))
+    .join('')
+}
+
+/** `@[Name](user:<id>)` → `@login` when that user has a GitHub account, else the plain name. */
+export function toGithubMarkdown(markdown: string, loginOf: (userId: string) => string | null): string {
+  return outsideCode(markdown, (part) =>
+    mentionSegments(part)
+      .map((segment) => {
+        if (segment.type === 'text') return segment.text
+        const login = loginOf(segment.mention.id)
+        return login ? `@${login}` : segment.mention.name
+      })
+      .join('')
+  )
+}
+
+/** A GitHub `@login` not preceded by a word character, `@`, `/` or `` ` `` (emails, paths, team mentions). */
+const LOGIN_PATTERN = /(^|[^\w@/`])@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})(?![\w/-])/g
+
+/**
+ * `@login` → a Veerify mention when `userOf` knows the login (someone with that GitHub account who can open the
+ * project); otherwise left as text.
+ */
+export function fromGithubMarkdown(
+  text: string,
+  userOf: (login: string) => { id: string; name: string } | null
+): string {
+  return outsideCode(text, (part) =>
+    part.replace(LOGIN_PATTERN, (whole, before: string, login: string) => {
+      const found = userOf(login.toLowerCase())
+      return found ? `${before}${formatMention({ kind: 'user', id: found.id, name: found.name })}` : whole
+    })
+  )
+}
+
+/** The logins mentioned in GitHub text (lowercase, once each), outside code. */
+export function githubMentionLogins(text: string): string[] {
+  const logins = new Set<string>()
+  outsideCode(text, (part) => {
+    for (const match of part.matchAll(LOGIN_PATTERN)) logins.add(match[2]!.toLowerCase())
+    return part
+  })
+  return [...logins]
+}
+
+const VIA_PATTERN = /^\*\*([^*\n]{1,100})\*\* \(via Veerify\):\n\n/
+
+/** The line comments posted with the installation token start with, naming who wrote them in Veerify. */
+export function viaVeerifyPrefix(name: string): string {
+  const clean = name.replace(/[*\n\r]/g, '').trim() || 'Someone'
+  return `**${clean.slice(0, 100)}** (via Veerify):\n\n`
+}
+
+/** A comment posted for someone: the name and the text without the prefix; `null` when it has none. */
+export function stripViaVeerifyPrefix(text: string): { name: string; body: string } | null {
+  const match = VIA_PATTERN.exec(text)
+  return match ? { name: match[1]!, body: text.slice(match[0].length) } : null
+}
