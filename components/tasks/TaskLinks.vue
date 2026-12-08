@@ -96,6 +96,8 @@ export default {
       this.removing.push(link.id)
       try {
         await $fetch(`${this.api}/links/${link.id}`, { method: 'DELETE' })
+        // Gone now, even if the reload below fails (it keeps the links shown).
+        this.links = this.links.filter((item) => item.id !== link.id)
         await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not remove the link'))

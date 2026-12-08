@@ -225,6 +225,22 @@ test('links can be added and removed', async ({ page }) => {
   await page.getByTestId('task-link-add').click()
   const link = page.getByTestId('task-links').getByRole('link', { name: 'https://github.com/acme/web/pull/7' })
   await expect(link).toBeVisible()
+  await page.getByTestId('task-link-url').fill('https://github.com/acme/web/pull/8')
+  await page.getByTestId('task-link-add').click()
+  const other = page.getByTestId('task-links').getByRole('link', { name: 'https://github.com/acme/web/pull/8' })
+  await expect(other).toBeVisible()
+
+  // A removed link stays gone even when the reload after the removal fails.
+  await page.route('**/links', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
+  )
+  const reload = page.waitForResponse((r) => r.url().endsWith('/links') && r.request().method() === 'GET')
+  await page.getByRole('button', { name: 'Remove https://github.com/acme/web/pull/8' }).click()
+  expect((await reload).status()).toBe(500)
+  await expect(other).toHaveCount(0)
+  await expect(link).toBeVisible()
+  await page.unroute('**/links')
+
   await page.getByTestId('task-links').locator('[data-testid^="task-link-remove-"]').click()
   await expect(link).toHaveCount(0)
   await expect(page.getByTestId('task-links')).toContainText('No links.')
