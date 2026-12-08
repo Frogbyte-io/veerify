@@ -14,7 +14,7 @@
 
 - `createError()` for every server error, with `data: createErrorResponse(ErrorCode.X, msg)`; success bodies via `createSuccessResponse(data)`; POST that creates returns 201.
 - Every route file starts with an `@openapi` YAML block (`yarn openapi:check`), then `yarn openapi:generate` and commit `server/generated/openapi-routes.ts`.
-- Schema changes only via `yarn db:generate` (next migration is `0078`). Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (next migration is `0081`). Never hand-edit SQL.
 - Ids are `text` filled with `crypto.randomUUID()`; enums are `text` + `check()`; timestamps `timestamp(...).$defaultFn(() => new Date()).notNull()`.
 - Statuses fixed: `backlog`, `todo`, `in_progress`, `review`, `done`. Types: `bug`, `story`, `task`. Priorities: `none`, `low`, `medium`, `high`, `urgent` (default `none`).
 - `doneRetentionDays` default **14**. Task key format `^[A-Z][A-Z0-9]{1,9}$`, unique per organization.
