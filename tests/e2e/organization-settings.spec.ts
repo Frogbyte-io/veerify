@@ -296,9 +296,13 @@ test('owner can add billing contact emails for receipt copy', async ({ page }) =
   const originalContext = await getActiveContext(page.request)
 
   const orgSlug = `org-e2e-billing-${Date.now()}`
-  const created = await createOrganization(page.request, `Org Billing ${Date.now()}`, orgSlug)
+  let createdId: string | null = null
 
   try {
+    // Create inside `try`: the endpoint switches the active workspace before responding, so the user
+    // must be restored even if the response is lost or cannot be parsed.
+    const created = await createOrganization(page.request, `Org Billing ${Date.now()}`, orgSlug)
+    createdId = created.id as string
     await activateOrganizationWithProject(page.request, created)
 
     if (deploymentMode === 'self-hosted') {
@@ -343,6 +347,6 @@ test('owner can add billing contact emails for receipt copy', async ({ page }) =
         .toEqual(expect.arrayContaining([normalizedEmail]))
     }
   } finally {
-    await restoreActiveContext(page.request, originalContext, { id: created.id, slugs: [orgSlug] })
+    await restoreActiveContext(page.request, originalContext, createdId ? { id: createdId, slugs: [orgSlug] } : null)
   }
 })
