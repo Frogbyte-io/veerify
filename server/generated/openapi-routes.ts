@@ -12323,7 +12323,7 @@ export const openapiPaths = {
       "operationId": "getAuthProviders",
       "responses": {
         "200": {
-          "description": "{ github: boolean }"
+          "description": "{ success: true, data: { github: boolean } }"
         }
       }
     }

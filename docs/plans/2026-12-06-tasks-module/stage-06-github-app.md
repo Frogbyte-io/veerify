@@ -69,8 +69,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     for installations no workspace has linked yet. The link transaction inserts-or-locks it: deleted → refused
     (`removed`); a suspend or unsuspend reported after the flow read GitHub wins over that read. A webhook that comes
     while a link is being written waits on the same row and then applies to the linked row.
-  - The old `github_integration` / `github_issue_link` stay until 06C drops them in one migration (the new
-    `github_issue_link` shape is Stage 07's, so the name is free by then).
+  - The old `github_integration` / `github_issue_link` stay through 06C (user decision); Stage 07 removes them once
+    issue creation from feedback runs on the App (the new `github_issue_link` shape is Stage 07's).
 - **Install flow (interactive session, workspace owner/admin only):**
   1. `POST /api/workspace/github/install` takes the `organizationId` the page shows (never the session's active
      workspace, which another tab can switch), checks the caller administers that workspace, binds it into the state,
