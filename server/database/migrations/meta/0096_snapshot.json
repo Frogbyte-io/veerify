@@ -1,5 +1,5 @@
 {
-  "id": "aabb1b6f-9eaf-4531-952c-47393724fff1",
+  "id": "46b0df32-02cc-47df-b5d6-847ad6ced3cb",
   "prevId": "810a2052-9cd3-4805-9b3a-3d299218ab0d",
   "version": "7",
   "dialect": "postgresql",
@@ -18864,6 +18864,12 @@
         "since_swept_at": {
           "name": "since_swept_at",
           "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "since_cursor": {
+          "name": "since_cursor",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

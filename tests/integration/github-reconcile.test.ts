@@ -443,6 +443,132 @@ describe('GitHub reconcile (real Postgres)', () => {
     })
   })
 
+  describe('review round 2 (07B2)', () => {
+    it('S1: a since listing longer than one sweep continues page by page until it is complete', async () => {
+      for (let index = 0; index < 340; index++) github.addIssue(repo, { title: `Bulk ${index}` })
+      const last = github.addIssue(repo, {
+        title: 'Newest, after the cap',
+        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+      })
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before, sinceCursor: null })
+        .where(eq(githubRepoConnection.id, connectionId))
+      await reconcileSweep()
+      let [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.sinceCursor).toMatchObject({ page: 3 })
+      expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
+      expect(await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, last.node_id))).toHaveLength(
+        0
+      )
+      await reconcileSweep()
+      ;[connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.sinceCursor).toBeNull()
+      expect(connection!.sinceSweptAt!.getTime()).toBeGreaterThan(before.getTime())
+      expect(await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, last.node_id))).toHaveLength(
+        1
+      )
+    }, 60_000)
+
+    it('S2: a connection that stopped importing during the sweep keeps its watermark', async () => {
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before, sinceCursor: null })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.addIssue(repo, { title: 'Any' })
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues`,
+        async () => {
+          await db
+            .update(githubRepoConnection)
+            .set({ autoImport: false })
+            .where(eq(githubRepoConnection.id, connectionId))
+        }
+      )
+      try {
+        await reconcileSweep()
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
+      } finally {
+        await db.update(githubRepoConnection).set({ autoImport: true }).where(eq(githubRepoConnection.id, connectionId))
+      }
+    })
+
+    it('S3: content listed while the repository was private is not imported when it turns public right after', async () => {
+      const issue = github.addIssue(repo, {
+        title: 'Listed while private',
+        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+      })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000), sinceCursor: null, contentSharedAt: new Date() })
+        .where(eq(githubRepoConnection.id, connectionId))
+      // Private when the sweep starts (with a confirmation on record for this connection, so it is listed) …
+      repo.visibility = 'private'
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'public' })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues`,
+        async () => {
+          // … the confirmation is withdrawn and the repository made public while the listing is answered.
+          await db
+            .update(githubRepoConnection)
+            .set({ contentSharedAt: null })
+            .where(eq(githubRepoConnection.id, connectionId))
+          repo.visibility = 'public'
+        }
+      )
+      try {
+        await reconcileSweep()
+        expect(
+          await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+        ).toHaveLength(0)
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public', contentSharedAt: null })
+          .where(eq(githubRepoConnection.id, connectionId))
+      }
+    })
+
+    it('S5: a rename a delivery applied while the listing was answered is not rolled back', async () => {
+      github.beforeAnswer(
+        (call) => call.path === '/installation/repositories',
+        async () => {
+          // A delivery renames the repository while GitHub (still the old name in this answer) is asked.
+          await db
+            .update(githubRepoConnection)
+            .set({ repoFullName: 'acme/newer-name' })
+            .where(eq(githubRepoConnection.id, connectionId))
+        }
+      )
+      github.repos.delete('acme/web')
+      repo.full_name = 'acme/older-name'
+      github.repos.set('acme/older-name', repo)
+      try {
+        await reconcileSweep()
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.repoFullName).toBe('acme/newer-name')
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoFullName: 'acme/web' })
+          .where(eq(githubRepoConnection.id, connectionId))
+        await db.update(taskGithubIssue).set({ repoFullName: 'acme/web' }).where(eq(taskGithubIssue.repoId, repoId))
+      }
+    })
+  })
+
   describe('installation lifecycle', () => {
     it('S21: repositories with only issue links left are locked by unlink', async () => {
       const lonelyRepo = base + 40

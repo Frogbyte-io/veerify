@@ -21,7 +21,7 @@ import { enqueueSyncOp, queueLinkReads } from './outbox'
 import { backgroundReadsPausedUntil } from './quota'
 import { adoptMovedRepositories, bumpRepositoryAccess, lockInstallationsForMove } from './repo-access'
 import { lockWorkspaceRepositories } from './repo-lock'
-import { connectionSharesContent, deliverySharesContent, visibilityOf } from './sharing'
+import { deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
 import { applyAsInstallation } from './sync-apply'
 import { lockGithubIssues } from './issue-lock'
 import { applyIssueEvent, publishProjectsAfter, refreshRepositoryName, type AfterCommit, type Tx } from './sync-inbound'
@@ -203,19 +203,19 @@ async function fingerprintSweep(config: GithubAppConfig, installation: GithubIns
         stopped = true
         return
       }
-      // This batch could not be read: its issues are looked at again in 15 minutes.
-      await db
-        .update(taskGithubIssue)
-        .set({
-          readFailures: sql`${taskGithubIssue.readFailures} + 1`,
-          nextReadAt: new Date(now.getTime() + UNREADABLE_MS),
+      // This batch could not be read: its issues are looked at again in 15 minutes (each under the sync's locks, and
+      // only while it is still where it was read: a link that moved or was read again meanwhile keeps its own state).
+      for (const link of batch) {
+        await withLinkLocked(installation, link, async (tx) => {
+          await tx
+            .update(taskGithubIssue)
+            .set({
+              readFailures: sql`${taskGithubIssue.readFailures} + 1`,
+              nextReadAt: new Date(now.getTime() + UNREADABLE_MS),
+            })
+            .where(eq(taskGithubIssue.id, link.id))
         })
-        .where(
-          inArray(
-            taskGithubIssue.id,
-            batch.map((link) => link.id)
-          )
-        )
+      }
       logger.warn('GitHub reconcile batch failed', {
         installationRowId: installation.id,
         status: error instanceof GithubApiError ? error.status : undefined,
@@ -277,6 +277,11 @@ async function refreshInstallationRepositories(config: GithubAppConfig, installa
     .from(githubInstallation)
     .where(eq(githubInstallation.id, installation.id))
   if (!before) return
+  // What Veerify stored before GitHub is asked: a rename applied meanwhile (by a delivery) is newer than the listing.
+  const storedBefore = await db
+    .select({ id: githubRepoConnection.id, repoFullName: githubRepoConnection.repoFullName })
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.installationRowId, installation.id))
   const token = await installationToken(config, installation.id)
   const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
   const { repositories, complete } = await listInstallationRepositories(ctx)
@@ -341,9 +346,24 @@ async function refreshInstallationRepositories(config: GithubAppConfig, installa
           )
         )
     }
+    // Renames only where the stored name is still the one read before the listing (a delivery's newer name stays).
+    const namesBefore = new Map(storedBefore.map((item) => [item.id, item.repoFullName]))
+    const namesNow = await tx
+      .select({
+        id: githubRepoConnection.id,
+        repoId: githubRepoConnection.repoId,
+        repoFullName: githubRepoConnection.repoFullName,
+      })
+      .from(githubRepoConnection)
+      .where(and(eq(githubRepoConnection.installationRowId, row.id), inArray(githubRepoConnection.repoId, repoIds)))
     for (const repoId of repoIds) {
       const fullName = listed.get(repoId)
-      if (fullName) publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, { id: repoId, fullName }))
+      if (!fullName) continue
+      const unchanged = namesNow
+        .filter((item) => item.repoId === repoId)
+        .every((item) => !namesBefore.has(item.id) || namesBefore.get(item.id) === item.repoFullName)
+      if (!unchanged) continue
+      publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, { id: repoId, fullName }))
     }
     await queueLinkReads(tx, row.id, [...new Set([...strandedIds, ...restoredIds])])
     // Access changed: a repository connect that listed GitHub before this lists again (as after a webhook).
@@ -384,46 +404,39 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
     byRepo.set(row.connection.repoId, [...(byRepo.get(row.connection.repoId) ?? []), row.connection])
   }
   let looked = 0
-  for (const [repoId, connections] of byRepo) {
+  for (const [repoId, candidates] of byRepo) {
     if (backgroundReadsPausedUntil(installation.id)) break
     const token = await installationToken(config, installation.id, { repositoryIds: [repoId] })
     const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
-    let repository: Awaited<ReturnType<typeof getRepository>>
-    try {
-      repository = await getRepository(ctx, repoId)
-    } catch (error) {
-      if (error instanceof GithubApiError && !error.rateLimited && [403, 404].includes(error.status)) continue
-      throw error
-    }
-    const visibility = visibilityOf(repository) ?? 'private'
-    // Nothing of a repository whose content no connection may share is read in (the import rule checks per project).
-    if (!connections.some((item) => deliverySharesContent(item, visibility) || connectionSharesContent(item))) continue
-    const swept = connections.map((item) => item.sinceSweptAt?.getTime() ?? 0)
-    const sweptUntil = Math.min(...swept)
-    const since = new Date(sweptUntil ? sweptUntil - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
-    // Oldest first: a listing cut short continues where it stopped at the next sweep.
-    const { issues, complete } = await listOpenIssuesUpdatedSince(ctx, repoId, since)
-    // The visibility again, after the listing: content listed after a change to private is applied with that (the
-    // import then needs the sharing confirmation); unreadable now counts as not shareable.
-    let confirmed: Awaited<ReturnType<typeof getRepository>>
-    try {
-      confirmed = await getRepository(ctx, repoId)
-    } catch (error) {
-      if (error instanceof GithubApiError && !error.rateLimited && [403, 404].includes(error.status)) continue
-      throw error
-    }
-    const listedVisibility = visibilityOf(confirmed) ?? 'private'
+    const before = await repositoryVisibility(ctx, repoId)
+    if (!before) continue
+    // Only connections that may share the repository's content as GitHub reports it now take part (and only theirs
+    // watermark moves); none: nothing of it is listed.
+    const connections = candidates.filter((item) => deliverySharesContent(item, before.visibility))
+    if (!connections.length) continue
+    // A listing that did not fit in an earlier sweep continues where it stopped (same `since`); otherwise from the
+    // oldest watermark minus the overlap (a day back the first time).
+    const cursor = connections.find((item) => item.sinceCursor)?.sinceCursor ?? null
+    const sweptUntil = Math.min(...connections.map((item) => item.sinceSweptAt?.getTime() ?? 0))
+    const since = cursor
+      ? new Date(cursor.since)
+      : new Date(sweptUntil ? sweptUntil - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
+    const { issues, nextPage } = await listOpenIssuesUpdatedSince(ctx, repoId, since, {
+      startPage: cursor?.page ?? 1,
+    })
+    // The visibility again, after the listing. The stricter of the two is applied: content listed while the
+    // repository was (or became) private needs the sharing confirmation; it is fetched again by a later sweep once
+    // both say public.
+    const after = await repositoryVisibility(ctx, repoId)
+    if (!after) continue
+    const visibility = stricter(before.visibility, after.visibility)
     let applied = true
     for (const issue of issues) {
       if (issue.pull_request) continue
       looked++
       const result = await applyAsInstallation(
         installation.id,
-        {
-          action: 'opened',
-          issue,
-          repository: { id: repoId, full_name: confirmed.full_name, visibility: listedVisibility },
-        },
+        { action: 'opened', issue, repository: { id: repoId, full_name: after.fullName, visibility } },
         async (tx, applyCtx) => {
           applyCtx.action = 'opened'
           // Suspended meanwhile: nothing is applied, so the watermark must not pass this issue.
@@ -437,10 +450,7 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
         break
       }
     }
-    const last = issues[issues.length - 1]
-    const watermark = complete ? now : last ? new Date(Date.parse(last.updated_at)) : null
-    if (!applied || !watermark || Number.isNaN(watermark.getTime())) continue
-    // Moved forward only for the same, still active installation and connections that still reach the repository.
+    if (!applied) continue
     await db.transaction(async (tx) => {
       await lockWorkspaceRepositories(tx, installation.organizationId, [repoId])
       const [row] = await tx
@@ -449,22 +459,60 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
         .where(eq(githubInstallation.id, installation.id))
         .for('share')
       if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
-      await tx
-        .update(githubRepoConnection)
-        .set({ sinceSweptAt: watermark })
+      // Each connection moves on only when it could take every listed issue from start to end: still of this
+      // installation, reaching the repository, importing automatically, in a project with Tasks on, and allowed to share
+      // the content as listed. Any other keeps its watermark, so what it skipped is listed again for it.
+      const current = await tx
+        .select({ connection: githubRepoConnection, settings: project.settings })
+        .from(githubRepoConnection)
+        .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
         .where(
-          and(
-            inArray(
-              githubRepoConnection.id,
-              connections.map((item) => item.id)
-            ),
-            eq(githubRepoConnection.installationRowId, installation.id),
-            isNull(githubRepoConnection.accessLostAt)
+          inArray(
+            githubRepoConnection.id,
+            connections.map((item) => item.id)
           )
         )
+        .for('update', { of: githubRepoConnection })
+      const eligible = current
+        .filter(
+          ({ connection, settings }) =>
+            connection.installationRowId === installation.id &&
+            !connection.accessLostAt &&
+            connection.autoImport === true &&
+            isModuleEnabled(settings as Record<string, unknown> | null, 'tasksEnabled') &&
+            deliverySharesContent(connection, visibility)
+        )
+        .map(({ connection }) => connection.id)
+      if (!eligible.length) return
+      await tx
+        .update(githubRepoConnection)
+        .set(
+          nextPage
+            ? // One page back: issues updated meanwhile move to the end and can shift the rest back by a few.
+              { sinceCursor: { since: since.toISOString(), page: nextPage - 1 } }
+            : { sinceSweptAt: now, sinceCursor: null }
+        )
+        .where(inArray(githubRepoConnection.id, eligible))
     })
   }
   return looked
+}
+
+/** The repository's name and visibility from GitHub (unknown counts as private); null when it cannot be read now. */
+async function repositoryVisibility(ctx: CallContext, repoId: number) {
+  try {
+    const found = await getRepository(ctx, repoId)
+    if (!found || found.id !== repoId) return null
+    return { fullName: found.full_name, visibility: visibilityOf(found) ?? 'private' }
+  } catch (error) {
+    if (error instanceof GithubApiError && !error.rateLimited && [403, 404].includes(error.status)) return null
+    throw error
+  }
+}
+
+function stricter(a: RepoVisibility, b: RepoVisibility): RepoVisibility {
+  const rank = { public: 0, internal: 1, private: 2 } as const
+  return rank[a] >= rank[b] ? a : b
 }
 
 /** One reconcile sweep over every linked, not suspended installation. */

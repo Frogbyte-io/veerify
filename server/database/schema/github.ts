@@ -147,6 +147,11 @@ export const githubRepoConnection = pgTable(
      * imported anyway.
      */
     sinceSweptAt: timestamp('since_swept_at'),
+    /**
+     * A "since" listing that did not fit in one sweep: the `since` it was asked with and the page to continue at. The
+     * watermark moves only once the listing is complete, so a dense window is walked page by page across sweeps.
+     */
+    sinceCursor: jsonb('since_cursor').$type<{ since: string; page: number } | null>(),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')

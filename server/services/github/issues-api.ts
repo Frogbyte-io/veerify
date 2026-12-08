@@ -213,12 +213,20 @@ export async function listIssuesCreatedSince(ctx: CallContext, repoId: number, s
 }
 
 /**
- * Open issues of the repository updated at or after `since`, oldest first (so a listing cut short by `maxPages` can be
- * continued from its last item). `complete` is false when `maxPages` ran out first.
+ * Open issues of the repository updated at or after `since`, oldest first, from page `startPage` on (100 per page; pull
+ * requests count too). `nextPage` is where a listing cut short by `maxPages` continues (with the same `since`), or
+ * null when it is complete.
  */
-export async function listOpenIssuesUpdatedSince(ctx: CallContext, repoId: number, since: Date, maxPages = 3) {
+export async function listOpenIssuesUpdatedSince(
+  ctx: CallContext,
+  repoId: number,
+  since: Date,
+  options: { startPage?: number; maxPages?: number } = {}
+) {
   const issues: GithubIssuePayload[] = []
-  for (let page = 1; page <= maxPages; page++) {
+  const first = Math.max(1, options.startPage ?? 1)
+  const last = first + (options.maxPages ?? 3) - 1
+  for (let page = first; page <= last; page++) {
     const batch =
       (await cachedGet<GithubIssuePayload[]>(ctx, `${repoPath(repoId)}/issues`, {
         state: 'open',
@@ -229,13 +237,13 @@ export async function listOpenIssuesUpdatedSince(ctx: CallContext, repoId: numbe
         page,
       })) ?? []
     issues.push(...batch)
-    if (batch.length < 100) return { issues, complete: true }
+    if (batch.length < 100) return { issues, nextPage: null }
   }
-  return { issues, complete: false }
+  return { issues, nextPage: last + 1 }
 }
 
 /** The repositories the installation token can reach (`GET /installation/repositories`); `complete` when all pages fit. */
-export async function listInstallationRepositories(ctx: CallContext, maxPages = 100) {
+export async function listInstallationRepositories(ctx: CallContext, maxPages = 1_000) {
   const repositories: { id: number; full_name: string; private?: boolean; visibility?: string }[] = []
   for (let page = 1; page <= maxPages; page++) {
     const data = await cachedGet<{ repositories?: typeof repositories }>(ctx, '/installation/repositories', {

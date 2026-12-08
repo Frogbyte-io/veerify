@@ -431,6 +431,20 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B2 review round 2 (Sol, 2026-12-08)
+
+- **Since cursor (S1):** a listing that does not fit in one sweep stores its `since` and the page to continue at
+  (`github_repo_connection.since_cursor`, migration `0096`, one page back for issues that moved meanwhile); the
+  watermark moves only once a listing is complete. The installation listing follows every page (up to 1,000).
+- **Per-connection watermark (S2):** only connections that could take every listed issue (still of the installation,
+  reaching the repository, importing automatically, Tasks on, allowed to share the content as listed), both when the
+  listing started and when the watermark is written, move on; the others keep theirs and list again.
+- **Stricter visibility (S3):** the since sweep applies the stricter of the visibility read before and after the listing,
+  and only connections whose confirmation covers the first one are listed at all.
+- **Failed batches (S4)** write their retry state under the link's locks, only while the link is still where it was.
+- **Renames (S5)** from the installation listing apply only where the stored name is still the one read before
+  listing; a delivery's newer name stays.
+
 ## 07B2 review round 1 (Sol, 2026-12-08)
 
 - **Since sweep visibility (R1):** the repository's visibility is read again after the listing and applied with it; a
@@ -444,8 +458,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   (deliveries, relink, unlink).
 - **Watermark (R5):** `since_swept_at` moves only after every listed issue was applied by an active installation, under
   the repository lock and the installation row, and only for connections still of that installation and reachable.
-- **Pagination (R6):** the since listing is read oldest first; one cut short moves the watermark to its last issue and
-  the next sweep continues there. The installation listing follows up to 100 pages.
+- **Pagination (R6):** the since listing is read oldest first and continued across sweeps (round 2, S1).
 - **Fair polling (R7):** Tasks-off projects are filtered before the limit; links are taken never-looked-at first, then by
   `next_read_at` (open issues are due "now" after each look, so the longest waiting come first).
 - **Read on open (R8):** queued only when no read is pending, so an op that is running or backing off is left alone.
