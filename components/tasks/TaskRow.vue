@@ -69,7 +69,9 @@
             :class="{ 'text-muted-foreground line-through': task.status === 'done' }"
             :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
             >{{ task.title
-            }}<span class="ml-1 font-normal text-muted-foreground no-underline sm:hidden">{{ task.key }}</span></NuxtLink
+            }}<span class="ml-1 font-normal text-muted-foreground no-underline sm:hidden">{{
+              task.key
+            }}</span></NuxtLink
           >
           <span class="shrink-0 pt-0.5 text-xs text-muted-foreground sm:hidden" :title="task.updatedAt">{{ age }}</span>
         </div>
