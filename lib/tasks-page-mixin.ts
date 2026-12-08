@@ -36,6 +36,9 @@ const tasksPageMixin = {
       // Epic choices for filters and selects: { id, key, title, status }
       epics: [] as { id: string; key: string; title: string; status: string }[],
       epicsRequest: 0,
+      // The project's labels: { id, name, color, taskCount }, by name (none for personal tasks).
+      labels: [] as { id: string; name: string; color: string; taskCount: number }[],
+      labelsRequest: 0,
       ignoreProjectEvent: false,
       // Bumped by every bootstrap and on unmount: a load that is no longer the latest stops after its next await.
       bootstrapRun: 0,
@@ -53,6 +56,7 @@ const tasksPageMixin = {
     // loadEpics; this runs after the new project's load has started, so it must not invalidate that one.
     'project.id'(this: Host) {
       this.epics = []
+      this.labels = []
     },
   },
 
@@ -268,6 +272,26 @@ const tasksPageMixin = {
       } catch {
         // Tasks still work; a failed refresh keeps the choices already shown.
       }
+    },
+
+    async loadLabels(this: Host) {
+      if (!this.project?.id || this.isPersonal) return
+      const projectId = this.project.id
+      const request = ++this.labelsRequest
+      try {
+        const response: any = await $fetch(this.tasksApi('/labels'))
+        if (request === this.labelsRequest && this.project?.id === projectId) this.labels = response?.data || []
+      } catch {
+        // Tasks still work; a failed refresh keeps the labels already shown.
+      }
+    },
+
+    /** A label made from a picker: kept in the list (by name) until the next refresh. */
+    onLabelCreated(this: Host, label: { id: string; name: string; color: string }) {
+      if (this.labels.some((item: { id: string }) => item.id === label.id)) return
+      this.labels = [...this.labels, { taskCount: 0, ...label }].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      )
     },
 
     memberName(this: Host, userId: string | null): string {

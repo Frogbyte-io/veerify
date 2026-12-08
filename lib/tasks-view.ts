@@ -57,6 +57,28 @@ export function taskListParams(filters: TaskFilters, today?: string): Record<str
   return params
 }
 
+/**
+ * The list grouped by label: one group per label some task carries, by name, then "No label" last. A task with
+ * several labels is listed under each of them; tasks keep their order within a group.
+ */
+export function groupTasksByLabel<T extends { labels?: { id: string; name: string; color: string }[] }>(
+  tasks: T[]
+): { id: string; label: string; color: string | null; tasks: T[] }[] {
+  const byId = new Map<string, { id: string; label: string; color: string | null; tasks: T[] }>()
+  const unlabelled: T[] = []
+  for (const task of tasks) {
+    if (!task.labels?.length) unlabelled.push(task)
+    for (const label of task.labels ?? []) {
+      const group = byId.get(label.id) ?? { id: label.id, label: label.name, color: label.color, tasks: [] }
+      group.tasks.push(task)
+      byId.set(label.id, group)
+    }
+  }
+  const groups = [...byId.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
+  if (unlabelled.length) groups.push({ id: 'none', label: 'No label', color: null, tasks: unlabelled })
+  return groups
+}
+
 export function groupBoardColumns<T extends { status: TaskStatus; position: number }>(
   tasks: T[]
 ): Record<TaskStatus, T[]> {

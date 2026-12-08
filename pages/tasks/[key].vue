@@ -206,6 +206,28 @@
           @change="save({ recurrence: $event })"
         />
         <TaskReminders :api="taskApi" />
+        <div v-if="!isPersonal" class="space-y-1" data-testid="task-labels">
+          <span class="text-xs text-muted-foreground">Labels</span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <TaskLabelChip
+              v-for="label in task.labels"
+              :key="label.id"
+              :label="label"
+              removable
+              :disabled="busy"
+              @remove="removeLabel(label.id)"
+            />
+            <TaskLabelPicker
+              :labels="labels"
+              :selected="task.labels.map((label) => label.id)"
+              :api="tasksApi()"
+              :disabled="busy"
+              testid="task-label-picker"
+              @change="save({ labelIds: $event })"
+              @created="onLabelCreated"
+            />
+          </div>
+        </div>
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
@@ -321,7 +343,9 @@
       allow-personal
       :members="isPersonal ? [] : members"
       :epics="epics"
+      :labels="isPersonal ? null : labels"
       @created="onCreated"
+      @label-created="onLabelCreated"
     />
   </PageContainer>
 </template>
@@ -629,7 +653,7 @@ export default {
       if (this.notFound || this.redirecting) return
       // Who is looking decides whether "Move to personal" shows; the page works without it.
       if (!this.isPersonal) this.loadMe().catch(() => {})
-      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics()])
+      await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels()])
     },
 
     async fetchTask() {
@@ -689,6 +713,7 @@ export default {
       // Sections keep their own drafts, so they refresh right away.
       for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
       this.loadEpics()
+      this.loadLabels()
       this.refreshPending = true
       this.runPendingRefresh()
     },
@@ -814,6 +839,10 @@ export default {
 
     isAssigned(userId) {
       return (this.task?.assignees || []).some((person) => person.id === userId)
+    },
+
+    removeLabel(labelId) {
+      this.save({ labelIds: this.task.labels.map((label) => label.id).filter((id) => id !== labelId) })
     },
 
     toggleAssignee(userId) {

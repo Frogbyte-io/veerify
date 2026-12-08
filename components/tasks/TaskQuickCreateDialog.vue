@@ -74,6 +74,27 @@
             </select>
           </label>
 
+          <div v-if="labels && !isPersonal" class="space-y-1">
+            <p class="text-xs text-muted-foreground">Labels</p>
+            <div class="flex flex-wrap items-center gap-1.5" data-testid="task-create-labels">
+              <TaskLabelChip
+                v-for="label in chosenLabels"
+                :key="label.id"
+                :label="label"
+                removable
+                @remove="labelIds = labelIds.filter((id) => id !== label.id)"
+              />
+              <TaskLabelPicker
+                :labels="labels"
+                :selected="labelIds"
+                :api="`/api/tasks/projects/${projectId}`"
+                testid="task-create-label-picker"
+                @change="labelIds = $event"
+                @created="$emit('label-created', $event)"
+              />
+            </div>
+          </div>
+
           <div v-if="members.length && !isPersonal" class="space-y-1">
             <p class="text-xs text-muted-foreground">Assignees</p>
             <div class="flex flex-wrap gap-1.5">
@@ -128,8 +149,8 @@ const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
- * Quick-create: title, type, priority, status, due date, repeat, epic and assignees, then POST to the project's tasks, or to the
- * caller's personal tasks when "Personal" is picked (or `projectId` is `personal`).
+ * Quick-create: title, type, priority, status, due date, repeat, epic, labels and assignees, then POST to the
+ * project's tasks, or to the caller's personal tasks when "Personal" is picked (or `projectId` is `personal`).
  */
 export default {
   name: 'TaskQuickCreateDialog',
@@ -139,6 +160,10 @@ export default {
     members: { type: Array, default: () => [] },
     defaultStatus: { type: String, default: 'backlog' },
     epics: { type: Array, default: () => [] },
+    /** The project's labels; null hides the Labels field (pages that do not load them). */
+    labels: { type: Array, default: null },
+    /** Labels a new task starts with (e.g. the board's label filter). */
+    defaultLabelIds: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
@@ -151,7 +176,7 @@ export default {
     /** Links the new task to this Inbox conversation. */
     inboxConversationId: { type: String, default: '' },
   },
-  emits: ['update:open', 'created'],
+  emits: ['update:open', 'created', 'label-created'],
   data() {
     return {
       title: '',
@@ -159,6 +184,7 @@ export default {
       priority: 'none',
       status: this.defaultStatus,
       assigneeIds: [],
+      labelIds: [],
       epicId: '',
       dueDate: '',
       repeat: '',
@@ -174,6 +200,9 @@ export default {
   computed: {
     isPersonal() {
       return this.destination === 'personal'
+    },
+    chosenLabels() {
+      return (this.labels || []).filter((label) => this.labelIds.includes(label.id))
     },
   },
   watch: {
@@ -191,6 +220,7 @@ export default {
       this.priority = 'none'
       this.status = this.defaultStatus
       this.assigneeIds = []
+      this.labelIds = [...this.defaultLabelIds]
       this.dueDate = ''
       this.repeat = ''
       this.epicId = this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
@@ -214,7 +244,7 @@ export default {
       this.saving = true
       this.error = null
       try {
-        // Personal tasks have no assignees or epic.
+        // Personal tasks have no assignees, labels or epic.
         const response = await $fetch(`/api/tasks/projects/${this.destination}`, {
           method: 'POST',
           body: {
@@ -226,6 +256,7 @@ export default {
             ...(this.repeat ? { recurrence: { freq: this.repeat, interval: 1 } } : {}),
             ...(this.inboxConversationId ? { inboxConversationId: this.inboxConversationId } : {}),
             ...(this.isPersonal ? {} : { assigneeIds: this.assigneeIds }),
+            ...(this.isPersonal || !this.labelIds.length ? {} : { labelIds: this.labelIds }),
             ...(this.epicId && !this.isPersonal ? { epicId: this.epicId } : {}),
           },
         })

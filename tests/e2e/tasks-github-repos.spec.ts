@@ -104,7 +104,7 @@ test('an admin connects repositories from the picker, sets a label filter, moves
   })
   await login(page)
 
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('task-github-repos')
   await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
 
@@ -186,7 +186,7 @@ test('a repository removed from the app on GitHub shows Access lost', async ({ p
   })
   expect(delivered.status(), await delivered.text()).toBe(200)
 
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   const api = page.getByTestId(`task-github-repo-acme-${RUN}/api`)
   await expect(api.getByTestId('task-github-repo-access-lost')).toBeVisible({ timeout: 90_000 })
   const [connection] = await db
@@ -230,7 +230,7 @@ test('a project member sees the repositories but cannot change them', async ({ b
     })
     expect(connect.status()).toBe(403)
 
-    await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+    await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
     const card = page.getByTestId('task-github-repos')
     await expect(card.getByTestId(`task-github-repo-acme-${RUN}/api`)).toBeVisible({ timeout: 90_000 })
     await expect(card.getByTestId('task-github-repos-connect')).toHaveCount(0)
