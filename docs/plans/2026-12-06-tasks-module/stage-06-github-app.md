@@ -143,7 +143,9 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     repository GitHub does not list is 404. One App installation per GitHub account and one workspace per
     installation means a repository can only ever be connected inside one workspace.
   - The first connection of a repository becomes its default; making another one default moves the flag in one
-    transaction; disconnecting the default passes it to the oldest remaining connection.
+    transaction; disconnecting the default passes it to the oldest remaining connection. Defaults are per repository
+    of an installation: after a transfer to another GitHub account the repository id comes through another
+    installation, whose connections and default never touch the old ones; routing uses the delivering installation's.
   - Label filters match one label name, case-insensitively, trimmed.
   - `routeIssue(connections, labels)`: label-filter matches in connection order (`created_at`, then `id`), the
     first wins and the rest are returned for logging; otherwise the default; otherwise nobody. Connections of
@@ -256,7 +258,7 @@ development if you want to try it locally). Never commit any of these values.
 3. Installation tokens are only minted from server-side rows, scoped to one installation (and repositories when
    given) and never persisted → unit tests in 06A Task 2.
 4. (06B) A repository can only be connected when an installation of the project's own workspace lists it; exactly
-   one default per repository survives concurrent edits.
+   one default per repository of an installation survives concurrent edits.
 5. (06C) Existing GitHub users sign in to the same Veerify user; no plaintext OAuth token remains after the backfill.
 
 ---
@@ -336,7 +338,8 @@ test `tests/github-app-config.test.ts`.
   `github_installation` row it was found in; cascade, so disconnecting the installation in Workspace settings removes
   its connections), `repo_id` (GitHub's numeric id), `repo_full_name` (display; Stage 07 refreshes renames),
   `label_filter` (null = none), `is_default`, `access_lost_at`, `created_by_user_id`, timestamps. Unique
-  `(project_id, repo_id)`; partial unique `(repo_id) where is_default` (one default per repository).
+  `(project_id, repo_id)`; partial unique `(installation_row_id, repo_id) where is_default` (one default per
+  repository of an installation).
 - **No `position` and no `auto_import` yet.** Connection order is creation order (`created_at`, then `id`), which is
   what routing needs. `auto_import` arrives with Stage 07, which uses it; a toggle that does nothing is not shown.
 - **Trust:** the client sends only a GitHub repository id. The server lists the repositories of every installation

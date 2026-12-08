@@ -84,8 +84,9 @@ export const githubInstallationState = pgTable('github_installation_state', {
 
 /**
  * A GitHub repository connected to a project (Stage 06B, `server/services/github/repos.ts`). Found through the
- * installation row it came from; one default project per repository (the partial unique index). Routing of issues
- * to projects: `server/services/github/routing.ts`.
+ * installation row it came from; one default project per repository of an installation (the partial unique index:
+ * a repository transferred to another GitHub account comes through another installation, with defaults of its own).
+ * Routing of issues to projects: `server/services/github/routing.ts`.
  */
 export const githubRepoConnection = pgTable(
   'github_repo_connection',
@@ -115,7 +116,7 @@ export const githubRepoConnection = pgTable(
   (table) => ({
     projectRepoIdx: uniqueIndex('github_repo_connection_project_repo_idx').on(table.projectId, table.repoId),
     defaultIdx: uniqueIndex('github_repo_connection_default_idx')
-      .on(table.repoId)
+      .on(table.installationRowId, table.repoId)
       .where(sql`${table.isDefault}`),
     repoIdx: index('github_repo_connection_repo_idx').on(table.repoId),
     installationIdx: index('github_repo_connection_installation_idx').on(table.installationRowId),

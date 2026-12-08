@@ -310,11 +310,11 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
 
   it('routes issues by label filter, then the default, skipping lost access and Tasks off', async () => {
     // acme/web: proj has filter "Area: Web", other is the default.
-    await expect(resolveIssueProject(repo.web, ['area: web'])).resolves.toMatchObject({
+    await expect(resolveIssueProject(inst.mine, repo.web, ['area: web'])).resolves.toMatchObject({
       connection: { projectId: fx.proj.id },
       reason: 'label',
     })
-    await expect(resolveIssueProject(repo.web, ['bug'])).resolves.toMatchObject({
+    await expect(resolveIssueProject(inst.mine, repo.web, ['bug'])).resolves.toMatchObject({
       connection: { projectId: fx.other.id },
       reason: 'default',
     })
@@ -323,7 +323,7 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
       .update(githubRepoConnection)
       .set({ accessLostAt: new Date() })
       .where(and(eq(githubRepoConnection.repoId, repo.web), eq(githubRepoConnection.projectId, fx.proj.id)))
-    await expect(resolveIssueProject(repo.web, ['area: web'])).resolves.toMatchObject({ reason: 'default' })
+    await expect(resolveIssueProject(inst.mine, repo.web, ['area: web'])).resolves.toMatchObject({ reason: 'default' })
     // A connection without access cannot take the default from one that has it.
     const [lost] = await listConnections(fx.proj.id)
     await expect(updateConnection(proj(), fx.ownerId, lost.id, { isDefault: true })).rejects.toMatchObject({
@@ -347,13 +347,16 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
       .update(project)
       .set({ settings: { tasksEnabled: false } })
       .where(eq(project.id, fx.other.id))
-    await expect(resolveIssueProject(repo.web, ['bug'])).resolves.toMatchObject({ connection: null, reason: null })
+    await expect(resolveIssueProject(inst.mine, repo.web, ['bug'])).resolves.toMatchObject({
+      connection: null,
+      reason: null,
+    })
     await db
       .update(project)
       .set({ settings: { tasksEnabled: true } })
       .where(eq(project.id, fx.other.id))
 
-    await expect(resolveIssueProject(base + 999, ['bug'])).resolves.toMatchObject({ connection: null })
+    await expect(resolveIssueProject(inst.mine, base + 999, ['bug'])).resolves.toMatchObject({ connection: null })
   })
 
   it('refuses label and default changes while the installation is suspended, but allows disconnecting', async () => {
@@ -383,5 +386,76 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await disconnectRepository(proj(), fx.ownerId, mine.id)
     expect(await connectionsOf(repo.web)).toHaveLength(0)
     await expect(disconnectRepository(proj(), fx.ownerId, mine.id)).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('keeps defaults apart for the same repository id under two installations (a transferred repository)', async () => {
+    const moved = base + 30
+    // The other workspace's two Tasks projects; its owner (the outsider) is their admin.
+    const theirsA = { id: randomUUID(), organizationId: fx.otherOrgId }
+    const theirsB = { id: randomUUID(), organizationId: fx.otherOrgId }
+    await db.insert(project).values(
+      [theirsA, theirsB].map((item, index) => ({
+        ...item,
+        name: `Theirs ${index}`,
+        slug: `gh-repos-theirs-${index}-${base}`,
+        settings: { tasksEnabled: true },
+      }))
+    )
+    try {
+      // Connected through `mine` first: proj is the default, other is not.
+      repos[inst.mine].push({ id: moved, full_name: 'acme/moved' })
+      fakeGithub()
+      const oldDefault = await connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: moved })
+      const oldOther = await connectRepository(config, { project: other(), userId: fx.ownerId, repoId: moved })
+      expect([oldDefault.isDefault, oldOther.isDefault]).toEqual([true, false])
+
+      // Transferred to the account of `theirs`: the same repository id now comes through that installation.
+      repos[inst.mine] = repos[inst.mine].filter((item) => item.id !== moved)
+      repos[inst.theirs].push({ id: moved, full_name: 'other/moved' })
+      const a = await connectRepository(config, { project: theirsA, userId: fx.outsiderId, repoId: moved })
+      expect(a).toMatchObject({ isDefault: true, defaultElsewhere: false })
+      const b = await connectRepository(config, { project: theirsB, userId: fx.outsiderId, repoId: moved })
+      expect(b).toMatchObject({ isDefault: false, defaultElsewhere: true })
+
+      // Making B the default moves the flag only among the new installation's connections.
+      await expect(updateConnection(theirsB, fx.outsiderId, b.id, { isDefault: true })).resolves.toMatchObject({
+        isDefault: true,
+      })
+      const defaults = (await connectionsOf(moved)).filter((row) => row.isDefault).map((row) => row.projectId)
+      expect(defaults.sort()).toEqual([fx.proj.id, theirsB.id].sort())
+      expect((await listConnections(fx.proj.id)).find((item) => item.repoId === moved)).toMatchObject({
+        isDefault: true,
+        defaultElsewhere: false,
+      })
+      expect((await listConnections(fx.other.id)).find((item) => item.repoId === moved)).toMatchObject({
+        isDefault: false,
+        defaultElsewhere: true,
+      })
+      expect((await listConnections(theirsA.id))[0]).toMatchObject({ isDefault: false, defaultElsewhere: true })
+
+      // Each installation's issues go to its own default.
+      await expect(resolveIssueProject(inst.theirs, moved, ['bug'])).resolves.toMatchObject({
+        connection: { projectId: theirsB.id },
+        reason: 'default',
+      })
+      await expect(resolveIssueProject(inst.mine, moved, ['bug'])).resolves.toMatchObject({
+        connection: { projectId: fx.proj.id },
+        reason: 'default',
+      })
+
+      // Disconnecting the new default hands the flag to A, never to a connection of the old installation.
+      await disconnectRepository(theirsB, fx.outsiderId, b.id)
+      const after = await connectionsOf(moved)
+      expect(
+        after
+          .filter((row) => row.isDefault)
+          .map((row) => row.projectId)
+          .sort()
+      ).toEqual([fx.proj.id, theirsA.id].sort())
+    } finally {
+      repos[inst.theirs] = repos[inst.theirs].filter((item) => item.id !== moved)
+      await db.delete(githubRepoConnection).where(eq(githubRepoConnection.repoId, moved))
+      await db.delete(project).where(inArray(project.id, [theirsA.id, theirsB.id]))
+    }
   })
 })

@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
-import { githubRepoConnection } from '~/server/database/schema/github'
+import { githubInstallation, githubRepoConnection } from '~/server/database/schema/github'
 import { isModuleEnabled } from '~/lib/modules'
 
 /**
@@ -43,10 +43,12 @@ export function routeIssue<T extends RoutableConnection>(connections: T[], label
 }
 
 /**
- * Routes an issue of repository `repoId`: loads its connections in connection order, leaves out connections whose
- * repository access was lost and projects with Tasks off, and applies `routeIssue`.
+ * Routes an issue of repository `repoId` delivered by GitHub installation `installationId` (the webhook's): loads the
+ * repository's connections through that installation in connection order, leaves out connections whose repository
+ * access was lost and projects with Tasks off, and applies `routeIssue`. Connections of the same repository id under
+ * another installation (before a transfer to another GitHub account) never take its issues.
  */
-export async function resolveIssueProject(repoId: number, labels: string[]) {
+export async function resolveIssueProject(installationId: number, repoId: number, labels: string[]) {
   const rows = await db
     .select({
       id: githubRepoConnection.id,
@@ -57,7 +59,14 @@ export async function resolveIssueProject(repoId: number, labels: string[]) {
     })
     .from(githubRepoConnection)
     .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
-    .where(and(eq(githubRepoConnection.repoId, repoId), isNull(githubRepoConnection.accessLostAt)))
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        eq(githubInstallation.installationId, installationId),
+        eq(githubRepoConnection.repoId, repoId),
+        isNull(githubRepoConnection.accessLostAt)
+      )
+    )
     .orderBy(asc(githubRepoConnection.createdAt), asc(githubRepoConnection.id))
   const open = rows.filter((row) => isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled'))
   return routeIssue(

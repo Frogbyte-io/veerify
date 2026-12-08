@@ -192,17 +192,31 @@ export async function listConnections(projectId: string): Promise<ConnectionDto[
     .where(eq(githubRepoConnection.projectId, projectId))
     .orderBy(asc(githubRepoConnection.createdAt), asc(githubRepoConnection.id))
   const repoIds = [...new Set(rows.map((row) => row.repoId))]
+  // Defaults are per repository of an installation: the same repository id under another installation (transferred
+  // to another GitHub account) has defaults of its own.
   const defaults = new Set(
     repoIds.length
       ? (
           await db
-            .select({ repoId: githubRepoConnection.repoId })
+            .select({ installationRowId: githubRepoConnection.installationRowId, repoId: githubRepoConnection.repoId })
             .from(githubRepoConnection)
             .where(and(inArray(githubRepoConnection.repoId, repoIds), eq(githubRepoConnection.isDefault, true)))
-        ).map((row) => row.repoId)
+        ).map((row) => defaultKey(row))
       : []
   )
-  return rows.map((row) => toDto(row, defaults.has(row.repoId)))
+  return rows.map((row) => toDto(row, defaults.has(defaultKey(row))))
+}
+
+function defaultKey(row: { installationRowId: string; repoId: number }): string {
+  return `${row.installationRowId}:${row.repoId}`
+}
+
+/** The connections that share `row`'s default: the same repository through the same installation. */
+function sameRepository(row: { installationRowId: string; repoId: number }) {
+  return and(
+    eq(githubRepoConnection.installationRowId, row.installationRowId),
+    eq(githubRepoConnection.repoId, row.repoId)
+  )
 }
 
 function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): ConnectionDto {
@@ -263,7 +277,12 @@ async function connectListedRepository(
     const [currentDefault] = await tx
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)
-      .where(and(eq(githubRepoConnection.repoId, repo.repoId), eq(githubRepoConnection.isDefault, true)))
+      .where(
+        and(
+          sameRepository({ installationRowId: repo.installation.id, repoId: repo.repoId }),
+          eq(githubRepoConnection.isDefault, true)
+        )
+      )
     const [row] = await tx
       .insert(githubRepoConnection)
       .values({
@@ -336,11 +355,11 @@ export async function updateConnection(
       fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')
     }
     if (changes.isDefault && !connection.isDefault) {
-      // Clear the old default first: the partial unique index allows one per repository.
+      // Clear the old default first: the partial unique index allows one per repository of an installation.
       await tx
         .update(githubRepoConnection)
         .set({ isDefault: false, updatedAt: now })
-        .where(and(eq(githubRepoConnection.repoId, connection.repoId), eq(githubRepoConnection.isDefault, true)))
+        .where(and(sameRepository(connection), eq(githubRepoConnection.isDefault, true)))
     }
     const [row] = await tx
       .update(githubRepoConnection)
@@ -356,7 +375,7 @@ export async function updateConnection(
       : await tx
           .select({ id: githubRepoConnection.id })
           .from(githubRepoConnection)
-          .where(and(eq(githubRepoConnection.repoId, row.repoId), eq(githubRepoConnection.isDefault, true)))
+          .where(and(sameRepository(row), eq(githubRepoConnection.isDefault, true)))
     return toDto(row, Boolean(repoDefault))
   })
 }
@@ -374,7 +393,7 @@ export async function disconnectRepository(
     const [next] = await tx
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)
-      .where(and(eq(githubRepoConnection.repoId, connection.repoId), ne(githubRepoConnection.id, connection.id)))
+      .where(and(sameRepository(connection), ne(githubRepoConnection.id, connection.id)))
       .orderBy(asc(githubRepoConnection.createdAt), asc(githubRepoConnection.id))
       .limit(1)
     if (next) {
