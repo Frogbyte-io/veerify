@@ -494,13 +494,14 @@ async function mayCreateFromDelivery(tx: Tx, issue: GithubIssuePayload, repo: Re
 }
 
 /**
- * The issue moved somewhere its task cannot follow. It still has that task (one task per issue), so its new address
- * is reserved: the destination's `opened` (whose node id may differ) never imports it as a second task.
+ * A transferred issue keeps its one task, so the address it has no task at is reserved: the new address when the task
+ * stayed behind (the destination's `opened`, whose node id may differ, imports nothing), the old address when the task
+ * followed (a late delivery from there imports nothing). Tied to the link: it lasts as long as the link does.
  */
 async function reserveTransferredIssue(
   tx: Tx,
   sourceLinkId: string,
-  issue: GithubIssuePayload,
+  issue: Pick<GithubIssuePayload, 'number' | 'node_id' | 'updated_at'>,
   repo: Pick<Repository, 'id'>
 ) {
   await tx.insert(githubIssueMarker).values({
@@ -573,6 +574,14 @@ async function transferLink(
     await reserveTransferredIssue(tx, link.id, moved.issue, moved.repo)
     return breakLink(tx, ctx, link, access, sender, 'transferred', to)
   }
+  // The issue left its old address with its task: a late delivery from there (whose node id may differ from the new
+  // one) must not import it as a second task. The reservation lasts as long as the link.
+  await reserveTransferredIssue(
+    tx,
+    link.id,
+    { number: link.issueNumber!, node_id: link.issueNodeId!, updated_at: moved.issue.updated_at },
+    { id: link.repoId }
+  )
   const now = new Date()
   await tx
     .update(taskGithubIssue)

@@ -689,6 +689,20 @@ describe('GitHub inbound sync (real Postgres)', () => {
         .where(eq(githubRepoConnection.id, destination.id))
     })
 
+    it('a late delivery from the old address of an issue that moved with a new node id imports nothing', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const moved = newIssue({ assignees: [member], title: issue.title })
+      await issuesEvent('transferred', issue, repo.web, { changes: { new_issue: moved, new_repository: repo.moved } })
+      expect((await linkOf(moved))?.repoId).toBe(repo.moved.id)
+      const before = (await tasksInProjects()).length
+      // Late, import-eligible, from where the issue was (its old node id, no longer linked).
+      await issuesEvent('assigned', next(issue), repo.web)
+      await issuesEvent('edited', next(issue), repo.web)
+      expect((await tasksInProjects()).length).toBe(before)
+      expect(await linkOf(issue)).toBeNull()
+    })
+
     it('ignores a late delivery from the old address of an issue that kept its node id when it moved', async () => {
       const issue = newIssue({ assignees: [member] })
       await issuesEvent('opened', issue)
