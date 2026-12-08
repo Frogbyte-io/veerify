@@ -510,7 +510,9 @@ async function applyIssueState(
   const changedTask = updated !== existing
   const key = formatTaskKey((await spaceInfo(space))?.key ?? '', existing.number)
   const ref = { id: existing.id, key, title: updated!.title }
-  const closedOnGithub = apply.open === false
+  // Closed on GitHub since the last state applied (open in the snapshot, closed now), also when the task was already
+  // Done here and the merge just converged. An echo of a close Veerify pushed (07B) finds the snapshot closed already.
+  const closedOnGithub = link.snapOpen && !remote.open
   ctx.after.push(async () => {
     if (changedTask) await publishTasksChanged(space)
     if (added.length) await notifyTaskAssigned({ task: ref, projectId, assigneeIds: added, actor: notifyAs })

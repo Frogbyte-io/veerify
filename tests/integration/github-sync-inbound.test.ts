@@ -419,6 +419,32 @@ describe('GitHub inbound sync (real Postgres)', () => {
         )
       expect(after.map((post) => post.status).sort()).toEqual(['completed', 'completed'])
     })
+
+    it('completes the linked feedback when the task was already Done here before GitHub closed the issue', async () => {
+      issue = next(issue, { state: 'open', state_reason: 'reopened' })
+      await deliver('issues', { action: 'reopened', issue, repository: repo.web, sender: member })
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { status: 'done' })
+      const postId = randomUUID()
+      await db
+        .insert(feedback)
+        .values({
+          id: postId,
+          projectId: fx.proj.id,
+          productId: fx.productIds.proj,
+          title: 'Later post',
+          status: 'open',
+        })
+      await db.insert(taskFeedbackLink).values({ taskId, feedbackId: postId })
+      issue = next(issue, { state: 'closed', state_reason: 'not_planned' })
+      await deliver('issues', { action: 'closed', issue, repository: repo.web, sender: member })
+      const [post] = await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, postId))
+      expect(post.status).toBe('closed')
+      // A redelivered close (same state) changes nothing more.
+      await db.update(feedback).set({ status: 'open' }).where(eq(feedback.id, postId))
+      await deliver('issues', { action: 'closed', issue, repository: repo.web, sender: member })
+      const [again] = await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, postId))
+      expect(again.status).toBe('open')
+    })
   })
 
   describe('deleted, transferred and renamed', () => {
