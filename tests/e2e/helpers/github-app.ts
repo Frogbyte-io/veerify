@@ -120,9 +120,28 @@ export async function startFakeGithubApi(repositories: Record<number, FakeReposi
     }
     send(404, { message: 'Not Found' })
   })
-  await new Promise<void>((resolve) => server.listen(E2E_GITHUB.apiPort, '127.0.0.1', resolve))
-  return server
+  // The server under test has one GitHub API address, so specs that need the fake take turns: while another worker's
+  // spec holds the port, wait for it (call this from a hook with `FAKE_GITHUB_WAIT_MS` of timeout to spare).
+  const deadline = Date.now() + FAKE_GITHUB_WAIT_MS
+  for (;;) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(E2E_GITHUB.apiPort, '127.0.0.1', () => {
+          server.off('error', reject)
+          resolve()
+        })
+      })
+      return server
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
 }
+
+/** How long `startFakeGithubApi` waits for another spec to release the fake API's port. */
+export const FAKE_GITHUB_WAIT_MS = 5 * 60_000
 
 export function stopFakeGithubApi(server: Server | null) {
   return new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))

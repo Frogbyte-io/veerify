@@ -5,7 +5,13 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { project } from '../../server/database/schema/feedback'
 import { githubInstallation, githubRepoConnection, githubWebhookDelivery } from '../../server/database/schema/github'
 import { db } from './helpers/db'
-import { requireFakeGithubApp, signGithubWebhook, startFakeGithubApi, stopFakeGithubApi } from './helpers/github-app'
+import {
+  FAKE_GITHUB_WAIT_MS,
+  requireFakeGithubApp,
+  signGithubWebhook,
+  startFakeGithubApi,
+  stopFakeGithubApi,
+} from './helpers/github-app'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
@@ -55,6 +61,8 @@ function connectionsOf(projectIdToRead: string) {
 }
 
 test.beforeAll(async () => {
+  // Another GitHub spec may hold the fake API for a while (startFakeGithubApi waits for it).
+  test.setTimeout(FAKE_GITHUB_WAIT_MS + 60_000)
   fakeGithub = await startFakeGithubApi({
     [installationId]: [
       { id: repo.web, full_name: `acme-${RUN}/web`, private: true },
@@ -111,6 +119,8 @@ test('an admin connects repositories from the picker, sets a label filter, moves
   // The picker lists the installation's repositories, read from (fake) GitHub, and searches them.
   await card.getByTestId('task-github-repos-connect').click()
   await expect(page.getByTestId(`task-github-picker-acme-${RUN}/api`)).toBeVisible()
+  // Automatic import is asked first, nothing preselected.
+  await page.getByTestId('task-github-picker-auto-no').check()
   await page.getByTestId('task-github-picker-search').fill('web')
   await expect(page.getByTestId(`task-github-picker-acme-${RUN}/api`)).toHaveCount(0)
   await page.getByTestId(`task-github-picker-acme-${RUN}/web`).click()
@@ -125,7 +135,7 @@ test('an admin connects repositories from the picker, sets a label filter, moves
 
   // The second project connects the same repository (not the default) and takes the default over.
   const second = await page.request.post(`/api/tasks/projects/${secondProjectId}/github/connections`, {
-    data: { repoId: repo.web },
+    data: { repoId: repo.web, autoImport: false },
   })
   expect(second.status(), await second.text()).toBe(201)
   expect((await second.json()).data.isDefault).toBe(false)
@@ -147,7 +157,7 @@ test('an admin connects repositories from the picker, sets a label filter, moves
 
   // A repository id the workspace's installations do not list is refused.
   const foreign = await page.request.post(`/api/tasks/projects/${projectId}/github/connections`, {
-    data: { repoId: 987654321 },
+    data: { repoId: 987654321, autoImport: false },
   })
   expect(foreign.status()).toBe(404)
 })
@@ -157,12 +167,12 @@ test('a repository removed from the app on GitHub shows Access lost', async ({ p
   await login(page)
   // The second project is the default for both repositories, so this project's connections are not.
   const elsewhere = await page.request.post(`/api/tasks/projects/${secondProjectId}/github/connections`, {
-    data: { repoId: repo.api },
+    data: { repoId: repo.api, autoImport: false },
   })
   expect(elsewhere.status(), await elsewhere.text()).toBe(201)
   for (const repoId of [repo.api, repo.web]) {
     const created = await page.request.post(`/api/tasks/projects/${projectId}/github/connections`, {
-      data: { repoId },
+      data: { repoId, autoImport: false },
     })
     expect(created.status(), await created.text()).toBe(201)
     expect((await created.json()).data.isDefault).toBe(false)
@@ -226,7 +236,7 @@ test('a project member sees the repositories but cannot change them', async ({ b
     await login(page, { email: member.email, password: member.password })
     expect((await page.request.get(`/api/tasks/projects/${projectId}/github/repositories`)).status()).toBe(403)
     const connect = await page.request.post(`/api/tasks/projects/${projectId}/github/connections`, {
-      data: { repoId: repo.web },
+      data: { repoId: repo.web, autoImport: false },
     })
     expect(connect.status()).toBe(403)
 

@@ -37,15 +37,55 @@
         </Button>
       </div>
 
+      <div
+        v-else-if="canManage && unanswered.length"
+        class="mb-4 space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
+        data-testid="task-github-auto-banner"
+      >
+        <p class="text-sm font-medium">Choose whether issues are imported automatically</p>
+        <p class="text-xs text-muted-foreground">
+          Open issues that come to this project and are assigned to someone who can open it can become tasks by
+          themselves. Until you choose, nothing is imported from these repositories.
+        </p>
+        <div
+          v-for="connection in unanswered"
+          :key="connection.id"
+          class="flex flex-wrap items-center justify-between gap-2"
+          :data-testid="`task-github-auto-banner-${connection.repoFullName}`"
+        >
+          <span class="text-sm">Import issues from {{ connection.repoFullName }} automatically?</span>
+          <span class="flex gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              :disabled="busy !== null"
+              data-testid="task-github-auto-banner-yes"
+              @click="setAutoImport(connection, true)"
+            >
+              Yes
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              :disabled="busy !== null"
+              data-testid="task-github-auto-banner-no"
+              @click="setAutoImport(connection, false)"
+            >
+              No
+            </Button>
+          </span>
+        </div>
+      </div>
+
       <p
-        v-else-if="connections.length === 0"
+        v-if="!isLoading && !error && connections.length === 0"
         class="py-4 text-center text-sm text-muted-foreground"
         data-testid="task-github-repos-empty"
       >
         No repository connected to this project yet.
       </p>
 
-      <ul v-else class="divide-y rounded-md border">
+      <ul v-else-if="!isLoading && !error" class="divide-y rounded-md border">
         <li
           v-for="connection in connections"
           :key="connection.id"
@@ -98,6 +138,35 @@
               </Button>
             </div>
           </div>
+          <div
+            v-if="canManage"
+            class="flex flex-wrap items-center gap-2"
+            :data-testid="`task-github-repo-auto-${connection.repoFullName}`"
+          >
+            <span class="text-xs text-muted-foreground">Import assigned issues automatically</span>
+            <span class="inline-flex overflow-hidden rounded-md border" role="group" aria-label="Automatic import">
+              <button
+                v-for="choice in autoChoices"
+                :key="String(choice.value)"
+                type="button"
+                :disabled="busy !== null"
+                :aria-pressed="connection.autoImport === choice.value"
+                :class="[
+                  'px-2.5 py-1 text-xs transition-colors',
+                  connection.autoImport === choice.value
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                ]"
+                :data-testid="`task-github-repo-auto-${choice.value ? 'yes' : 'no'}`"
+                @click="setAutoImport(connection, choice.value)"
+              >
+                {{ choice.label }}
+              </button>
+            </span>
+          </div>
+          <p v-else class="text-xs text-muted-foreground" data-testid="task-github-repo-auto">
+            {{ autoImportText(connection) }}
+          </p>
           <p v-if="connection.accessLost" class="text-xs text-destructive">
             The repository was removed from the GitHub app's access. Add it back on GitHub to route its issues again.
           </p>
@@ -136,6 +205,25 @@
             Repositories the GitHub accounts connected in Workspace settings give the Veerify app access to.
           </DialogDescription>
         </DialogHeader>
+        <fieldset class="space-y-2 rounded-md border p-3" data-testid="task-github-picker-auto">
+          <legend class="px-1 text-sm font-medium">Import issues assigned to project members automatically?</legend>
+          <p class="text-xs text-muted-foreground">
+            Open issues that come to this project and are assigned to someone who can open it become tasks by
+            themselves. You can change this later.
+          </p>
+          <div class="flex gap-4">
+            <label v-for="choice in autoChoices" :key="String(choice.value)" class="flex items-center gap-2 text-sm">
+              <input
+                v-model="pickerAutoImport"
+                type="radio"
+                name="task-github-auto-import"
+                :value="choice.value"
+                :data-testid="`task-github-picker-auto-${choice.value ? 'yes' : 'no'}`"
+              />
+              {{ choice.label }}
+            </label>
+          </div>
+        </fieldset>
         <Input v-model="search" placeholder="Search repositories" data-testid="task-github-picker-search" />
         <div class="max-h-[320px] overflow-y-auto">
           <div v-if="pickerLoading" class="space-y-2">
@@ -171,7 +259,8 @@
                 v-else
                 size="sm"
                 variant="outline"
-                :disabled="busy !== null"
+                :disabled="busy !== null || pickerAutoImport === null"
+                :title="pickerAutoImport === null ? 'Choose Yes or No for automatic import first' : undefined"
                 :data-testid="`task-github-picker-${repo.fullName}`"
                 @click="connect(repo)"
               >
@@ -241,12 +330,22 @@ export default {
       repositoriesRequest: 0,
       search: '',
       connecting: null,
+      /** The connect dialog's answer to the auto-import question; nothing is preselected. */
+      pickerAutoImport: null,
+      autoChoices: [
+        { value: true, label: 'Yes' },
+        { value: false, label: 'No' },
+      ],
     }
   },
 
   computed: {
     api() {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
+    },
+    /** Connections made before automatic import existed, still waiting for an admin's choice. */
+    unanswered() {
+      return this.connections.filter((connection) => connection.autoImport === null)
     },
     filteredRepositories() {
       const query = this.search.trim().toLowerCase()
@@ -303,6 +402,7 @@ export default {
     openPicker() {
       this.pickerOpen = true
       this.search = ''
+      this.pickerAutoImport = null
       this.loadRepositories()
     },
 
@@ -323,11 +423,14 @@ export default {
     },
 
     async connect(repo) {
-      if (this.busy !== null) return
+      if (this.busy !== null || this.pickerAutoImport === null) return
       this.busy = 'connect'
       this.connecting = repo.repoId
       try {
-        await $fetch(`${this.api}/connections`, { method: 'POST', body: { repoId: repo.repoId } })
+        await $fetch(`${this.api}/connections`, {
+          method: 'POST',
+          body: { repoId: repo.repoId, autoImport: this.pickerAutoImport },
+        })
         toast.success(`Connected ${repo.fullName}`)
         this.pickerOpen = false
         await this.load({ keepDrafts: true })
@@ -362,6 +465,23 @@ export default {
         { labelFilter: label || null },
         label ? 'Label filter saved' : 'Label filter removed'
       )
+    },
+
+    setAutoImport(connection, autoImport) {
+      if (connection.autoImport === autoImport) return
+      return this.patch(
+        connection,
+        { autoImport },
+        autoImport
+          ? `Issues from ${connection.repoFullName} are imported automatically`
+          : `Issues from ${connection.repoFullName} are not imported automatically`
+      )
+    },
+
+    autoImportText(connection) {
+      if (connection.autoImport === true) return 'Imports issues assigned to project members automatically'
+      if (connection.autoImport === false) return 'Does not import issues automatically'
+      return 'Automatic import not chosen yet'
     },
 
     makeDefault(connection) {

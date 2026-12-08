@@ -229,6 +229,7 @@
             <span v-if="!assigneeChoices.length" class="text-xs text-muted-foreground">No members to assign</span>
           </div>
         </div>
+        <TaskGithubIssue v-if="task.github" :github="task.github" />
         <TaskInboxConversation v-if="task.inboxConversationId" :conversation-id="task.inboxConversationId" />
         <p v-if="isPersonal" class="text-xs text-muted-foreground" data-testid="task-personal-note">
           Personal: only you can see this task.
@@ -432,7 +433,8 @@ export default {
     },
     /** Only the creator or a project admin, and never a personal task. */
     canMoveToPersonal() {
-      if (!this.task || this.isPersonal) return false
+      // A task linked to a GitHub issue stays in its project (personal tasks never sync).
+      if (!this.task || this.isPersonal || this.task.github) return false
       return this.isAdmin || (Boolean(this.me?.id) && this.task.createdByUserId === this.me.id)
     },
     /**

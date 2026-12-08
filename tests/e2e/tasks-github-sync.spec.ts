@@ -1,0 +1,346 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import type { Server } from 'node:http'
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { and, eq, inArray } from 'drizzle-orm'
+import { account } from '../../server/database/schema/auth'
+import { project } from '../../server/database/schema/feedback'
+import {
+  githubInstallation,
+  githubRepoConnection,
+  githubWebhookDelivery,
+  taskGithubIssue,
+} from '../../server/database/schema/github'
+import { task, taskProjectSettings } from '../../server/database/schema/tasks'
+import { db } from './helpers/db'
+import {
+  FAKE_GITHUB_WAIT_MS,
+  requireFakeGithubApp,
+  signGithubWebhook,
+  startFakeGithubApi,
+  stopFakeGithubApi,
+} from './helpers/github-app'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import { deleteProjectViaApi } from './helpers/projects'
+import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+
+/**
+ * Stage 07A: GitHub issues become tasks. The auto-import question when connecting, the one-time banner for
+ * connections made before it, issues (signed, fake webhooks) appearing on the board, closing and deleting them on
+ * GitHub, the issue link on the task page and a paused link. GitHub is a local fake API
+ * (tests/e2e/helpers/github-app.ts); the installation is seeded in the database.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+const RUN = Date.now()
+const SLUG = `e2e-gh-sync-${RUN}`
+const installationId = randomInt(1e12, 2 ** 46)
+const repo = {
+  web: { id: installationId + 1, full_name: `acme-${RUN}/web` },
+  yes: { id: installationId + 2, full_name: `acme-${RUN}/legacy-yes` },
+  no: { id: installationId + 3, full_name: `acme-${RUN}/legacy-no` },
+}
+const memberGithubId = installationId + 50
+let nextIssue = 1
+
+let fakeGithub: Server | null = null
+let projectId = ''
+let member: WorkspaceMemberFixture | null = null
+const deliveryIds: string[] = []
+
+test.describe.configure({ mode: 'serial' })
+// Before anything else, and for filtered runs too: the server must be this run's, with the fake App.
+requireFakeGithubApp()
+
+async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
+  await loginViaProgrammaticPage(page, credentials)
+  const response = await page.request.post('/api/projects/active', { data: { projectId } })
+  expect(response.ok(), await response.text()).toBeTruthy()
+}
+
+async function deliver(request: APIRequestContext, event: string, payload: Record<string, unknown>) {
+  const body = JSON.stringify({ installation: { id: installationId }, ...payload })
+  const deliveryId = randomUUID()
+  deliveryIds.push(deliveryId)
+  const response = await request.post('/api/github/app/webhook', {
+    headers: {
+      'content-type': 'application/json',
+      'x-github-event': event,
+      'x-github-delivery': deliveryId,
+      'x-hub-signature-256': signGithubWebhook(body),
+    },
+    data: body,
+  })
+  expect(response.status(), await response.text()).toBe(200)
+}
+
+function issue(overrides: Record<string, unknown> = {}) {
+  const number = nextIssue++
+  return {
+    id: installationId + 1000 + number,
+    node_id: `I_e2e_${RUN}_${number}`,
+    number,
+    title: `Issue ${number} from GitHub`,
+    body: 'Reported on GitHub',
+    state: 'open',
+    labels: [{ name: 'type:bug' }],
+    assignees: [{ id: memberGithubId, login: 'e2e-member-gh' }],
+    updated_at: new Date(Date.now() + number * 1000).toISOString(),
+    ...overrides,
+  }
+}
+
+const sender = { id: memberGithubId, login: 'e2e-member-gh' }
+
+/** The key of the task linked to an issue, or null. */
+async function taskKeyOf(nodeId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ number: task.number, key: taskProjectSettings.key })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(eq(taskGithubIssue.issueNodeId, nodeId))
+  return row ? `${row.key}-${row.number}` : null
+}
+
+test.beforeAll(async () => {
+  // Another GitHub spec may hold the fake API for a while (startFakeGithubApi waits for it).
+  test.setTimeout(FAKE_GITHUB_WAIT_MS + 60_000)
+  fakeGithub = await startFakeGithubApi({ [installationId]: [repo.web, repo.yes, repo.no] })
+})
+
+test.afterAll(async ({ browser }) => {
+  await stopFakeGithubApi(fakeGithub)
+  const page = await browser.newPage()
+  try {
+    // Removing the installation removes its connections; the project's tasks go with the project.
+    await db.delete(githubInstallation).where(eq(githubInstallation.installationId, installationId))
+    if (deliveryIds.length) {
+      await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveryIds))
+    }
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    if (projectId) await deleteProjectViaApi(page.request, SLUG)
+  } finally {
+    await page.close()
+    if (member) await cleanupWorkspaceMember(member)
+  }
+})
+
+test('connecting asks about auto-import; assigned issues appear, close and break with GitHub', async ({ page }) => {
+  test.slow()
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const created = await page.request.post('/api/projects', { data: { name: `E2E GitHub Sync ${RUN}`, slug: SLUG } })
+  expect(created.status(), await created.text()).toBe(201)
+  projectId = (await created.json()).data.project.id
+  const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  const [row] = await db
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(eq(project.id, projectId))
+  await db.insert(githubInstallation).values({
+    id: randomUUID(),
+    organizationId: row.organizationId,
+    installationId,
+    accountId: installationId,
+    accountLogin: `acme-${RUN}`,
+    accountType: 'Organization',
+    repositorySelection: 'selected',
+  })
+  // A workspace member with a GitHub account: issues assigned to them on GitHub are theirs.
+  member = await createWorkspaceMember(page.request)
+  const now = new Date()
+  await db.insert(account).values({
+    id: randomUUID(),
+    accountId: String(memberGithubId),
+    providerId: 'github',
+    userId: member.userId,
+    createdAt: now,
+    updatedAt: now,
+  })
+  await login(page)
+
+  // The API refuses a connection without an answer.
+  const unanswered = await page.request.post(`/api/tasks/projects/${projectId}/github/connections`, {
+    data: { repoId: repo.web.id },
+  })
+  expect(unanswered.status()).toBe(400)
+
+  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  const card = page.getByTestId('task-github-repos')
+  await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
+  await card.getByTestId('task-github-repos-connect').click()
+  const connect = page.getByTestId(`task-github-picker-${repo.web.full_name}`)
+  await expect(connect).toBeDisabled()
+  await expect(page.getByTestId('task-github-picker-auto-yes')).not.toBeChecked()
+  await expect(page.getByTestId('task-github-picker-auto-no')).not.toBeChecked()
+  await page.getByTestId('task-github-picker-auto-yes').check()
+  await expect(connect).toBeEnabled()
+  await connect.click()
+  const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
+  await expect(web.getByTestId('task-github-repo-auto-yes')).toHaveAttribute('aria-pressed', 'true')
+  await expect(card.getByTestId('task-github-auto-banner')).toHaveCount(0)
+
+  // An issue opened on GitHub and assigned to the member becomes a task on the board.
+  const opened = issue()
+  await deliver(page.request, 'issues', { action: 'opened', issue: opened, repository: repo.web, sender })
+  const key = await taskKeyOf(opened.node_id)
+  expect(key).not.toBeNull()
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  const backlogCard = page.getByTestId('tasks-column-backlog').getByTestId(`task-card-${key}`)
+  await expect(backlogCard).toBeVisible({ timeout: 90_000 })
+  await expect(backlogCard.getByTestId('task-github-number')).toContainText(`#${opened.number}`)
+
+  // Closed on GitHub: the card moves to Done.
+  await deliver(page.request, 'issues', {
+    action: 'closed',
+    issue: {
+      ...opened,
+      state: 'closed',
+      state_reason: 'completed',
+      updated_at: new Date(Date.now() + 60_000).toISOString(),
+    },
+    repository: repo.web,
+    sender,
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-column-done').getByTestId(`task-card-${key}`)).toBeVisible({
+    timeout: 90_000,
+  })
+
+  // The task page links to the issue.
+  await page.goto(`/tasks/${key}`, { waitUntil: 'domcontentloaded' })
+  const section = page.getByTestId('task-github-issue')
+  await expect(section.getByTestId('task-github-issue-link')).toHaveAttribute(
+    'href',
+    `https://github.invalid/${repo.web.full_name}/issues/${opened.number}`,
+    { timeout: 90_000 }
+  )
+  await expect(section.getByTestId('task-github-sync')).toHaveText('Synced with GitHub.')
+  await expect(page.getByTestId('task-move-to-personal')).toHaveCount(0)
+
+  // Deleted on GitHub: the task stays, with the badge.
+  const doomed = issue()
+  await deliver(page.request, 'issues', { action: 'opened', issue: doomed, repository: repo.web, sender })
+  await deliver(page.request, 'issues', { action: 'deleted', issue: doomed, repository: repo.web, sender })
+  const doomedKey = await taskKeyOf(doomed.node_id)
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-card-${doomedKey}`).getByTestId('task-github-badge-broken')).toHaveText(
+    'Issue deleted',
+    { timeout: 90_000 }
+  )
+})
+
+test('a link whose repository lost access shows Not syncing', async ({ page }) => {
+  test.skip(!projectId, 'Needs the project from the first test')
+  await login(page)
+  const paused = issue()
+  await deliver(page.request, 'issues', { action: 'opened', issue: paused, repository: repo.web, sender })
+  const key = await taskKeyOf(paused.node_id)
+  await deliver(page.request, 'installation_repositories', {
+    action: 'removed',
+    installation: { id: installationId, repository_selection: 'selected' },
+    repositories_removed: [repo.web],
+  })
+  await page.goto(`/tasks/${key}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-github-sync')).toContainText('Not syncing', { timeout: 90_000 })
+  await expect(page.getByTestId('task-github-badge-not_syncing')).toBeVisible()
+  // Back on GitHub: syncing again.
+  await deliver(page.request, 'installation_repositories', {
+    action: 'added',
+    installation: { id: installationId, repository_selection: 'selected' },
+    repositories_added: [repo.web],
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-github-sync')).toHaveText('Synced with GitHub.', { timeout: 90_000 })
+})
+
+test('connections made before auto-import get a banner; the answer decides what is imported', async ({ page }) => {
+  test.skip(!projectId, 'Needs the project from the first test')
+  // Two connections as Stage 06B left them: no answer yet.
+  const [installation] = await db
+    .select({ id: githubInstallation.id })
+    .from(githubInstallation)
+    .where(eq(githubInstallation.installationId, installationId))
+  await db.insert(githubRepoConnection).values(
+    [repo.yes, repo.no].map((item) => ({
+      id: randomUUID(),
+      projectId,
+      installationRowId: installation.id,
+      repoId: item.id,
+      repoFullName: item.full_name,
+      isDefault: true,
+    }))
+  )
+  await login(page)
+
+  // Unanswered: nothing is imported.
+  const early = issue()
+  await deliver(page.request, 'issues', { action: 'opened', issue: early, repository: repo.yes, sender })
+  expect(await taskKeyOf(early.node_id)).toBeNull()
+
+  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  const banner = page.getByTestId('task-github-auto-banner')
+  await expect(banner).toBeVisible({ timeout: 90_000 })
+  await banner
+    .getByTestId(`task-github-auto-banner-${repo.yes.full_name}`)
+    .getByTestId('task-github-auto-banner-yes')
+    .click()
+  await expect(banner.getByTestId(`task-github-auto-banner-${repo.yes.full_name}`)).toHaveCount(0)
+  await banner
+    .getByTestId(`task-github-auto-banner-${repo.no.full_name}`)
+    .getByTestId('task-github-auto-banner-no')
+    .click()
+  await expect(banner).toHaveCount(0)
+  const answers = await db
+    .select({ repoId: githubRepoConnection.repoId, autoImport: githubRepoConnection.autoImport })
+    .from(githubRepoConnection)
+    .where(
+      and(
+        eq(githubRepoConnection.projectId, projectId),
+        inArray(githubRepoConnection.repoId, [repo.yes.id, repo.no.id])
+      )
+    )
+  expect(Object.fromEntries(answers.map((item) => [item.repoId, item.autoImport]))).toEqual({
+    [repo.yes.id]: true,
+    [repo.no.id]: false,
+  })
+
+  const yes = issue()
+  await deliver(page.request, 'issues', { action: 'opened', issue: yes, repository: repo.yes, sender })
+  expect(await taskKeyOf(yes.node_id)).not.toBeNull()
+  const no = issue()
+  await deliver(page.request, 'issues', { action: 'opened', issue: no, repository: repo.no, sender })
+  expect(await taskKeyOf(no.node_id)).toBeNull()
+})
+
+test('a project member sees the auto-import choice read-only and no banner', async ({ browser }) => {
+  test.skip(!projectId || !member, 'Needs the project and member from the first test')
+  await db
+    .update(githubRepoConnection)
+    .set({ autoImport: null })
+    .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.no.id)))
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  try {
+    await login(page, { email: member!.email, password: member!.password })
+    const change = await page.request.patch(`/api/tasks/projects/${projectId}/github/connections/${randomUUID()}`, {
+      data: { autoImport: true },
+    })
+    expect(change.status()).toBe(403)
+    await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+    const card = page.getByTestId('task-github-repos')
+    const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
+    await expect(web.getByTestId('task-github-repo-auto')).toHaveText(
+      'Imports issues assigned to project members automatically',
+      { timeout: 90_000 }
+    )
+    await expect(
+      card.getByTestId(`task-github-repo-${repo.no.full_name}`).getByTestId('task-github-repo-auto')
+    ).toHaveText('Automatic import not chosen yet')
+    await expect(card.getByTestId('task-github-auto-banner')).toHaveCount(0)
+    await expect(card.getByTestId('task-github-repo-auto-yes')).toHaveCount(0)
+  } finally {
+    await context.close()
+  }
+})
