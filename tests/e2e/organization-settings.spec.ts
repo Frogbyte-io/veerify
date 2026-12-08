@@ -6,6 +6,7 @@ const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
 const TEMP_ORG_SLUG_PREFIX = 'org-e2e-'
 const deploymentMode = process.env.APP_DEPLOYMENT_MODE || 'self-hosted'
+const STORAGE_DRIVER = process.env.STORAGE_DRIVER || 'local'
 
 test.setTimeout(60_000)
 
@@ -124,6 +125,8 @@ async function cleanupTemporaryOrganizations(request: APIRequestContext) {
 }
 
 test('owner can view, update, and delete the workspace from workspace settings', async ({ page }) => {
+  // It uploads a logo; like the other upload specs it runs in local storage mode only.
+  test.skip(STORAGE_DRIVER !== 'local', 'Logo upload e2e currently runs in local storage mode only')
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
 
   await cleanupTemporaryOrganizations(page.request)
