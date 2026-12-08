@@ -39,17 +39,15 @@ describe('GitHub issue links (real Postgres)', () => {
       accountType: 'Organization',
       repositorySelection: 'all',
     })
-    await db
-      .insert(task)
-      .values(
-        taskIds.map((id, index) => ({
-          id,
-          projectId: fx.proj.id,
-          number: index + 1,
-          title: `T${index}`,
-          position: index,
-        }))
-      )
+    await db.insert(task).values(
+      taskIds.map((id, index) => ({
+        id,
+        projectId: fx.proj.id,
+        number: index + 1,
+        title: `T${index}`,
+        position: index,
+      }))
+    )
   })
 
   afterAll(async () => {
