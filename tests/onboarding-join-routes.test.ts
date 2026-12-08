@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   principal: null as unknown,
   body: {} as unknown,
   params: {} as Record<string, string>,
+  requestHeaders: {} as Record<string, string>,
 }))
 
 const service = vi.hoisted(() => ({
@@ -44,6 +45,8 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
 )
 vi.stubGlobal('readBody', async () => state.body)
 vi.stubGlobal('getRouterParam', (_event: unknown, name: string) => state.params[name])
+vi.stubGlobal('getRequestURL', () => new URL('http://req.example/api/onboarding/join'))
+vi.stubGlobal('getHeader', (_event: unknown, name: string) => state.requestHeaders[name])
 
 vi.mock('~/server/utils/auth-middleware', () => ({
   requireInteractiveSession: async () => {
@@ -71,6 +74,7 @@ type Handler = (event: unknown) => Promise<{ success: boolean; data: unknown }>
 const load = async (path: string) => (await import(path)).default as Handler
 
 beforeEach(() => {
+  state.requestHeaders = {}
   state.body = {}
   state.params = {}
   for (const fn of [...Object.values(service), ...Object.values(context)]) fn.mockClear()
@@ -220,5 +224,39 @@ describe('with a browser session', () => {
     state.params = { id: 'inv-1' }
     await expect(handler({})).rejects.toMatchObject({ statusCode: 409, data: { code: 'EMAIL_ALREADY_IN_ORG' } })
     expect(context.setActiveOrganizationForSession).not.toHaveBeenCalled()
+  })
+})
+
+describe.each([
+  ['POST /api/onboarding/join', '~/server/api/onboarding/join.post', () => service.joinWorkspaceByDomain],
+  [
+    'POST /api/invitations/{id}/accept',
+    '~/server/api/invitations/[id]/accept.post',
+    () => service.acceptOrganizationInvitation,
+  ],
+])('cross-site defence on %s', (_label, path, write) => {
+  beforeEach(() => {
+    state.principal = { user: { id: 'u1', email: 'jane@acme.com', name: 'Jane' }, session: { id: 's1', userId: 'u1' } }
+    state.body = { slug: 'acme' }
+    state.params = { id: 'inv-1' }
+    write().mockClear()
+  })
+
+  it.each([
+    ['Sec-Fetch-Site cross-site', { 'sec-fetch-site': 'cross-site' }],
+    ['Sec-Fetch-Site same-site (a workspace subdomain)', { 'sec-fetch-site': 'same-site' }],
+    ['a foreign Origin', { origin: 'https://acme.veerify.example' }],
+  ])('returns 403 for %s without writing', async (_name, headers) => {
+    Object.assign(state.requestHeaders, headers)
+    const handler = await load(path)
+    await expect(handler({})).rejects.toMatchObject({ statusCode: 403 })
+    expect(write()).not.toHaveBeenCalled()
+  })
+
+  it('allows a same-origin request', async () => {
+    Object.assign(state.requestHeaders, { 'sec-fetch-site': 'same-origin', origin: 'http://req.example' })
+    const handler = await load(path)
+    await expect(handler({})).resolves.toMatchObject({ success: true })
+    expect(write()).toHaveBeenCalled()
   })
 })
