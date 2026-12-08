@@ -66,7 +66,7 @@ Decisions). Base: `stage-01a-core-api.md`, `stage-01b-core-ui.md`, `stage-02-col
   `createSuccessResponse(data)`; POST that creates returns 201.
 - Every route file has an `@openapi` block (tags `[Tasks]`, the cookie/API-key sentence, `security` list); then
   `yarn openapi:generate`; `yarn openapi:check` passes.
-- Schema changes only via `yarn db:generate` (next migration `0081`), then `yarn db:migrate`. Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (next migration `0084`), then `yarn db:migrate`. Never hand-edit SQL.
 - Options API only, `<Skeleton>` while loading, `components/ui` untouched, every UI workflow in Playwright.
 - Out of scope: due grouping, overdue, reminders, recurrence, following (Stage 05), GitHub, command palette,
   reordering views, a view as a project's default page.
@@ -268,7 +268,7 @@ is not null)`. Index `(organization_id, scope, project_id)`.
 Written against the 04A code; refine file details when 04B starts.
 
 - **B1 Dates.** `task.start_date`, `task.due_date` (`date`, nullable, mode string) and a check
-  `start_date <= due_date` when both are set (migration `0082`). `TaskDto.startDate` / `dueDate`; `createTaskSchema` /
+  `start_date <= due_date` when both are set (migration `0085`). `TaskDto.startDate` / `dueDate`; `createTaskSchema` /
   `updateTaskSchema` take `startDate` / `dueDate` (`calendarDate` or null) with a refine start ≤ due, and the service
   checks the stored pair on a one-sided patch (400 "The start date must be on or before the due date"). Activity
   `dates_changed`. Integration tests for start ≤ due on create, on a one-sided patch, and clearing.
