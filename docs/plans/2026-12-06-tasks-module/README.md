@@ -49,7 +49,7 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
 
 **08A has no GitHub dependency** and can be built alongside Stage 07, cut from `main` when it starts. **08B needs 07B**
-(the outbox and its `issue_labels` op kind), **07C** (the Repository settings dialog the mapping lives in) **and 08A**
+(the outbox and its `issue_labels` op kind), **07C** (the repository Settings modal the mapping lives in, and sync direction) **and 08A**
 (the labels it maps to).
 
 ## Open follow-ups
@@ -97,13 +97,13 @@ webhook receiver), 06B (repo connections, routing) and 06C (login on the App, en
 tables, auto-import, badges), 07B (outbound pushes as the acting user through an outbox, conflict detection and
 resolve dialog, the efficient reconcile job from `design.md`), 07C (pick-and-import page, feedback → task + issue on
 the App, migrating the old feedback integration's settings and links) and 07D (removing the old integration and
-`GITHUB_CLIENT_*` once the legacy report is empty; user decision 2026-12-08). 07C also adds a Repository settings
-dialog per connected repository (new-issue import Off / Assigned / All, status for new tasks, "Import issues…",
-routing label; decided 2026-12-08).
+`GITHUB_CLIENT_*` once the legacy report is empty; user decision 2026-12-08). 07C also gives each connected repository
+an "Import issues…" button and a Settings modal (sync direction two-way / one-way, new-issue import Off by default /
+Assigned / All, status for new tasks, routing label); connecting asks nothing about importing (decided 2026-12-08).
 
 **08 — Labels.** 08A: Tasks labels per project (name + colour), chips, a picker on the task page and in quick-create,
 a `labels` filter saved in views and group by label. 08B: a per-repository GitHub label ↔ Tasks label mapping in the
-Repository settings dialog, two-way for linked issues (only mapped labels), renames and deletes through the `label`
+repository Settings modal, two-way for linked issues (only mapped labels; inbound only on one-way repositories), renames and deletes through the `label`
 webhook (decided 2026-12-08).
 
 **Later (not planned in detail):** "Fixes VEER-123" pull request linking and automation, and copying images from

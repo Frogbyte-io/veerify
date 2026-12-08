@@ -18,7 +18,7 @@ integration moves onto the App and is then removed.
   - `issues` and `issue_comment` webhooks → tasks and comments: auto-import, field updates, comments, deleted and
     transferred issues, repository renames and transfers between installations;
   - GitHub state on the task DTO, card badges (conflict, unassigned, broken, not syncing), the issue link on the task
-    page; the auto-import question in the connect flow and the one-time banner for existing connections;
+    page; the auto-import question in the connect flow and the one-time banner for existing connections (both removed again by PR #160);
     `taskHasGithubLink` made real; delivery pruning.
 - **07B — outbound sync, conflicts and reconcile** (`agent/TASKS-07B-push`, stacked on 07A):
   - `github_sync_op` (a Postgres outbox) and its worker: field pushes, comment create / edit / delete, close on
@@ -30,11 +30,12 @@ integration moves onto the App and is then removed.
     that catches missed `opened` / `assigned` deliveries.
 - **07C — repository settings, import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked
   on 07B):
-  - a **Repository settings** dialog per connected repository (decided 2026-12-08): "Create tasks from new issues"
-    (Off / Assigned to project members / All issues; `auto_import` widened to a nullable enum), "Status for new tasks"
-    (Backlog / Todo), "Import issues…" and the routing label (renamed from "Label filter"); Stage 08B adds the label
-    mapping to the same dialog;
-  - the pick-and-import page, also opened from the dialog filtered to one repository, with "Select all matching";
+  - per connected repository (decided 2026-12-08, revised the same day): an **Import issues…** button and a
+    **Settings** modal with "Sync direction" (Two-way / One-way, new `sync_direction`), "Create tasks from new issues"
+    (Off by default / Assigned to project members / All issues; `auto_import` widened to an enum), "Status for new
+    tasks" (Backlog / Todo) and the routing label (renamed from "Label filter"); Stage 08B adds the label mapping to the
+    same modal. Connecting asks nothing about importing;
+  - the pick-and-import page, also opened from a repository row filtered to that repository, with "Select all matching";
   - feedback → GitHub on the App: a per-project choice of **task + GitHub issue** or **GitHub issue only**
     (`feedback_github_issue` for the latter), the manual action and auto-create; an issue closed on GitHub always
     completes its linked feedback;
@@ -93,8 +94,12 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   Existing 06B connections stay `null` and get a one-time banner in Tasks settings → repositories, for project admins
   ("Choose whether issues from acme/web are imported automatically", Yes / No per connection) until each is set; it can
   be changed later with the same control. Members see the choice read-only.
-  - **Widened in 07C** (decided 2026-12-08) into a nullable enum, `off` | `assigned` | `all` (Repository settings
-    below): `true` becomes `assigned`, `false` becomes `off`, `null` stays `null` and keeps the one-time banner.
+  - **Superseded (user decision 2026-12-08, later the same day):** connecting asks nothing about importing and new
+    connections start with import off. PR #160 removes the connect question and the one-time banner. 07C widens the
+    column into a not-null enum, `off` (default) | `assigned` | `all` (Repository settings below): `true` becomes
+    `assigned`, `false` and `null` become `off`.
+- **`github_repo_connection.sync_direction`** (07C, decided 2026-12-08): `two_way` (default) | `one_way`. One-way means
+  GitHub → Veerify only (Repository settings below).
 - **Default per installation + repository: not in 07A.** 06B (#146) makes the default unique per
   `(installation_row_id, repo_id)`, and `resolveIssueProject(installationId, repoId, labels)` routes only among the
   delivering installation's connections. 07A builds on both unchanged.
@@ -268,6 +273,11 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   so Stage 08B only fills in the push. It is a separate kind, not a field of `issue_push`, because label pushes use the
   add / remove label endpoints with the mapping's names and fail differently (a renamed or deleted label) from field
   pushes. 07B's `issue_push` keeps handling the `type:*` / `priority:*` labels as planned.
+- **Follow-up hook for one-way connections (07C, decided 2026-12-08):** 07B is built without `sync_direction`. 07C adds
+  the check in two places: `enqueueSyncOp` enqueues no push kind (`issue_push`, `issue_close`, `comment_push`,
+  `comment_delete`, `issue_labels`) for a link whose connection is `one_way`, and the worker re-checks at send time and
+  completes such an op as skipped. Reads (`issue_read`, `comments_read`, `repo_read`) are unaffected. See Repository
+  settings → Sync direction.
 
 ### Reconcile (07B, `tasks:github-reconcile`, every 10 minutes)
 
@@ -284,7 +294,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - A `null` node → `GET` by repository and number: 404 → `broken` (`not_found` / `deleted`), 301 or a different
   repository → the transfer rule above.
 - **"Since" sweep for missed deliveries:** per connected repository (with `auto_import` true; from 07C `assigned` or
-  `all`, the latter only for issues created after `auto_import_set_at`),
+  `all`, the latter only for issues created after `auto_import_set_at`; both directions),
   `GET /repos/{repo}/issues?state=open&since=<last sweep - 5 min>&sort=updated` (ETag) runs every unlinked issue
   through the same import rule as `opened` / `assigned`, and adopts `pending_create` links. This is what catches a missed `opened` or `assigned`.
 - Ops that are past due are retried by the same job; renames are refreshed from `GET /installation/repositories` once
@@ -304,62 +314,94 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - Import runs the same create-and-link code as auto-import, under the issue lock; a race with a webhook import ends
   with one task (unique constraint) and the second attempt reports "Already a task".
 - Project members can import (any member can create tasks); listing uses the installation token.
-- Opened from Repository settings with `?connection=<id>`: the repository filter starts on that connection. "Select all
-  matching" and the page-by-page import are described under Repository settings above. Imported tasks get the
+- Opened from a repository row's **Import issues…** button with `?connection=<id>`: the repository filter starts on
+  that connection. "Select all matching" and the page-by-page import are described under Repository settings below. Imported tasks get the
   connection's "Status for new tasks"; the button reads "Import" (not "Import to Backlog").
 
-### Repository settings (07C, decided 2026-12-08)
+### Repository settings (07C, decided 2026-12-08, revised the same day)
 
-The row of each connected repository in Tasks settings → GitHub gets a **Settings** button (project admins; members
-see the same dialog read-only) that opens a **Repository settings** dialog for that connection. The inline auto-import
-toggle and the inline label filter form leave the row; the row keeps the name, badges, Make default and Disconnect.
-The dialog builds on the card as it is after the repository multi-select picker (`agent/TASKS-github-repo-multiselect`)
-lands; it does not change the connect flow beyond the new choices below.
+**Connecting** asks nothing about importing (user decision): the connect dialog (multi-select, PR #160) only asks the
+sharing confirmation for private or internal repositories. New connections start with `auto_import = 'off'` and
+`sync_direction = 'two_way'`. PR #160 removes 07A's auto-import question and one-time banner; until 07C's migration the
+connect route stores `false`.
 
-- **Create tasks from new issues:** `Off` / `Assigned to project members` / `All issues`, stored in
-  `github_repo_connection.auto_import`, widened from a nullable boolean to a **nullable enum** (`off` | `assigned` |
-  `all`; `null` = not chosen yet, counts as off, keeps the one-time banner, which now offers the three choices). The
-  connect dialog asks the same three-way question (nothing preselected) and the connect route requires it.
-  - `assigned` is 07A's rule unchanged: an open, routed issue is imported the first time one of its assignees maps to
-    someone who can open the project (`opened`, `assigned`, `labeled`, `edited` and the since sweep re-check it).
-  - `all`: every open issue routed here is imported, assigned or not, but only issues **created after the setting was
-    last switched to `all`** (`auto_import_set_at`, written whenever `auto_import` changes). Without that cut-off an
-    `edited` or `labeled` delivery, or the since sweep, would import years-old issues one by one; existing issues are
-    brought in on purpose through "Import issues…". Routing changes (a routing label added, a transfer in) count like
-    `opened` for issues created after the cut-off.
-  - **Linked tasks always keep syncing**, whatever this setting says. The dialog says so under the choice: "Tasks
-    already linked to an issue keep syncing both ways. This only decides whether new issues become tasks."
-  - API: `autoImport` on the connect and PATCH routes takes `'off' | 'assigned' | 'all'`; `true` / `false` are still
-    accepted as `assigned` / `off` for one release (documented as deprecated in the OpenAPI block), so scripts using
-    personal keys keep working. The DTO returns the enum (or `null`).
-  - Migration: a new nullable text column is added with `yarn db:generate`, a `yarn db:generate --custom` migration
-    copies the values (`true` → `assigned`, `false` → `off`) and sets `auto_import_set_at = now()` for chosen rows, then
-    the old boolean is dropped by a third generated migration (the column ends up named `auto_import` again, enum
-    values checked by zod and a `CHECK` constraint). Same pattern as 06C's `0092` custom check.
-- **Status for new tasks:** `Backlog` (default) or `Todo`, `github_repo_connection.import_status` (not null, default
-  `backlog`). Every task created **from** an issue of this connection uses it: auto-import, the picker, "Select all
-  matching" and the since sweep. It never moves existing tasks, and it does not apply to issues created from a task
-  (that task already has a status). Positions go to the end of that column, as 07A does for Backlog.
-- **Import issues…:** a button in the dialog that opens the 07C picker (`/tasks/github/import?connection=<id>`) with
-  the repository filter set to this connection. Besides the per-row checkboxes the picker gets **Select all matching**:
-  it selects every importable issue matching the current filters and search (not only the loaded page), and "Import"
-  then walks GitHub's pages server-side in batches (50 issues per request, one request per batch from the page, so a
-  long import survives a slow GitHub and can be cancelled), showing a running count ("Imported 120 of about 340").
-  Issues that are already tasks or belong to another project are skipped and counted separately. It **never touches
-  existing tasks** (no field updates, no re-linking); it only creates tasks for unlinked issues, with the import rule's
-  status, under the issue lock like any import. "About" because the total is GitHub's search count, which can drift
-  while importing; the final count is exact.
-- **Routing label** (renamed from "Label filter"; same `label_filter` column, no data change): shown in the dialog
-  **only when two or more projects of the workspace use this repository** (`ConnectionDto.sharedRepository`, a boolean;
-  the other projects are never named), in its own section below the others, visually separate from Stage 08B's label
-  mapping, with the help text: "Issues with this GitHub label go to this project instead of the repository's default
-  project. Only matters when several projects use this repository." A connection that already has a routing label is
-  shown the field even when it is the only project left, so it can be cleared. The card's description is reworded to
-  match ("routing label" instead of "label filter").
-- **Who:** project admins change every setting (as for `autoImport` today); members can open the dialog read-only and
-  use "Import issues…" (any member can import, 07C picker rule). One PATCH route,
-  `PATCH /api/tasks/projects/[projectId]/github/connections/[connectionId]`, takes any subset of `autoImport`,
-  `importStatus`, `labelFilter`, `isDefault`, `confirmPrivate` (already the case for the existing fields).
+**Each connected repository row** in Tasks settings → GitHub keeps its name, badges, Make default and Disconnect, loses
+the inline auto-import toggle and label filter form, and gains two buttons:
+
+- **Import issues…** (every project member; any member can import, picker rule above): opens the 07C picker
+  (`/tasks/github/import?connection=<id>`) filtered to that repository. Besides the per-row checkboxes the picker gets
+  **Select all matching**: it selects every importable issue matching the current filters and search (not only the
+  loaded page), and "Import" then walks GitHub's pages server-side in batches (50 issues per request, one request per
+  batch from the page, so a long import survives a slow GitHub and can be cancelled), showing a running count
+  ("Imported 120 of about 340"). Issues that are already tasks or belong to another project are skipped and counted
+  separately. It **never touches existing tasks** (no field updates, no re-linking); it only creates tasks for unlinked
+  issues, with the connection's "Status for new tasks", under the issue lock like any import. "About" because the total
+  is GitHub's search count, which can drift while importing; the final count is exact.
+- **Settings**: a **modal** (`TaskGithubRepoSettings.vue`; a modal rather than an expandable row because there are
+  enough settings, and 08B adds a long label list). Project admins edit; members see it read-only. Sections, in order:
+  1. **Sync direction:** `Two-way` (default) or `One-way (GitHub → Veerify)`, stored in
+     `github_repo_connection.sync_direction` (`two_way` | `one_way`, not null, default `two_way`).
+     - One-way: GitHub changes keep updating linked tasks (fields, state, assignees, comments, and mapped labels in
+       08B). Nothing is pushed: no field edits, comments, Done / reopen, deletes or labels. The enqueue and send-time
+       checks are the 07B follow-up hook above.
+     - **Merge in one-way:** remote wins whenever it changed from the snapshot (applied, snapshot = remote, never a
+       conflict); local-only differences are never pushed.
+     - **Task page of a one-way linked task:** the synced fields (title, description, type, priority, assignees, and
+       mapped labels in 08B) are read-only with "Synced one-way from GitHub. Edit the issue on GitHub." Status stays
+       editable (Backlog / Todo / In progress / Review are local anyway; Done does not close the issue). New comments
+       stay in Veerify, marked "Not posted to GitHub (one-way sync)". See open questions A–B.
+     - **"Create GitHub issue" (decided):** only into two-way connections. The repository choice in the task page
+       action and in quick-create lists two-way connections only; with none, the action is disabled with "Only
+       repositories synced two-way can get new issues". The same holds for the feedback mode `task_and_issue` (its
+       repository must be two-way); `issue_only` works with either, since it only creates the issue and syncs its
+       state back.
+     - **Switching to one-way** (confirmation in the modal): pending push ops of the connection's links are deleted in
+       the same transaction under the repository lock (an op already being sent completes as skipped at the send-time
+       check); `pending` comment links whose push was dropped are deleted, so those comments are plain Veerify comments;
+       `issue_create` ops already queued are kept (someone asked for that issue). Open conflicts stay and are resolved
+       in the dialog without a push.
+     - **Switching to two-way** (confirmation): every link of the connection gets an `issue_read` with GitHub winning
+       for fields that differ, so edits made while one-way are not pushed by surprise; afterwards both sides sync
+       again. The confirmation says so. Comments written while one-way are not posted. See open question C.
+  2. **Create tasks from new issues:** `Off` (default) / `Assigned to project members` / `All issues`, stored in
+     `github_repo_connection.auto_import`, widened from the nullable boolean to a **not-null enum** (`off` |
+     `assigned` | `all`, default `off`). Works in both directions.
+     - `assigned` is 07A's rule unchanged: an open, routed issue is imported the first time one of its assignees maps
+       to someone who can open the project (`opened`, `assigned`, `labeled`, `edited` and the since sweep re-check it).
+     - `all`: every open issue routed here is imported, assigned or not, but only issues **created after the setting
+       was last switched to `all`** (`auto_import_set_at`, written whenever `auto_import` changes). Without that
+       cut-off an `edited` or `labeled` delivery, or the since sweep, would import years-old issues one by one;
+       existing issues are brought in on purpose through "Import issues…". Routing changes (a routing label added, a
+       transfer in) count like `opened` for issues created after the cut-off.
+     - **Linked tasks always keep syncing** (in the chosen direction), whatever this setting says. The modal says so
+       under the choice: "Tasks already linked to an issue keep syncing. This only decides whether new issues become
+       tasks."
+     - API: `autoImport` on the PATCH route takes `'off' | 'assigned' | 'all'`; `true` / `false` are still accepted as
+       `assigned` / `off` for one release (deprecated in the OpenAPI block), so scripts using personal keys keep
+       working. The connect route no longer requires it (optional, default `off`).
+     - Migration: a new text column is added with `yarn db:generate`, a `yarn db:generate --custom` migration copies
+       the values (`true` → `assigned`, `false` / `null` → `off`) and sets `auto_import_set_at = now()`, then the old
+       boolean is dropped by a third generated migration (the column ends up named `auto_import` again, values checked
+       by zod and a `CHECK` constraint). Same pattern as 06C's `0092` custom check. `sync_direction` and
+       `import_status` are plain generated columns with defaults.
+  3. **Status for new tasks:** `Backlog` (default) or `Todo`, `github_repo_connection.import_status` (not null,
+     default `backlog`). Every task created **from** an issue of this connection uses it: auto-import, the picker,
+     "Select all matching" and the since sweep. It never moves existing tasks, and it does not apply to issues created
+     from a task. Positions go to the end of that column, as 07A does for Backlog.
+  4. **Labels** (Stage 08B, `stage-08-labels.md`): the GitHub label ↔ Tasks label mapping.
+  5. **Routing label** (renamed from "Label filter"; same `label_filter` column, no data change): shown **only when
+     two or more projects of the workspace use this repository** (`ConnectionDto.sharedRepository`, a boolean; the
+     other projects are never named), last and visually separate from the label mapping, with the help text: "Issues
+     with this GitHub label go to this project instead of the repository's default project. Only matters when several
+     projects use this repository." A connection that already has a routing label is shown the field even when it is
+     the only project left, so it can be cleared. The card's description is reworded to match.
+
+- **API:** one PATCH route, `PATCH /api/tasks/projects/[projectId]/github/connections/[connectionId]` (project admins),
+  takes any subset of `syncDirection`, `autoImport`, `importStatus`, `labelFilter`, `isDefault`, `confirmPrivate`; the
+  DTO returns `syncDirection`, `autoImport`, `importStatus`, `sharedRepository`. Direction changes take the workspace
+  repository lock (`repo-lock.ts`) like other connection writes.
+- **Task DTO:** `github.syncDirection`, so the task page and card know a link is one-way (the card shows a small
+  "One-way" marker in the GitHub badge tooltip, not a new badge).
 
 ### Feedback on the App (07C)
 
@@ -367,8 +409,8 @@ lands; it does not change the connect flow beyond the new choices below.
   (`off` | `task_and_issue` | `issue_only`), `feedback_issue_connection_id` (a connection of this project; set null when
   it goes, which turns auto-create off with a warning in settings) and `feedback_auto_create` (bool). Shown in
   **Feedback settings → GitHub** (the existing tab, rebuilt on the App; project admins), which picks among the
-  project's repository connections or connects one through the 06B service (asking the auto-import question like
-  Tasks settings). "Task + GitHub issue" needs Tasks on (the option is disabled with a note otherwise); "GitHub issue
+  project's repository connections or connects one through the 06B service (asking nothing about importing, like
+  Tasks settings; `task_and_issue` needs a two-way connection). "Task + GitHub issue" needs Tasks on (the option is disabled with a note otherwise); "GitHub issue
   only" works with Tasks off: 06B's connect check accepts a Tasks-off project for this, and routing still skips
   Tasks-off projects, so no task is ever imported there.
 - **Manual action on a feedback post:** "Create task + issue" (design) in `task_and_issue` mode, "Create GitHub issue"
@@ -408,8 +450,8 @@ lands; it does not change the connect flow beyond the new choices below.
   reads):
   1. find `owner/repo` among the repositories of the project's workspace installations (`GET /installation/repositories`,
      like 06B; installation token);
-  2. connect it to the project if not connected (06B service; first connection becomes default; `auto_import` stays
-     `null`, so the banner asks the admin), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
+  2. connect it to the project if not connected (06B service; first connection becomes default; `auto_import` is `off`,
+     `sync_direction` `two_way`), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
      2026-12-08), `feedback_issue_connection_id`, `feedback_auto_create = auto_create_issues`. `auto_sync_status` is
      not carried over: closing always completes linked feedback now;
   3. for every old `github_issue_link`: resolve the issue (GraphQL by repository + number, batches of 25) and write a
@@ -578,17 +620,37 @@ To fix in 07B (where the reconcile can also repair what was left behind); 07A sh
 6. **Feedback status when an issue is auto-created — decided:** `open` → `in_progress` once the issue exists.
 7. **The old status label added on close — decided: dropped.**
 8. **`auto_import` — decided: a per-connection setting chosen explicitly** when a repository is connected (no silent
-   default); existing 06B connections get a one-time banner to choose.
+   default); existing 06B connections get a one-time banner to choose. **Superseded by 12.**
 9. **When 07D merges — decided:** when the production legacy report is empty, or the user accepts the rows it lists.
-10. **Repository settings — decided:** a dialog per connected repository (07C) with "Create tasks from new issues"
-    (Off / Assigned to project members / All issues; `auto_import` widened to a nullable enum, `null` keeps the
-    banner), "Status for new tasks" (Backlog default, or Todo), "Import issues…" (the picker filtered to the
-    repository, with "Select all matching"; never touches existing tasks), the label mapping (Stage 08B) and the routing
-    label (renamed from "Label filter", with help text, shown only when two or more projects use the repository). Linked
-    tasks always keep syncing whatever the new-issues setting says, and the dialog says so.
+10. **Repository settings — decided:** per connected repository (07C) "Import issues…" (the picker filtered to the
+    repository, with "Select all matching"; never touches existing tasks) and a Settings modal with "Create tasks from
+    new issues" (Off / Assigned to project members / All issues), "Status for new tasks" (Backlog default, or Todo), the
+    label mapping (Stage 08B) and the routing label (renamed from "Label filter", with help text, shown only when two or
+    more projects use the repository). Linked tasks always keep syncing whatever the new-issues setting says, and the
+    modal says so.
 11. **Labels — decided:** Tasks labels per project (Stage 08A) and a two-way GitHub label mapping per connection
     (Stage 08B, after 07B and 08A); 07B reserves the `issue_labels` op kind for it. See
     [stage-08-labels.md](stage-08-labels.md).
+12. **Importing is set per repository after connecting — decided (2026-12-08, later):** connecting asks nothing about
+    importing; new connections start with import off (PR #160 removes the question and the banner). Each repository
+    row has "Import issues…" and a Settings modal, which adds **Sync direction**: Two-way (default) or One-way (GitHub
+    → Veerify; nothing is pushed). "Create GitHub issue" only targets two-way repositories (recommended and recorded).
+
+## Open questions on one-way sync (recommendations, 2026-12-08)
+
+A. **Local edits on a one-way linked task:** recommended **read-only synced fields** (title, description, type,
+priority, assignees, mapped labels) with a note to edit on GitHub, status editable. The alternative, editable fields
+that GitHub overwrites on its next change, lets edits vanish later, which design.md rules out.
+B. **Comments on a one-way linked task:** recommended **allowed, kept in Veerify** with a "Not posted to GitHub" marker,
+like internal comments. Blocking them would stop the team discussing synced work in Veerify.
+C. **Pending pushes and divergence when switching direction:** recommended as planned: to one-way, **drop queued pushes
+for that connection** (an op in flight completes as skipped; queued `issue_create` kept; dropped pending comments
+stay local); to two-way, **GitHub wins** once through an `issue_read` per link, so nothing written while one-way is
+pushed by surprise. Both switches confirm in the modal with that wording.
+D. **Open conflicts when switching to one-way:** recommended **kept**, resolved in the dialog with "Use GitHub" or "Keep
+Veerify's (not sent to GitHub)". Clearing them automatically would drop a local edit without anyone choosing.
+E. **Feedback "task + GitHub issue" on a one-way repository:** recommended **refused** (the mode needs a two-way
+connection; settings explain why), since it creates issues from tasks. "Issue only" works with either direction.
 
 ## Global Constraints
 
@@ -757,26 +819,43 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
 
 # Part 07C — repository settings, import picker and feedback on the App (`agent/TASKS-07C-import-feedback`, stacked on 07B)
 
-### Task 0: Repository settings dialog
+### Task 0: Repository settings modal, sync direction and per-repository import
 
-**Files:** `server/database/schema/github.ts` (`auto_import` as an enum, `auto_import_set_at`, `import_status`),
-migrations (generated, one `--custom` for the value copy), `server/services/github/repos.ts` (`parseAutoImport`,
-`updateConnection`, `ConnectionDto.autoImport` enum, `importStatus`, `sharedRepository`),
-`server/services/github/sync-inbound.ts` (import rule per mode, the `all` cut-off, `import_status`), the connect and
-PATCH routes (OpenAPI: enum plus deprecated booleans), `components/tasks/TaskGithubRepos.vue` (row → Settings button;
-banner and connect dialog with three choices), `components/tasks/TaskGithubRepoSettings.vue` (the dialog); tests
-`tests/integration/github-repos.test.ts`, `tests/integration/github-sync-inbound.test.ts` (extended),
-`tests/e2e/tasks-github-repo-settings.spec.ts`.
+**Files:** `server/database/schema/github.ts` (`auto_import` as an enum, `auto_import_set_at`, `import_status`,
+`sync_direction`), migrations (generated, one `--custom` for the value copy), `server/services/github/repos.ts`
+(`parseAutoImport`, `updateConnection` incl. direction switches, `ConnectionDto.syncDirection` / `autoImport` enum /
+`importStatus` / `sharedRepository`), `server/services/github/outbox.ts` (`enqueueSyncOp` skips push kinds for
+one-way links; `dropPushOpsForConnection`), `server/services/github/sync-outbound.ts` (send-time direction check,
+completes as skipped; "Create GitHub issue" refuses one-way connections with 409 `ONE_WAY_SYNC`),
+`server/services/github/merge.ts` (`mergeIssue(..., { direction })`: remote wins, no conflicts in one-way),
+`server/services/github/sync-inbound.ts` (import rule per mode, the `all` cut-off, `import_status`),
+`server/services/tasks/tasks.ts` (`github.syncDirection`; refuse edits of synced fields on one-way linked tasks, 409
+`ONE_WAY_SYNC`), the connect and PATCH routes (OpenAPI), `components/tasks/TaskGithubRepos.vue` (row → Import
+issues… and Settings buttons; no import question, no banner), `components/tasks/TaskGithubRepoSettings.vue` (the
+modal), `pages/tasks/[key].vue` / `TaskMeta.vue` / `TaskComments.vue` (read-only fields and "Not posted to GitHub"),
+`TaskQuickCreateDialog.vue` (two-way repositories only); tests `tests/integration/github-repos.test.ts`,
+`tests/integration/github-sync-inbound.test.ts`, `tests/integration/github-sync-outbound.test.ts` (extended),
+`tests/github-merge.test.ts`, `tests/e2e/tasks-github-repo-settings.spec.ts`.
 
-- [ ] Integration: the migration maps `true` / `false` / `null`; `true` / `false` still accepted on the routes; `all`
-      imports an unassigned issue opened after the switch and not an older one that gets `edited` or `labeled`;
-      `assigned` behaves as in 07A; `off` and `null` import nothing while a linked issue still syncs; `import_status`
-      `todo` puts imported tasks in Todo (auto-import, picker); `sharedRepository` is true only with a second project's
-      connection of the same repository in the workspace; members cannot PATCH.
-- [ ] Playwright: an admin opens Repository settings, picks "All issues" and Todo, an issue opened on the fake GitHub
-      appears in Todo unassigned; the routing label section is hidden with one project and shown (with the help text)
-      after a second project connects the repository; "Import issues…" opens the picker filtered to the repository; a
-      member sees the dialog read-only.
+- [ ] Integration:
+  - connecting without `autoImport` stores `off` and `two_way`; the migration maps `true` / `false` / `null` to
+    `assigned` / `off` / `off`; `true` / `false` still accepted on PATCH;
+  - `all` imports an unassigned issue opened after the switch and not an older one that gets `edited` or `labeled`;
+    `assigned` behaves as in 07A; `off` imports nothing while a linked issue still syncs; `import_status` `todo`
+    puts imported tasks in Todo (auto-import, picker);
+  - one-way: a GitHub edit updates the task; a task edit of a synced field is 409; status changes and new comments
+    enqueue nothing; Done does not close the issue; a remote change wins over a local-only difference with no
+    conflict; "Create GitHub issue" into a one-way connection is 409 and quick-create lists only two-way ones;
+  - switching to one-way deletes queued push ops (keeps `issue_create`), an op claimed before the switch completes as
+    skipped at send time; switching to two-way queues `issue_read` per link and GitHub's values win; nothing is
+    pushed for edits made while one-way;
+  - `sharedRepository` is true only with a second project's connection of the same repository in the workspace;
+    members cannot PATCH.
+- [ ] Playwright: connecting asks only the sharing question; a repository row's Import issues… opens the picker
+      filtered to it; an admin opens Settings, picks "All issues" and Todo, an issue opened on the fake GitHub appears in
+      Todo unassigned; switching to One-way (confirmed) makes the task page's title read-only and a new comment shows
+      "Not posted to GitHub" while the fake issue is unchanged; the routing label section is hidden with one project and
+      shown (with the help text) after a second project connects the repository; a member sees the modal read-only.
 
 ### Task 1: Pick-and-import
 
@@ -790,7 +869,7 @@ banner and connect dialog with three choices), `components/tasks/TaskGithubRepoS
 - [ ] Tests: `connection` query filters to one repository; "Select all matching" imports page by page, counts
       created / skipped, can be cancelled between batches, and never updates an existing task.
 - [ ] Playwright: open the picker, filter "Unassigned", import two issues, they appear in Backlog and leave the list;
-      from Repository settings, "Select all matching" imports 60 fake issues over two batches with a running count.
+      from a repository row's Import issues…, "Select all matching" imports 60 fake issues over two batches with a running count.
 
 ### Task 2: Feedback → GitHub on the App (task + issue, or issue only)
 
@@ -826,7 +905,7 @@ script), `server/api/workspace/github/legacy.get.ts`, a migrate route for projec
 `components/feedback/settings/FeedbackSettingsGithub.vue`, the hook after installation link / repository changes;
 tests `tests/integration/github-legacy-migration.test.ts`.
 
-- [ ] Tests: a reachable repository becomes a connection (`auto_import` left `null`) with mode `issue_only` and
+- [ ] Tests: a reachable repository becomes a connection (`auto_import` `off`) with mode `issue_only` and
       auto-create carried over; old links become `feedback_github_issue` rows with their state and no tasks; a Tasks-off
       project migrates too; a missing issue is reported; unreachable repositories are reported and left working on the
       old integration; rerunning changes nothing; the old token is cleared; the old row stops auto-creating.

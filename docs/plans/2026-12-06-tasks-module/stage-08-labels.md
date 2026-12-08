@@ -15,8 +15,9 @@ linked issues, survives renames on GitHub and never touches a label nobody mappe
   merged Tasks branch) when it starts.
 - **08B — GitHub label mapping** (`agent/TASKS-08B-github-labels`, stacked on 07C after 08A merges into it, or on both
   rebased onto `main`): `github_label_mapping`, `task_github_issue.snap_labels`, the mapping section in 07C's
-  Repository settings dialog, two-way label sync for linked issues through 07B's `issue_labels` op kind, and the
-  `label` webhook for renames and deletes. Needs 07B (outbox, worker), 07C (the dialog it lives in) and 08A (labels).
+  Repository settings modal, label sync for linked issues through 07B's `issue_labels` op kind (two-way, or inbound only
+  on one-way connections), and the
+  `label` webhook for renames and deletes. Needs 07B (outbox, worker), 07C (the Settings modal it lives in, and `sync_direction`) and 08A (labels).
 
 **Tech Stack:** Nuxt 3 server (h3), Drizzle ORM + Postgres 17, zod v4, Nitro scheduled tasks, vitest (unit +
 `tests/integration` with a mocked `fetch`), Playwright with the local fake GitHub API (`tests/e2e/helpers/github-app.ts`),
@@ -32,8 +33,8 @@ the 07B / 07C plans.
    (`lower(name)`); managed in Tasks settings → Labels; shown as chips on cards and the task page; a label picker on the
    task page and in quick-create; a `labels` filter (any of / none) in `lib/task-views.ts`, so it is saved in views;
    optional group by label. No GitHub dependency.
-2. **GitHub label ↔ Tasks label mapping (08B, after 07B and 08A):** a mapping section in the Repository settings dialog
-   (07C) lists the repository's GitHub labels. `type:*`, `priority:*` and the routing label are shown as reserved. Per
+2. **GitHub label ↔ Tasks label mapping (08B, after 07B and 08A):** a mapping section ("Labels") in the repository's
+   Settings modal (07C) lists the repository's GitHub labels. `type:*`, `priority:*` and the routing label are shown as reserved. Per
    row: "Not mapped" / an existing project label / `Create label "X"` (copies GitHub's colour once). A bulk action "Map
    all by name (create missing)". Nothing is mapped by default.
 3. **Two-way for linked issues:**
@@ -46,6 +47,8 @@ the 07B / 07C plans.
    mapping is dropped (the Veerify label stays). Deleting a Veerify label drops its mappings; nothing is deleted on
    GitHub. Colours are only copied when a label is created from a GitHub label.
 5. **07B** reserves an `issue_labels` op kind so 08B plugs in (`stage-07-github-sync.md`, Outbound).
+6. **Sync direction (07C, revised 2026-12-08):** on a **one-way** connection label sync is inbound only: mapped labels
+   follow GitHub, nothing is pushed, and mapped labels are read-only on its linked tasks (unmapped labels stay free).
 
 ## Decisions (builder's call, recorded here)
 
@@ -150,8 +153,12 @@ the 07B / 07C plans.
   remote side of the label merge is applied to the task (add / remove `task_label_assignment` rows), activity
   `labels_changed` with `source: 'github'`. Imports (auto-import, picker, Select all matching) set the task's labels from
   the issue's mapped labels and the snapshot to them.
-- **Outbound:** adding or removing a label on a linked task enqueues `issue_labels` in the same transaction **only when
-  that label is mapped** for the link's connection. The worker (07B's pattern: issue lock, read task + snapshot,
+- **One-way connections:** inbound as above; `mergeLabels` takes the direction and lets remote win with nothing to
+  push; adding or removing a **mapped** label on a one-way linked task is refused (409 `ONE_WAY_SYNC`, the picker shows
+  those labels locked with "Synced one-way from GitHub"); unmapped labels can be changed freely. 07C's enqueue and
+  send-time checks already skip `issue_labels` for one-way links; 08B adds a test, not a second check.
+- **Outbound** (two-way connections only): adding or removing a label on a linked task enqueues `issue_labels` in the
+  same transaction **only when that label is mapped** for the link's connection. The worker (07B's pattern: issue lock, read task + snapshot,
   release, read the issue with ETag, merge, write, lock again, snapshot from the answer):
   - writes through GraphQL **`addLabelsToLabelable` / `removeLabelsFromLabelable` with the stored label node ids**, not
     the REST endpoints that take names. REST `POST /issues/{n}/labels` creates a missing label from a stale name; the
@@ -161,14 +168,14 @@ the 07B / 07C plans.
     mapping is dropped (as for `label.deleted`), the op completes;
   - only the mapped labels that differ are sent; type / priority labels stay with `issue_push`.
 - **`label` webhook** (`HANDLED_EVENTS` gains `label`; same installation checks and repository lock as 07A):
-  - `created`: nothing (the dialog lists labels live);
+  - `created`: nothing (the modal lists labels live);
   - `edited` with `changes.name`: `github_label_name` updated on mappings with that `github_label_id` on connections
     of the delivering installation's workspace; the Veerify label keeps its name; `color` changes are ignored;
   - `deleted`: those mappings are deleted and the id removed from `snap_labels`; the Veerify label and its task
     assignments stay.
   - The App's event subscriptions add `label` (`docs/github-app.md`: manifest and setup steps; it needs only the
     Metadata permission every App has, so existing installations are not asked to re-approve, but the App's settings
-    must tick the event). Without it, names are refreshed whenever the dialog lists labels, and pushes still work
+    must tick the event). Without it, names are refreshed whenever the modal lists labels, and pushes still work
     because they use node ids.
 - **Card badge:** none new. A push error shows through 07B's "Sync pending" with our text.
 
@@ -301,13 +308,14 @@ linked tasks); tests `tests/integration/github-sync-outbound.test.ts` (extended)
 - [ ] Tests: adding a mapped label sends one add with its node id and sets the snapshot from the answer; removing sends
       one remove; an unmapped label enqueues nothing; a burst of changes is one op; the echo `labeled` delivery changes
       nothing and records no activity; a `NOT_FOUND` node drops the mapping without retrying; the acting user's token is
-      used when present.
+      used when present; on a one-way connection no op is enqueued, a mapped label change is 409 and an inbound
+      `labeled` still applies.
 - [ ] Implement; commit `feat(github): mapped task labels reach the issue`.
 
 ### Task 4: Mapping UI
 
-**Files:** `components/tasks/TaskGithubLabelMapping.vue` (inside 07C's `TaskGithubRepoSettings.vue`, above the routing
-label section and visually separate from it: a `SettingsSection` "Labels" with one row per GitHub label: GitHub's
+**Files:** `components/tasks/TaskGithubLabelMapping.vue` (inside 07C's Settings modal `TaskGithubRepoSettings.vue`, above the
+routing label section and visually separate from it: a `SettingsSection` "Labels" with one row per GitHub label: GitHub's
 colour dot and name, a select "Not mapped" / project labels / `Create label "X"`, reserved rows disabled with their
 reason; "Map all by name (create missing)" with a confirmation that lists what will be created); tests
 `tests/e2e/tasks-github-labels.spec.ts`.
@@ -315,8 +323,8 @@ reason; "Map all by name (create missing)" with a confirmation that lists what w
 - [ ] Playwright (fake GitHub + signed webhooks): an admin maps `bug` by creating a label and maps `frontend` to an
       existing one; adding `bug` on GitHub to a linked issue shows the chip on the card; adding `frontend` on the task
       page adds it on the fake issue; an unmapped task label never appears there; renaming `bug` on GitHub keeps the
-      mapping (the dialog shows the new GitHub name, the chip keeps its name); "Map all by name" maps the rest;
-      `type:bug` is shown reserved.
+      mapping (the modal shows the new GitHub name, the chip keeps its name); "Map all by name" maps the rest;
+      `type:bug` is shown reserved; on a one-way repository the mapped chip is locked in the task page's picker.
 - [ ] Gates as in 08A plus `tests/e2e/tasks-github*.spec.ts`.
 
 ## Open questions (recommendations)
