@@ -197,6 +197,7 @@
 <script>
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { cachedActiveProject, loadActiveProject } from '~/lib/active-project'
+import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import { isModuleOffMessage } from '~/lib/changelog-editor'
 import { changelogEntryPath, rememberLastChangelogProject } from '~/lib/changelog-combined'
 import {
@@ -245,6 +246,11 @@ export default {
     canCreate() {
       return this.contextReady && !!this.project && this.disabledMessage === null
     },
+    /** The palette's New changelog entry does what the New entry button does. */
+    paletteCommands() {
+      if (!this.canCreate) return {}
+      return { handlers: { 'changelog.new': { run: () => this.openNewEntry() } } }
+    },
     isAdmin() {
       return this.project?.role === 'admin'
     },
@@ -289,9 +295,41 @@ export default {
 
   beforeUnmount() {
     if (import.meta.client) window.removeEventListener('veerify:active-project-changed', this.onActiveProjectChanged)
+    clearPageCommands(this)
+  },
+
+  watch: {
+    paletteCommands: {
+      handler(commands) {
+        setPageCommands(this, commands)
+      },
+      immediate: true,
+    },
+    // `?new=1` (the palette's New changelog entry from another page) once the page can create.
+    canCreate: { handler: 'openNewEntryFromQuery', immediate: true },
+    '$route.query.new': 'openNewEntryFromQuery',
   },
 
   methods: {
+    /** All projects: pick the project first; one project: the editor, for the product shown. */
+    openNewEntry() {
+      if (this.isAll) this.showNewEntry = true
+      else navigateTo(this.newEntryLink)
+    },
+
+    openNewEntryFromQuery() {
+      if (!this.canCreate || this.$route.query.new !== '1') return
+      // One project: the editor takes this URL's place, so Back doesn't come here and open it again.
+      if (!this.isAll) {
+        navigateTo(this.newEntryLink, { replace: true })
+        return
+      }
+      const query = { ...this.$route.query }
+      delete query.new
+      this.$router.replace({ query }).catch(() => {})
+      this.showNewEntry = true
+    },
+
     // The product picker reloads single-project switches itself; this covers every switch from or to All projects.
     async onActiveProjectChanged() {
       try {

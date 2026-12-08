@@ -6,6 +6,7 @@ import {
   mergeTaskDrafts,
   planFieldSave,
   reconcileDraftField,
+  rereadTaskPages,
   moveAnchors,
   parseTaskFilters,
   sortTasks,
@@ -180,5 +181,181 @@ describe('epic filter', () => {
     expect(taskListParams(filters)).toEqual({ epic: 'e1', board: '1' })
     expect(taskListParams(parseTaskFilters({ view: 'list', epic: 'none' }))).toEqual({ epic: 'none' })
     expect(parseTaskFilters({ epic: ['e1'] }).epic).toBe('')
+  })
+})
+
+describe('My tasks filters', () => {
+  it('start on assigned to me, grouped by project, and drop unknown values', async () => {
+    const { parseMyTaskFilters, myTaskFiltersToQuery } = await import('~/lib/tasks-view')
+    expect(parseMyTaskFilters({})).toEqual({ assignee: 'me', project: '', status: '', type: '', group: 'project' })
+    const parsed = parseMyTaskFilters({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
+    expect(parsed).toEqual({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
+    expect(parseMyTaskFilters({ assignee: 'u1', status: 'nope', group: 'due' })).toMatchObject({
+      assignee: 'me',
+      status: '',
+      group: 'project',
+    })
+    expect(myTaskFiltersToQuery(parseMyTaskFilters({}))).toEqual({})
+    expect(myTaskFiltersToQuery(parsed)).toEqual({
+      assignee: 'none',
+      project: 'p1',
+      status: 'todo',
+      type: 'bug',
+      group: 'status',
+    })
+  })
+
+  it('build the My tasks query with paging', async () => {
+    const { myTaskListParams, parseMyTaskFilters } = await import('~/lib/tasks-view')
+    expect(myTaskListParams(parseMyTaskFilters({}), 0)).toEqual({ assignee: 'me', limit: '100', offset: '0' })
+    expect(myTaskListParams(parseMyTaskFilters({ project: 'personal', status: 'done', type: 'task' }), 100)).toEqual({
+      assignee: 'me',
+      project: 'personal',
+      status: 'done',
+      type: 'task',
+      limit: '100',
+      offset: '100',
+    })
+  })
+})
+
+describe('grouping tasks across projects', () => {
+  const projects = [
+    { id: 'p1', name: 'Veerify', organizationName: 'Acme' },
+    { id: 'p2', name: 'App', organizationName: 'Beta' },
+  ]
+  const tasks = [
+    { id: 't1', projectId: 'p2', status: 'todo' },
+    { id: 't2', projectId: null, status: 'done' },
+    { id: 't3', projectId: 'p1', status: 'todo' },
+    { id: 't4', projectId: 'p2', status: 'backlog' },
+  ]
+
+  it('groups by project in project order, personal tasks first, empty projects left out', async () => {
+    const { groupTasksByProject } = await import('~/lib/tasks-view')
+    const groups = groupTasksByProject(tasks, projects)
+    expect(groups.map((g) => [g.id, g.label, g.tasks.map((t) => t.id)])).toEqual([
+      ['personal', 'Personal', ['t2']],
+      ['p1', 'Veerify · Acme', ['t3']],
+      ['p2', 'App · Beta', ['t1', 't4']],
+    ])
+    const oneWorkspace = groupTasksByProject(tasks.slice(0, 1), [{ id: 'p2', name: 'App', organizationName: 'Beta' }])
+    expect(oneWorkspace[0]!.label).toBe('App')
+  })
+
+  it('labels a project with its workspace only when the projects span workspaces', async () => {
+    const { projectLabelAmong } = await import('~/lib/tasks-view')
+    expect(projectLabelAmong(projects[0]!, projects)).toBe('Veerify · Acme')
+    expect(projectLabelAmong(projects[0]!, projects.slice(0, 1))).toBe('Veerify')
+    // Two workspaces with one name are still two workspaces.
+    const sameName = [
+      { name: 'Web', organizationId: 'o1', organizationName: 'Acme' },
+      { name: 'Web', organizationId: 'o2', organizationName: 'Acme' },
+    ]
+    expect(projectLabelAmong(sameName[0]!, sameName)).toBe('Web · Acme')
+  })
+
+  it('groups by status in board order', async () => {
+    const { groupTasksByStatus } = await import('~/lib/tasks-view')
+    expect(groupTasksByStatus(tasks).map((g) => [g.id, g.label, g.tasks.map((t) => t.id)])).toEqual([
+      ['backlog', 'Backlog', ['t4']],
+      ['todo', 'Todo', ['t1', 't3']],
+      ['done', 'Done', ['t2']],
+    ])
+  })
+
+  it('appends a page without duplicates', async () => {
+    const { appendTasks } = await import('~/lib/tasks-view')
+    expect(appendTasks([{ id: 'a' }, { id: 'b' }], [{ id: 'b' }, { id: 'c' }]).map((t) => t.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+  })
+})
+
+describe('task links', () => {
+  it('names the project of a project task and nothing for a personal one', async () => {
+    const { taskHref } = await import('~/lib/tasks-view')
+    expect(taskHref({ key: 'VEER-3', projectId: 'p1' }, '/tasks/mine')).toEqual({
+      path: '/tasks/VEER-3',
+      query: { project: 'p1', from: '/tasks/mine' },
+    })
+    expect(taskHref({ key: 'ME-2', projectId: null }, '/tasks/mine')).toEqual({
+      path: '/tasks/ME-2',
+      query: { from: '/tasks/mine' },
+    })
+  })
+
+  it('knows which paths are task views to go back to', async () => {
+    const { isTasksViewPath } = await import('~/lib/tasks-view')
+    for (const path of ['/tasks', '/tasks?view=list', '/tasks/personal', '/tasks/mine?assignee=none']) {
+      expect(isTasksViewPath(path), path).toBe(true)
+    }
+    for (const path of ['/tasks/VEER-1', '//evil.com', '/tasks/settings', 'https://x.test/tasks']) {
+      expect(isTasksViewPath(path), path).toBe(false)
+    }
+  })
+})
+
+describe('resolvedTaskLocation', () => {
+  it('stays put when the URL already names the current key and project', async () => {
+    const { resolvedTaskLocation } = await import('~/lib/tasks-view')
+    const found = { key: 'VEER-1', projectId: 'pB' }
+    expect(resolvedTaskLocation({ key: 'VEER-1', query: { project: 'pB' } }, found)).toBeNull()
+    // An unqualified key the server found in the active workspace needs no project.
+    expect(resolvedTaskLocation({ key: 'VEER-1', query: {} }, found)).toBeNull()
+    expect(resolvedTaskLocation({ key: 'ME-2', query: {} }, { key: 'ME-2', projectId: 'personal' })).toBeNull()
+  })
+
+  it('replaces the project when only the project changed (same key in another workspace)', async () => {
+    const { resolvedTaskLocation } = await import('~/lib/tasks-view')
+    expect(
+      resolvedTaskLocation(
+        { key: 'VEER-1', query: { project: 'pA', from: '/tasks/mine' } },
+        { key: 'VEER-1', projectId: 'pB' }
+      )
+    ).toEqual({ path: '/tasks/VEER-1', query: { project: 'pB', from: '/tasks/mine' } })
+  })
+
+  it('goes to the new key, naming its project, or none for a personal task', async () => {
+    const { resolvedTaskLocation } = await import('~/lib/tasks-view')
+    expect(resolvedTaskLocation({ key: 'ME-3', query: {} }, { key: 'VEER-9', projectId: 'pA' })).toEqual({
+      path: '/tasks/VEER-9',
+      query: { project: 'pA' },
+    })
+    expect(
+      resolvedTaskLocation(
+        { key: 'VEER-9', query: { project: 'pA', from: '/tasks' } },
+        { key: 'ME-4', projectId: 'personal' }
+      )
+    ).toEqual({ path: '/tasks/ME-4', query: { from: '/tasks' } })
+  })
+})
+
+describe('rereadTaskPages', () => {
+  const rows = Array.from({ length: 1200 }, (_, index) => ({ id: `t${index}` }))
+  const api = (calls: Array<[number, number]>) => async (offset: number, limit: number) => {
+    calls.push([offset, limit])
+    return { tasks: rows.slice(offset, offset + limit), projects: ['p'], hasMore: offset + limit < rows.length }
+  }
+
+  it('keeps a list extended past one page at its shown length', async () => {
+    const calls: Array<[number, number]> = []
+    const result = await rereadTaskPages(api(calls), 700, 100)
+    expect(calls).toEqual([
+      [0, 500],
+      [500, 200],
+    ])
+    expect(result.tasks.map((task) => task.id)).toEqual(rows.slice(0, 700).map((task) => task.id))
+    expect(result).toMatchObject({ projects: ['p'], hasMore: true })
+  })
+
+  it('reads at least the minimum and stops when the list ends', async () => {
+    const calls: Array<[number, number]> = []
+    expect((await rereadTaskPages(api(calls), 3, 100)).tasks).toHaveLength(100)
+    const short = await rereadTaskPages(async () => ({ tasks: rows.slice(0, 40), hasMore: false }), 600, 100)
+    expect(short).toMatchObject({ projects: [], hasMore: false })
+    expect(short.tasks).toHaveLength(40)
   })
 })

@@ -22,6 +22,12 @@
         <span>{{ formatDate(comment.createdAt) }}</span>
         <span v-if="isEdited(comment)">(edited)</span>
         <Badge v-if="comment.internal" variant="secondary" data-testid="task-comment-internal-badge">Internal</Badge>
+        <Badge
+          v-if="personalOwnerId && comment.author?.id !== personalOwnerId"
+          variant="outline"
+          data-testid="task-comment-earlier-badge"
+          >From before it was personal</Badge
+        >
         <span class="ml-auto flex gap-2">
           <button v-if="isOwn(comment)" type="button" class="hover:text-foreground" @click="startEdit(comment)">
             Edit
@@ -43,10 +49,11 @@
           v-model="editing.body"
           :members="members"
           aria-label="Edit comment"
+          :mention-note="mentionNote"
           testid="task-comment-edit-input"
         />
         <div class="flex items-center gap-3">
-          <label class="flex items-center gap-2 text-xs">
+          <label v-if="!personalOwnerId" class="flex items-center gap-2 text-xs">
             <Switch v-model="editing.internal" />
             Internal
           </label>
@@ -62,11 +69,13 @@
         v-model="draft"
         :members="members"
         :disabled="posting"
-        placeholder="Write a comment. Type @ to mention someone."
+        :mention-note="mentionNote"
+        :placeholder="personalOwnerId ? 'Write a note.' : 'Write a comment. Type @ to mention someone.'"
         testid="task-comment-input"
       />
       <div class="flex items-center justify-between gap-3">
-        <label class="flex items-center gap-2 text-xs text-muted-foreground">
+        <span v-if="personalOwnerId" />
+        <label v-else class="flex items-center gap-2 text-xs text-muted-foreground">
           <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
           Internal (never leaves Veerify)
         </label>
@@ -89,6 +98,9 @@ export default {
     api: { type: String, required: true },
     members: { type: Array, default: () => [] },
     canManage: { type: Boolean, default: false },
+    /** Set on a personal task: the owner. Other people's comments (from its project days) are marked. */
+    personalOwnerId: { type: String, default: '' },
+    mentionNote: { type: String, default: '' },
   },
   data() {
     return {

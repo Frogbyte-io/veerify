@@ -57,29 +57,40 @@ async function taskIdAt(
 
 /**
  * The task a key names for this caller, with its current key. `ME-n` is the caller's own personal task; any
- * other key is looked up among the projects of `organizationId`, which the caller must still belong to. A key the
+ * other key is looked up among the projects of `organizationId` (or in `options.projectId` only, when a link names
+ * the project), whose workspace the caller must still belong to. A key the
  * task left behind (moved between personal and a project) is followed to the task's current place, but only when
  * the caller can open it there, so an old key never tells anyone else where the task went.
  */
 export async function resolveTaskKey(
   userId: string,
   organizationId: string | null,
-  ref: string
+  ref: string,
+  options: { projectId?: string } = {}
 ): Promise<ResolvedTaskKey | null> {
   const parsed = parseTaskRef(ref)
   if (!parsed) return null
 
   let taskId: string | null
   if (parsed.key === PERSONAL_TASK_KEY) {
+    // A personal key is never in a project, so a link that names one leads nowhere.
+    if (options.projectId) return null
     taskId = await taskIdAt({ ownerUserId: userId }, parsed.number)
   } else {
-    // The session's workspace is only a hint: look in it only while the caller is still a member.
-    if (!organizationId || !(await getOrganizationRole(organizationId, userId))) return null
+    // A named project (a link that carries `?project=`) replaces the session's workspace: the key is looked up
+    // in that project only, which must still use it, in a workspace the caller still belongs to.
+    const scope = options.projectId
+      ? eq(taskProjectSettings.projectId, options.projectId)
+      : organizationId
+        ? eq(taskProjectSettings.organizationId, organizationId)
+        : null
+    if (!scope) return null
     const [settings] = await db
-      .select({ projectId: taskProjectSettings.projectId })
+      .select({ projectId: taskProjectSettings.projectId, organizationId: taskProjectSettings.organizationId })
       .from(taskProjectSettings)
-      .where(and(eq(taskProjectSettings.organizationId, organizationId), eq(taskProjectSettings.key, parsed.key)))
-    if (!settings) return null
+      .where(and(scope, eq(taskProjectSettings.key, parsed.key)))
+    // The workspace is only a hint: look in it only while the caller is still a member.
+    if (!settings || !(await getOrganizationRole(settings.organizationId, userId))) return null
     taskId = await taskIdAt({ projectId: settings.projectId }, parsed.number)
   }
   return taskId ? locateTaskFor(userId, taskId) : null

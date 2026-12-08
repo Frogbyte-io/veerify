@@ -3,6 +3,26 @@
     <PageHeader :title="task ? task.key : routeKey" :back-to="backTo" back-label="Back to tasks">
       <template #actions>
         <Button
+          v-if="task && isPersonal"
+          variant="outline"
+          :disabled="busy || moving"
+          data-testid="task-move-to-project"
+          @click="openMoveToProject"
+        >
+          <Icon name="lucide:folder-input" class="mr-2 h-4 w-4" />
+          Move to project
+        </Button>
+        <Button
+          v-if="task && canMoveToPersonal"
+          variant="outline"
+          :disabled="busy || moving"
+          data-testid="task-move-to-personal"
+          @click="openMoveToPersonal"
+        >
+          <Icon name="lucide:user-check" class="mr-2 h-4 w-4" />
+          Move to personal
+        </Button>
+        <Button
           variant="outline"
           class="text-destructive"
           :disabled="!task || busy"
@@ -61,9 +81,14 @@
           <TaskMentionTextarea
             id="task-description"
             v-model="draft.description"
-            :members="members"
+            :members="isPersonal ? [] : members"
+            :mention-note="mentionNote"
             textarea-class="min-h-[240px]"
-            placeholder="Add details, steps or acceptance criteria (markdown). Type @ to mention someone."
+            :placeholder="
+              isPersonal
+                ? 'Add details or steps (markdown).'
+                : 'Add details, steps or acceptance criteria (markdown). Type @ to mention someone.'
+            "
             testid="task-description"
             @blur="saveDescription"
           />
@@ -76,6 +101,7 @@
           />
         </div>
         <TaskFeedbackLinks
+          v-if="!isPersonal"
           ref="feedback"
           :api="taskApi"
           :project-id="project.id"
@@ -84,7 +110,14 @@
           @changed="refreshActivity"
         />
         <TaskLinks ref="links" :api="taskApi" />
-        <TaskComments ref="comments" :api="taskApi" :members="members" :can-manage="isAdmin" />
+        <TaskComments
+          ref="comments"
+          :api="taskApi"
+          :members="isPersonal ? [] : members"
+          :can-manage="isAdmin"
+          :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
+          :mention-note="mentionNote"
+        />
         <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
 
@@ -124,7 +157,7 @@
             </option>
           </select>
         </label>
-        <label class="block space-y-1">
+        <label v-if="!isPersonal" class="block space-y-1">
           <span class="text-xs text-muted-foreground">Epic</span>
           <select
             :value="task.epicId || ''"
@@ -140,7 +173,7 @@
             <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
           </select>
         </label>
-        <div class="space-y-1">
+        <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
             <button
@@ -163,6 +196,9 @@
             <span v-if="!assigneeChoices.length" class="text-xs text-muted-foreground">No members to assign</span>
           </div>
         </div>
+        <p v-if="isPersonal" class="text-xs text-muted-foreground" data-testid="task-personal-note">
+          Personal: only you can see this task.
+        </p>
         <p class="border-t pt-4 text-xs text-muted-foreground" data-testid="task-created">
           Created by {{ memberName(task.createdByUserId) || 'someone' }} · {{ formatDate(task.createdAt) }}
           <span v-if="task.completedAt" class="block">Done {{ formatDate(task.completedAt) }}</span>
@@ -186,11 +222,70 @@
       </DialogContent>
     </Dialog>
 
+    <Dialog :open="showMoveToProject" @update:open="!moving && (showMoveToProject = $event)">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle>Move to a project</DialogTitle>
+          <DialogDescription>
+            {{ moveTarget?.key }} gets the project's next key and its members can open it. Comments, links and activity
+            come along; the old key keeps working for you.
+          </DialogDescription>
+        </DialogHeader>
+        <Skeleton v-if="moveProjectsLoading" class="h-9 w-full" />
+        <p v-else-if="!moveProjects.length" class="text-sm text-muted-foreground">
+          No project with Tasks switched on that you can open.
+        </p>
+        <select
+          v-else
+          v-model="moveProjectId"
+          :class="selectClass"
+          aria-label="Project"
+          data-testid="task-move-project-select"
+        >
+          <option v-for="option in moveProjects" :key="option.id" :value="option.id">
+            {{ moveProjectLabel(option) }}
+          </option>
+        </select>
+        <DialogFooter>
+          <Button variant="outline" :disabled="moving" @click="showMoveToProject = false">Cancel</Button>
+          <Button
+            :disabled="moving || busy || !moveProjectId"
+            data-testid="task-move-confirm"
+            @click="moveTo(moveProjectId)"
+          >
+            <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            Move
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="showMoveToPersonal" @update:open="!moving && (showMoveToPersonal = $event)">
+      <DialogContent class="sm:max-w-[450px]">
+        <DialogHeader>
+          <DialogTitle>Move to your personal tasks</DialogTitle>
+          <DialogDescription data-testid="task-move-personal-warning">
+            Only you will see {{ moveTarget?.key }} afterwards: people in {{ project?.name }} lose access to it. Its
+            assignees, epic and feedback links are removed; comments stay.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" :disabled="moving" @click="showMoveToPersonal = false">Cancel</Button>
+          <Button :disabled="moving || busy" data-testid="task-move-confirm" @click="moveTo('personal')">
+            <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            Move to personal
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <TaskQuickCreateDialog
       v-if="project && task"
       v-model:open="showCreate"
       :project-id="project.id"
-      :members="members"
+      :project-name="project.name"
+      allow-personal
+      :members="isPersonal ? [] : members"
       :epics="epics"
       @created="onCreated"
     />
@@ -200,8 +295,10 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
+  PERSONAL_SPACE,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
   TASK_STATUSES,
@@ -212,9 +309,11 @@ import {
 import {
   finishFieldSave,
   isQuickCreateKey,
+  isTasksViewPath,
   mergeTaskDrafts,
   planFieldSave,
   reconcileDraftField,
+  resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
 
@@ -251,6 +350,18 @@ export default {
       epicSaving: false,
       // The task the open delete dialog is about, fixed when it opened.
       deleteTarget: null,
+      // Moving between personal tasks and a project: the task the open dialog is about, fixed when it opened.
+      moveTarget: null,
+      moving: false,
+      showMoveToProject: false,
+      showMoveToPersonal: false,
+      moveProjects: [],
+      moveProjectsLoading: false,
+      moveProjectId: '',
+      // The URL named a key the task left behind: the page is going to its current key.
+      redirecting: false,
+      // Route key this instance was created for (set in created).
+      pageKey: '',
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
       // Text edits still queued behind a save when the page left their task, by that task's epoch.
@@ -279,7 +390,84 @@ export default {
     /** Back to the view the task was opened from (with its filters), else the board. */
     backTo() {
       const from = this.$route.query.from
-      return typeof from === 'string' && /^\/tasks(\?|$)/.test(from) ? from : '/tasks'
+      if (typeof from === 'string' && isTasksViewPath(from)) return from
+      return this.isPersonal ? '/tasks/personal' : '/tasks'
+    },
+    mentionNote() {
+      return this.isPersonal ? "Personal tasks can't mention people. Move it to a project first." : ''
+    },
+    /** Only the creator or a project admin, and never a personal task. */
+    canMoveToPersonal() {
+      if (!this.task || this.isPersonal) return false
+      return this.isAdmin || (Boolean(this.me?.id) && this.task.createdByUserId === this.me.id)
+    },
+    /**
+     * The palette's "This page" actions: what this page's own controls do, with the same rules. Its New task
+     * (or New personal task, on a personal task) opens this page's quick-create, like N.
+     */
+    paletteCommands() {
+      if (!this.ready || !this.task || this.notFound) return {}
+      const actions = []
+      const busy = this.busy || this.moving
+      if (this.task.status !== 'done') {
+        actions.push({
+          id: 'task.done',
+          title: 'Mark done',
+          icon: 'lucide:circle-check',
+          keywords: ['complete', 'close', 'status'],
+          run: () => this.save({ status: 'done' }),
+        })
+      }
+      const myId = this.me?.id
+      // The assignee buttons wait for saves too: a full list sent during one would undo it.
+      if (!this.isPersonal && myId && !this.busy) {
+        if (this.isAssigned(myId)) {
+          actions.push({
+            id: 'task.unassign-me',
+            title: 'Unassign me',
+            icon: 'lucide:user-minus',
+            keywords: ['assignee'],
+            run: () => this.toggleAssignee(myId),
+          })
+        } else if (this.members.some((member) => member.userId === myId)) {
+          actions.push({
+            id: 'task.assign-me',
+            title: 'Assign to me',
+            icon: 'lucide:user-plus',
+            keywords: ['assignee', 'take'],
+            run: () => this.toggleAssignee(myId),
+          })
+        }
+      }
+      if (this.isPersonal && !busy) {
+        actions.push({
+          id: 'task.move-to-project',
+          title: 'Move to project',
+          icon: 'lucide:folder-input',
+          opensDialog: true,
+          run: () => this.openMoveToProject(),
+        })
+      }
+      if (this.canMoveToPersonal && !busy) {
+        actions.push({
+          id: 'task.move-to-personal',
+          title: 'Move to personal',
+          icon: 'lucide:user-check',
+          opensDialog: true,
+          run: () => this.openMoveToPersonal(),
+        })
+      }
+      if (!this.busy) {
+        actions.push({
+          id: 'task.delete',
+          title: 'Delete task',
+          icon: 'lucide:trash-2',
+          opensDialog: true,
+          run: () => this.openDelete(),
+        })
+      }
+      const handler = { run: () => (this.showCreate = true), shortcut: ['N'] }
+      return { actions, handlers: { [this.isPersonal ? 'tasks.new-personal' : 'tasks.new']: handler } }
     },
     /** Members, plus assignees who are no longer listed so they can still be removed. */
     assigneeChoices() {
@@ -292,16 +480,26 @@ export default {
   },
 
   watch: {
+    paletteCommands: {
+      handler(commands) {
+        setPageCommands(this, commands)
+      },
+      immediate: true,
+    },
     /**
      * Same path, other `?project=`: the page is not remounted (pages are keyed by path), so drop the old
      * task and load the one the URL now names.
      */
     '$route.query.project'(next, previous) {
       if (next === previous || !this.$route.path.startsWith('/tasks/')) return
+      // Another key is another page (a move, a create or a redirect): this one is on its way out.
+      if (String(this.$route.params.key || '') !== this.pageKey) return
       this.detachTask()
       this.task = null
       this.taskId = null
       this.notFound = false
+      // A redirect that only changed the project lands here (same path): this load is the one it asked for.
+      this.redirecting = false
       this.draft = { title: '', description: '' }
       this.fieldSaves = { title: { sending: null, queued: null }, description: { sending: null, queued: null } }
       this.savesInFlight = 0
@@ -310,11 +508,14 @@ export default {
       this.showDelete = false
       this.deleting = false
       this.deleteTarget = null
+      this.closeMoveDialogs()
       this.bootstrap()
     },
   },
 
   created() {
+    // The key this instance shows; pages are keyed by path, so it never changes for this instance.
+    this.pageKey = String(this.$route.params.key || '')
     useHead({ title: this.routeKey || 'Task' })
   },
 
@@ -324,6 +525,7 @@ export default {
 
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
+    clearPageCommands(this)
     // Leaving the page: a delete or save still in flight must not toast, navigate or touch state.
     this.detachTask()
   },
@@ -341,15 +543,27 @@ export default {
         if (typeof project === 'string' && project) {
           // As typed: the server matches keys in any case, and ids are case-sensitive.
           const ref = encodeURIComponent(String(this.$route.params.key || ''))
-          const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          let response
+          try {
+            response = await $fetch(`/api/tasks/projects/${encodeURIComponent(project)}/${ref}`)
+          } catch (err) {
+            // Not there (any more): the task may have moved since this link was made. Follow it there.
+            const status = apiErrorStatus(err)
+            if (epoch !== this.taskEpoch || project === PERSONAL_SPACE || (status !== 404 && status !== 403)) throw err
+            const moved = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`, {
+              query: { project },
+            }).catch(() => null)
+            if (epoch !== this.taskEpoch || !moved) throw err
+            return this.showResolved(moved.data)
+          }
           if (epoch !== this.taskEpoch) return null
           this.taskId = response.data.id
-          return response.data.projectId
+          // `?project=personal` names the caller's own personal space.
+          return response.data.projectId ?? PERSONAL_SPACE
         }
         const response = await $fetch(`/api/tasks/resolve/${encodeURIComponent(this.routeKey)}`)
         if (epoch !== this.taskEpoch) return null
-        this.taskId = response.data.taskId
-        return response.data.projectId
+        return this.showResolved(response.data)
       } catch (err) {
         if (epoch !== this.taskEpoch) return null
         if (apiErrorStatus(err) === 404 || (project && apiErrorStatus(err) === 403)) {
@@ -360,8 +574,27 @@ export default {
       }
     },
 
+    /**
+     * A resolved key (`{ projectId, taskId, key }`). A key the task left behind (it moved) goes to the current
+     * key, in the project the server found it in (that key may mean another task in the active workspace).
+     */
+    async showResolved(found) {
+      const location = resolvedTaskLocation({ key: this.routeKey, query: this.$route.query }, found)
+      if (location) {
+        this.redirecting = true
+        const failure = await navigateTo(location, { replace: true })
+        if (!failure) return null
+        // The navigation did not happen: show the task here under the key as typed.
+        this.redirecting = false
+      }
+      this.taskId = found.taskId
+      return found.projectId
+    },
+
     async loadTasksData() {
-      if (this.notFound) return
+      if (this.notFound || this.redirecting) return
+      // Who is looking decides whether "Move to personal" shows; the page works without it.
+      if (!this.isPersonal) this.loadMe().catch(() => {})
       await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics()])
     },
 
@@ -420,7 +653,7 @@ export default {
     async onTasksRealtimeChange() {
       if (!this.ready || !this.task) return
       // Sections keep their own drafts, so they refresh right away.
-      for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load()
+      for (const name of ['feedback', 'links', 'comments', 'activity']) this.$refs[name]?.load?.()
       this.loadEpics()
       this.refreshPending = true
       this.runPendingRefresh()
@@ -590,7 +823,8 @@ export default {
 
     /** Another project was picked in the switcher: this task belongs to the old one, so go to the board. */
     async onTasksProjectChanged() {
-      if (this.ignoreProjectEvent) return
+      // A personal task does not belong to any project.
+      if (this.ignoreProjectEvent || this.isPersonal) return
       // This task belongs to the old project: what is in flight for it is no longer this page's.
       this.detachTask()
       this.showDelete = false
@@ -598,7 +832,71 @@ export default {
     },
 
     onCreated(task) {
-      navigateTo({ path: `/tasks/${task.key}`, query: { from: this.backTo } })
+      const query = task.projectId ? { from: this.backTo, project: task.projectId } : { from: this.backTo }
+      navigateTo({ path: `/tasks/${task.key}`, query })
+    },
+
+    closeMoveDialogs() {
+      this.showMoveToProject = false
+      this.showMoveToPersonal = false
+      this.moving = false
+      this.moveTarget = null
+    },
+
+    async openMoveToProject() {
+      if (!this.task) return
+      this.moveTarget = { id: this.task.id, key: this.task.key }
+      this.showMoveToProject = true
+      this.moveProjectsLoading = true
+      const epoch = this.taskEpoch
+      try {
+        // My tasks lists every project with Tasks on that the caller can open, across workspaces.
+        const response = await $fetch('/api/tasks/mine', { query: { limit: 1 } })
+        if (epoch !== this.taskEpoch) return
+        this.moveProjects = response.data.projects || []
+        if (!this.moveProjects.some((option) => option.id === this.moveProjectId)) {
+          this.moveProjectId = this.moveProjects[0]?.id || ''
+        }
+      } catch (err) {
+        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not load your projects'))
+      } finally {
+        if (epoch === this.taskEpoch) this.moveProjectsLoading = false
+      }
+    },
+
+    moveProjectLabel(option) {
+      const workspaces = new Set(this.moveProjects.map((item) => item.organizationName))
+      return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
+    },
+
+    openMoveToPersonal() {
+      if (!this.task) return
+      this.moveTarget = { id: this.task.id, key: this.task.key }
+      this.showMoveToPersonal = true
+    },
+
+    /** Moves the task (`to`: a project id or `personal`) and opens it under its new key. */
+    async moveTo(to) {
+      const target = this.moveTarget
+      // A save still in flight would land on the old key's URL after the move: wait for it (the button does).
+      if (!target || !to || this.moving || this.busy) return
+      const epoch = this.taskEpoch
+      this.moving = true
+      try {
+        const response = await $fetch(this.tasksApi(`/${target.id}/transfer`), { method: 'POST', body: { to } })
+        if (epoch !== this.taskEpoch) return
+        const moved = response.data
+        toast.success(`Moved to ${moved.key}`)
+        // Whatever is still in flight belongs to the task under its old key.
+        this.detachTask()
+        this.closeMoveDialogs()
+        const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: '/tasks/personal' }
+        await navigateTo({ path: `/tasks/${moved.key}`, query }, { replace: true })
+      } catch (err) {
+        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+      } finally {
+        if (epoch === this.taskEpoch) this.moving = false
+      }
     },
   },
 }

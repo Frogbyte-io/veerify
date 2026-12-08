@@ -1,8 +1,8 @@
 <template>
   <PageContainer width="full" data-testid="tasks-page">
-    <PageHeader title="Tasks" :description="project && !gate ? `Plan and track ${project.name}'s work` : ''">
+    <PageHeader :title="pageTitle" :description="pageDescription">
       <template #actions>
-        <div class="flex items-center rounded-md border p-0.5">
+        <div v-if="gate !== 'all'" class="flex items-center rounded-md border p-0.5">
           <Button
             data-testid="tasks-view-board"
             size="sm"
@@ -24,12 +24,23 @@
             List
           </Button>
         </div>
-        <Button as-child variant="outline" :class="{ 'pointer-events-none opacity-50': !ready }">
+        <Button
+          v-if="!personalPage && gate !== 'all'"
+          as-child
+          variant="outline"
+          :class="{ 'pointer-events-none opacity-50': !ready }"
+        >
           <NuxtLink to="/tasks/epics" data-testid="tasks-epics-link"
             ><Icon name="lucide:layers" class="mr-2 h-4 w-4" />Epics</NuxtLink
           >
         </Button>
-        <Button as-child variant="outline" size="icon" :class="{ 'pointer-events-none opacity-50': !ready }">
+        <Button
+          v-if="!personalPage && gate !== 'all'"
+          as-child
+          variant="outline"
+          size="icon"
+          :class="{ 'pointer-events-none opacity-50': !ready }"
+        >
           <NuxtLink to="/tasks/settings" aria-label="Tasks settings" data-testid="tasks-settings-link"
             ><Icon name="lucide:settings" class="h-4 w-4"
           /></NuxtLink>
@@ -45,6 +56,8 @@
       <Skeleton v-for="n in 5" :key="n" class="h-[420px] w-[300px] shrink-0 rounded-xl" />
     </div>
 
+    <TaskAllProjects v-else-if="gate === 'all' && !error" />
+
     <TaskProjectGate
       v-else-if="gate || error"
       :state="gate"
@@ -56,6 +69,7 @@
     <div v-else class="flex min-w-0 flex-col gap-4">
       <div class="flex flex-wrap items-center gap-2" data-testid="tasks-filters">
         <select
+          v-if="!isPersonal"
           :value="filters.assignee"
           :class="selectClass"
           aria-label="Assignee"
@@ -90,6 +104,7 @@
           </option>
         </select>
         <select
+          v-if="!isPersonal"
           :value="filters.epic"
           :class="selectClass"
           aria-label="Epic"
@@ -189,13 +204,15 @@
                     />
                   </button>
                 </th>
-                <th class="px-4 py-2 font-medium">Epic</th>
-                <th class="px-4 py-2 font-medium">Assignees</th>
+                <template v-if="!isPersonal">
+                  <th class="px-4 py-2 font-medium">Epic</th>
+                  <th class="px-4 py-2 font-medium">Assignees</th>
+                </template>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!sortedTasks.length">
-                <td colspan="8" class="px-4 py-10 text-center text-muted-foreground">
+                <td :colspan="isPersonal ? 6 : 8" class="px-4 py-10 text-center text-muted-foreground">
                   {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                 </td>
               </tr>
@@ -220,8 +237,10 @@
                 <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
                 <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
                 <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
-                <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
-                <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
+                <template v-if="!isPersonal">
+                  <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
+                  <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
+                </template>
               </tr>
             </tbody>
           </table>
@@ -233,7 +252,9 @@
       v-if="project && ready"
       v-model:open="showCreate"
       :project-id="project.id"
-      :members="members"
+      :project-name="project.name"
+      allow-personal
+      :members="isPersonal ? [] : members"
       :epics="epics"
       :default-epic-id="filters.epic && filters.epic !== 'none' ? filters.epic : ''"
       :default-status="createStatus"
@@ -246,6 +267,7 @@
 import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
   TASK_PRIORITIES,
@@ -308,7 +330,21 @@ export default {
   },
 
   computed: {
+    boardPath() {
+      return this.personalPage ? '/tasks/personal' : '/tasks'
+    },
+    pageTitle() {
+      if (this.personalPage) return 'Personal tasks'
+      return this.gate === 'all' ? 'Tasks in all projects' : 'Tasks'
+    },
+    pageDescription() {
+      if (this.personalPage) return 'Only you can see these. Move one into a project to share it.'
+      if (this.gate === 'all') return 'Every project you can open, grouped by project'
+      return this.project && !this.gate ? `Plan and track ${this.project.name}'s work` : ''
+    },
     hasFilters() {
+      // Personal tasks have no assignee or epic filter (a URL may still carry one).
+      if (this.personalPage) return Boolean(this.filters.type || this.filters.priority)
       return Boolean(this.filters.assignee || this.filters.type || this.filters.priority || this.filters.epic)
     },
     epicChoice() {
@@ -317,9 +353,23 @@ export default {
     sortedTasks() {
       return sortTasks(this.tasks, this.sort.key, this.sort.direction)
     },
+    /** The palette's New task (or New personal task here) opens this board's quick-create, like N. */
+    paletteCommands() {
+      if (!this.ready) return {}
+      const handler = { run: () => this.openCreate('backlog'), shortcut: ['N'] }
+      return { handlers: { [this.isPersonal ? 'tasks.new-personal' : 'tasks.new']: handler } }
+    },
   },
 
   watch: {
+    paletteCommands: {
+      handler(commands) {
+        setPageCommands(this, commands)
+      },
+      immediate: true,
+    },
+    // `?new=1` (the palette's New task from another page) opens the quick-create once the board is ready.
+    '$route.query.new': 'openCreateFromQuery',
     'project.id'(id, previous) {
       this.resetBoardMoves()
       // Epics belong to one project: an epic filter from the old one would empty the new board.
@@ -329,12 +379,13 @@ export default {
     gate(value) {
       if (value) this.resetBoardMoves()
     },
-    // Changes announced while the board was loading are read once it shows.
+    // Changes announced while the board was loading are read once it shows, and a waiting `?new=1` opens.
     ready(value) {
       if (value) this.runPendingRefresh()
+      this.openCreateFromQuery()
     },
     '$route.query'(query) {
-      if (this.$route.path !== '/tasks') return
+      if (this.$route.path !== this.boardPath) return
       const next = parseTaskFilters(query)
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
       this.filters = next
@@ -352,6 +403,7 @@ export default {
 
   beforeUnmount() {
     document.removeEventListener('keydown', this.onKeydown)
+    clearPageCommands(this)
   },
 
   methods: {
@@ -364,17 +416,22 @@ export default {
       this.dragging = false
     },
 
+    /** List query; personal tasks have no assignees or epics, so those filters never apply there. */
+    listParams() {
+      return taskListParams(this.isPersonal ? { ...this.filters, assignee: '', epic: '' } : this.filters)
+    },
+
     async loadTasksData() {
       await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics()])
       // Filters changed while members were still loading (controls work before the page is ready).
-      if (this.loadedParams !== JSON.stringify(taskListParams(this.filters))) await this.fetchTasks()
+      if (this.loadedParams !== JSON.stringify(this.listParams())) await this.fetchTasks()
     },
 
     async fetchTasks({ initial = false } = {}) {
       if (!this.project) return
       const projectId = this.project.id
       const request = ++this.listRequest
-      const params = taskListParams(this.filters)
+      const params = this.listParams()
       try {
         const response = await $fetch(this.tasksApi(), { query: params })
         if (this.project?.id !== projectId || request !== this.listRequest) return
@@ -387,7 +444,7 @@ export default {
         return
       }
       // Filters changed while this request ran (e.g. a view switch during the first load): load them now.
-      if (JSON.stringify(taskListParams(this.filters)) !== JSON.stringify(params)) await this.fetchTasks()
+      if (JSON.stringify(this.listParams()) !== JSON.stringify(params)) await this.fetchTasks()
     },
 
     /** Shows a list response, unless a card is being dragged or moved: then one refresh runs afterwards. */
@@ -435,7 +492,7 @@ export default {
       const projectId = this.project.id
       const request = ++this.listRequest
       try {
-        const response = await $fetch(this.tasksApi(), { query: taskListParams(this.filters) })
+        const response = await $fetch(this.tasksApi(), { query: this.listParams() })
         if (this.project?.id !== projectId || request !== this.listRequest) return
         this.applyTasks(response.data || [])
         this.refreshError = null
@@ -475,6 +532,14 @@ export default {
       if (!this.ready) return
       this.createStatus = status
       this.showCreate = true
+    },
+
+    openCreateFromQuery() {
+      if (!this.ready || this.$route.query.new !== '1' || this.$route.path !== this.boardPath) return
+      const query = { ...this.$route.query }
+      delete query.new
+      this.$router.replace({ query })
+      this.openCreate('backlog')
     },
 
     onKeydown(event) {

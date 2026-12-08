@@ -41,6 +41,7 @@
 <script>
 import { cn } from '~/lib/utils'
 import { activeProjectStore } from '~/lib/active-project'
+import { tasksPresence } from '~/lib/tasks-presence'
 import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups } from '~/lib/sidebar-nav'
 import {
   activeNavUrl,
@@ -64,7 +65,7 @@ export default {
     },
     groups() {
       const context = activeProjectStore.context
-      const ctx = navVisibilityContext(context, this.hasActiveOrganization)
+      const ctx = navVisibilityContext(context, this.hasActiveOrganization, tasksPresence.anywhere)
       const visible = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx)
       const more = moreNavGroups(visible, pickMobileTabs(visible))
       // Per-product boards (Feedback has a tab, so its sub-items live here).
