@@ -7,6 +7,15 @@ const assigneeIds = z
   .max(20)
   .refine((ids) => new Set(ids).size === ids.length, 'Assignees must be unique')
 
+/** A calendar date `YYYY-MM-DD` that exists. */
+const calendarDate = z
+  .string()
+  .regex(/^(?!0000-)\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
+  }, 'Not a valid date')
+
 const taskFields = {
   title: z.string().trim().min(1, 'Title is required').max(300, 'Title must be 300 characters or fewer'),
   description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
@@ -15,18 +24,24 @@ const taskFields = {
   priority: z.enum(TASK_PRIORITIES),
   assigneeIds,
   epicId: z.string().min(1).nullable(),
+  startDate: calendarDate.nullable(),
+  dueDate: calendarDate.nullable(),
 }
 
-/** A calendar date `YYYY-MM-DD` that exists. */
-const calendarDate = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
-  .refine((value) => {
-    const date = new Date(`${value}T00:00:00Z`)
-    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
-  }, 'Not a valid date')
+export const TASK_DATES_ORDER_MESSAGE = 'The start date must be on or before the due date'
 
-export const createTaskSchema = z.object({
+/** Both dates sent: start on or before due (a patch with one side is checked against the stored one). */
+function datesInOrder(value: { startDate?: string | null; dueDate?: string | null }, ctx: z.RefinementCtx) {
+  if (value.startDate && value.dueDate && value.startDate > value.dueDate) {
+    ctx.addIssue({ code: 'custom', path: ['startDate'], message: TASK_DATES_ORDER_MESSAGE })
+  }
+}
+
+function notEmpty(value: object, ctx: z.RefinementCtx) {
+  if (Object.keys(value).length === 0) ctx.addIssue({ code: 'custom', message: 'Nothing to update' })
+}
+
+const createTaskObject = z.object({
   title: taskFields.title,
   description: taskFields.description.optional(),
   type: taskFields.type.optional(),
@@ -34,24 +49,27 @@ export const createTaskSchema = z.object({
   priority: taskFields.priority.optional(),
   assigneeIds: taskFields.assigneeIds.optional(),
   epicId: taskFields.epicId.optional(),
+  startDate: taskFields.startDate.optional(),
+  dueDate: taskFields.dueDate.optional(),
   // Links the new task to this feedback post of the same project.
   feedbackId: z.string().min(1).optional(),
 })
 
-export const updateTaskSchema = createTaskSchema
+export const createTaskSchema = createTaskObject.superRefine(datesInOrder)
+
+export const updateTaskSchema = createTaskObject
   .omit({ feedbackId: true })
   .partial()
   // Linking is its own endpoint: refuse instead of silently dropping it.
   .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
-  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+  .superRefine(notEmpty)
+  .superRefine(datesInOrder)
 
 /**
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
  * with 400 instead of the schema dropping them silently.
  */
-export const updatePersonalTaskSchema = createTaskSchema
-  .partial()
-  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+export const updatePersonalTaskSchema = createTaskObject.partial().superRefine(notEmpty).superRefine(datesInOrder)
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
@@ -177,6 +195,7 @@ const viewConfig = z.object({
     .refine((filters) => Object.keys(filters).length <= 20, 'Too many filters')
     .optional(),
   properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),
+  timeline: z.object({ scale: z.string().max(20).optional(), lanes: z.string().max(20).optional() }).optional(),
 })
 
 const viewFields = {

@@ -41,6 +41,46 @@ describe('diffTaskActivity', () => {
   })
 })
 
+describe('diffTaskActivity dates', () => {
+  it('reports a date change once, with both sides before and after', () => {
+    const before = { ...base, startDate: '2026-03-01', dueDate: null }
+    expect(diffTaskActivity(before, { ...before })).toEqual([])
+    expect(diffTaskActivity(base, { ...base, startDate: null, dueDate: null })).toEqual([])
+    expect(diffTaskActivity(before, { ...before, dueDate: '2026-03-04' })).toEqual([
+      {
+        kind: 'dates_changed',
+        data: {
+          from: { startDate: '2026-03-01', dueDate: null },
+          to: { startDate: '2026-03-01', dueDate: '2026-03-04' },
+        },
+      },
+    ])
+  })
+
+  it('describes set, single-sided and cleared dates without a timezone shift', async () => {
+    const { describeTaskActivity, formatCalendarDate } = await import('~/lib/task-activity')
+    const names = (id: string) => id
+    const to = (startDate: string | null, dueDate: string | null) => ({
+      kind: 'dates_changed' as const,
+      data: { from: {}, to: { startDate, dueDate } },
+    })
+    expect(formatCalendarDate('2026-01-01')).toBe('1 Jan 2026')
+    expect(formatCalendarDate('nope')).toBe('')
+    expect(describeTaskActivity(to('2026-12-03', '2026-12-09'), names)).toBe('set the dates to 3 Dec 2026 – 9 Dec 2026')
+    expect(describeTaskActivity(to('2026-12-03', '2026-12-03'), names)).toBe('set the dates to 3 Dec 2026')
+    expect(describeTaskActivity(to(null, '2026-12-09'), names)).toBe('set the due date to 9 Dec 2026')
+    expect(describeTaskActivity(to('2026-12-03', null), names)).toBe('set the start date to 3 Dec 2026')
+    expect(describeTaskActivity(to(null, null), names)).toBe('cleared the dates')
+    const change = (from: object, next: object) => ({ kind: 'dates_changed' as const, data: { from, to: next } })
+    const both = { startDate: '2026-12-03', dueDate: '2026-12-09' }
+    expect(describeTaskActivity(change(both, { ...both, dueDate: null }), names)).toBe('cleared the due date')
+    expect(describeTaskActivity(change(both, { ...both, startDate: null }), names)).toBe('cleared the start date')
+    expect(describeTaskActivity(change(both, { startDate: '2026-12-04', dueDate: null }), names)).toBe(
+      'set the start date to 4 Dec 2026'
+    )
+  })
+})
+
 describe('describeTaskActivity', () => {
   it('writes one short sentence per kind', async () => {
     const { describeTaskActivity } = await import('~/lib/task-activity')

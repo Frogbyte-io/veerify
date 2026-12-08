@@ -23,6 +23,20 @@
         @stale="loadTaskViews({ quiet: true })"
       />
       <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
+        <div class="flex items-center rounded-md border p-0.5">
+          <Button
+            v-for="option in layouts"
+            :key="option.value"
+            size="sm"
+            :variant="filters.layout === option.value ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.layout === option.value"
+            :data-testid="`my-tasks-layout-${option.value}`"
+            @click="setFilter('layout', option.value)"
+          >
+            <Icon :name="option.icon" class="mr-2 h-4 w-4" />
+            {{ option.label }}
+          </Button>
+        </div>
         <select
           :value="filters.assignee"
           :class="selectClass"
@@ -69,6 +83,7 @@
           <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
         </select>
         <select
+          v-if="filters.layout !== 'timeline'"
           :value="filters.group"
           :class="selectClass"
           aria-label="Group by"
@@ -90,13 +105,25 @@
           <Button variant="outline" size="sm" @click="load()">Retry</Button>
         </CardContent>
       </Card>
-      <Card v-else-if="!groups.length">
+      <Card v-else-if="!groups.length && filters.layout !== 'timeline'">
         <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="my-tasks-empty">
           {{ emptyText }}
         </CardContent>
       </Card>
       <template v-else>
-        <TaskGroupedList :groups="groups" :projects="projects" :show-project="filters.group === 'status'" />
+        <TaskTimeline
+          v-if="filters.layout === 'timeline'"
+          :tasks="tasks"
+          :scale="filters.scale"
+          :lanes="filters.lanes"
+          :lane-options="timelineLaneOptions"
+          :projects="projects"
+          :save="saveTaskDates"
+          :task-link="taskLink"
+          @update:scale="setFilter('scale', $event)"
+          @update:lanes="setFilter('lanes', $event)"
+        />
+        <TaskGroupedList v-else :groups="groups" :projects="projects" :show-project="filters.group === 'status'" />
         <div v-if="hasMore" class="flex justify-center">
           <Button variant="outline" :disabled="loadingMore" data-testid="my-tasks-more" @click="loadMore">
             Load more
@@ -126,6 +153,7 @@ import {
   parseMyTaskFilters,
   projectLabelAmong,
   rereadTaskPages,
+  taskHref,
 } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
@@ -166,6 +194,14 @@ export default {
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
+      layouts: [
+        { value: 'list', label: 'List', icon: 'lucide:list' },
+        { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
+      ],
+      timelineLaneOptions: [
+        { value: 'project', label: 'Rows by project' },
+        { value: 'assignee', label: 'Rows by assignee' },
+      ],
     }
   },
   computed: {
@@ -237,10 +273,11 @@ export default {
     setFilter(name, value) {
       const next = { ...this.filters, [name]: value }
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
+      const before = JSON.stringify(myTaskListParams(this.filters, 0))
       this.filters = next
       this.writeViewState(next)
-      // Grouping is only how the list is shown.
-      if (name !== 'group') this.load()
+      // Grouping, layout, scale and lanes are only how the list is shown.
+      if (JSON.stringify(myTaskListParams(next, 0)) !== before) this.load()
     },
 
     taskViewTarget() {
@@ -280,7 +317,7 @@ export default {
       if (this.$route.path !== '/tasks/mine' || !this.started) return
       const next = this.viewStateFromRoute()
       if (JSON.stringify(next) === JSON.stringify(this.filters)) return
-      const reload = JSON.stringify({ ...next, group: '' }) !== JSON.stringify({ ...this.filters, group: '' })
+      const reload = JSON.stringify(myTaskListParams(next, 0)) !== JSON.stringify(myTaskListParams(this.filters, 0))
       this.filters = next
       if (reload) this.load()
     },
@@ -396,6 +433,25 @@ export default {
 
     onCreated() {
       this.refresh()
+    },
+
+    /** Timeline: saves a task's dates in its own project (or personal tasks), then re-reads the list quietly. */
+    async saveTaskDates(task, dates) {
+      const space = task.projectId || 'personal'
+      const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
+        method: 'PATCH',
+        body: dates,
+      })
+      const updated = response.data
+      if (this.left) return
+      this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
+      // A list load started before this write may answer with the old dates: restart it instead of waiting.
+      if (this.loading) this.load()
+      else this.refresh()
+    },
+
+    taskLink(task) {
+      return taskHref(task, this.$route.fullPath)
     },
   },
 }

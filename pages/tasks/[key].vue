@@ -173,6 +173,30 @@
             <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
           </select>
         </label>
+        <div class="grid grid-cols-2 gap-2">
+          <label class="block space-y-1">
+            <span class="text-xs text-muted-foreground">Start</span>
+            <input
+              type="date"
+              :value="task.startDate || ''"
+              :max="task.dueDate || undefined"
+              :class="selectClass"
+              data-testid="task-start-date"
+              @change="save({ startDate: $event.target.value || null })"
+            />
+          </label>
+          <label class="block space-y-1">
+            <span class="text-xs text-muted-foreground">Due</span>
+            <input
+              type="date"
+              :value="task.dueDate || ''"
+              :min="task.startDate || undefined"
+              :class="selectClass"
+              data-testid="task-due-date"
+              @change="save({ dueDate: $event.target.value || null })"
+            />
+          </label>
+        </div>
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">

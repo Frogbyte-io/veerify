@@ -23,6 +23,16 @@
             <Icon name="lucide:list" class="mr-2 h-4 w-4" />
             List
           </Button>
+          <Button
+            data-testid="tasks-view-timeline"
+            size="sm"
+            :variant="filters.layout === 'timeline' ? 'secondary' : 'ghost'"
+            :aria-pressed="filters.layout === 'timeline'"
+            @click="setFilter('layout', 'timeline')"
+          >
+            <Icon name="lucide:chart-gantt" class="mr-2 h-4 w-4" />
+            Timeline
+          </Button>
         </div>
         <Button
           v-if="!personalPage && gate !== 'all'"
@@ -197,6 +207,20 @@
         </div>
       </div>
 
+      <!-- Timeline -->
+      <TaskTimeline
+        v-else-if="filters.layout === 'timeline'"
+        :tasks="tasks"
+        :scale="filters.scale"
+        :lanes="isPersonal ? 'none' : filters.lanes"
+        :lane-options="isPersonal ? [] : timelineLaneOptions"
+        :save="saveTaskDates"
+        :task-link="taskLink"
+        :reset-key="project.id"
+        @update:scale="setFilter('scale', $event)"
+        @update:lanes="setFilter('lanes', $event)"
+      />
+
       <!-- List -->
       <Card v-else data-testid="tasks-list">
         <CardContent class="overflow-x-auto p-0">
@@ -334,6 +358,10 @@ export default {
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
+      timelineLaneOptions: [
+        { value: 'epic', label: 'Rows by epic' },
+        { value: 'assignee', label: 'Rows by assignee' },
+      ],
       listColumns: [
         { key: 'key', label: 'Key' },
         { key: 'title', label: 'Title' },
@@ -594,7 +622,9 @@ export default {
     },
 
     clearFilters() {
-      this.writeViewState({ ...parseTaskFilters({}), layout: this.filters.layout })
+      // Only the filters: layout, scale and lanes are how the tasks are shown.
+      const { layout, scale, lanes } = this.filters
+      this.writeViewState({ ...parseTaskFilters({}), layout, scale, lanes })
     },
 
     toggleSort(key) {
@@ -689,6 +719,28 @@ export default {
         await this.fetchTasks()
       } else {
         this.runPendingRefresh()
+      }
+    },
+
+    /**
+     * Timeline: saves a task's dates. Like a card move, list reads started before it are dropped and the board
+     * refreshes once every write settled; the saved task replaces the old one before the promise resolves.
+     */
+    async saveTaskDates(task, dates) {
+      const epoch = this.moveEpoch
+      this.listRequest++
+      this.refreshPending = true
+      this.movesInFlight++
+      try {
+        const response = await $fetch(this.tasksApi(`/${task.id}`), { method: 'PATCH', body: dates })
+        if (epoch !== this.moveEpoch) return
+        const updated = response.data
+        this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
+      } finally {
+        if (epoch === this.moveEpoch) {
+          this.movesInFlight--
+          this.runPendingRefresh()
+        }
       }
     },
 

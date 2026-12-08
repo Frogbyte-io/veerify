@@ -6,7 +6,8 @@
  *     summary: Update a task
  *     description: >
  *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
- *       added assignees are notified), and the epic (`epicId`). People newly mentioned in the description as
+ *       added assignees are notified), the epic (`epicId`) and the start and due dates (`startDate`, `dueDate`; a
+ *       patch with one of them is checked against the stored other). People newly mentioned in the description as
  *       `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder
  *       on the board use the move endpoint. Project tasks: any project member, with the Tasks tool on. With
  *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the
@@ -40,9 +41,11 @@
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               epicId: { type: string, nullable: true, description: "An epic of this project, or null" }
+ *               startDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or before dueDate; null clears it" }
+ *               dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or after startDate; null clears it" }
  *     responses:
  *       200: { description: The updated task }
- *       400: { description: "Validation failed, an assignee or newly mentioned person cannot open the project, or the epic is not in it" }
+ *       400: { description: "Validation failed, the start date would be after the due date, an assignee or newly mentioned person cannot open the project, or the epic is not in it" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }

@@ -9,6 +9,7 @@ export const TASK_ACTIVITY_KINDS = [
   'type_changed',
   'title_changed',
   'epic_changed',
+  'dates_changed',
   'feedback_linked',
   'feedback_unlinked',
   'comment_deleted',
@@ -26,9 +27,12 @@ export type TaskSnapshot = {
   title: string
   epicId: string | null
   assigneeIds: string[]
+  /** Calendar dates `YYYY-MM-DD`; absent counts as no date. */
+  startDate?: string | null
+  dueDate?: string | null
 }
 
-const FIELD_KINDS: [keyof Omit<TaskSnapshot, 'assigneeIds'>, TaskActivityKind][] = [
+const FIELD_KINDS: [keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate'>, TaskActivityKind][] = [
   ['title', 'title_changed'],
   ['status', 'status_changed'],
   ['type', 'type_changed'],
@@ -45,7 +49,43 @@ export function diffTaskActivity(before: TaskSnapshot, after: TaskSnapshot): Tas
   const added = after.assigneeIds.filter((id) => !before.assigneeIds.includes(id))
   const removed = before.assigneeIds.filter((id) => !after.assigneeIds.includes(id))
   if (added.length || removed.length) entries.push({ kind: 'assignees_changed', data: { added, removed } })
+  const dates = (snapshot: TaskSnapshot) => ({
+    startDate: snapshot.startDate ?? null,
+    dueDate: snapshot.dueDate ?? null,
+  })
+  const from = dates(before)
+  const to = dates(after)
+  if (from.startDate !== to.startDate || from.dueDate !== to.dueDate) {
+    entries.push({ kind: 'dates_changed', data: { from, to } })
+  }
   return entries
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** `2026-12-03` as `3 Dec 2026`, read as a calendar date (no timezone). */
+export function formatCalendarDate(value: unknown): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''))
+  if (!match) return ''
+  return `${Number(match[3])} ${MONTHS[Number(match[2]) - 1] ?? ''} ${match[1]}`
+}
+
+function describeDates(from: unknown, to: unknown): string {
+  const dates = (to && typeof to === 'object' ? to : {}) as { startDate?: unknown; dueDate?: unknown }
+  const before = (from && typeof from === 'object' ? from : {}) as { startDate?: unknown; dueDate?: unknown }
+  const start = formatCalendarDate(dates.startDate)
+  const due = formatCalendarDate(dates.dueDate)
+  // One side cleared while the other stayed: say which side went.
+  if (start && !due && formatCalendarDate(before.dueDate) && dates.startDate === before.startDate) {
+    return 'cleared the due date'
+  }
+  if (due && !start && formatCalendarDate(before.startDate) && dates.dueDate === before.dueDate) {
+    return 'cleared the start date'
+  }
+  if (start && due) return start === due ? `set the dates to ${start}` : `set the dates to ${start} – ${due}`
+  if (due) return `set the due date to ${due}`
+  if (start) return `set the start date to ${start}`
+  return 'cleared the dates'
 }
 
 function label(labels: Record<string, string>, value: unknown): string {
@@ -73,6 +113,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `renamed it to "${String(to)}"`
     case 'epic_changed':
       return to ? 'changed the epic' : 'removed the epic'
+    case 'dates_changed':
+      return describeDates(from, to)
     case 'assignees_changed': {
       const added = people(entry.data.added, name)
       const removed = people(entry.data.removed, name)

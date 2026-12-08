@@ -15,27 +15,30 @@ import {
 import { applyViewQuery, defaultViewState } from '~/lib/task-views'
 
 export type TaskFilters = {
-  layout: 'board' | 'list'
+  layout: 'board' | 'list' | 'timeline'
   /** '' (anyone), 'me', 'none' (unassigned) or a user id */
   assignee: string
   type: TaskType | ''
   priority: TaskPriority | ''
   /** '' (any), 'none' (no epic) or an epic id */
   epic: string
+  /** Timeline scale and lanes. */
+  scale: 'week' | 'month'
+  lanes: 'epic' | 'assignee'
 }
 
 export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
   return applyViewQuery('project', defaultViewState('project'), query) as TaskFilters
 }
 
-/** Query for `GET /api/tasks/projects/:projectId`; the board leaves out Done tasks past retention. */
+/** Query for `GET /api/tasks/projects/:projectId`; the board and timeline leave out Done tasks past retention. */
 export function taskListParams(filters: TaskFilters): Record<string, string> {
   const params: Record<string, string> = {}
   if (filters.assignee) params.assignee = filters.assignee
   if (filters.type) params.type = filters.type
   if (filters.priority) params.priority = filters.priority
   if (filters.epic) params.epic = filters.epic
-  if (filters.layout === 'board') params.board = '1'
+  if (filters.layout !== 'list') params.board = '1'
   return params
 }
 
@@ -180,12 +183,15 @@ export function reconcileDraftField(draft: string, sent: string, saved: string):
 
 /** My tasks (`/tasks/mine`): who, where, what and how it is grouped. */
 export type MyTaskFilters = {
+  layout: 'list' | 'timeline'
   assignee: 'me' | 'anyone' | 'none'
   /** '' (everything), a project id or `personal` */
   project: string
   status: TaskStatus | ''
   type: TaskType | ''
   group: 'project' | 'status'
+  scale: 'week' | 'month'
+  lanes: 'project' | 'assignee'
 }
 
 const MY_TASKS_PAGE = 100

@@ -17,7 +17,7 @@ import { defaultViewState, viewQuery } from '~/lib/task-views'
 const taskQuery = (filters: Record<string, string>) => viewQuery('project', filters, defaultViewState('project'), null)
 const myTaskQuery = (filters: Record<string, string>) => viewQuery('mine', filters, defaultViewState('mine'), null)
 
-const DEFAULTS = { layout: 'board', assignee: '', type: '', priority: '', epic: '' }
+const DEFAULTS = { layout: 'board', assignee: '', type: '', priority: '', epic: '', scale: 'week', lanes: 'epic' }
 
 describe('parseTaskFilters', () => {
   it('falls back to the defaults', () => {
@@ -26,11 +26,14 @@ describe('parseTaskFilters', () => {
 
   it('reads valid values', () => {
     const query = { layout: 'list', assignee: 'me', type: 'bug', priority: 'high', epic: 'none' }
-    expect(parseTaskFilters(query)).toEqual(query)
+    expect(parseTaskFilters(query)).toEqual({ ...DEFAULTS, ...query })
+    const timeline = { layout: 'timeline', scale: 'month', lanes: 'assignee' }
+    expect(parseTaskFilters(timeline)).toEqual({ ...DEFAULTS, ...timeline })
   })
 
   it('drops unknown or non-string values', () => {
     expect(parseTaskFilters({ type: 'epic', priority: ['high'], layout: 'grid', assignee: '' })).toEqual(DEFAULTS)
+    expect(parseTaskFilters({ scale: 'year', lanes: 'project' })).toEqual(DEFAULTS)
   })
 })
 
@@ -45,8 +48,9 @@ describe('the /tasks query (viewQuery on the defaults)', () => {
 })
 
 describe('taskListParams', () => {
-  it('asks for the board slice only on the board', () => {
+  it('asks for the board slice on the board and the timeline, not the list', () => {
     expect(taskListParams(parseTaskFilters({ priority: 'low' }))).toEqual({ priority: 'low', board: '1' })
+    expect(taskListParams(parseTaskFilters({ layout: 'timeline' }))).toEqual({ board: '1' })
     expect(taskListParams(parseTaskFilters({ layout: 'list', assignee: 'none' }))).toEqual({ assignee: 'none' })
   })
 })
@@ -190,9 +194,18 @@ describe('epic filter', () => {
 describe('My tasks filters', () => {
   it('start on assigned to me, grouped by project, and drop unknown values', async () => {
     const { parseMyTaskFilters } = await import('~/lib/tasks-view')
-    expect(parseMyTaskFilters({})).toEqual({ assignee: 'me', project: '', status: '', type: '', group: 'project' })
+    expect(parseMyTaskFilters({})).toEqual({
+      layout: 'list',
+      assignee: 'me',
+      project: '',
+      status: '',
+      type: '',
+      group: 'project',
+      scale: 'week',
+      lanes: 'project',
+    })
     const parsed = parseMyTaskFilters({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
-    expect(parsed).toEqual({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
+    expect(parsed).toMatchObject({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
     expect(parseMyTaskFilters({ assignee: 'u1', status: 'nope', group: 'due' })).toMatchObject({
       assignee: 'me',
       status: '',

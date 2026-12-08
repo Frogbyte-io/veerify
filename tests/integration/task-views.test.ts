@@ -194,6 +194,7 @@ describe('saved task views (real Postgres)', () => {
       grouping: 'none',
       filters: { assignee: '', type: '', priority: '', epic: 'none' },
       properties: [],
+      timeline: { scale: 'week', lanes: 'epic' },
     })
     const [stored] = await db.select().from(taskView).where(eq(taskView.id, view.id))
     expect(stored!.config).toEqual(view.config)
