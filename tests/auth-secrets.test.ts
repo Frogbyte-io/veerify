@@ -50,6 +50,8 @@ describe('betterAuthSecrets', () => {
       })
     ).toThrow()
     expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_VERSION: 'two' })).toThrow()
+    // Too large to be exact: it would round onto another version.
+    expect(() => betterAuthSecrets(NEW, { BETTER_AUTH_SECRET_VERSION: '9007199254740993' })).toThrow()
   })
 
   it('an existing pair from before versioned keys keeps reading its data with versions 1 and 0', async () => {

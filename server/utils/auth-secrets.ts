@@ -28,7 +28,10 @@ export class AuthSecretsConfigError extends Error {
 function parseVersion(raw: string | undefined, name: string, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback
   const value = raw.trim()
-  if (!/^\d+$/.test(value)) throw new AuthSecretsConfigError(`${name} must be a whole number of 0 or more`)
+  // Only exact integers: a huge value would round onto another version (or to Infinity).
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new AuthSecretsConfigError(`${name} must be a whole number of 0 or more`)
+  }
   return Number(value)
 }
 

@@ -143,6 +143,7 @@ export async function handleWebhookDelivery(input: {
             refreshToken: null,
             idToken: null,
             accessTokenExpiresAt: null,
+            refreshTokenExpiresAt: null,
             updatedAt: new Date(),
           })
           .where(and(eq(account.providerId, 'github'), eq(account.accountId, String(githubUserId))))

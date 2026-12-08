@@ -70,6 +70,7 @@ describe('encrypting stored plaintext OAuth tokens (real Postgres)', () => {
     }
     expect(await plain(after[ids.plain].accessToken)).toBe('gho_plain_access')
     expect(await plain(after[ids.plain].refreshToken)).toBe('ghr_plain_refresh')
+    expect(isLikelyEncryptedToken(after[ids.idOnly].idToken!)).toBe(true)
     expect(await plain(after[ids.idOnly].idToken)).toBe('eyJhbGciOiJSUzI1NiJ9.plain.id')
     expect(after[ids.already].accessToken).toBe(alreadyEncrypted)
     expect(after[ids.none]).toMatchObject({ accessToken: null, refreshToken: null, idToken: null, password: 'hash' })

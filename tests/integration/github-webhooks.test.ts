@@ -221,7 +221,9 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
       userId: fx.memberId,
       accessToken: 'encrypted-access',
       refreshToken: 'encrypted-refresh',
+      idToken: 'encrypted-id',
       accessTokenExpiresAt: new Date(),
+      refreshTokenExpiresAt: new Date(),
       createdAt: new Date(),
       updatedAt: new Date(),
     })
@@ -233,7 +235,13 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
 
     await deliver('github_app_authorization', { action: 'revoked', sender: { id: githubUserId, login: 'octo' } })
     const [row] = await db.select().from(account).where(eq(account.id, rowId))
-    expect(row).toMatchObject({ accessToken: null, refreshToken: null, accessTokenExpiresAt: null })
+    expect(row).toMatchObject({
+      accessToken: null,
+      refreshToken: null,
+      idToken: null,
+      accessTokenExpiresAt: null,
+      refreshTokenExpiresAt: null,
+    })
     // The account itself stays: the user can still sign in with GitHub.
     expect(row.accountId).toBe(String(githubUserId))
   })

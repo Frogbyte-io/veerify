@@ -100,14 +100,19 @@ export default {
 
     async connect() {
       this.busy = true
-      const result = await authClient.linkSocial({
-        provider: 'github',
-        callbackURL: RETURN_PATH,
-        errorCallbackURL: `${RETURN_PATH}&github=link-failed`,
-      })
-      // On success the browser is on its way to GitHub.
-      if (result?.error) {
-        toast.error(result.error.message || 'Could not connect GitHub')
+      try {
+        const result = await authClient.linkSocial({
+          provider: 'github',
+          callbackURL: RETURN_PATH,
+          errorCallbackURL: `${RETURN_PATH}&github=link-failed`,
+        })
+        // On success the browser is on its way to GitHub.
+        if (result?.error) {
+          toast.error(result.error.message || 'Could not connect GitHub')
+          this.busy = false
+        }
+      } catch {
+        toast.error('Could not connect GitHub')
         this.busy = false
       }
     },
@@ -127,6 +132,8 @@ export default {
         }
         toast.success('GitHub disconnected')
         await this.load()
+      } catch {
+        toast.error('Could not disconnect GitHub')
       } finally {
         this.busy = false
       }
