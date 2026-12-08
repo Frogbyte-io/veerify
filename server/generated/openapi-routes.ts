@@ -901,6 +901,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-github-sync": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Send due GitHub sync ops",
+      "operationId": "cronTasksGithubSync",
+      "responses": {
+        "200": {
+          "description": "Sync pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/dashboard/bootstrap": {
     "get": {
       "tags": [
@@ -18634,7 +18651,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task",
-      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. A linked GitHub issue is closed (as not planned) in the background; the link is kept. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTask",
       "security": [
         {
@@ -19613,6 +19630,183 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/github/conflict": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Resolve a GitHub sync conflict",
+      "description": "For fields changed differently in Veerify and on the linked GitHub issue (`github.conflictFields` of the task), keeps Veerify's value (`veerify`), takes GitHub's (`github`), or sets a new one (`edit`, title and description only, written as in Veerify). The task gets the chosen value and the issue is updated to match in the background; if GitHub changed the field again meanwhile, a new conflict is shown. Fields that are no longer in conflict are ignored (409 when none of the given ones are). Project tasks only: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "resolveTaskGithubConflict",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "fields"
+              ],
+              "properties": {
+                "fields": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "description": "Per field (title, description, open, type, priority): { choice: veerify | github | edit, value? }",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "choice"
+                    ],
+                    "properties": {
+                      "choice": {
+                        "type": "string",
+                        "enum": [
+                          "veerify",
+                          "github",
+                          "edit"
+                        ]
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 50000
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The task"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found, or the task has no GitHub issue"
+        },
+        "409": {
+          "description": "The issue is not syncing, or none of the fields are in conflict"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/github/issue": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create a GitHub issue for a task",
+      "description": "Links the task to a new issue in one of the project's connected repositories (`connectionId`). The issue is created in the background with the caller's GitHub account when they signed in with GitHub, otherwise with the Veerify GitHub App; until then the task shows it as being created. Title, description (mentions as `@login`), type and priority labels and assignees with GitHub accounts are sent, and later changes sync both ways. 409 `TASK_ALREADY_LINKED` when the task has an issue already; 409 when the repository cannot sync right now (access lost, the app suspended, or a private repository whose sharing a project admin has not confirmed). Project tasks only: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskGithubIssue",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "connectionId"
+              ],
+              "properties": {
+                "connectionId": {
+                  "type": "string",
+                  "description": "A GitHub repository connection of the project"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The task",
+          "with its GitHub issue being created": null
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or repository connection not found"
+        },
+        "409": {
+          "description": "The task already has a GitHub issue, or the repository cannot sync right now"
+        },
+        "503": {
+          "description": "The GitHub App is not configured"
         }
       }
     }

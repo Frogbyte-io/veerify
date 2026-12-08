@@ -92,11 +92,170 @@ export interface FakeRepository {
   private?: boolean
 }
 
+/** An issue in the fake GitHub API (Stage 07B specs read and change these directly). */
+export interface FakeGithubIssue {
+  id: number
+  node_id: string
+  number: number
+  title: string
+  body: string | null
+  state: 'open' | 'closed'
+  state_reason: string | null
+  labels: { name: string }[]
+  assignees: { id: number; login: string }[]
+  updated_at: string
+}
+
+/** Issues, labels and comments of the fake API, by lowercase repository name. */
+export interface FakeIssueStore {
+  issues: Map<string, Map<number, FakeGithubIssue>>
+  labels: Map<string, Set<string>>
+  comments: { id: number; repo: string; issueNumber: number; body: string; updated_at: string }[]
+  /** Every write the server made: `METHOD /path`. */
+  writes: string[]
+}
+
+export function createFakeIssueStore(): FakeIssueStore {
+  return { issues: new Map(), labels: new Map(), comments: [], writes: [] }
+}
+
+/**
+ * The issue endpoints the sync worker calls (Stage 07B), answered from `store`: read, create and edit issues, their
+ * labels and assignees, comments, and repositories by id. `null` when the path is not one of them.
+ */
+function issueRoute(
+  store: FakeIssueStore,
+  repositories: FakeRepository[],
+  method: string,
+  path: string,
+  body: any
+): { status: number; body: unknown } | null {
+  const byId = /^\/repositories\/(\d+)$/.exec(path)
+  if (byId && method === 'GET') {
+    const repo = repositories.find((item) => item.id === Number(byId[1]))
+    return repo
+      ? {
+          status: 200,
+          body: { ...repo, private: Boolean(repo.private), visibility: repo.private ? 'private' : 'public' },
+        }
+      : { status: 404, body: { message: 'Not Found' } }
+  }
+  const match = /^\/repos\/([^/]+)\/([^/]+)(\/.*)$/.exec(path)
+  if (!match) return null
+  const name = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`.toLowerCase()
+  const rest = match[3]!
+  if (method !== 'GET') store.writes.push(`${method} ${rest}`)
+  const issues = store.issues.get(name) ?? new Map<number, FakeGithubIssue>()
+  store.issues.set(name, issues)
+  const labels = store.labels.get(name) ?? new Set<string>()
+  store.labels.set(name, labels)
+  const touch = (issue: FakeGithubIssue) => {
+    issue.updated_at = new Date(Math.max(Date.now(), Date.parse(issue.updated_at) + 1000)).toISOString()
+    return { status: 200, body: issue }
+  }
+  if (rest === '/issues' && method === 'POST') {
+    const number = Math.max(0, ...issues.keys()) + 1
+    const issue: FakeGithubIssue = {
+      id: Date.now() * 10 + number,
+      node_id: `I_fake_${name}_${number}`,
+      number,
+      title: body.title,
+      body: body.body ?? null,
+      state: 'open',
+      state_reason: null,
+      labels: (body.labels ?? []).map((label: string) => ({ name: label })),
+      assignees: [],
+      updated_at: new Date().toISOString(),
+    }
+    issues.set(number, issue)
+    return { status: 201, body: issue }
+  }
+  const label = /^\/labels\/(.+)$/.exec(rest)
+  if (label && method === 'GET') {
+    return labels.has(decodeURIComponent(label[1]!).toLowerCase())
+      ? { status: 200, body: { name: decodeURIComponent(label[1]!) } }
+      : { status: 404, body: { message: 'Not Found' } }
+  }
+  if (rest === '/labels' && method === 'POST') {
+    labels.add(String(body.name).toLowerCase())
+    return { status: 201, body: { name: body.name } }
+  }
+  const comment = /^\/issues\/comments\/(\d+)$/.exec(rest)
+  if (comment) {
+    const found = store.comments.find((item) => item.id === Number(comment[1]) && item.repo === name)
+    if (!found) return { status: 404, body: { message: 'Not Found' } }
+    if (method === 'PATCH') {
+      found.body = body.body
+      found.updated_at = new Date().toISOString()
+    }
+    if (method === 'DELETE') {
+      store.comments.splice(store.comments.indexOf(found), 1)
+      return { status: 204, body: null }
+    }
+    return { status: 200, body: { ...found, created_at: found.updated_at, user: { id: 1, login: 'veerify[bot]' } } }
+  }
+  const issuePath = /^\/issues\/(\d+)(\/.*)?$/.exec(rest)
+  if (!issuePath) return null
+  const issue = issues.get(Number(issuePath[1]))
+  if (!issue) return { status: 404, body: { message: 'Not Found' } }
+  const sub = issuePath[2] ?? ''
+  if (sub === '' && method === 'GET') return { status: 200, body: issue }
+  if (sub === '' && method === 'PATCH') {
+    if (body.title !== undefined) issue.title = body.title
+    if (body.body !== undefined) issue.body = body.body
+    if (body.state !== undefined) {
+      issue.state = body.state
+      issue.state_reason = body.state === 'closed' ? (body.state_reason ?? 'completed') : 'reopened'
+    }
+    return touch(issue)
+  }
+  if (sub === '/labels' && method === 'POST') {
+    for (const item of body.labels ?? [])
+      if (!issue.labels.some((l) => l.name === item)) issue.labels.push({ name: item })
+    touch(issue)
+    return { status: 200, body: issue.labels }
+  }
+  const removeLabel = /^\/labels\/(.+)$/.exec(sub)
+  if (removeLabel && method === 'DELETE') {
+    issue.labels = issue.labels.filter((item) => item.name !== decodeURIComponent(removeLabel[1]!))
+    touch(issue)
+    return { status: 200, body: issue.labels }
+  }
+  if (sub === '/assignees') {
+    const logins: string[] = body?.assignees ?? []
+    if (method === 'POST') for (const login of logins) issue.assignees.push({ id: 0, login })
+    if (method === 'DELETE') issue.assignees = issue.assignees.filter((item) => !logins.includes(item.login))
+    return touch(issue)
+  }
+  if (sub === '/comments' && method === 'GET') {
+    return {
+      status: 200,
+      body: store.comments.filter((item) => item.repo === name && item.issueNumber === issue.number),
+    }
+  }
+  if (sub === '/comments' && method === 'POST') {
+    const created = {
+      id: Date.now(),
+      repo: name,
+      issueNumber: issue.number,
+      body: body.body,
+      updated_at: new Date().toISOString(),
+    }
+    store.comments.push(created)
+    return { status: 201, body: { ...created, created_at: created.updated_at, user: { id: 1, login: 'veerify[bot]' } } }
+  }
+  return null
+}
+
 /**
  * A fake GitHub REST API for the e2e server: installation tokens for any installation, and
- * `GET /installation/repositories` answering `repositories[installationId]` for the token it minted.
+ * `GET /installation/repositories` answering `repositories[installationId]` for the token it minted. With `store`, it
+ * also answers the issue endpoints the sync worker calls (Stage 07B) from that in-memory store.
  */
-export async function startFakeGithubApi(repositories: Record<number, FakeRepository[]>): Promise<Server> {
+export async function startFakeGithubApi(
+  repositories: Record<number, FakeRepository[]>,
+  store?: FakeIssueStore
+): Promise<Server> {
   const tokens = new Map<string, number>()
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', E2E_GITHUB.apiUrl)
@@ -122,6 +281,21 @@ export async function startFakeGithubApi(repositories: Record<number, FakeReposi
       const page = Number(url.searchParams.get('page') || 1)
       const perPage = Number(url.searchParams.get('per_page') || 30)
       return send(200, { total_count: all.length, repositories: all.slice((page - 1) * perPage, page * perPage) })
+    }
+    if (store) {
+      let raw = ''
+      req.on('data', (chunk) => (raw += chunk))
+      req.on('end', () => {
+        const parsed = raw ? JSON.parse(raw) : undefined
+        const answer = issueRoute(store, Object.values(repositories).flat(), req.method ?? 'GET', url.pathname, parsed)
+        if (!answer) return send(404, { message: 'Not Found' })
+        if (answer.status === 204) {
+          res.writeHead(204)
+          return res.end()
+        }
+        send(answer.status, answer.body)
+      })
+      return
     }
     send(404, { message: 'Not Found' })
   })
