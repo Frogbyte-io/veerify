@@ -61,3 +61,24 @@ export function defaultLabelColor(name: string): string {
 export function sortLabels<T extends { name: string }>(labels: T[]): T[] {
   return [...labels].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 }
+
+/**
+ * How a task's labels map onto another project's labels when it moves: each follows to the target label of the same
+ * name (ignoring case); the rest are dropped. Both lists in label order.
+ */
+export function matchLabelsByName<T extends { id: string; name: string }>(
+  current: { id: string; name: string }[],
+  targets: T[]
+): { kept: T[]; dropped: { id: string; name: string }[] } {
+  const byKey = new Map(targets.map((label) => [labelNameKey(label.name), label]))
+  const kept = [
+    ...new Map(
+      current
+        .map((label) => byKey.get(labelNameKey(label.name)))
+        .filter((label): label is T => label !== undefined)
+        .map((label) => [label.id, label])
+    ).values(),
+  ]
+  const dropped = current.filter((label) => !byKey.has(labelNameKey(label.name)))
+  return { kept: sortLabels(kept), dropped: sortLabels(dropped) }
+}

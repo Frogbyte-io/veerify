@@ -5,6 +5,7 @@ import {
   isLabelColor,
   LABEL_COLORS,
   labelNameKey,
+  matchLabelsByName,
   normalizeLabelColor,
   normalizeLabelName,
   sortLabels,
@@ -97,6 +98,23 @@ describe('lib/task-labels', () => {
     expect(
       describeTaskActivity({ kind: 'moved_to_personal', data: { to: 'ME-3', droppedLabels: ['bug'] } }, name)
     ).toBe('moved it to personal tasks as ME-3, dropping the labels "bug"')
+  })
+
+  it('matches labels by name ignoring case when a task moves, once per target label', () => {
+    const current = [
+      { id: 'a1', name: 'UI' },
+      { id: 'a2', name: 'backend' },
+      { id: 'a3', name: 'Zeta' },
+    ]
+    const targets = [
+      { id: 'b1', name: 'ui', color: 'blue' },
+      { id: 'b2', name: 'Backend', color: 'red' },
+    ]
+    const { kept, dropped } = matchLabelsByName(current, targets)
+    expect(kept.map((label) => label.id)).toEqual(['b2', 'b1'])
+    expect(dropped).toEqual([{ id: 'a3', name: 'Zeta' }])
+    expect(matchLabelsByName(current, [])).toEqual({ kept: [], dropped: sortLabels(current) })
+    expect(matchLabelsByName([{ id: 'x', name: 'ui' }, { id: 'y', name: 'UI ' }], targets).kept).toHaveLength(1)
   })
 })
 
