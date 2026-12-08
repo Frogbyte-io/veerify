@@ -335,7 +335,7 @@ test `tests/github-app-config.test.ts`.
 
 ## 06B decisions (builder's call, recorded here)
 
-- **Table `github_repo_connection`** (migration `0087`): `id`, `project_id` (cascade), `installation_row_id` (the
+- **Table `github_repo_connection`** (migration `0090`): `id`, `project_id` (cascade), `installation_row_id` (the
   `github_installation` row it was found in; cascade, so disconnecting the installation in Workspace settings removes
   its connections), `repo_id` (GitHub's numeric id), `repo_full_name` (display; Stage 07 refreshes renames),
   `label_filter` (null = none), `is_default`, `access_lost_at`, `created_by_user_id`, timestamps. Unique
@@ -355,7 +355,7 @@ test `tests/github-app-config.test.ts`.
   for disconnect) is not suspended, then locks the caller's `member` and `project_member` rows and the project (`for share`) and re-checks
   that the caller is a project admin and Tasks is on. A demotion or a disconnected installation during the GitHub
   listing therefore never writes.
-- **Repository access revision:** `github_installation.repository_access_revision` (migration `0088`) is bumped by
+- **Repository access revision:** `github_installation.repository_access_revision` (migration `0091`) is bumped by
   every `installation_repositories` delivery and by an `installation` delivery that changes the repository selection.
   Connecting reads it before GitHub lists the repositories and compares it under the installation lock; if a webhook
   changed access in between, it lists again once (so a repository removed meanwhile is 404), and a second change gives

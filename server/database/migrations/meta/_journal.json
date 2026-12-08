@@ -631,6 +631,20 @@
       "when": 1796745365725,
       "tag": "0089_typical_owl",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1796745458140,
+      "tag": "0090_early_cyclops",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1796745459825,
+      "tag": "0091_tranquil_enchantress",
+      "breakpoints": true
     }
   ]
 }
