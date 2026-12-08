@@ -75,6 +75,7 @@ async function fillAndSubmitFeedback(page: Page, opts: { title: string; body: st
   await page.locator('#fb-body').fill(opts.body)
   await page.locator('#fb-name').fill(opts.name)
   if (opts.email) {
+    await expect(page.getByText('Provide your email to receive updates on comments and status changes.')).toBeVisible()
     await page.locator('#fb-email').fill(opts.email)
   }
 
@@ -191,15 +192,6 @@ test.describe('Anonymous feedback sessions', () => {
     await sortFeedbackByNewest(page)
     await expect(page.getByText(bugTitle)).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText(featureTitle)).toBeVisible({ timeout: 10_000 })
-  })
-
-  test('public feedback page loads for unauthenticated users', async ({ page }) => {
-    await gotoPublicPage(page)
-
-    // Project header should render
-    await expect(page.getByRole('heading', { name: 'Demo Project' })).toBeVisible()
-    // Submit Feedback button should be visible
-    await expect(page.getByRole('button', { name: 'Submit Feedback' }).first()).toBeVisible()
   })
 
   test('custom domain root serves the public board instead of redirecting to login', async ({ page, request }) => {
@@ -360,6 +352,7 @@ test.describe('Anonymous feedback sessions', () => {
 
   test('anonymous user can submit feedback and gets a session cookie', async ({ page }) => {
     await gotoPublicPage(page)
+    await expect(page.getByRole('heading', { name: 'Demo Project' })).toBeVisible()
 
     // No anonymous cookie before submission
     let cookie = await getAnonCookie(page)
@@ -382,20 +375,6 @@ test.describe('Anonymous feedback sessions', () => {
     await expect(page.getByText(title)).toBeVisible({ timeout: 10_000 })
   })
 
-  test('anonymous user can submit feedback with optional email', async ({ page }) => {
-    await gotoPublicPage(page)
-
-    const title = `Anon With Email ${Date.now()}`
-    await fillAndSubmitFeedback(page, {
-      title,
-      body: 'Feedback with optional email for notifications.',
-      name: 'E2E Email User',
-      email: 'anon@example.com',
-    })
-
-    await expect(page.getByText(title)).toBeVisible({ timeout: 10_000 })
-  })
-
   test('anonymous user sees own submissions highlighted', async ({ page }) => {
     await gotoPublicPage(page)
 
@@ -404,6 +383,7 @@ test.describe('Anonymous feedback sessions', () => {
       title,
       body: 'Testing own submission highlighting.',
       name: 'Highlight User',
+      email: 'anon@example.com',
     })
 
     // The feedback card should have the "Your submission" badge
@@ -544,15 +524,6 @@ test.describe('Anonymous feedback sessions', () => {
     // Second click re-adds the vote.
     await voteButton.click()
     await expect.poll(async () => parseInt((await voteCountEl.textContent()) || '0', 10)).toBe(initialCount)
-  })
-
-  test('email helper text is shown in submit dialog', async ({ page }) => {
-    await gotoPublicPage(page)
-
-    await openSubmitDialog(page)
-
-    // Check that the email helper text exists
-    await expect(page.getByText('Provide your email to receive updates on comments and status changes.')).toBeVisible()
   })
 
   test('public feedback item opens a details dialog without leaving the board', async ({ page }) => {
