@@ -29,7 +29,7 @@ peer. They're treated as a trusted hop, so the caller IP that `/mcp` forwards is
 | -------------- | -------------------------------------------------------------------------------------------- |
 | unset or empty | The default below                                                                            |
 | a list         | Trust exactly these addresses, for example `10.0.1.5,10.0.1.7` for Traefik and `cloudflared` |
-| `none`         | Trust no proxy; always use the socket peer                                                   |
+| `none`         | Trust no network proxy; always use the socket peer (in-process requests still keep theirs)   |
 
 The default is loopback and the private ranges: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`,
 `192.168.0.0/16`, `::1/128`, `fc00::/7` and `fe80::/10`.
@@ -57,13 +57,17 @@ Coolify's default destination is one Docker network (`coolify`) shared by every 
 server. With the default, any other container on it can choose its own rate-limit bucket or fill
 someone else's. Do one of these:
 
-- **Pin the proxies (recommended):** set `TRUSTED_PROXIES` to the addresses of Traefik
-  (`coolify-proxy`) and, if it runs as a container, `cloudflared` on that network. Find them with
+- **Pin the proxies:** set `TRUSTED_PROXIES` to the addresses of Traefik (`coolify-proxy`) and, if
+  it runs as a container, `cloudflared` on that network. Find them with
   `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' coolify-proxy`.
-  These addresses can change when the containers are recreated. If that happens, requests from
-  Traefik are no longer trusted, so every visitor is keyed on Traefik's address and shares one
-  bucket. That is a 429 problem, not a spoofing problem, so re-check after proxy upgrades.
-- **Give Veerify its own destination network**, shared only with the proxy, and keep the default.
+  Docker assigns these addresses dynamically, so they change when the containers are recreated
+  and a released address can go to another container. If Traefik moves, every visitor is keyed on
+  its new address and shares one bucket (429s). If another container then gets the old address, it
+  is trusted and can spoof `X-Forwarded-For` again. Re-check, and update `TRUSTED_PROXIES`, after
+  every proxy restart or upgrade, or give the proxies fixed addresses (`ipv4_address`) on a network
+  with a reserved range.
+- **Give Veerify its own destination network (recommended)**, shared only with the proxy, and keep
+  the default. This doesn't depend on addresses staying put.
 
 The default is fine on a server that runs only Veerify and its own services.
 
@@ -83,9 +87,10 @@ a public origin, or a CDN), add its published ranges to `TRUSTED_PROXIES` and to
 
 ## Checking a deployment
 
-Vote on a public board post while signed out, from a browser extension or `curl` that adds a
-forged `X-Forwarded-For: 203.0.113.250` header. Then look at the newest row in
-`anonymous_session`:
+Vote on a public board post while signed out, from a fresh browser profile (or after deleting the
+`veerify_anon_session` cookie) with an extension that adds a forged
+`X-Forwarded-For: 203.0.113.250` header, or from `curl` without a cookie. An existing anonymous
+session is reused and creates no row. Then look at the newest row in `anonymous_session`:
 
 ```sql
 select ip_address, created_at from anonymous_session order by created_at desc limit 1;
