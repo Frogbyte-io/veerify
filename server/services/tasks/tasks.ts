@@ -476,7 +476,12 @@ export async function updateTask(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string }
+  patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string },
+  /**
+   * Internal (bulk and Undo): `expectStatus` refuses with 409 when the task is no longer in that status, so an Undo
+   * never overwrites a later change; `position` (with `patch.status`) puts the task back at that exact slot.
+   */
+  options: { expectStatus?: TaskStatus; position?: number } = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -496,6 +501,13 @@ export async function updateTask(
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
+    if (options.expectStatus && existing.status !== options.expectStatus) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since'),
+      })
+    }
     assertDatesInOrder(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,
       fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
@@ -510,9 +522,11 @@ export async function updateTask(
         ...recurrenceUpdate(existing, fields),
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
         // A card patched into another column goes to its end; reordering is the move endpoint's job.
-        ...(fields.status && fields.status !== existing.status
-          ? { position: positionBetween(await lastPosition(tx, space, fields.status), null) }
-          : {}),
+        ...(fields.status && options.position !== undefined
+          ? { position: options.position }
+          : fields.status && fields.status !== existing.status
+            ? { position: positionBetween(await lastPosition(tx, space, fields.status), null) }
+            : {}),
         updatedAt: new Date(),
       })
       .where(eq(task.id, taskId))
@@ -667,7 +681,11 @@ async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow,
   await createNextOccurrence(tx, completed, { actorUserId, position })
 }
 
-export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {
+export async function softDeleteTask(
+  spaceRef: SpaceRef,
+  taskId: string,
+  actorUserId: string | null = null
+): Promise<void> {
   const space = toSpace(spaceRef)
   await db.transaction(async (tx) => {
     // Same lock as create/update/move, so a delete never lands between their read and write.
@@ -678,7 +696,32 @@ export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promis
       .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
       .returning({ id: task.id })
     if (!deleted.length) notFound()
+    await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'deleted', data: {} }])
   })
+}
+
+/** How long a deleted task can be brought back (an Undo, not a trash can). */
+export const TASK_RESTORE_WINDOW_MS = DAY_MS
+
+/**
+ * Brings back a task of the space deleted within `TASK_RESTORE_WINDOW_MS`, by id (a deleted task's key no longer
+ * resolves). It keeps its number, status and position. 404 for a live task, one deleted earlier, or another space's.
+ */
+export async function restoreTask(spaceRef: SpaceRef, taskId: string, actorUserId: string | null): Promise<TaskDto> {
+  const space = toSpace(spaceRef)
+  const row = await db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [space])
+    const cutoff = new Date(Date.now() - TASK_RESTORE_WINDOW_MS)
+    const [restored] = await tx
+      .update(task)
+      .set({ deletedAt: null, updatedAt: new Date() })
+      .where(and(eq(task.id, taskId), spaceWhere(space), isNotNull(task.deletedAt), gte(task.deletedAt, cutoff)))
+      .returning()
+    if (!restored) notFound()
+    await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'restored', data: {} }])
+    return restored
+  })
+  return taskToDto(space, row)
 }
 
 /** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */

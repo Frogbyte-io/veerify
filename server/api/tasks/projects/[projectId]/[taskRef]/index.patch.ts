@@ -65,13 +65,7 @@ import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTaskSpace } from '~/server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '~/server/utils/task-input'
-import { TASK_STATUS_LABELS } from '~/lib/tasks'
-import {
-  notifyTaskAssigned,
-  notifyTaskFollowers,
-  notifyTaskMentioned,
-  publishTasksChanged,
-} from '~/server/utils/task-realtime'
+import { notifyAfterTaskUpdate, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
@@ -92,26 +86,9 @@ export default defineEventHandler(async (event) => {
     body
   )
   await publishTasksChanged(space)
-  const actor = { id: session.user.id, name: session.user.name }
-  if (project && addedAssigneeIds.length) {
-    await notifyTaskAssigned({ task, projectId: project.id, assigneeIds: addedAssigneeIds, actor })
-  }
-  if (project && mentionedUserIds.length) {
-    await notifyTaskMentioned({
-      task,
-      projectId: project.id,
-      userIds: mentionedUserIds,
-      actor,
-      excerpt: task.description,
-    })
-  }
   if (project) {
-    // Followers hear about it, except people just told more specifically.
-    const follow = { task, projectId: project.id, actor, exclude: [...addedAssigneeIds, ...mentionedUserIds] }
-    if (changed.status) {
-      await notifyTaskFollowers({ ...follow, event: { kind: 'status', statusLabel: TASK_STATUS_LABELS[task.status] } })
-    }
-    if (changed.assignees) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
+    const actor = { id: session.user.id, name: session.user.name }
+    await notifyAfterTaskUpdate({ task, projectId: project.id, actor, addedAssigneeIds, mentionedUserIds, changed })
   }
   return createSuccessResponse(task)
 })

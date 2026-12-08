@@ -97,6 +97,62 @@ export const moveTaskSchema = z.object({
   afterId: z.string().min(1).nullable().optional(),
 })
 
+/** The most tasks one bulk request changes. */
+export const TASK_BULK_MAX = 100
+
+/** What a bulk update may change; `position` (with `status`) and `expectStatus` serve Undo. */
+const bulkPatch = z
+  .object({
+    status: taskFields.status.optional(),
+    priority: taskFields.priority.optional(),
+    dueDate: taskFields.dueDate.optional(),
+    assigneeIds: taskFields.assigneeIds.optional(),
+    position: z.number().finite().optional(),
+    expectStatus: taskFields.status.optional(),
+  })
+  .strict()
+
+export const bulkTasksSchema = z
+  .object({
+    action: z.enum(['update', 'delete', 'restore']),
+    items: z
+      .array(
+        z
+          .object({
+            // A project id, or `personal` for the caller's own personal tasks.
+            projectId: z.string().min(1),
+            taskId: z.string().min(1),
+            patch: bulkPatch.optional(),
+          })
+          .strict()
+      )
+      .min(1, 'Choose at least one task')
+      .max(TASK_BULK_MAX, `At most ${TASK_BULK_MAX} tasks at once`)
+      .refine(
+        (items) => new Set(items.map((item) => item.taskId)).size === items.length,
+        'Each task may appear only once'
+      ),
+    patch: bulkPatch.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const patches = [value.patch, ...value.items.map((item) => item.patch)].filter(Boolean)
+    if (value.action !== 'update') {
+      if (patches.length) ctx.addIssue({ code: 'custom', path: ['patch'], message: 'Only updates take a patch' })
+      return
+    }
+    for (const [index, item] of value.items.entries()) {
+      const merged = { ...value.patch, ...item.patch }
+      const changes = Object.keys(merged).filter((key) => key !== 'expectStatus' && key !== 'position')
+      if (!changes.length) {
+        ctx.addIssue({ code: 'custom', path: ['items', index, 'patch'], message: 'Nothing to update' })
+      }
+      if (merged.position !== undefined && !merged.status) {
+        ctx.addIssue({ code: 'custom', path: ['items', index, 'patch'], message: 'A position needs a status' })
+      }
+    }
+  })
+
 /** Where a task moves: `personal` (the caller's personal tasks) or a project id. */
 export const transferTaskSchema = z.object({
   to: z.string().trim().min(1, 'Choose where to move the task'),
@@ -262,6 +318,7 @@ export const updateTaskViewSchema = z
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
+export type BulkTasksInput = z.infer<typeof bulkTasksSchema>
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>
 export type MyTasksQuery = z.infer<typeof myTasksQuerySchema>
 export type AllTasksQuery = z.infer<typeof allTasksQuerySchema>

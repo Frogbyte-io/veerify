@@ -5,7 +5,8 @@
  *     tags: [Tasks]
  *     summary: Delete a task
  *     description: >
- *       Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused.
+ *       Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. It can
+ *       be brought back by id for 24 hours (`restoreTask`).
  *       Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own
  *       personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication:
  *       a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
@@ -34,7 +35,7 @@ import { requireTaskSpace } from '~/server/utils/task-access'
 import { publishTasksChanged } from '~/server/utils/task-realtime'
 
 export default defineEventHandler(async (event) => {
-  const { space } = await requireTaskSpace(event)
+  const { session, space } = await requireTaskSpace(event)
   const task = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!task) {
     throw createError({
@@ -43,7 +44,7 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  await softDeleteTask(space, task.id)
+  await softDeleteTask(space, task.id, session.user.id)
   await publishTasksChanged(space)
   return createSuccessResponse({ id: task.id })
 })
