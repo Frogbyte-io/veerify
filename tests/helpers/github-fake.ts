@@ -282,7 +282,11 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       const list = [...repo.issues.values()]
         .filter((issue) => Date.parse(issue.updated_at) >= since)
         .filter((issue) => call.query.get('state') !== 'open' || issue.state === 'open')
-        .sort((a, b) => Date.parse(b[key]) - Date.parse(a[key]) || b.number - a.number)
+        .sort((a, b) =>
+          call.query.get('direction') === 'asc'
+            ? Date.parse(a[key]) - Date.parse(b[key]) || a.number - b.number
+            : Date.parse(b[key]) - Date.parse(a[key]) || b.number - a.number
+        )
         .map(issueOut)
       return get(list.slice((page - 1) * perPage, page * perPage))
     }

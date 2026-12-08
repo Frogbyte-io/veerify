@@ -331,8 +331,116 @@ describe('GitHub reconcile (real Postgres)', () => {
       .set({ syncedAt: new Date(Date.now() - 2 * 60_000) })
       .where(eq(taskGithubIssue.taskId, taskId))
     expect(await requestFreshRead(taskId)).toBe(true)
-    expect(await requestFreshRead(taskId)).toBe(true)
-    expect((await opsOf(taskId)).map((op) => op.kind)).toEqual(['issue_read'])
+    // A read already queued (or backing off after a failure) is left exactly as it is (R8).
+    await db
+      .update(githubSyncOp)
+      .set({ notBefore: new Date(Date.now() + 10 * 60_000), attempts: 3 })
+      .where(eq(githubSyncOp.taskId, taskId))
+    expect(await requestFreshRead(taskId)).toBe(false)
+    const ops = await opsOf(taskId)
+    expect(ops.map((op) => op.kind)).toEqual(['issue_read'])
+    expect(ops[0]).toMatchObject({ attempts: 3, revision: 0 })
+    expect(ops[0]!.notBefore.getTime()).toBeGreaterThan(Date.now() + 5 * 60_000)
+  })
+
+  describe('review round 1 (07B2)', () => {
+    it('R1: an issue listed while the repository turns private is not imported without the sharing confirmation', async () => {
+      const issue = github.addIssue(repo, {
+        title: 'Listed, then private',
+        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+      })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues`,
+        () => {
+          repo.visibility = 'private'
+        }
+      )
+      try {
+        await reconcileSweep()
+        const links = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+        expect(links).toHaveLength(0)
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.repoVisibility).toBe('private')
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public' })
+          .where(eq(githubRepoConnection.id, connectionId))
+      }
+    })
+
+    it('R3: a repository listing older than a delivery that changed access is not applied', async () => {
+      github.repos.delete('acme/web')
+      repo.full_name = 'acme/stale-listing'
+      github.repos.set('acme/stale-listing', repo)
+      github.beforeAnswer(
+        (call) => call.path === '/installation/repositories',
+        async () => {
+          // An access webhook commits while GitHub is being asked.
+          await db
+            .update(githubInstallation)
+            .set({ repositoryAccessRevision: sql`${githubInstallation.repositoryAccessRevision} + 1` })
+            .where(eq(githubInstallation.id, rowId))
+        }
+      )
+      try {
+        await reconcileSweep()
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.repoFullName).toBe('acme/web')
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoFullName: 'acme/web' })
+          .where(eq(githubRepoConnection.id, connectionId))
+        await db.update(taskGithubIssue).set({ repoFullName: 'acme/web' }).where(eq(taskGithubIssue.repoId, repoId))
+      }
+    })
+
+    it('R5: the since watermark does not pass issues skipped because the installation was suspended meanwhile', async () => {
+      const issue = github.addIssue(repo, {
+        title: 'Skipped while suspended',
+        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+      })
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues`,
+        async () => {
+          await db.update(githubInstallation).set({ suspendedAt: new Date() }).where(eq(githubInstallation.id, rowId))
+        }
+      )
+      try {
+        await reconcileSweep()
+        expect(
+          await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+        ).toHaveLength(0)
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
+      } finally {
+        await db.update(githubInstallation).set({ suspendedAt: null }).where(eq(githubInstallation.id, rowId))
+      }
+      // Once unsuspended, the next sweep imports it.
+      await reconcileSweep()
+      expect(
+        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+      ).toHaveLength(1)
+    })
   })
 
   describe('installation lifecycle', () => {

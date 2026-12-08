@@ -138,8 +138,13 @@ export async function requestFreshRead(taskId: string, now = new Date()): Promis
     .where(eq(taskGithubIssue.taskId, taskId))
   if (!link || link.state !== 'linked') return false
   if (link.syncedAt && link.syncedAt.getTime() > now.getTime() - FRESH_READ_MS) return false
-  await enqueueSyncOp(db, { kind: 'issue_read', taskId })
-  return true
+  // Only when no read is queued: one pending, running or backing off after a failure is left exactly as it is.
+  const inserted = await db
+    .insert(githubSyncOp)
+    .values({ id: randomUUID(), kind: 'issue_read', taskId, notBefore: now })
+    .onConflictDoNothing()
+    .returning({ id: githubSyncOp.id })
+  return inserted.length > 0
 }
 
 /**

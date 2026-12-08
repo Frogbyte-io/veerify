@@ -27,6 +27,7 @@ import {
   type AfterCommit,
 } from './sync-inbound'
 import {
+  assertInstallationRepositoriesLocked,
   lockInstallationRepositories,
   lockWorkspaceRepositories,
   RepositoryLocksChanged,
@@ -173,6 +174,7 @@ export async function handleWebhookDelivery(input: {
   const forget = await withRepositoryLockRetry(() =>
     db.transaction(async (tx): Promise<string | false | null> => {
       after.length = 0
+      let heldRepos: number[] = []
       const [recorded] = await tx
         .insert(githubWebhookDelivery)
         .values({ deliveryId: input.deliveryId, event: input.event, action, installationId })
@@ -220,6 +222,7 @@ export async function handleWebhookDelivery(input: {
           ...repositoryIds(input.payload.repositories_removed),
         ])
         if (locked && locked.organizationId !== known.organizationId) throw new RepositoryLocksChanged()
+        heldRepos = locked?.repoIds ?? []
       }
 
       if (input.event === 'issues' || input.event === 'issue_comment') {
@@ -262,6 +265,10 @@ export async function handleWebhookDelivery(input: {
         .for('update')
       // Only the verified install flow links an installation; events for unlinked ones change nothing.
       if (!row) return false
+      // The row is the one whose repositories were locked, and (now that it is locked, so nothing new can be connected
+      // or moved through it) they are all of them (S20). Otherwise everything runs again.
+      if (row.id !== known?.id) throw new RepositoryLocksChanged()
+      await assertInstallationRepositoriesLocked(tx, row.id, heldRepos)
 
       if (input.event === 'installation' && action === 'deleted') {
         await tx.delete(githubInstallation).where(eq(githubInstallation.id, row.id))

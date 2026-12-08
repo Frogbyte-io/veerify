@@ -431,6 +431,25 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B2 review round 1 (Sol, 2026-12-08)
+
+- **Since sweep visibility (R1):** the repository's visibility is read again after the listing and applied with it; a
+  repository that cannot be read then is skipped.
+- **Lock order (R2):** fingerprint write-backs take the workspace repository lock, the issue lock and the link row (still
+  linked at that address through this installation) before queueing reads.
+- **Stale listings (R3):** the installation's `repository_access_revision` is read before listing and compared under the
+  lock; a listing older than a delivery is not applied. A listing that changes access bumps the revision.
+- **Installation row last check (R4):** once the installation row is locked (`for update`), every repository it touches
+  must be among the locks held, and it must be the row they were taken for; otherwise the transaction runs again
+  (deliveries, relink, unlink).
+- **Watermark (R5):** `since_swept_at` moves only after every listed issue was applied by an active installation, under
+  the repository lock and the installation row, and only for connections still of that installation and reachable.
+- **Pagination (R6):** the since listing is read oldest first; one cut short moves the watermark to its last issue and
+  the next sweep continues there. The installation listing follows up to 100 pages.
+- **Fair polling (R7):** Tasks-off projects are filtered before the limit; links are taken never-looked-at first, then by
+  `next_read_at` (open issues are due "now" after each look, so the longest waiting come first).
+- **Read on open (R8):** queued only when no read is pending, so an op that is running or backing off is left alone.
+
 ## Verified against GitHub (2026-12-08)
 
 - **Writes by repository id work** (user check on Frogbyte-io/sandbox through the production App): `POST

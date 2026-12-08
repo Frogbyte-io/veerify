@@ -84,6 +84,21 @@ export async function lockInstallationRepositories(
   throw new RepositoryLocksChanged()
 }
 
+/**
+ * The final check, once the installation row itself is locked (`for update`): no connection can be made through it and
+ * no link can move to it any more, so every repository it touches must be among the ones held. Otherwise the
+ * transaction runs again (`RepositoryLocksChanged`).
+ */
+export async function assertInstallationRepositoriesLocked(
+  tx: Tx,
+  installationRowId: string,
+  held: Iterable<number>
+): Promise<void> {
+  const locked = new Set(held)
+  const missing = (await repoIdsOfInstallation(tx, installationRowId)).filter((id) => !locked.has(id))
+  if (missing.length) throw new RepositoryLocksChanged()
+}
+
 /** Runs `work` (a whole transaction) again while it ends with `RepositoryLocksChanged`, a few times. */
 export async function withRepositoryLockRetry<T>(work: () => Promise<T>, attempts = 5): Promise<T> {
   for (let attempt = 1; ; attempt++) {

@@ -213,8 +213,8 @@ export async function listIssuesCreatedSince(ctx: CallContext, repoId: number, s
 }
 
 /**
- * Open issues of the repository updated at or after `since`, newest first. `complete` is false when `maxPages` ran out
- * first.
+ * Open issues of the repository updated at or after `since`, oldest first (so a listing cut short by `maxPages` can be
+ * continued from its last item). `complete` is false when `maxPages` ran out first.
  */
 export async function listOpenIssuesUpdatedSince(ctx: CallContext, repoId: number, since: Date, maxPages = 3) {
   const issues: GithubIssuePayload[] = []
@@ -224,7 +224,7 @@ export async function listOpenIssuesUpdatedSince(ctx: CallContext, repoId: numbe
         state: 'open',
         since: since.toISOString(),
         sort: 'updated',
-        direction: 'desc',
+        direction: 'asc',
         per_page: 100,
         page,
       })) ?? []
@@ -235,7 +235,7 @@ export async function listOpenIssuesUpdatedSince(ctx: CallContext, repoId: numbe
 }
 
 /** The repositories the installation token can reach (`GET /installation/repositories`); `complete` when all pages fit. */
-export async function listInstallationRepositories(ctx: CallContext, maxPages = 10) {
+export async function listInstallationRepositories(ctx: CallContext, maxPages = 100) {
   const repositories: { id: number; full_name: string; private?: boolean; visibility?: string }[] = []
   for (let page = 1; page <= maxPages; page++) {
     const data = await cachedGet<{ repositories?: typeof repositories }>(ctx, '/installation/repositories', {

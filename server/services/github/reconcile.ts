@@ -19,11 +19,12 @@ import { GithubApiError } from './http'
 import { getRepository, listInstallationRepositories, listOpenIssuesUpdatedSince, type CallContext } from './issues-api'
 import { enqueueSyncOp, queueLinkReads } from './outbox'
 import { backgroundReadsPausedUntil } from './quota'
-import { adoptMovedRepositories, lockInstallationsForMove } from './repo-access'
+import { adoptMovedRepositories, bumpRepositoryAccess, lockInstallationsForMove } from './repo-access'
 import { lockWorkspaceRepositories } from './repo-lock'
 import { connectionSharesContent, deliverySharesContent, visibilityOf } from './sharing'
 import { applyAsInstallation } from './sync-apply'
-import { applyIssueEvent, publishProjectsAfter, refreshRepositoryName, type AfterCommit } from './sync-inbound'
+import { lockGithubIssues } from './issue-lock'
+import { applyIssueEvent, publishProjectsAfter, refreshRepositoryName, type AfterCommit, type Tx } from './sync-inbound'
 import { kickSyncOps } from './sync-kick'
 import { installationToken } from './tokens'
 
@@ -87,10 +88,13 @@ export function appliedFingerprint(link: TaskGithubIssueRow): string | null {
   ])
 }
 
-/** When the link is looked at next: every sweep while open or recently active; closed ones every 30 minutes. */
-function nextReadAt(node: IssueFingerprintNode, now: Date): Date | null {
+/**
+ * When the link is looked at next: every sweep while open or recently active (due now, so the least recently looked at
+ * come first); closed ones every 30 minutes.
+ */
+function nextReadAt(node: IssueFingerprintNode, now: Date): Date {
   const active = Date.parse(node.updatedAt) > now.getTime() - ACTIVE_MS
-  return node.state.toLowerCase() === 'open' || active ? null : new Date(now.getTime() + ACTIVE_MS)
+  return node.state.toLowerCase() === 'open' || active ? now : new Date(now.getTime() + ACTIVE_MS)
 }
 
 async function inParallel<T>(items: T[], limit: number, run: (item: T) => Promise<void>) {
@@ -126,6 +130,8 @@ async function dueLinks(installation: GithubInstallationRow, now: Date) {
         eq(taskGithubIssue.installationRowId, installation.id),
         eq(taskGithubIssue.state, 'linked'),
         isNull(task.deletedAt),
+        // Tasks on, before the limit: switched-off projects never take a slot.
+        sql`(${project.settings} ->> 'tasksEnabled') = 'true'`,
         isNull(githubRepoConnection.accessLostAt),
         or(eq(githubRepoConnection.repoVisibility, 'public'), isNotNull(githubRepoConnection.contentSharedAt)),
         or(isNull(taskGithubIssue.nextReadAt), lte(taskGithubIssue.nextReadAt, now)),
@@ -136,10 +142,39 @@ async function dueLinks(installation: GithubInstallationRow, now: Date) {
         )
       )
     )
+    // Never looked at first, then the longest waiting, so a large installation's links all get their turn.
+    .orderBy(sql`${taskGithubIssue.nextReadAt} asc nulls first`, taskGithubIssue.id)
     .limit(MAX_LINKS_PER_SWEEP)
   return rows
     .filter((row) => isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled'))
     .map((row) => row.link)
+}
+
+/**
+ * Runs `work` on a link in the sync's lock order: the workspace repository lock, the issue lock, then the link row
+ * (still linked at the address that was read), so it never waits in the opposite order of a delivery, which holds the
+ * link and may queue the same op. Skipped when the link moved or changed state meanwhile.
+ */
+async function withLinkLocked(
+  installation: GithubInstallationRow,
+  link: TaskGithubIssueRow,
+  work: (tx: Tx) => Promise<void>
+) {
+  await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, installation.organizationId, [link.repoId])
+    await lockGithubIssues(tx, [{ repoId: link.repoId, number: link.issueNumber! }])
+    const [current] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, link.id)).for('update')
+    if (
+      !current ||
+      current.state !== 'linked' ||
+      current.repoId !== link.repoId ||
+      current.issueNumber !== link.issueNumber ||
+      current.installationRowId !== installation.id
+    ) {
+      return
+    }
+    await work(tx)
+  })
 }
 
 /** Fingerprints the due links and queues full reads for the ones that changed. Returns [looked at, reads queued]. */
@@ -193,7 +228,7 @@ async function fingerprintSweep(config: GithubAppConfig, installation: GithubIns
       const node = nodes[index] ?? null
       if (!node) {
         // Deleted, moved, or out of reach: the read tells which (it breaks the link or follows a rename).
-        await db.transaction(async (tx) => {
+        await withLinkLocked(installation, link, async (tx) => {
           await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
           await tx
             .update(taskGithubIssue)
@@ -213,7 +248,7 @@ async function fingerprintSweep(config: GithubAppConfig, installation: GithubIns
         active && (!link.commentsFullReadAt || link.commentsFullReadAt.getTime() < now.getTime() - ACTIVE_MS)
       const commentsChanged =
         (link.fingerprint !== null && fingerprint.comments !== link.fingerprint.comments) || commentsStale
-      await db.transaction(async (tx) => {
+      await withLinkLocked(installation, link, async (tx) => {
         if (statusChanged) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
         if (commentsChanged) await enqueueSyncOp(tx, { kind: 'comments_read', taskId: link.taskId })
         await tx
@@ -235,6 +270,13 @@ async function fingerprintSweep(config: GithubAppConfig, installation: GithubIns
  * Links of connections that sync again are read.
  */
 async function refreshInstallationRepositories(config: GithubAppConfig, installation: GithubInstallationRow) {
+  // What webhooks had told about access before GitHub is asked: a delivery changing it meanwhile makes this listing
+  // older than the stored state, and it is then not applied (the next sweep lists again).
+  const [before] = await db
+    .select({ revision: githubInstallation.repositoryAccessRevision })
+    .from(githubInstallation)
+    .where(eq(githubInstallation.id, installation.id))
+  if (!before) return
   const token = await installationToken(config, installation.id)
   const ctx: CallContext = { config, auth: { kind: 'installation', token }, quotaKey: installation.id }
   const { repositories, complete } = await listInstallationRepositories(ctx)
@@ -269,6 +311,7 @@ async function refreshInstallationRepositories(config: GithubAppConfig, installa
       .where(eq(githubInstallation.id, installation.id))
       .for('update')
     if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
+    if (row.repositoryAccessRevision !== before.revision) return
     const now = new Date()
     const strandedIds = [...new Set(stranded.map((item) => item.repoId))]
     await adoptMovedRepositories(tx, row, strandedIds, moveLocks)
@@ -303,6 +346,8 @@ async function refreshInstallationRepositories(config: GithubAppConfig, installa
       if (fullName) publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, { id: repoId, fullName }))
     }
     await queueLinkReads(tx, row.id, [...new Set([...strandedIds, ...restoredIds])])
+    // Access changed: a repository connect that listed GitHub before this lists again (as after a webhook).
+    if (strandedIds.length || restoredIds.length || lostIds.length) await bumpRepositoryAccess(tx, row.id)
     const projects = await tx
       .selectDistinct({ projectId: githubRepoConnection.projectId })
       .from(githubRepoConnection)
@@ -354,36 +399,70 @@ async function sinceSweep(config: GithubAppConfig, installation: GithubInstallat
     // Nothing of a repository whose content no connection may share is read in (the import rule checks per project).
     if (!connections.some((item) => deliverySharesContent(item, visibility) || connectionSharesContent(item))) continue
     const swept = connections.map((item) => item.sinceSweptAt?.getTime() ?? 0)
-    const last = Math.min(...swept)
-    const since = new Date(last ? last - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
+    const sweptUntil = Math.min(...swept)
+    const since = new Date(sweptUntil ? sweptUntil - SINCE_OVERLAP_MS : now.getTime() - FIRST_SINCE_MS)
+    // Oldest first: a listing cut short continues where it stopped at the next sweep.
     const { issues, complete } = await listOpenIssuesUpdatedSince(ctx, repoId, since)
+    // The visibility again, after the listing: content listed after a change to private is applied with that (the
+    // import then needs the sharing confirmation); unreadable now counts as not shareable.
+    let confirmed: Awaited<ReturnType<typeof getRepository>>
+    try {
+      confirmed = await getRepository(ctx, repoId)
+    } catch (error) {
+      if (error instanceof GithubApiError && !error.rateLimited && [403, 404].includes(error.status)) continue
+      throw error
+    }
+    const listedVisibility = visibilityOf(confirmed) ?? 'private'
+    let applied = true
     for (const issue of issues) {
       if (issue.pull_request) continue
       looked++
-      await applyAsInstallation(
+      const result = await applyAsInstallation(
         installation.id,
         {
           action: 'opened',
           issue,
-          repository: { id: repoId, full_name: repository.full_name, visibility },
+          repository: { id: repoId, full_name: confirmed.full_name, visibility: listedVisibility },
         },
-        (tx, applyCtx) => {
+        async (tx, applyCtx) => {
           applyCtx.action = 'opened'
-          return applyIssueEvent(tx, applyCtx)
+          // Suspended meanwhile: nothing is applied, so the watermark must not pass this issue.
+          if (applyCtx.installation.suspendedAt) return false
+          await applyIssueEvent(tx, applyCtx)
+          return true
         }
       )
+      if (!result?.result) {
+        applied = false
+        break
+      }
     }
-    if (complete) {
-      await db
+    const last = issues[issues.length - 1]
+    const watermark = complete ? now : last ? new Date(Date.parse(last.updated_at)) : null
+    if (!applied || !watermark || Number.isNaN(watermark.getTime())) continue
+    // Moved forward only for the same, still active installation and connections that still reach the repository.
+    await db.transaction(async (tx) => {
+      await lockWorkspaceRepositories(tx, installation.organizationId, [repoId])
+      const [row] = await tx
+        .select()
+        .from(githubInstallation)
+        .where(eq(githubInstallation.id, installation.id))
+        .for('share')
+      if (!row || row.organizationId !== installation.organizationId || row.suspendedAt) return
+      await tx
         .update(githubRepoConnection)
-        .set({ sinceSweptAt: now })
+        .set({ sinceSweptAt: watermark })
         .where(
-          inArray(
-            githubRepoConnection.id,
-            connections.map((item) => item.id)
+          and(
+            inArray(
+              githubRepoConnection.id,
+              connections.map((item) => item.id)
+            ),
+            eq(githubRepoConnection.installationRowId, installation.id),
+            isNull(githubRepoConnection.accessLostAt)
           )
         )
-    }
+    })
   }
   return looked
 }

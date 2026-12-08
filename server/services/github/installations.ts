@@ -23,7 +23,12 @@ import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { flowIdMatches, newInstallState, nonceMatches, randomToken, type InstallState } from './install-state'
 import { applyRepositorySelection } from './repo-access'
-import { lockInstallationRepositories, RepositoryLocksChanged, withRepositoryLockRetry } from './repo-lock'
+import {
+  assertInstallationRepositoriesLocked,
+  lockInstallationRepositories,
+  RepositoryLocksChanged,
+  withRepositoryLockRetry,
+} from './repo-lock'
 import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -356,9 +361,11 @@ async function linkInstallation(
             eq(githubInstallation.organizationId, organizationId)
           )
         )
+      let held: number[] = []
       if (linkedBefore) {
         const locked = await lockInstallationRepositories(tx, linkedBefore.id)
         if (locked && locked.organizationId !== organizationId) throw new RepositoryLocksChanged()
+        held = locked?.repoIds ?? []
       }
       // Then the lifecycle row and the installation row, before the membership (S17): webhooks lock the lifecycle row
       // and then the installation row, and a repository connect locks the installation row and then membership.
@@ -371,11 +378,17 @@ async function linkInstallation(
         .from(githubInstallationState)
         .where(eq(githubInstallationState.installationId, installation.id))
         .for('update')
-      await tx
-        .select({ id: githubInstallation.id })
+      const [current] = await tx
+        .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
         .from(githubInstallation)
         .where(eq(githubInstallation.installationId, installation.id))
         .for('update')
+      // Linked to this workspace since the repositories were locked (or a different row now): lock again from scratch.
+      // With the row locked, every repository it touches must be among the ones held (S20).
+      if (current && current.organizationId === organizationId) {
+        if (current.id !== linkedBefore?.id) throw new RepositoryLocksChanged()
+        await assertInstallationRepositoriesLocked(tx, current.id, held)
+      }
       const [membership] = await tx
         .select({ role: member.role })
         .from(member)
@@ -494,6 +507,11 @@ export async function unlinkInstallation(organizationId: string, id: string) {
     db.transaction(async (tx) => {
       const locked = await lockInstallationRepositories(tx, id)
       if (!locked || locked.organizationId !== organizationId) return []
+      // With the row locked nothing new is connected or moved through it: the locks held must cover everything (S20).
+      const [row] = await tx.select().from(githubInstallation).where(eq(githubInstallation.id, id)).for('update')
+      if (!row) return []
+      if (row.organizationId !== organizationId) throw new RepositoryLocksChanged()
+      await assertInstallationRepositoriesLocked(tx, id, locked.repoIds)
       return tx
         .delete(githubInstallation)
         .where(and(eq(githubInstallation.id, id), eq(githubInstallation.organizationId, organizationId)))
