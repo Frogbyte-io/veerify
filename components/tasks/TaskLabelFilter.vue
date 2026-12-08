@@ -5,7 +5,7 @@
         variant="outline"
         size="sm"
         :class="['h-9 gap-1.5 font-normal', { 'text-muted-foreground': !modelValue }]"
-        aria-label="Labels"
+        :aria-label="`Labels: ${summary}`"
         data-testid="tasks-filter-labels"
       >
         <Icon name="lucide:tag" class="h-3.5 w-3.5" />
@@ -58,6 +58,7 @@
 </template>
 
 <script>
+import { toast } from 'vue-sonner'
 import { TASK_VIEW_LABELS_MAX, splitViewSet } from '~/lib/task-views'
 
 /**
@@ -103,6 +104,7 @@ export default {
     toggle(id) {
       if (this.liveIds.includes(id)) this.emitIds(this.liveIds.filter((item) => item !== id))
       else if (this.liveIds.length < TASK_VIEW_LABELS_MAX) this.emitIds([...this.liveIds, id])
+      else toast.error(`The filter holds up to ${TASK_VIEW_LABELS_MAX} labels`)
     },
   },
 }

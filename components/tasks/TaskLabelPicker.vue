@@ -7,7 +7,7 @@
           size="sm"
           :disabled="disabled"
           :data-testid="testid"
-          aria-label="Labels"
+          :aria-label="triggerText"
           class="gap-1.5"
         >
           <Icon name="lucide:tag" class="h-3.5 w-3.5" />

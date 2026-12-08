@@ -9,7 +9,7 @@
     <button
       v-if="removable"
       type="button"
-      class="-mr-1 rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="-mr-1 rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
       :aria-label="`Remove label ${label.name}`"
       :disabled="disabled"
       :data-testid="`task-label-remove-${label.name}`"
