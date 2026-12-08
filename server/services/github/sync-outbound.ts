@@ -611,6 +611,8 @@ async function writeIssueFields(
   // What the issue's assignees should be after these writes: the ones read, with Veerify's adds and removes. Only that
   // becomes the snapshot; anyone else GitHub's answer shows was assigned meanwhile and is read in, not taken as agreed.
   let expectedAssignees: number[] | undefined
+  let requestedAdds: number[] = []
+  let requestedRemoves: number[] = []
   if (push.assignees) {
     const wanted = new Set(push.assignees)
     const onIssue = issueAssignees(issue)
@@ -625,8 +627,8 @@ async function writeIssueFields(
     // Only people who are Veerify users of the project are ever removed: GitHub-only assignees stay.
     const removed = onIssue.filter((item) => mappable.has(item.id) && !wanted.has(item.id))
     removeLogins = removed.map((item) => item.login)
-    const removedIds = new Set(removed.map((item) => item.id))
-    expectedAssignees = sortedIds([...remoteIds, ...logins.keys()].filter((id) => !removedIds.has(id)))
+    requestedAdds = [...logins.keys()]
+    requestedRemoves = removed.map((item) => item.id)
     pushed.push('assignees')
   }
 
@@ -652,6 +654,19 @@ async function writeIssueFields(
     if (Object.keys(patch).length) latest = await patchIssue(ctx, link.repoId, link.issueNumber!, patch)
     return latest
   })
+  if (pushed.includes('assignees')) {
+    // Only what GitHub's answer confirms counts as agreed: an assignee it skipped (someone who cannot be assigned in
+    // this repository) stays a Veerify-side change, kept on the task and shown as a sync error.
+    const answered = new Set(issueAssignees(answer).map((item) => item.id))
+    const confirmedAdds = requestedAdds.filter((id) => answered.has(id))
+    const confirmedRemoves = new Set(requestedRemoves.filter((id) => !answered.has(id)))
+    const readIds = issueAssignees(issue).map((item) => item.id)
+    expectedAssignees = sortedIds([...readIds, ...confirmedAdds].filter((id) => !confirmedRemoves.has(id)))
+    const skipped = requestedAdds.length - confirmedAdds.length + requestedRemoves.length - confirmedRemoves.size
+    if (skipped > 0 && !refused) {
+      refused = 'GitHub did not accept every assignee change (someone may not be assignable in this repository).'
+    }
+  }
   await writeBack(op, sync, issue, answer, pushed, refused, expectedAssignees)
   return refused ? { kind: 'refused', message: refused } : DONE
 }
@@ -893,9 +908,11 @@ async function linkPostedComment(
     // Hidden while it was being posted: it gets its id and stays `deleting`, so the delete queued with the hide removes
     // it from GitHub.
     const hidden = row.state === 'deleting' && !row.githubCommentId
+    if (row.state === 'deleted') return null
     if (row.state !== 'pending' && !hidden && row.githubCommentId !== answer.id) return null
     const keepNewer = row.remoteUpdatedAt && row.remoteUpdatedAt.getTime() > Date.parse(answer.updated_at)
-    const state = hidden ? 'deleting' : 'linked'
+    // Hidden meanwhile (before or after an echo already gave it this id): it stays `deleting`.
+    const state = hidden || row.state === 'deleting' ? 'deleting' : 'linked'
     await tx
       .update(taskGithubComment)
       .set({

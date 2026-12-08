@@ -431,6 +431,15 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B review round 4 (Sol, 2026-12-08)
+
+- **Hidden while posting, echo first (E1):** a comment echo adopts the attempt's mirror whether it is `pending` or
+  `deleting` (hidden during the post); a `deleting` mirror keeps that state when the echo or the answer gives it its
+  id, and its delete is queued, so the copy goes from GitHub. A mirror already `deleted` is never relinked.
+- **Assignees GitHub skips (E2):** only assignee changes GitHub's answer confirms become the snapshot; one it skipped
+  (someone who cannot be assigned in the repository) stays on the task as a Veerify-side change, and the task shows
+  "GitHub did not accept every assignee change". It is sent again with the next push of the task.
+
 ## 07B review round 3 (Sol, 2026-12-08)
 
 - **Visibility after every fetch (D1):** a GitHub comment edit and a recovered create are applied only after the

@@ -1330,32 +1330,43 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     .where(and(eq(githubIssueMarker.kind, 'comment_deleted'), eq(githubIssueMarker.githubCommentId, comment.id)))
     .limit(1)
   if (deletedEarlier) return
-  // Ours only when it carries the marker of a pending attempt of this issue's comments.
+  // Ours only when it carries the marker of an attempt of this issue's comments still waiting for its answer: pending,
+  // or hidden (`deleting`) while it was being posted.
   const marker = attemptMarkerOf(comment.body)
   const [pending] = marker
     ? await tx
-        .select({ taskCommentId: taskGithubComment.taskCommentId })
+        .select({ taskCommentId: taskGithubComment.taskCommentId, state: taskGithubComment.state })
         .from(taskGithubComment)
         .where(
           and(
             eq(taskGithubComment.issueLinkId, link.id),
-            eq(taskGithubComment.state, 'pending'),
+            inArray(taskGithubComment.state, ['pending', 'deleting']),
+            isNull(taskGithubComment.githubCommentId),
             eq(taskGithubComment.postAttemptId, marker)
           )
         )
         .for('update')
     : []
   if (pending) {
-    // Ours, posted by 07B's worker: link it, create nothing and tell no one.
+    // Ours, posted by 07B's worker: link it, create nothing and tell no one. One hidden meanwhile stays `deleting`, and
+    // its delete is queued, so the copy goes from GitHub again.
+    const hidden = pending.state === 'deleting'
     await tx
       .update(taskGithubComment)
       .set({
         githubCommentId: comment.id,
-        state: 'linked',
+        state: hidden ? 'deleting' : 'linked',
         remoteUpdatedAt: new Date(comment.updated_at),
         updatedAt: new Date(),
       })
       .where(eq(taskGithubComment.taskCommentId, pending.taskCommentId))
+    if (hidden) {
+      await enqueueSyncOp(tx, {
+        kind: 'comment_delete',
+        taskId: link.taskId,
+        taskCommentId: pending.taskCommentId,
+      })
+    }
     return
   }
   await createSyncedComment(tx, ctx, { link, comment, projectId })

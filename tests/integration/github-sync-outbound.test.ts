@@ -1361,6 +1361,46 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(row!.title).toBe('B')
     })
   })
+
+  describe('review round 4', () => {
+    it('E1: a comment hidden during its post, whose echo arrives before the answer, is deleted from GitHub once', async () => {
+      const { taskId, issue } = await linkedTask()
+      const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Hide during post' })
+      github.afterApplied(
+        (call) => call.method === 'POST' && call.path.endsWith('/comments'),
+        async () => {
+          await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: true })
+          const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
+          await deliver('issue_comment', { action: 'created', issue: repo.issues.get(issue.number), comment: posted })
+        }
+      )
+      await runWorker()
+      expect([...repo.comments.values()].filter((item) => item.issueNumber === issue.number)).toHaveLength(0)
+      const comments = await db.select().from(taskComment).where(eq(taskComment.taskId, taskId))
+      expect(comments).toHaveLength(1)
+      expect(comments[0]).toMatchObject({ internal: true, deletedAt: null })
+      const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+      expect(mirror!.state).toBe('deleted')
+      expect(await opsOf(taskId)).toHaveLength(0)
+    })
+
+    it('E2: an assignee GitHub skips stays on the task, with a sync error', async () => {
+      const { taskId, issue } = await linkedTask()
+      github.beforeAnswer(
+        (call) => call.method === 'POST' && call.path.endsWith('/assignees'),
+        (call) => {
+          // GitHub answers success but assigns nobody (the person cannot be assigned here).
+          call.body.assignees = []
+        }
+      )
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { assigneeIds: [fx.memberId] })
+      await runWorker()
+      const assignees = await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, taskId))
+      expect(assignees.map((item) => item.userId)).toEqual([fx.memberId])
+      expect((await linkOfTask(taskId)).syncError).toContain('assignee')
+      expect(repo.issues.get(issue.number)!.assignees).toHaveLength(0)
+    })
+  })
 })
 
 export type { FakeIssue }
