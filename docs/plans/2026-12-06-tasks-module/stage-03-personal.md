@@ -72,7 +72,7 @@ Mentions; Decisions). Base: `stage-01a-core-api.md`, `stage-01b-core-ui.md`, `st
   `createSuccessResponse(data)`; POST that creates returns 201.
 - Every route file has an `@openapi` block (tags `[Tasks]`, the cookie/API-key auth sentence and `security` list of
   `index.post.ts`); then `yarn openapi:generate`; `yarn openapi:check` passes.
-- Schema changes only via `yarn db:generate` (next migration `0080`), then `yarn db:migrate`. Never hand-edit SQL.
+- Schema changes only via `yarn db:generate` (next migration `0083`), then `yarn db:migrate`. Never hand-edit SQL.
 - Personal key prefix `ME`; space segment `personal`; activity kinds `moved_to_project`, `moved_to_personal`.
 - Out of scope: saved views, timeline, dates/due grouping, reminders, following, Inbox → task, GitHub, command palette.
 - 03B: Options API only, `<Skeleton>` while loading, `components/ui` untouched, every UI workflow in Playwright.
