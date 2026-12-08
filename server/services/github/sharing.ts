@@ -43,3 +43,18 @@ export function connectionSharesContent(connection: {
 }): boolean {
   return connection.repoVisibility === 'public' || connection.contentSharedAt !== null
 }
+
+const STRICTNESS: Record<RepoVisibility, number> = { public: 0, internal: 1, private: 2 }
+
+/**
+ * The visibility a new connection stores: the stricter (private > internal > public) of GitHub's listing (`listed`; an
+ * unknown one counts as private) and the most restrictive one a connection of the workspace recorded (`recorded`;
+ * `null` when none recorded anything but public).
+ */
+export function stricterVisibility(
+  listed: RepoVisibility | null,
+  recorded: 'private' | 'internal' | null
+): RepoVisibility {
+  const fromListing = listed ?? 'private'
+  return recorded && STRICTNESS[recorded] > STRICTNESS[fromListing] ? recorded : fromListing
+}

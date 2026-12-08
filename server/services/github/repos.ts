@@ -15,7 +15,7 @@ import { resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
-import { connectionSharesContent, visibilityOf, type RepoVisibility } from './sharing'
+import { connectionSharesContent, stricterVisibility, visibilityOf, type RepoVisibility } from './sharing'
 import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
 import { installationToken } from './tokens'
 
@@ -318,8 +318,10 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
       )
     // GitHub's listing may be older than a webhook that recorded the repository private or internal meanwhile (under
     // this lock now): the most restrictive known visibility wins, so sharing it still needs the confirmation.
-    const visibility =
-      (await recordedRestrictedVisibility(tx, input.project.organizationId, repo.repoId)) ?? repo.visibility
+    const visibility = stricterVisibility(
+      repo.visibility,
+      await recordedRestrictedVisibility(tx, input.project.organizationId, repo.repoId)
+    )
     const [row] = await tx
       .insert(githubRepoConnection)
       .values({
