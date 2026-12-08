@@ -24,6 +24,7 @@ export interface FakeIssue {
   labels: { name: string }[]
   assignees: { id: number; login: string; avatar_url: string | null }[]
   updated_at: string
+  created_at: string
   user: { id: number; login: string }
 }
 
@@ -64,7 +65,8 @@ interface Failure {
   apply?: boolean
 }
 
-const BOT = { id: 9_000_001, login: 'veerify[bot]', avatar_url: null }
+/** The App's bot user, as GitHub names it from the App's slug (`TEST_GITHUB_ENV.GITHUB_APP_SLUG`). */
+const BOT = { id: 9_000_001, login: 'veerify-test[bot]', avatar_url: null }
 
 export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBase?: number } = {}) {
   const apiUrl = options.apiUrl ?? 'https://api.github.invalid'
@@ -76,6 +78,16 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   let clock = Math.floor(Date.now() / 1000) * 1000
   let minted = 0
   let rateLimit: { limit: number; remaining: number; reset: number } | null = null
+  let rateLimitFor: string | null = null
+  const hooks: {
+    match: (call: FakeCall) => boolean
+    run: (call: FakeCall) => Promise<void> | void
+    after?: boolean
+  }[] = []
+  /** Comment ids left out of comment listings (as if a concurrent delete shifted them out of a page). */
+  const hiddenFromListing = new Set<number>()
+  /** GitHub drops labels and assignees of issues created by people without push access. */
+  const options2 = { dropForUsers: false }
 
   const tick = () => new Date((clock += 1000)).toISOString()
 
@@ -101,6 +113,7 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   function addIssue(repo: FakeRepo, input: Partial<FakeIssue> & { title: string }) {
     const number = input.number ?? repo.nextNumber++
     repo.nextNumber = Math.max(repo.nextNumber, number + 1)
+    const at = tick()
     const issue: FakeIssue = {
       id: nextId++,
       node_id: `I_fake_${repo.id}_${number}`,
@@ -110,7 +123,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       state_reason: null,
       labels: [],
       assignees: [],
-      updated_at: tick(),
+      updated_at: at,
+      created_at: at,
       user: { id: BOT.id, login: BOT.login },
       ...input,
     }
@@ -137,13 +151,26 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     failures.push({ match, status, ...extra })
   }
 
-  function setRateLimit(value: typeof rateLimit) {
+  /** Rate-limit headers on answers (only to calls made `as` this, e.g. `installation`, when given). */
+  function setRateLimit(value: typeof rateLimit, as: string | null = null) {
     rateLimit = value
+    rateLimitFor = as
   }
 
+  /** Runs `run` (once) when a matching call arrives, before it is answered: to make things happen meanwhile. */
+  function beforeAnswer(match: (call: FakeCall) => boolean, run: (call: FakeCall) => Promise<void> | void) {
+    hooks.push({ match, run })
+  }
+
+  /** Runs `run` (once) after a matching call was applied, before its answer goes back. */
+  function afterApplied(match: (call: FakeCall) => boolean, run: (call: FakeCall) => Promise<void> | void) {
+    hooks.push({ match, run, after: true })
+  }
+
+  let currentAs = 'none'
   function json(status: number, body: unknown, headers: Record<string, string> = {}) {
     const all: Record<string, string> = { 'content-type': 'application/json', ...headers }
-    if (rateLimit) {
+    if (rateLimit && (!rateLimitFor || rateLimitFor === currentAs)) {
       all['x-ratelimit-limit'] = String(rateLimit.limit)
       all['x-ratelimit-remaining'] = String(rateLimit.remaining)
       all['x-ratelimit-reset'] = String(rateLimit.reset)
@@ -190,12 +217,13 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     }
 
     if (rest === '/issues' && method === 'POST') {
-      const assignees = (call.body.assignees ?? []).map((login: string) => userRef(login))
+      const drop = options2.dropForUsers && call.as.startsWith('user:')
+      const assignees = drop ? [] : (call.body.assignees ?? []).map((login: string) => userRef(login))
       for (const name of call.body.labels ?? []) repo.labels.add(name)
       const issue = addIssue(repo, {
         title: call.body.title,
         body: call.body.body ?? null,
-        labels: (call.body.labels ?? []).map((name: string) => ({ name })),
+        labels: drop ? [] : (call.body.labels ?? []).map((name: string) => ({ name })),
         assignees,
         user: { id: actor.id, login: actor.login },
       })
@@ -291,6 +319,7 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       const since = call.query.get('since') ? Date.parse(call.query.get('since')!) : 0
       const list = [...repo.comments.values()]
         .filter((comment) => comment.issueNumber === issue.number && Date.parse(comment.updated_at) >= since)
+        .filter((comment) => !hiddenFromListing.has(comment.id))
         .sort((a, b) => a.id - b.id)
       const page = Number(call.query.get('page') || 1)
       const perPage = Number(call.query.get('per_page') || 30)
@@ -324,6 +353,10 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       as,
     }
     calls.push(call)
+    currentAs = as
+    const hook = hooks.find((item) => item.match(call))
+    if (hook) hooks.splice(hooks.indexOf(hook), 1)
+    if (hook && !hook.after) await hook.run(call)
     const failure = failures.find((item) => item.match(call))
     const actor = as.startsWith('user:') ? userRef(as.slice(5)) : BOT
     if (failure) {
@@ -332,7 +365,9 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       if (failure.status === 0) throw new TypeError('fetch failed')
       return json(failure.status, { message: 'failed' }, failure.headers ?? {})
     }
-    return handle(call, init, actor)
+    const response = handle(call, init, actor)
+    if (hook?.after) await hook.run(call)
+    return response
   })
   vi.stubGlobal('fetch', fetchMock)
 
@@ -350,11 +385,16 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     addComment,
     failNext,
     setRateLimit,
+    beforeAnswer,
+    afterApplied,
+    hiddenFromListing,
+    options: options2,
     tick,
     bot: BOT,
     reset() {
       calls.length = 0
       failures.length = 0
+      hooks.length = 0
     },
   }
 }

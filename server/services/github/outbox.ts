@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { githubSyncOp, taskGithubIssue } from '~/server/database/schema/github'
 
@@ -28,8 +28,11 @@ export type SyncOpRow = typeof githubSyncOp.$inferSelect
 /** Reads Veerify does on its own (the quota guard holds them back); everything else is a write a person caused. */
 export const BACKGROUND_KINDS = new Set<SyncOpKind>(['issue_read', 'comments_read', 'repo_read'])
 
-/** How long a claimed op is reserved for its worker. A worker that dies leaves it to be claimed again after this. */
-export const LEASE_MS = 2 * 60_000
+/**
+ * How long a claimed op is reserved for its worker; every write to GitHub renews it (`holdLease`). A worker that dies
+ * leaves it to be claimed again after this.
+ */
+export const LEASE_MS = 10 * 60_000
 /** Title and description edits wait this long, so typing is one push. */
 export const DEBOUNCE_MS = 3_000
 export const BACKOFF_BASE_MS = 60_000
@@ -122,42 +125,87 @@ export async function enqueueCommentSync(
 }
 
 /**
- * Claims up to `limit` due ops for this worker (`for update skip locked` and a lease): two workers never hold one op.
- * Rows come back with the revision they had when claimed.
+ * Claims up to `limit` due ops for this worker, each with a fresh lease token: two workers never hold one op, and
+ * never two ops of the same task (or of the same connection) at once, so an `issue_close` cannot race an older
+ * `issue_push`, nor a `comment_delete` a `comment_push`. Claims are serialized by a transaction-scoped advisory lock
+ * (a claim is one short statement), so the "no other op of this subject is leased" check sees every committed lease.
+ * The worker claims one op right before running it.
  */
 export async function claimDueOps(limit: number, now = new Date()): Promise<SyncOpRow[]> {
   const leaseUntil = new Date(now.getTime() + LEASE_MS)
-  const result = await db.execute(sql`
-    update github_sync_op set locked_until = ${leaseUntil}
-    where id in (
-      select id from github_sync_op
-      where not_before <= ${now} and (locked_until is null or locked_until < ${now})
-      order by not_before, id
-      limit ${limit}
-      for update skip locked
-    )
-    returning id
-  `)
-  const ids = (result.rows as { id: string }[]).map((row) => row.id)
-  if (!ids.length) return []
-  const rows = await db.select().from(githubSyncOp).where(inArray(githubSyncOp.id, ids))
-  return rows.sort((a, b) => a.notBefore.getTime() - b.notBefore.getTime() || a.id.localeCompare(b.id))
+  const claimed: SyncOpRow[] = []
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('github-sync-op-claim', 0))`)
+    for (let index = 0; index < limit; index++) {
+      const token = randomUUID()
+      const result = await tx.execute(sql`
+        update github_sync_op set locked_until = ${leaseUntil}, lease_token = ${token}
+        where id = (
+          select op.id from github_sync_op op
+          where op.not_before <= ${now} and (op.locked_until is null or op.locked_until < ${now})
+            and not exists (
+              select 1 from github_sync_op busy
+              where busy.id <> op.id and busy.locked_until >= ${now}
+                and ((op.task_id is not null and busy.task_id = op.task_id)
+                  or (op.connection_id is not null and busy.connection_id = op.connection_id))
+            )
+          order by op.not_before, op.id
+          limit 1
+          for update skip locked
+        )
+        returning id
+      `)
+      const id = (result.rows as { id: string }[])[0]?.id
+      if (!id) break
+      const [row] = await tx.select().from(githubSyncOp).where(eq(githubSyncOp.id, id))
+      if (row) claimed.push(row)
+    }
+  })
+  return claimed
+}
+
+/** Thrown when this worker's lease on an op is gone (expired and claimed again): it must not send or finish it. */
+export class LeaseLostError extends Error {
+  constructor() {
+    super('The sync op was claimed again by another worker')
+    this.name = 'LeaseLostError'
+  }
+}
+
+/**
+ * Renews this worker's lease right before a write to GitHub; throws `LeaseLostError` when the op is no longer this
+ * worker's (another worker claimed it after the lease ran out, or it was deleted).
+ */
+export async function holdLease(op: SyncOpRow): Promise<void> {
+  if (!op.leaseToken) return
+  const renewed = await db
+    .update(githubSyncOp)
+    .set({ lockedUntil: new Date(Date.now() + LEASE_MS) })
+    .where(and(eq(githubSyncOp.id, op.id), eq(githubSyncOp.leaseToken, op.leaseToken)))
+    .returning({ id: githubSyncOp.id })
+  if (!renewed.length) throw new LeaseLostError()
+}
+
+function mine(op: SyncOpRow) {
+  return op.leaseToken
+    ? and(eq(githubSyncOp.id, op.id), eq(githubSyncOp.leaseToken, op.leaseToken))
+    : eq(githubSyncOp.id, op.id)
 }
 
 /**
  * The op is done. Deleted only when nobody changed it since it was claimed; otherwise released, so the change made
- * meanwhile is sent too.
+ * meanwhile is sent too. Nothing happens when the lease is no longer this worker's.
  */
 export async function finishOp(op: SyncOpRow): Promise<void> {
   const deleted = await db
     .delete(githubSyncOp)
-    .where(and(eq(githubSyncOp.id, op.id), eq(githubSyncOp.revision, op.revision)))
+    .where(and(mine(op), eq(githubSyncOp.revision, op.revision)))
     .returning({ id: githubSyncOp.id })
   if (!deleted.length) {
     await db
       .update(githubSyncOp)
-      .set({ lockedUntil: null, attempts: 0, lastError: null, lastStatus: null })
-      .where(eq(githubSyncOp.id, op.id))
+      .set({ lockedUntil: null, leaseToken: null, attempts: 0, lastError: null, lastStatus: null })
+      .where(mine(op))
   }
 }
 
@@ -193,15 +241,22 @@ export async function failOp(op: SyncOpRow, input: { message: string; status: nu
       lastError: input.message.slice(0, 500),
       lastStatus: input.status,
       lockedUntil: null,
+      leaseToken: null,
       updatedAt: new Date(),
     })
-    .where(eq(githubSyncOp.id, op.id))
+    .where(mine(op))
 }
 
 /** Not now (paused link, quota guard): runs again at `at` without counting an attempt. */
 export async function deferOp(op: SyncOpRow, at: Date, reason: string | null = null): Promise<void> {
   await db
     .update(githubSyncOp)
-    .set({ notBefore: at, lockedUntil: null, ...(reason ? { lastError: reason } : {}), updatedAt: new Date() })
-    .where(eq(githubSyncOp.id, op.id))
+    .set({
+      notBefore: at,
+      lockedUntil: null,
+      leaseToken: null,
+      ...(reason ? { lastError: reason } : {}),
+      updatedAt: new Date(),
+    })
+    .where(mine(op))
 }

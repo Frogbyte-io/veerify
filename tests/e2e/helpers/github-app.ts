@@ -104,6 +104,8 @@ export interface FakeGithubIssue {
   labels: { name: string }[]
   assignees: { id: number; login: string }[]
   updated_at: string
+  created_at?: string
+  user?: { id: number; login: string }
 }
 
 /** Issues, labels and comments of the fake API, by lowercase repository name. */
@@ -166,6 +168,9 @@ function issueRoute(
       labels: (body.labels ?? []).map((label: string) => ({ name: label })),
       assignees: [],
       updated_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+      // Created with the installation token: the App's bot.
+      user: { id: 1, login: `${E2E_GITHUB.slug}[bot]` },
     }
     issues.set(number, issue)
     return { status: 201, body: issue }
@@ -192,7 +197,10 @@ function issueRoute(
       store.comments.splice(store.comments.indexOf(found), 1)
       return { status: 204, body: null }
     }
-    return { status: 200, body: { ...found, created_at: found.updated_at, user: { id: 1, login: 'veerify[bot]' } } }
+    return {
+      status: 200,
+      body: { ...found, created_at: found.updated_at, user: { id: 1, login: `${E2E_GITHUB.slug}[bot]` } },
+    }
   }
   const issuePath = /^\/issues\/(\d+)(\/.*)?$/.exec(rest)
   if (!issuePath) return null
@@ -242,7 +250,10 @@ function issueRoute(
       updated_at: new Date().toISOString(),
     }
     store.comments.push(created)
-    return { status: 201, body: { ...created, created_at: created.updated_at, user: { id: 1, login: 'veerify[bot]' } } }
+    return {
+      status: 201,
+      body: { ...created, created_at: created.updated_at, user: { id: 1, login: `${E2E_GITHUB.slug}[bot]` } },
+    }
   }
   return null
 }

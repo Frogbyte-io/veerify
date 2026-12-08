@@ -116,72 +116,93 @@ export async function resolveTaskConflict(input: {
   actorUserId: string
   resolutions: ConflictResolutions
 }): Promise<{ mentionedUserIds: string[] }> {
-  const [linkRow] = await db
-    .select({ link: taskGithubIssue, organizationId: project.organizationId })
-    .from(taskGithubIssue)
-    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
-    .innerJoin(project, eq(project.id, task.projectId))
-    .where(and(eq(taskGithubIssue.taskId, input.taskId), eq(task.projectId, input.projectId)))
-  if (!linkRow) fail(404, 'Task not found or not linked to a GitHub issue')
-  if (linkRow.link.state !== 'linked') fail(409, 'The task’s GitHub issue is not syncing')
-
   let mentionedUserIds: string[] = []
-  await db.transaction(async (tx) => {
-    // Repository lock, issue lock, then the task space: the sync's lock order.
-    await lockWorkspaceRepositories(tx, linkRow.organizationId, [linkRow.link.repoId])
-    await lockGithubIssues(tx, [{ repoId: linkRow.link.repoId, number: linkRow.link.issueNumber! }])
-    const space = projectSpace(input.projectId)
-    await lockTaskSpaces(tx, [space])
-    const [row] = await tx
-      .select()
-      .from(task)
-      .where(and(eq(task.id, input.taskId), eq(task.projectId, input.projectId), isNull(task.deletedAt)))
-    if (!row) fail(404, 'Task not found')
-    const [link] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, row.id)).for('update')
-    if (!link || link.state !== 'linked') fail(409, 'The task’s GitHub issue is not syncing')
-
-    const open = row.conflict?.fields ?? {}
-    const fields = (Object.keys(input.resolutions) as (keyof ConflictResolutions)[]).filter((field) => open[field])
-    if (!fields.length) fail(409, 'These fields are no longer in conflict')
-
-    let writes: Partial<typeof task.$inferInsert> = {}
-    let snapshot: Partial<typeof taskGithubIssue.$inferInsert> = {}
-    const resolved = new Set<string>(fields)
-    for (const field of fields) {
-      const github = open[field]!.github
-      const value = await valueFor(tx, row, field, input.resolutions[field]!, github)
-      if (value) writes = { ...writes, ...value }
-      snapshot = { ...snapshot, ...snapshotFor(field, github) }
-    }
-    const remaining = Object.fromEntries(
-      Object.entries(open).filter(([field]) => !resolved.has(field))
-    ) as TaskConflict['fields']
-    const conflict = Object.keys(remaining).length ? { fields: remaining } : null
-    const [updated] = await tx
-      .update(task)
-      .set({ ...writes, conflict, updatedAt: new Date() })
-      .where(eq(task.id, row.id))
-      .returning()
-    await tx
-      .update(taskGithubIssue)
-      .set({ ...snapshot, updatedAt: new Date() })
-      .where(eq(taskGithubIssue.id, link.id))
-    const assignees = await assigneeIdsOf(tx, row.id)
-    await recordTaskActivity(tx, row.id, input.actorUserId, [
-      { kind: 'github_conflict_resolved', data: { fields } },
-      ...diffTaskActivity(snapshotOf(row, assignees), snapshotOf(updated!, assignees)),
-    ])
-    if (writes.description !== undefined) {
-      mentionedUserIds = await syncTaskMentions(tx, {
-        projectId: input.projectId,
-        taskId: row.id,
-        commentId: null,
-        body: updated!.description,
-        previousBody: row.description,
-      })
-    }
-    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: row.id, actorUserId: input.actorUserId })
-  })
+  // The link may move (a transfer) between reading its address and locking it: then the locks are for the old address
+  // and the whole transaction starts over with the new one.
+  for (let tries = 0; ; tries++) {
+    const [linkRow] = await db
+      .select({ link: taskGithubIssue, organizationId: project.organizationId })
+      .from(taskGithubIssue)
+      .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+      .innerJoin(project, eq(project.id, task.projectId))
+      .where(and(eq(taskGithubIssue.taskId, input.taskId), eq(task.projectId, input.projectId)))
+    if (!linkRow) fail(404, 'Task not found or not linked to a GitHub issue')
+    if (linkRow.link.state !== 'linked') fail(409, 'The task’s GitHub issue is not syncing')
+    const moved = await db.transaction(async (tx) => {
+      // Repository lock, issue lock, the link row, then the task space: the inbound handler's order.
+      await lockWorkspaceRepositories(tx, linkRow.organizationId, [linkRow.link.repoId])
+      await lockGithubIssues(tx, [{ repoId: linkRow.link.repoId, number: linkRow.link.issueNumber! }])
+      const [link] = await tx
+        .select()
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.taskId, input.taskId))
+        .for('update')
+      if (!link || link.state !== 'linked') fail(409, 'The task’s GitHub issue is not syncing')
+      if (link.repoId !== linkRow.link.repoId || link.issueNumber !== linkRow.link.issueNumber) return true
+      const space = projectSpace(input.projectId)
+      await lockTaskSpaces(tx, [space])
+      const [row] = await tx
+        .select()
+        .from(task)
+        .where(and(eq(task.id, input.taskId), eq(task.projectId, input.projectId), isNull(task.deletedAt)))
+      if (!row) fail(404, 'Task not found')
+      mentionedUserIds = await applyResolution(tx, input, row, link)
+      return false
+    })
+    if (!moved) break
+    if (tries >= 2) fail(409, 'The task’s GitHub issue moved; try again')
+  }
   kickSyncOps()
   return { mentionedUserIds }
+}
+
+async function applyResolution(
+  tx: Tx,
+  input: { projectId: string; actorUserId: string; resolutions: ConflictResolutions },
+  row: TaskRow,
+  link: typeof taskGithubIssue.$inferSelect
+): Promise<string[]> {
+  let mentionedUserIds: string[] = []
+  const open = row.conflict?.fields ?? {}
+  const fields = (Object.keys(input.resolutions) as (keyof ConflictResolutions)[]).filter((field) => open[field])
+  if (!fields.length) fail(409, 'These fields are no longer in conflict')
+
+  let writes: Partial<typeof task.$inferInsert> = {}
+  let snapshot: Partial<typeof taskGithubIssue.$inferInsert> = {}
+  const resolved = new Set<string>(fields)
+  for (const field of fields) {
+    const github = open[field]!.github
+    const value = await valueFor(tx, row, field, input.resolutions[field]!, github)
+    if (value) writes = { ...writes, ...value }
+    snapshot = { ...snapshot, ...snapshotFor(field, github) }
+  }
+  const remaining = Object.fromEntries(
+    Object.entries(open).filter(([field]) => !resolved.has(field))
+  ) as TaskConflict['fields']
+  const conflict = Object.keys(remaining).length ? { fields: remaining } : null
+  const [updated] = await tx
+    .update(task)
+    .set({ ...writes, conflict, updatedAt: new Date() })
+    .where(eq(task.id, row.id))
+    .returning()
+  await tx
+    .update(taskGithubIssue)
+    .set({ ...snapshot, updatedAt: new Date() })
+    .where(eq(taskGithubIssue.id, link.id))
+  const assignees = await assigneeIdsOf(tx, row.id)
+  await recordTaskActivity(tx, row.id, input.actorUserId, [
+    { kind: 'github_conflict_resolved', data: { fields } },
+    ...diffTaskActivity(snapshotOf(row, assignees), snapshotOf(updated!, assignees)),
+  ])
+  if (writes.description !== undefined) {
+    mentionedUserIds = await syncTaskMentions(tx, {
+      projectId: input.projectId,
+      taskId: row.id,
+      commentId: null,
+      body: updated!.description,
+      previousBody: row.description,
+    })
+  }
+  await enqueueSyncOp(tx, { kind: 'issue_push', taskId: row.id, actorUserId: input.actorUserId })
+  return mentionedUserIds
 }

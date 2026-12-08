@@ -20,8 +20,8 @@ export interface GithubCommentPayload {
 export interface CallContext {
   config: GithubAppConfig
   auth: GithubAuth
-  /** The installation row whose rate limit the call counts against. */
-  quotaKey: string
+  /** The installation row whose rate limit the call counts against; none for a person's token. */
+  quotaKey?: string
 }
 
 function repoPath(fullName: string): string {
@@ -40,7 +40,7 @@ export function clearEtagCache() {
 /** A GET, answered from the ETag cache on a 304 (installation token only: user tokens see other things). */
 async function cachedGet<T>(ctx: CallContext, path: string, query?: Record<string, string | number>): Promise<T> {
   const cacheable = ctx.auth.kind === 'installation'
-  const key = `${ctx.quotaKey}:${path}?${new URLSearchParams(
+  const key = `${ctx.quotaKey ?? 'user'}:${path}?${new URLSearchParams(
     Object.entries(query ?? {}).map(([name, value]) => [name, String(value)])
   ).toString()}`
   const cached = cacheable ? etagCache.get(key) : undefined
@@ -95,12 +95,18 @@ export function patchIssue(
   return send<GithubIssuePayload>(ctx, 'PATCH', `${repoPath(fullName)}/issues/${number}`, body)
 }
 
+/** Adds labels; GitHub answers with the issue's whole label set. */
 export function addLabels(ctx: CallContext, fullName: string, number: number, labels: string[]) {
-  return send<unknown>(ctx, 'POST', `${repoPath(fullName)}/issues/${number}/labels`, { labels })
+  return send<{ name: string }[]>(ctx, 'POST', `${repoPath(fullName)}/issues/${number}/labels`, { labels })
 }
 
-export async function removeLabel(ctx: CallContext, fullName: string, number: number, label: string) {
-  await send<unknown>(ctx, 'DELETE', `${repoPath(fullName)}/issues/${number}/labels/${encodeURIComponent(label)}`)
+/** Removes a label; GitHub answers with the labels left. */
+export function removeLabel(ctx: CallContext, fullName: string, number: number, label: string) {
+  return send<{ name: string }[]>(
+    ctx,
+    'DELETE',
+    `${repoPath(fullName)}/issues/${number}/labels/${encodeURIComponent(label)}`
+  )
 }
 
 export function addAssignees(ctx: CallContext, fullName: string, number: number, logins: string[]) {
@@ -142,19 +148,23 @@ export async function createLabel(ctx: CallContext, fullName: string, name: stri
 const COMMENT_PAGE = 100
 const MAX_COMMENT_PAGES = 50
 
-/** Every comment of the issue, oldest first (paged). */
+/**
+ * The issue's comments, oldest first (paged). `complete` is false when the page cap stopped the listing. Pages are read
+ * one after another, so a comment deleted meanwhile can shift another one out of view: a comment missing from the list
+ * is not proof that it is gone (`getComment` is).
+ */
 export async function listComments(ctx: CallContext, fullName: string, number: number, since?: Date) {
-  const all: GithubCommentPayload[] = []
+  const comments: GithubCommentPayload[] = []
   for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
     const batch = await cachedGet<GithubCommentPayload[]>(ctx, `${repoPath(fullName)}/issues/${number}/comments`, {
       per_page: COMMENT_PAGE,
       page,
       ...(since ? { since: since.toISOString() } : {}),
     })
-    all.push(...(batch ?? []))
-    if (!batch || batch.length < COMMENT_PAGE) break
+    comments.push(...(batch ?? []))
+    if (!batch || batch.length < COMMENT_PAGE) return { comments, complete: true }
   }
-  return all
+  return { comments, complete: false }
 }
 
 export function getComment(ctx: CallContext, fullName: string, commentId: number) {

@@ -1,5 +1,5 @@
 {
-  "id": "dfdf81ec-eda8-491b-b240-cd5ef21aa8aa",
+  "id": "fcc31cf5-ba06-4f9d-b5d2-072bec1a95da",
   "prevId": "222e3876-cc55-4192-a5ae-a6801b385f8a",
   "version": "7",
   "dialect": "postgresql",
@@ -18854,6 +18854,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "visibility_revision": {
+          "name": "visibility_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "content_shared_by_user_id": {
           "name": "content_shared_by_user_id",
           "type": "text",
@@ -19104,6 +19111,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "lease_token": {
+          "name": "lease_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -19339,6 +19352,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "post_attempt_at": {
+          "name": "post_attempt_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "post_attempt_by": {
+          "name": "post_attempt_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -19411,7 +19436,7 @@
       "checkConstraints": {
         "task_github_comment_state_check": {
           "name": "task_github_comment_state_check",
-          "value": "\"task_github_comment\".\"state\" in ('pending','linked','deleted')"
+          "value": "\"task_github_comment\".\"state\" in ('pending','linked','deleting','deleted')"
         }
       },
       "isRLSEnabled": false
@@ -19586,6 +19611,18 @@
         "comments_full_read_at": {
           "name": "comments_full_read_at",
           "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "create_attempt_at": {
+          "name": "create_attempt_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "create_attempt_by": {
+          "name": "create_attempt_by",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

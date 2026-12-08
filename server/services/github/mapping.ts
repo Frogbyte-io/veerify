@@ -37,6 +37,9 @@ export interface GithubIssuePayload {
   assignees?: { id: number; login: string; avatar_url?: string | null }[] | null
   assignee?: { id: number; login: string; avatar_url?: string | null } | null
   updated_at: string
+  /** Who opened it and when (webhooks and REST carry both); used to recognise issues Veerify created. */
+  user?: { id?: number; login?: string } | null
+  created_at?: string
   pull_request?: unknown
 }
 

@@ -8,6 +8,7 @@ import {
   deferOp,
   failOp,
   finishOp,
+  LeaseLostError,
   retryAt,
   type SyncOpKind,
   type SyncOpRow,
@@ -25,7 +26,6 @@ import { createIssueForOp, pushIssue, setSyncError, syncComment, type OpOutcome 
 
 const logger = createLogger('github')
 
-const BATCH = 20
 /** A run stops claiming new ops after this long (the next tick or kick continues). */
 const RUN_BUDGET_MS = 45_000
 
@@ -78,6 +78,8 @@ export async function runSyncOp(config: GithubAppConfig, op: SyncOpRow): Promise
     }
     return outcome
   } catch (error) {
+    // Another worker holds it now: it sends and finishes the op; this one leaves it alone.
+    if (error instanceof LeaseLostError) return 'failed'
     const { message, status } = failureMessage(error)
     if (error instanceof GithubApiError && error.status === 422) {
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
@@ -111,13 +113,12 @@ export async function runDueSyncOps(options: { now?: () => Date; budgetMs?: numb
   const now = options.now ?? (() => new Date())
   const started = Date.now()
   while (Date.now() - started < (options.budgetMs ?? RUN_BUDGET_MS)) {
-    const ops = await claimDueOps(BATCH, now())
-    if (!ops.length) break
-    for (const op of ops) {
-      const outcome = await runSyncOp(config, op)
-      summary.processed++
-      if (outcome === 'failed') summary.failed++
-    }
+    // One at a time, claimed right before it runs: a lease never runs out while the op waits in a batch.
+    const [op] = await claimDueOps(1, now())
+    if (!op) break
+    const outcome = await runSyncOp(config, op)
+    summary.processed++
+    if (outcome === 'failed') summary.failed++
   }
   return summary
 }

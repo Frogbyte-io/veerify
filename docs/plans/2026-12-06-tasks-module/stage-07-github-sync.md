@@ -431,6 +431,45 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B review round 1 (Sol, 2026-12-08)
+
+- **Repository by id first (B1, B4):** every op resolves its repository with `GET /repositories/{id}` (installation
+  token, ETag-cached) before reading or writing. A new name is applied and the op runs again; the visibility GitHub
+  returns goes into the inbound handler with what was read (unknown counts as private), so a repository that turned
+  private is tightened and paused before any of its new content is applied, and no write ever goes to another
+  repository that took the old name.
+- **`visibility_revision` (B2):** bumped by every private / internal delivery (also when the stored value already says
+  so) and every repository read; a `repo_read` applies its answer only when the revision is still the one it saw
+  before asking GitHub.
+- **Pause checked per link (B3):** the worker checks Tasks, the link's own installation (same workspace, not
+  suspended) and a connection of the repository through it in the task's project (not access-lost, sharing allowed),
+  for pending creates too.
+- **Attempt markers (B5):** before every issue or comment POST the worker records when it started and the login it
+  posts as (`create_attempt_at` / `_by`, `post_attempt_at` / `_by`). Only an object by that login, created since then,
+  with the posted title / text, is adopted (echoes and lost answers); a pending create is never adopted before its
+  first attempt, and any earlier attempt is looked for before posting again, whatever the op's last status.
+- **Leases (B6, B7):** the worker claims one op at a time with a lease token (10 minutes, renewed before every write);
+  finishing, failing and deferring need the token, and a write after the lease was lost is never sent. Claims are
+  serialized by an advisory lock and never take an op of a task (or connection) that has another op leased, so the
+  ops of one task run one after another and each sees the newest state.
+- **Write-back guard (B8):** the snapshot of pushed fields moves only while the link is at the address written to and
+  no newer issue state was applied meanwhile; otherwise the push runs again. Comment write-backs likewise.
+- **`deleting` (B9):** a mirror being deleted on GitHub is marked first; its delete echo then only completes it and
+  never deletes the task comment.
+- **404s (B10):** only the installation token's 404 counts as "gone"; a person's 404 falls back to it.
+- **Moved issues (B11):** a push whose issue cannot be read waits (1 minute) while an `issue_read` checks it, so a
+  close is not lost; it ends when the link broke.
+- **Labels (B12):** the new label is added before the old ones are removed, and the label set GitHub answers is what is
+  written back.
+- **Lost comments in listings (B14):** a synced comment missing from a listing is deleted only after GitHub answers
+  404 for it; the full read counts as done only when the listing was complete.
+- **Quota (B15):** only installation-token answers update the quota guard; a rate-limited `repo_read` retries.
+- **Created issue snapshot (B16):** after a create (or its adoption) the snapshot is the issue as GitHub made it
+  (`priority:*` absent = `none`, a missing type label = `''`, its assignees), so labels and assignees GitHub dropped
+  are pushed afterwards and never taken back into the task.
+- **Conflict resolution lock order (B13):** repository lock, issue lock, the link row (address re-checked, retried
+  when it moved), then the task space.
+
 ## Review round 1 (Sol, 2026-12-08)
 
 - **Private content (S1):** `github_repo_connection.repo_visibility` (from the picker, then every delivery) and

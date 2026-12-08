@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
@@ -57,12 +57,15 @@ import {
   issueAssignees,
   issueToFields,
   labelNames,
+  priorityFromLabels,
   sortedIds,
+  typeFromLabels,
   taskToIssueFields,
   toGithubMarkdown,
   type GithubIssuePayload,
   type IssueFields,
 } from './mapping'
+import { madeByAttempt } from './attempts'
 import { mergeComment, mergeIssue, type MergeResult } from './merge'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
@@ -290,12 +293,16 @@ export async function applyDeliveredVisibility(
   const now = new Date()
   for (const connection of connections) {
     if (incoming !== 'public') {
-      if (connection.repoVisibility !== null && connection.repoVisibility !== 'public') continue
+      // Counted even when it changes nothing: a repository read that asked GitHub before this is stale now.
+      const tighten = connection.repoVisibility === null || connection.repoVisibility === 'public'
       await tx
         .update(githubRepoConnection)
-        .set({ repoVisibility: incoming, updatedAt: now })
+        .set({
+          visibilityRevision: sql`${githubRepoConnection.visibilityRevision} + 1`,
+          ...(tighten ? { repoVisibility: incoming, updatedAt: now } : {}),
+        })
         .where(eq(githubRepoConnection.id, connection.id))
-      changed.add(connection.projectId)
+      if (tighten) changed.add(connection.projectId)
     } else if (connection.repoVisibility !== 'public') {
       await tx
         .insert(githubSyncOp)
@@ -520,7 +527,7 @@ export async function adoptPendingCreate(
   issue: GithubIssuePayload,
   repo: Pick<Repository, 'id' | 'fullName'>
 ): Promise<TaskGithubIssueRow | null> {
-  const [pending] = await tx
+  const candidates = await tx
     .select({ link: taskGithubIssue })
     .from(taskGithubIssue)
     .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
@@ -533,10 +540,14 @@ export async function adoptPendingCreate(
         eq(project.organizationId, installation.organizationId)
       )
     )
-    .orderBy(asc(taskGithubIssue.createdAt))
-    .limit(1)
+    .orderBy(asc(taskGithubIssue.createAttemptAt), asc(taskGithubIssue.id))
     .for('update', { of: taskGithubIssue })
+  // Only the attempt that made this issue: its login, created since the attempt started.
+  const pending = candidates.find(({ link }) =>
+    madeByAttempt(issue, { at: link.createAttemptAt, by: link.createAttemptBy })
+  )
   if (!pending) return null
+  const labels = labelNames(issue)
   const [adopted] = await tx
     .update(taskGithubIssue)
     .set({
@@ -545,6 +556,12 @@ export async function adoptPendingCreate(
       issueId: issue.id,
       issueNodeId: issue.node_id,
       repoFullName: repo.fullName,
+      // The issue as GitHub made it for what Veerify sent: labels, assignees or a state GitHub dropped or changed
+      // differ from the task, so the push that follows sends them again instead of the task taking GitHub's.
+      snapOpen: issue.state !== 'closed',
+      snapTypeLabel: typeFromLabels(labels) ?? '',
+      snapPriorityLabel: priorityFromLabels(labels) ?? '',
+      snapAssigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
       remoteUpdatedAt: null,
       remoteState: null,
       updatedAt: new Date(),
@@ -1256,6 +1273,14 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
       return
     }
     if (synced.link.state === 'deleted') return
+    if (synced.link.state === 'deleting') {
+      // Veerify deleted its mirror (the comment became internal or was deleted here): the task comment stays as it is.
+      await tx
+        .update(taskGithubComment)
+        .set({ state: 'deleted', updatedAt: new Date() })
+        .where(eq(taskGithubComment.taskCommentId, synced.comment.id))
+      return
+    }
     await deleteSyncedComment(tx, ctx, { synced, sender, projectId })
     return
   }
@@ -1271,8 +1296,12 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     .limit(1)
   if (deletedEarlier) return
   const remoteBody = comment.body ?? ''
-  const [pending] = await tx
-    .select({ taskCommentId: taskGithubComment.taskCommentId })
+  const pendingRows = await tx
+    .select({
+      taskCommentId: taskGithubComment.taskCommentId,
+      postAttemptAt: taskGithubComment.postAttemptAt,
+      postAttemptBy: taskGithubComment.postAttemptBy,
+    })
     .from(taskGithubComment)
     .where(
       and(
@@ -1281,8 +1310,10 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
         eq(taskGithubComment.snapBody, remoteBody)
       )
     )
-    .limit(1)
+    .orderBy(asc(taskGithubComment.postAttemptAt))
     .for('update')
+  // Only a comment the worker's attempt made (by the login it posted as, created since it started) is ours.
+  const pending = pendingRows.find((row) => madeByAttempt(comment, { at: row.postAttemptAt, by: row.postAttemptBy }))
   if (pending) {
     // Ours, posted by 07B's worker: link it, create nothing and tell no one.
     await tx
@@ -1384,7 +1415,14 @@ async function editSyncedComment(
 ) {
   const { synced, comment, projectId } = input
   // A delete wins over an edit racing it; internal comments are not synced.
-  if (synced.link.state === 'deleted' || synced.comment.deletedAt || synced.comment.internal) return
+  if (
+    synced.link.state === 'deleted' ||
+    synced.link.state === 'deleting' ||
+    synced.comment.deletedAt ||
+    synced.comment.internal
+  ) {
+    return
+  }
   const remoteAt = new Date(comment.updated_at)
   if (synced.link.remoteUpdatedAt && remoteAt.getTime() < synced.link.remoteUpdatedAt.getTime()) return
   const loginOf = await githubLoginsOfUsers(

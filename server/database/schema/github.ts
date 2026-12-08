@@ -135,6 +135,12 @@ export const githubRepoConnection = pgTable(
      * synced (`server/services/github/sharing.ts`).
      */
     contentSharedAt: timestamp('content_shared_at'),
+    /**
+     * Bumped by every delivery that says the repository is private or internal (also when the stored value already
+     * is) and by every repository read (Stage 07B). A read of the repository applies its answer only when this is still
+     * the value it saw before asking GitHub, so a late "public" never undoes a newer "private".
+     */
+    visibilityRevision: integer('visibility_revision').notNull().default(0),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
@@ -244,6 +250,13 @@ export const taskGithubIssue = pgTable(
     readFailures: integer('read_failures').notNull().default(0),
     /** The last time every comment of the issue was read. */
     commentsFullReadAt: timestamp('comments_full_read_at'),
+    /**
+     * While `pending_create`: when the worker started posting the issue and the GitHub login it posted as. Only an issue
+     * by that login, created since then, with the posted title, is adopted as this one (its echo, or after a lost
+     * answer); before the first attempt nothing is adopted.
+     */
+    createAttemptAt: timestamp('create_attempt_at'),
+    createAttemptBy: text('create_attempt_by'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -283,10 +296,16 @@ export const taskGithubComment = pgTable(
       .references(() => taskGithubIssue.id, { onDelete: 'cascade' }),
     /** Null only while `pending`. */
     githubCommentId: bigint('github_comment_id', { mode: 'number' }).unique(),
-    /** `pending` | `linked` | `deleted` */
+    /** `pending` | `linked` | `deleting` (Veerify is deleting it on GitHub) | `deleted` */
     state: text('state').notNull().default('linked'),
     snapBody: text('snap_body').notNull().default(''),
     remoteUpdatedAt: timestamp('remote_updated_at'),
+    /**
+     * While `pending`: when the worker started posting the comment and the GitHub login it posted as; only a comment by
+     * that login, created since then, with the posted text, is adopted as this one.
+     */
+    postAttemptAt: timestamp('post_attempt_at'),
+    postAttemptBy: text('post_attempt_by'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
@@ -296,7 +315,10 @@ export const taskGithubComment = pgTable(
   },
   (table) => ({
     issueIdx: index('task_github_comment_issue_idx').on(table.issueLinkId),
-    stateCheck: check('task_github_comment_state_check', sql`${table.state} in ('pending','linked','deleted')`),
+    stateCheck: check(
+      'task_github_comment_state_check',
+      sql`${table.state} in ('pending','linked','deleting','deleted')`
+    ),
   })
 )
 
@@ -341,6 +363,8 @@ export const githubSyncOp = pgTable(
      */
     lastStatus: integer('last_status'),
     lockedUntil: timestamp('locked_until'),
+    /** The claim holding the lease: completion, deferral and writes to GitHub only go ahead while it still matches. */
+    leaseToken: text('lease_token'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
