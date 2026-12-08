@@ -254,6 +254,11 @@ export default {
 
   watch: {
     projectId() {
+      // The picker and the disconnect dialog belong to the previous project.
+      this.pickerOpen = false
+      this.disconnecting = null
+      this.repositories = []
+      this.pickerError = null
       this.load()
     },
   },
@@ -298,15 +303,16 @@ export default {
     },
 
     async loadRepositories() {
+      const projectId = this.projectId
       this.pickerLoading = true
       this.pickerError = null
       try {
         const response = await $fetch(`${this.api}/repositories`)
-        this.repositories = response.data.repositories
+        if (projectId === this.projectId) this.repositories = response.data.repositories
       } catch (err) {
-        this.pickerError = apiErrorMessage(err, 'Could not load the repositories')
+        if (projectId === this.projectId) this.pickerError = apiErrorMessage(err, 'Could not load the repositories')
       } finally {
-        this.pickerLoading = false
+        if (projectId === this.projectId) this.pickerLoading = false
       }
     },
 
