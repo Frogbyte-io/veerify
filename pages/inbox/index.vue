@@ -296,13 +296,15 @@
 
     <!-- Inbox column as a drawer when the panes are too narrow -->
     <Sheet v-if="isCompactPanes" :open="showInboxSheet" @update:open="showInboxSheet = $event">
-      <!-- Phones: a bottom sheet opened from the title in the top bar (sideways: from the left, it is taller) -->
+      <!-- Phones: a bottom sheet opened from the title in the top bar (sideways: from the left, it is taller).
+           No drawn X (it covered the settings gear): tapping outside or picking anything closes it. -->
       <SheetContent
         :side="usesBottomSheet ? 'bottom' : 'left'"
         :class="
           usesBottomSheet ? 'max-h-[80svh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]' : 'w-[86vw] max-w-[300px]'
         "
         class="gap-0 p-0"
+        :show-close-button="false"
         data-testid="support-inbox-sheet"
       >
         <SheetHeader class="sr-only">
