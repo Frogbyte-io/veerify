@@ -67,8 +67,9 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {
+        // PLAYWRIGHT_PREBUILT=1 serves an existing .output (CI downloads it from the Build job).
         command: process.env.CI
-          ? `yarn build && yarn preview --host localhost --port ${PORT}`
+          ? `${process.env.PLAYWRIGHT_PREBUILT === '1' ? '' : 'yarn build && '}yarn preview --host localhost --port ${PORT}`
           : `yarn dev --host localhost --port ${PORT}`,
         url: `${baseURL}/login`,
         timeout: 300_000,

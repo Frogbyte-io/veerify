@@ -78,11 +78,28 @@ jobs:
 
       - run: yarn build
 
+      # The E2E job (push only) serves this build instead of building again.
+      # Tarred so permissions and symlinks survive, and because .output is a hidden path.
+      - name: Pack build output
+        if: github.event_name == 'push'
+        run: tar -cf build-output.tar .output
+
+      - name: Upload build output
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: build-output.tar
+          if-no-files-found: error
+          retention-days: 1
+
   e2e:
     name: E2E (Playwright)
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    needs: build
+    # Pinned: ubuntu-latest is 26.04, where Playwright 1.58 cannot install chromium.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-alpine
@@ -108,6 +125,10 @@ jobs:
       PGDATABASE: veerifydb
       BETTER_AUTH_URL: http://localhost:4173
       UPLOAD_TOKEN_SECRET: playwright-e2e-upload-secret
+      # The prebuilt server reads runtime config from NUXT_* variables, not build-time env.
+      NUXT_UPLOAD_TOKEN_SECRET: playwright-e2e-upload-secret
+      # Serve the Build job's output with `yarn preview` instead of building again.
+      PLAYWRIGHT_PREBUILT: '1'
       # The OAuth test only validates the generated GitHub authorization URL;
       # these placeholder credentials keep the provider enabled without using
       # a real GitHub application or secret in CI.
@@ -123,6 +144,14 @@ jobs:
           cache: yarn
 
       - run: yarn install --frozen-lockfile
+
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output
+
+      - name: Unpack build output
+        run: tar -xf build-output.tar && rm build-output.tar
 
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
