@@ -253,8 +253,10 @@ export default {
 
   created() {
     useHead({ title: 'Dashboard' })
-    // Warm navigation: render the page from the bootstrap cache on the first paint
-    if (import.meta.client) {
+    // Warm navigation: render the page from the bootstrap cache on the first paint. Not while
+    // hydrating a full page load: the server rendered the skeleton (the route middleware fills the
+    // cache before hydration), and hydrating the overview onto it keeps the skeleton's attributes.
+    if (import.meta.client && !useNuxtApp().isHydrating) {
       const cached = getCachedDashboardBootstrap()
       if (cached) {
         this.applyBootstrap(cached)
