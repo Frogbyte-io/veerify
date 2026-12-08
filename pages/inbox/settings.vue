@@ -1669,8 +1669,8 @@ export default {
       this.isLoadingSendingStatus = false
       this.isLoadingChannel = false
       this.isLoadingCannedResponses = false
-      // Saves and member actions still in flight belong to the old context and skip their own resets.
-      this.savingGeneralInboxIds = {}
+      // Member actions still in flight belong to the old context and skip their own resets. Pending
+      // General saves stay locked per inbox (`savingGeneralInboxIds`); each save clears its own entry.
       this.isAddingMember = false
       this.removingMemberId = null
     },
@@ -2379,9 +2379,10 @@ export default {
       const inboxId = this.selectedInboxId
       const saveSeq = ++this.generalSaveSeq
       this.savingGeneralInboxIds = { ...this.savingGeneralInboxIds, [inboxId]: saveSeq }
+      let saved = false
 
       try {
-        await $fetch(`/api/support/inboxes/${inboxId}`, {
+        const saveResponse = await $fetch(`/api/support/inboxes/${inboxId}`, {
           method: 'PUT',
           body: {
             name: this.generalName.trim(),
@@ -2391,15 +2392,12 @@ export default {
           },
         })
 
+        saved = true
+        // The cached inbox predates this save. Patch it now, so a visit after switching away
+        // doesn't show (and later re-save) the old values.
+        if (projectId === this.activeProjectId) this.applySavedGeneral(inboxId, saveResponse?.data?.inbox)
         const inboxesResponse = await $fetch('/api/support/inboxes', { params: { projectId } })
-        if (!this.isCurrentRequest(token, projectId, inboxId)) {
-          // Switched away and back while saving: the cached inbox predates this save, so refresh
-          // it before the form is enabled again.
-          if (projectId === this.activeProjectId && inboxId === this.selectedInboxId) {
-            await this.refreshInboxesAfterStaleSave(projectId, inboxId)
-          }
-          return
-        }
+        if (!this.isCurrentRequest(token, projectId, inboxId)) return
         this.inboxes = inboxesResponse?.data?.inboxes || []
         this.syncGeneralForm()
         toast.success('Inbox settings saved')
@@ -2416,22 +2414,26 @@ export default {
           this.savingGeneralInboxIds = Object.fromEntries(
             Object.entries(this.savingGeneralInboxIds).filter(([id]) => id !== inboxId)
           )
+          // Switched away and back (or recovered onto this inbox) while it saved: its form stayed
+          // locked and was filled from the pre-save cache, so show what was saved before unlocking.
+          const reselected =
+            projectId === this.activeProjectId &&
+            inboxId === this.selectedInboxId &&
+            !this.isCurrentRequest(token, projectId, inboxId)
+          if (saved && reselected) {
+            this.syncGeneralForm()
+            void this.loadSendingStatus({ projectId, inboxId, token: this.requestToken })
+          }
         }
       }
     },
 
-    async refreshInboxesAfterStaleSave(projectId, inboxId) {
-      const token = this.requestToken
-      try {
-        const response = await $fetch('/api/support/inboxes', { params: { projectId } })
-        if (!this.isCurrentRequest(token, projectId, inboxId)) return
-        this.inboxes = response?.data?.inboxes || []
-        this.syncGeneralForm()
-      } catch (err) {
-        if (this.isCurrentRequest(token, projectId, inboxId)) {
-          toast.error(this.extractErrorMessage(err, 'Failed to reload inbox settings'))
-        }
-      }
+    applySavedGeneral(inboxId, saved) {
+      if (!saved) return
+      const { name, signature, emailAddress, fromName } = saved
+      this.inboxes = this.inboxes.map((inbox) =>
+        inbox.id === inboxId ? { ...inbox, name, signature, emailAddress, fromName } : inbox
+      )
     },
 
     editCannedResponse(response) {

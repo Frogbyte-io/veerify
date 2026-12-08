@@ -742,7 +742,20 @@ test.describe.serial('support permission-aware navigation', () => {
       heldReload = route.request()
       reloadStarted()
       await reloadRelease
-      await route.continue()
+      // A list that predates the save: the page must keep what the save returned.
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            inboxes: [
+              { id: fixture.primaryInboxId, name: 'STALE OLD RESPONSE', capabilities: {} },
+              { id: fixture.forbiddenInboxId, name: fixture.forbiddenInboxName, capabilities: {} },
+            ],
+          },
+        }),
+      })
     })
 
     await page.locator('#general-name').fill(savedName)
@@ -756,11 +769,53 @@ test.describe.serial('support permission-aware navigation', () => {
     // The save for this inbox is still running, so its form stays locked.
     await expect(page.locator('#general-name')).toBeDisabled()
 
+    const staleDelivered = page.waitForResponse((response) => response.request() === heldReload)
     releaseReload()
-    // Once it finishes, the form shows the saved values rather than the list cached before the save.
+    await staleDelivered
+    // Once it finishes, the form shows the saved values: not the list cached before the save, and
+    // not the stale reload.
+    await expect(page.locator('#general-name')).toBeEnabled()
+    await expect(page.locator('#general-name')).toHaveValue(savedName)
+    await expect(page.getByText('STALE OLD RESPONSE')).toHaveCount(0)
+    await expect(page.getByTestId('support-inbox-settings-save')).toBeDisabled()
+  })
+
+  test('settings keeps a save that finished while another inbox was open', async ({ browser }) => {
+    const page = await openAs(browser, 'projectAdmin')
+    await expect(page.locator('#general-name')).toHaveValue(new RegExp(`^${fixture.primaryInboxName}`))
+    const savedName = `${await page.locator('#general-name').inputValue()} later`
+    let saved = false
+    let releasePut!: () => void
+    let putStarted!: () => void
+    const putReady = new Promise<void>((resolve) => {
+      putStarted = resolve
+    })
+    const putRelease = new Promise<void>((resolve) => {
+      releasePut = resolve
+    })
+    await page.route(`**/api/support/inboxes/${fixture.primaryInboxId}`, async (route) => {
+      if (!saved || route.request().method() !== 'PUT') return route.continue()
+      putStarted()
+      await putRelease
+      await route.continue()
+    })
+
+    await page.locator('#general-name').fill(savedName)
+    saved = true
+    await page.getByTestId('support-inbox-settings-save').click()
+    await putReady
+    await page.locator('#inbox-switcher').selectOption(fixture.forbiddenInboxId)
+    await expect(page.locator('#general-name')).toHaveValue(fixture.forbiddenInboxName)
+    const putDone = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/support/inboxes/${fixture.primaryInboxId}`) &&
+        response.request().method() === 'PUT'
+    )
+    releasePut()
+    await putDone
+    await page.locator('#inbox-switcher').selectOption(fixture.primaryInboxId)
     await expect(page.locator('#general-name')).toHaveValue(savedName)
     await expect(page.locator('#general-name')).toBeEnabled()
-    await expect(page.getByTestId('support-inbox-settings-save')).toBeDisabled()
   })
 
   test('recovery discards a fallback inbox when status access is revoked', async ({ browser }) => {
