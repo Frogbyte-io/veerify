@@ -237,6 +237,8 @@ export default {
       pickerLoading: false,
       pickerError: null,
       repositories: [],
+      // Only the newest picker request is shown (a project switch or Retry starts a new one).
+      repositoriesRequest: 0,
       search: '',
       connecting: null,
     }
@@ -259,6 +261,8 @@ export default {
       this.disconnecting = null
       this.repositories = []
       this.pickerError = null
+      this.repositoriesRequest++
+      this.pickerLoading = false
       this.load()
     },
   },
@@ -303,16 +307,18 @@ export default {
     },
 
     async loadRepositories() {
-      const projectId = this.projectId
+      const request = ++this.repositoriesRequest
       this.pickerLoading = true
       this.pickerError = null
       try {
         const response = await $fetch(`${this.api}/repositories`)
-        if (projectId === this.projectId) this.repositories = response.data.repositories
+        if (request === this.repositoriesRequest) this.repositories = response.data.repositories
       } catch (err) {
-        if (projectId === this.projectId) this.pickerError = apiErrorMessage(err, 'Could not load the repositories')
+        if (request === this.repositoriesRequest) {
+          this.pickerError = apiErrorMessage(err, 'Could not load the repositories')
+        }
       } finally {
-        if (projectId === this.projectId) this.pickerLoading = false
+        if (request === this.repositoriesRequest) this.pickerLoading = false
       }
     },
 
