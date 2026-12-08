@@ -184,7 +184,8 @@ import {
 const TEXT_FIELDS = ['title', 'description']
 
 // Task PATCHes run one at a time, in the order made, across visits to the page: a save still queued
-// when the user leaves and reopens a task reaches the server before the newer one.
+// when the user leaves and reopens a task reaches the server before the newer one, and before the reopened
+// page reads the task.
 let patchQueue = Promise.resolve()
 
 const SELECT_CLASS =
@@ -278,6 +279,8 @@ export default {
       const version = this.writeVersion
       const request = ++this.readRequest
       try {
+        // A save still queued from an earlier visit to the page reaches the server first (see patchQueue).
+        await patchQueue
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
         if (request !== this.readRequest) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {

@@ -154,6 +154,40 @@ test('a task opened from a filtered list is renamed and Back keeps the filters',
   await expect(page.getByTestId(`tasks-list-row-${key}`)).toContainText('Onboarding checklist', { timeout: 30_000 })
 })
 
+test('a task reopened while its save is pending is read only after that save', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Before reopen' })
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 90_000 })
+  await expect(page.getByTestId('task-title')).toHaveValue('Before reopen', { timeout: 30_000 })
+
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(`**/api/tasks/projects/*/${task.id}`, async (route) => {
+    if (route.request().method() === 'PATCH') await held
+    await route.continue()
+  })
+  let earlyReads = 0
+  let released = false
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && request.url().endsWith(`/${task.id}`) && !released) earlyReads++
+  })
+  await page.getByTestId('task-title').fill('After reopen')
+  await page.getByTestId('task-title').press('Enter')
+
+  // Leave and reopen in the app while the save is held: the reopened page must not read the task yet.
+  await page.getByRole('link', { name: 'Back to tasks' }).click()
+  const resolved = page.waitForResponse((r) => r.url().includes('/api/tasks/resolve/'))
+  await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 30_000 })
+  await resolved
+  await page.waitForTimeout(1000)
+  released = true
+  release()
+  await expect(page.getByTestId('task-title')).toHaveValue('After reopen', { timeout: 30_000 })
+  expect(earlyReads).toBe(0)
+  await page.unroute(`**/api/tasks/projects/*/${task.id}`)
+})
+
 test('a task is deleted from its page after confirming', async ({ page }) => {
   await login(page)
   const task = await createTask(page, { title: 'Throwaway' })
