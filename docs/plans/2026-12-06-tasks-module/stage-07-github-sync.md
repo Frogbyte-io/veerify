@@ -431,6 +431,19 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## Verified against GitHub (2026-12-08)
+
+- **Writes by repository id work** (user check on Frogbyte-io/sandbox through the production App): `POST
+/repositories/{id}/issues` (201), `PATCH` an issue (200), add / remove labels (200 / 200), create / edit / delete a
+  comment (201 / 200 / 204), and closing with `state_reason: not_planned` (200). The design keeps every issue, label and
+  comment call on `/repositories/{id}/...`.
+
+## Follow-ups (07B)
+
+- **Realtime in Playwright:** the Playwright-started test server logged Redis publish errors and open pages did not
+  refresh on `tasks.changed`; the GitHub specs reload, and the task page re-checks while its issue is being created.
+  Find out why the test server's realtime does not reach pages (outside Stage 07).
+
 ## 07B review round 5 (Sol, 2026-12-08; last round, fixed after it)
 
 - **Echo before answer (F1):** a push records what it writes (`task_github_issue.push_in_flight`) before sending it;
