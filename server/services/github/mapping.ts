@@ -1,5 +1,6 @@
 import { formatMention, mentionSegments } from '~/lib/task-mentions'
 import { TASK_PRIORITIES, TASK_TYPES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
+import { stripAttemptMarker } from './attempts'
 
 /**
  * How a task and a GitHub issue map onto each other (Stage 07, field mapping table in
@@ -99,7 +100,8 @@ export function issueToFields(issue: GithubIssuePayload): IssueFields {
   const labels = labelNames(issue)
   return {
     title: issue.title,
-    description: issue.body ?? '',
+    // Veerify's hidden create marker is not part of the description.
+    description: stripAttemptMarker(issue.body ?? ''),
     open: issue.state !== 'closed',
     type: typeFromLabels(labels),
     priority: priorityFromLabels(labels),
@@ -170,7 +172,7 @@ export function fromGithubMarkdown(
 
 /** GitHub text for comparing: `@login` mentions (outside code) lowercased, everything else as written. */
 export function normalizeGithubText(text: string): string {
-  return outsideCode(text, (part) =>
+  return outsideCode(stripAttemptMarker(text), (part) =>
     part.replace(LOGIN_PATTERN, (_whole, before: string, login: string) => `${before}@${login.toLowerCase()}`)
   )
 }

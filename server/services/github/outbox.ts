@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, gte, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubSyncOp, taskGithubIssue } from '~/server/database/schema/github'
+import { githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Executor = Tx | typeof db
@@ -125,6 +125,17 @@ export async function enqueueCommentSync(
 }
 
 /**
+ * A comment's GitHub copy is to be deleted (the comment became internal or was deleted), recorded with that change: the
+ * copy's delete delivery then only completes it, and the worker deletes it on GitHub.
+ */
+export async function markMirrorDeleting(tx: Tx, taskCommentId: string): Promise<void> {
+  await tx
+    .update(taskGithubComment)
+    .set({ state: 'deleting', updatedAt: new Date() })
+    .where(and(eq(taskGithubComment.taskCommentId, taskCommentId), eq(taskGithubComment.state, 'linked')))
+}
+
+/**
  * Claims up to `limit` due ops for this worker, each with a fresh lease token: two workers never hold one op, and
  * never two ops of the same task (or of the same connection) at once, so an `issue_close` cannot race an older
  * `issue_push`, nor a `comment_delete` a `comment_push`. Claims are serialized by a transaction-scoped advisory lock
@@ -174,16 +185,40 @@ export class LeaseLostError extends Error {
 
 /**
  * Renews this worker's lease right before a write to GitHub; throws `LeaseLostError` when the op is no longer this
- * worker's (another worker claimed it after the lease ran out, or it was deleted).
+ * worker's: another worker claimed it, it was deleted, or the lease ran out (an expired lease is never renewed, since
+ * another op of the same task may have been claimed meanwhile).
  */
 export async function holdLease(op: SyncOpRow): Promise<void> {
   if (!op.leaseToken) return
+  const now = new Date()
   const renewed = await db
     .update(githubSyncOp)
-    .set({ lockedUntil: new Date(Date.now() + LEASE_MS) })
-    .where(and(eq(githubSyncOp.id, op.id), eq(githubSyncOp.leaseToken, op.leaseToken)))
+    .set({ lockedUntil: new Date(now.getTime() + LEASE_MS) })
+    .where(
+      and(eq(githubSyncOp.id, op.id), eq(githubSyncOp.leaseToken, op.leaseToken), gte(githubSyncOp.lockedUntil, now))
+    )
     .returning({ id: githubSyncOp.id })
   if (!renewed.length) throw new LeaseLostError()
+}
+
+/**
+ * The same check inside a write-back transaction (the op row is locked until it commits): throws `LeaseLostError`, which
+ * rolls the write-back back, when the lease is no longer this worker's.
+ */
+export async function assertLeaseIn(tx: Tx, op: SyncOpRow): Promise<void> {
+  if (!op.leaseToken) return
+  const [row] = await tx
+    .select({ id: githubSyncOp.id })
+    .from(githubSyncOp)
+    .where(
+      and(
+        eq(githubSyncOp.id, op.id),
+        eq(githubSyncOp.leaseToken, op.leaseToken),
+        gte(githubSyncOp.lockedUntil, new Date())
+      )
+    )
+    .for('update')
+  if (!row) throw new LeaseLostError()
 }
 
 function mine(op: SyncOpRow) {

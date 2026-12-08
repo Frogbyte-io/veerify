@@ -1,4 +1,9 @@
+import { eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { task } from '~/server/database/schema/tasks'
+import { projectSpace } from '~/server/services/tasks/space'
 import { createLogger } from '~/server/utils/logger'
+import { publishTasksChanged } from '~/server/utils/task-realtime'
 import { safeErrorFields } from '~/server/utils/safe-error'
 import { readGithubAppConfig, type GithubAppConfig } from './config'
 import { GithubApiError } from './http'
@@ -62,7 +67,27 @@ function showsOnTask(op: SyncOpRow): boolean {
   return !BACKGROUND_KINDS.has(op.kind as SyncOpKind) && Boolean(op.taskId)
 }
 
+/**
+ * Open boards and task pages of the op's task refetch: what the task shows of its issue (linked, the sync error) may
+ * have changed without the task row changing. Never throws.
+ */
+async function publishTaskOf(op: SyncOpRow) {
+  if (!op.taskId) return
+  try {
+    const [row] = await db.select({ projectId: task.projectId }).from(task).where(eq(task.id, op.taskId))
+    if (row?.projectId) await publishTasksChanged(projectSpace(row.projectId))
+  } catch (error) {
+    logger.warn('GitHub sync could not announce a task change', safeErrorFields(error))
+  }
+}
+
 export async function runSyncOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome | 'failed'> {
+  const outcome = await runHandler(config, op)
+  if (showsOnTask(op) && !(outcome !== 'failed' && outcome.kind === 'defer')) await publishTaskOf(op)
+  return outcome
+}
+
+async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome | 'failed'> {
   const handler = HANDLERS[op.kind as SyncOpKind]
   if (!handler) {
     // `feedback_issue` arrives with 07C: kept, never dropped.

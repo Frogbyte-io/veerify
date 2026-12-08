@@ -1,28 +1,28 @@
 /**
- * Recognising what Veerify created on GitHub (Stage 07B). Before posting an issue or a comment, the worker records when
- * it started and the GitHub login it posts as; only an object by that login, created since then (give or take a
- * minute of clock skew), is ever taken as Veerify's own, whether it arrives as a webhook echo or is found after an
- * answer was lost. Someone else's issue with the same title, or an older comment with the same text, never is.
+ * Recognising what Veerify created on GitHub (Stage 07B). Before posting an issue or a comment the worker records an
+ * attempt (when, as which login, and a random id) and appends the id to the posted text as a hidden marker
+ * (`<!-- veerify:<id> -->`, not rendered by GitHub). Only an object carrying that marker is ever taken as Veerify's own,
+ * whether it arrives as a webhook echo or is found after an answer was lost; the marker is never part of what is
+ * compared or shown in Veerify.
  */
 
-const ATTEMPT_SKEW_MS = 60_000
+const MARKER = /\s*<!-- veerify:([A-Za-z0-9-]{8,64}) -->\s*$/
+const SKEW_MS = 60_000
 
-export function madeByAttempt(
-  object: { user?: { login?: unknown } | null; created_at?: unknown },
-  attempt: { at: Date | null; by: string | null }
-): boolean {
-  if (!attempt.at || !attempt.by) return false
-  const login = typeof object.user?.login === 'string' ? object.user.login : null
-  const created = typeof object.created_at === 'string' ? Date.parse(object.created_at) : Number.NaN
-  return (
-    login !== null &&
-    login.toLowerCase() === attempt.by.toLowerCase() &&
-    Number.isFinite(created) &&
-    created >= attempt.at.getTime() - ATTEMPT_SKEW_MS
-  )
+export function withAttemptMarker(text: string, id: string): string {
+  return `${text}\n\n<!-- veerify:${id} -->`
 }
 
-/** Where a listing of possible earlier attempts starts. */
+/** The attempt id a GitHub text ends with, or null. */
+export function attemptMarkerOf(text: string | null | undefined): string | null {
+  return MARKER.exec(text ?? '')?.[1] ?? null
+}
+
+export function stripAttemptMarker(text: string): string {
+  return text.replace(MARKER, '')
+}
+
+/** Where a listing of possible earlier attempts starts (GitHub's clock may differ a little from ours). */
 export function attemptListingSince(at: Date): Date {
-  return new Date(at.getTime() - ATTEMPT_SKEW_MS)
+  return new Date(at.getTime() - SKEW_MS)
 }

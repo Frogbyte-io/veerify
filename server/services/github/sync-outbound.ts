@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { and, eq, inArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { account, user } from '~/server/database/schema/auth'
@@ -28,7 +29,7 @@ import {
   getRepository,
   labelExists,
   listComments,
-  listIssuesSince,
+  listIssuesCreatedSince,
   patchIssue,
   removeAssignees,
   removeLabel,
@@ -54,21 +55,23 @@ import {
   type IssueFields,
 } from './mapping'
 import { mergeComment } from './merge'
-import { enqueueSyncOp, holdLease, type SyncOpRow } from './outbox'
+import { assertLeaseIn, enqueueSyncOp, holdLease, type SyncOpRow } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId } from './people'
 import { lockWorkspaceRepositories } from './repo-lock'
-import { attemptListingSince, madeByAttempt } from './attempts'
+import { attemptListingSince, attemptMarkerOf, stripAttemptMarker, withAttemptMarker } from './attempts'
 import { applyAsInstallation } from './sync-apply'
 import {
   applyCommentEvent,
+  applyDeliveredVisibility,
   applyIssueRead,
   issueStateOf,
   lockRepositoryConnections,
+  sameIssueState,
   publishProjectsAfter,
   refreshRepositoryName,
   type Tx,
 } from './sync-inbound'
-import { connectionSharesContent, visibilityOf, type RepoVisibility } from './sharing'
+import { connectionSharesContent, deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
 
 /**
  * Veerify → GitHub (Stage 07B, `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`, "Outbound"). The worker
@@ -167,14 +170,19 @@ export interface VerifiedRepository {
 }
 
 /**
- * The link's repository resolved by id with the installation token (ETag-cached, so mostly a free 304). A new name is
- * applied to the installation's connections and links first and the op runs again with it; a repository the
- * installation cannot reach defers the op (its webhooks mark access lost). Visibility from here is what reads apply.
+ * The link's repository resolved by id with the installation token (ETag-cached, so mostly a free 304): its current
+ * name and visibility, from GitHub itself. A new name is applied to the installation's connections and links (for
+ * display; every call addresses the repository by id). A visibility other than public is applied right away, as a
+ * delivery saying so would be (it only ever tightens), and the op then waits unless this link's connection has the
+ * admin's sharing confirmation: nothing is written to, or read from, a repository that turned private without it.
+ * Reads call this again after fetching content, so content fetched after a change to private is never applied. A
+ * repository the installation cannot reach defers the op (its webhooks mark access lost).
  */
 export async function verifyRepository(
   config: GithubAppConfig,
-  link: TaskGithubIssueRow
+  sync: SyncLink
 ): Promise<{ repository: VerifiedRepository } | { outcome: OpOutcome }> {
+  const { link } = sync
   const read = await readContext(config, link)
   let found: Awaited<ReturnType<typeof getRepository>>
   try {
@@ -188,21 +196,36 @@ export async function verifyRepository(
   if (!found || found.id !== link.repoId || !found.full_name) {
     return { outcome: deferFor(PAUSED_RETRY_MS, 'GitHub cannot reach the repository') }
   }
-  if (found.full_name !== link.repoFullName) {
-    await applyAsInstallation(
+  const visibility: RepoVisibility = visibilityOf(found) ?? 'private'
+  if (found.full_name !== link.repoFullName || visibility !== 'public') {
+    const shared = await applyAsInstallation(
       link.installationRowId!,
       { repository: { id: link.repoId, full_name: found.full_name } },
       async (tx, ctx) => {
-        await lockRepositoryConnections(tx, ctx.installation, [link.repoId])
+        const connections = await lockRepositoryConnections(tx, ctx.installation, [link.repoId])
         publishProjectsAfter(
           ctx,
           await refreshRepositoryName(tx, ctx.installation.id, { id: link.repoId, fullName: found.full_name })
         )
+        if (visibility !== 'public') {
+          publishProjectsAfter(ctx, await applyDeliveredVisibility(tx, connections, visibility))
+        }
+        const [own] = await tx
+          .select()
+          .from(githubRepoConnection)
+          .where(
+            and(
+              eq(githubRepoConnection.projectId, sync.task.projectId!),
+              eq(githubRepoConnection.repoId, link.repoId),
+              eq(githubRepoConnection.installationRowId, link.installationRowId!)
+            )
+          )
+        return Boolean(own && !own.accessLostAt && deliverySharesContent(own, visibility))
       }
     )
-    return { outcome: deferFor(1_000, 'The repository was renamed') }
+    if (!shared?.result) return { outcome: deferFor(PAUSED_RETRY_MS, 'Not syncing') }
   }
-  return { repository: { id: found.id, full_name: found.full_name, visibility: visibilityOf(found) ?? 'private' } }
+  return { repository: { id: found.id, full_name: found.full_name, visibility } }
 }
 
 /** Whether a failure with a person's token should be tried once more with the installation token. */
@@ -228,18 +251,18 @@ export async function withWriteAuth<T>(
   write: (ctx: CallContext, as: WriteAuth['as']) => Promise<T>
 ): Promise<T> {
   const first = await writeAuthFor(config, actorUserId, link.installationRowId!, link.repoId)
+  // Every single write renews (and checks) the op's lease first (`CallContext.beforeWrite`).
   const ctx = (auth: WriteAuth): CallContext => ({
     config,
     auth: auth.auth,
     quotaKey: auth.as === 'installation' ? link.installationRowId! : undefined,
+    beforeWrite: () => holdLease(op),
   })
-  await holdLease(op)
   try {
     return await write(ctx(first), first.as)
   } catch (error) {
     if (first.as !== 'user' || !retryAsInstallation(error)) throw error
     const fallback = await installationAuth(config, link.installationRowId!, link.repoId)
-    await holdLease(op)
     return write(ctx(fallback), fallback.as)
   }
 }
@@ -286,13 +309,13 @@ const knownLabels = new Map<string, number>()
 const LABEL_CACHE_MS = 60 * 60_000
 
 /** Creates Veerify's label in the repository when it is missing (installation token; cached an hour). */
-async function ensureLabel(config: GithubAppConfig, link: TaskGithubIssueRow, name: string) {
+async function ensureLabel(config: GithubAppConfig, op: SyncOpRow, link: TaskGithubIssueRow, name: string) {
   const key = `${link.repoId}:${name.toLowerCase()}`
   const seen = knownLabels.get(key)
   if (seen && seen > Date.now()) return
-  const ctx = await readContext(config, link)
-  if (!(await labelExists(ctx, link.repoFullName, name))) {
-    await createLabel(ctx, link.repoFullName, name, LABEL_COLORS[name] ?? 'ededed')
+  const ctx = { ...(await readContext(config, link)), beforeWrite: () => holdLease(op) }
+  if (!(await labelExists(ctx, link.repoId, name))) {
+    await createLabel(ctx, link.repoId, name, LABEL_COLORS[name] ?? 'ededed')
   }
   knownLabels.set(key, Date.now() + LABEL_CACHE_MS)
 }
@@ -365,23 +388,27 @@ export async function localIssueFields(row: TaskRow): Promise<IssueFields> {
 }
 
 /**
- * Moves the snapshot of the pushed fields to what GitHub answered, under the repository and issue locks, and sets or
- * clears the sync error. Only while the link is still at the address that was written to, and only when no newer
- * state of the issue was applied meanwhile (a delivery that already converged or changed these fields): then the
- * snapshot is left to that state and the push runs once more to look again.
+ * Moves the snapshot of the pushed fields to what GitHub answered, under the repository and issue locks (and the op's
+ * lease), and sets or clears the sync error. Only while the link is at the address written to and still holds the
+ * issue state the push was based on (`read`: same `updated_at` and content), so nothing applied meanwhile is
+ * overwritten; otherwise the push runs again. When GitHub's answer shows other fields changed than the ones written
+ * (someone edited them meanwhile), the answer is not recorded as applied and the issue is read again, so those changes
+ * reach the task.
  */
 async function writeBack(
+  op: SyncOpRow,
   sync: SyncLink,
+  read: GithubIssuePayload,
   answer: GithubIssuePayload,
   pushed: (keyof IssueFields)[],
   error: string | null
 ) {
   const { link } = sync
-  let again = false
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
     await lockGithubIssues(tx, [{ repoId: link.repoId, number: link.issueNumber! }])
     const [current] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, link.id)).for('update')
+    await assertLeaseIn(tx, op)
     if (
       !current ||
       current.state !== 'linked' ||
@@ -397,9 +424,11 @@ async function writeBack(
       syncedAt: new Date(),
       updatedAt: new Date(),
     }
-    const answeredAt = new Date(answer.updated_at)
-    if (current.remoteUpdatedAt && current.remoteUpdatedAt.getTime() > answeredAt.getTime()) {
-      again = pushed.length > 0
+    const basedOn =
+      current.remoteUpdatedAt?.getTime() === Date.parse(read.updated_at) &&
+      (current.remoteState === null || sameIssueState(current.remoteState, issueStateOf(read)))
+    if (!basedOn) {
+      if (pushed.length) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: link.taskId })
     } else {
       const fields = issueToFields(answer)
       const labels = labelNames(answer)
@@ -412,17 +441,37 @@ async function writeBack(
       if (pushed.includes('type')) set.snapTypeLabel = typeFromLabels(labels) ?? ''
       if (pushed.includes('priority')) set.snapPriorityLabel = priorityFromLabels(labels) ?? ''
       if (pushed.includes('assignees')) set.snapAssigneeIds = fields.assignees
-      set.remoteUpdatedAt = answeredAt
-      set.remoteState = issueStateOf(answer)
-      set.githubAssignees = issueAssignees(answer).map((item) => ({
-        id: item.id,
-        login: item.login,
-        avatarUrl: item.avatar_url ?? null,
-      }))
+      if (onlyPushedChanged(read, answer, pushed)) {
+        set.remoteUpdatedAt = new Date(answer.updated_at)
+        set.remoteState = issueStateOf(answer)
+        set.githubAssignees = issueAssignees(answer).map((item) => ({
+          id: item.id,
+          login: item.login,
+          avatarUrl: item.avatar_url ?? null,
+        }))
+      } else {
+        await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+      }
     }
     await tx.update(taskGithubIssue).set(set).where(eq(taskGithubIssue.id, link.id))
   })
-  if (again) await enqueueSyncOp(db, { kind: 'issue_push', taskId: link.taskId })
+}
+
+/** Whether GitHub's answer differs from the issue read only in the fields Veerify wrote. */
+function onlyPushedChanged(read: GithubIssuePayload, answer: GithubIssuePayload, pushed: (keyof IssueFields)[]) {
+  const before = issueToFields(read)
+  const after = issueToFields(answer)
+  const same = (field: keyof IssueFields) =>
+    pushed.includes(field) || JSON.stringify(before[field]) === JSON.stringify(after[field])
+  const otherLabels = (issue: GithubIssuePayload) =>
+    labelNames(issue)
+      .filter((label) => prefixed(label, 'type') === null && prefixed(label, 'priority') === null)
+      .sort()
+      .join('\n')
+  return (
+    (['title', 'description', 'open', 'type', 'priority', 'assignees'] as const).every(same) &&
+    otherLabels(read) === otherLabels(answer)
+  )
 }
 
 /** Records a sync error on the link (a refused push, or a failure the worker retries). */
@@ -455,12 +504,12 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
   }
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const { link } = sync
-  const verified = await verifyRepository(config, link)
+  const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
   const read = await readContext(config, link)
   let issue: GithubIssuePayload
   try {
-    issue = await getIssue(read, link.repoFullName, link.issueNumber!)
+    issue = await getIssue(read, link.repoId, link.issueNumber!)
   } catch (error) {
     if (!issueGone(error)) throw error
     await enqueueSyncOp(db, { kind: 'issue_read', taskId: sync.task.id })
@@ -471,19 +520,22 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
     await enqueueSyncOp(db, { kind: 'issue_read', taskId: sync.task.id })
     return deferFor(60_000, 'Checking the issue on GitHub')
   }
+  // Visibility again, after the content was fetched: a change to private before or while it was read is seen.
+  const confirmed = await verifyRepository(config, sync)
+  if ('outcome' in confirmed) return confirmed.outcome
 
   if (sync.task.deletedAt) {
     if (issue.state === 'closed') return DONE
     const answer = await withWriteAuth(config, op, link, op.actorUserId, (ctx) =>
-      patchIssue(ctx, link.repoFullName, link.issueNumber!, { state: 'closed', state_reason: 'not_planned' })
+      patchIssue(ctx, link.repoId, link.issueNumber!, { state: 'closed', state_reason: 'not_planned' })
     )
-    await writeBack(sync, answer, ['open'], null)
+    await writeBack(op, sync, issue, answer, ['open'], null)
     return DONE
   }
 
   const applied = await applyAsInstallation(
     link.installationRowId!,
-    { issue, repository: verified.repository },
+    { issue, repository: confirmed.repository },
     (tx, ctx) => {
       ctx.noPushQueue = true
       return applyIssueRead(tx, ctx)
@@ -541,7 +593,7 @@ async function writeIssueFields(
     labelOps.remove.push(...changes.remove)
     pushed.push(prefix)
   }
-  for (const name of labelOps.add) await ensureLabel(config, link, name)
+  for (const name of labelOps.add) await ensureLabel(config, op, link, name)
 
   let addLogins: string[] = []
   let removeLogins: string[] = []
@@ -566,24 +618,24 @@ async function writeIssueFields(
     // The new label first, then the old ones: a failure in between leaves both, never neither (which would read as a
     // change on GitHub). The label set GitHub answers is the one written back.
     if (labelOps.add.length) {
-      const labels = await addLabels(ctx, link.repoFullName, link.issueNumber!, labelOps.add)
+      const labels = await addLabels(ctx, link.repoId, link.issueNumber!, labelOps.add)
       if (Array.isArray(labels)) latest = { ...latest, labels }
     }
     for (const name of labelOps.remove) {
       try {
-        const labels = await removeLabel(ctx, link.repoFullName, link.issueNumber!, name)
+        const labels = await removeLabel(ctx, link.repoId, link.issueNumber!, name)
         if (Array.isArray(labels)) latest = { ...latest, labels }
       } catch (error) {
         // Removed meanwhile; a person's token may only not see it.
         if (!goneForInstallation(error, as)) throw error
       }
     }
-    if (addLogins.length) latest = await addAssignees(ctx, link.repoFullName, link.issueNumber!, addLogins)
-    if (removeLogins.length) latest = await removeAssignees(ctx, link.repoFullName, link.issueNumber!, removeLogins)
-    if (Object.keys(patch).length) latest = await patchIssue(ctx, link.repoFullName, link.issueNumber!, patch)
+    if (addLogins.length) latest = await addAssignees(ctx, link.repoId, link.issueNumber!, addLogins)
+    if (removeLogins.length) latest = await removeAssignees(ctx, link.repoId, link.issueNumber!, removeLogins)
+    if (Object.keys(patch).length) latest = await patchIssue(ctx, link.repoId, link.issueNumber!, patch)
     return latest
   })
-  await writeBack(sync, answer, pushed, refused)
+  await writeBack(op, sync, issue, answer, pushed, refused)
   return refused ? { kind: 'refused', message: refused } : DONE
 }
 
@@ -591,42 +643,50 @@ async function writeIssueFields(
 // Issue create
 
 /**
- * Looks for the issue an earlier attempt may have created without its answer reaching Veerify (a timeout, a 5xx, a
- * worker that stopped): an issue of the repository with the posted title, by the login that attempt posted as, created
- * since it started. The inbound read adopts it (the same check).
+ * Whether an earlier attempt (a timeout, a 5xx, a worker that stopped) created the issue without its answer reaching
+ * Veerify: every issue of the repository created since that attempt started is listed and the one carrying its marker
+ * is adopted through the inbound read. `unknown` when the listing could not reach back that far: then nothing is
+ * posted again until it can tell.
  */
-async function adoptEarlierCreate(config: GithubAppConfig, sync: SyncLink, repository: VerifiedRepository) {
+async function recoverEarlierCreate(
+  config: GithubAppConfig,
+  sync: SyncLink,
+  repository: VerifiedRepository
+): Promise<'adopted' | 'absent' | 'unknown'> {
   const { link } = sync
   const read = await readContext(config, link)
-  const attempt = { at: link.createAttemptAt, by: link.createAttemptBy }
-  const since = attemptListingSince(link.createAttemptAt!)
-  const candidates = (await listIssuesSince(read, link.repoFullName, since, { maxPages: 2 })).filter(
-    (item) => item.title === link.snapTitle && !item.pull_request && madeByAttempt(item, attempt)
+  const { issues, complete } = await listIssuesCreatedSince(
+    read,
+    link.repoId,
+    attemptListingSince(link.createAttemptAt!)
   )
-  for (const candidate of candidates.reverse()) {
-    await applyAsInstallation(link.installationRowId!, { issue: candidate, repository }, (tx, ctx) =>
+  const ours = issues.find((item) => !item.pull_request && attemptMarkerOf(item.body) === link.createAttemptId)
+  if (ours) {
+    await applyAsInstallation(link.installationRowId!, { issue: ours, repository }, (tx, ctx) =>
       applyIssueRead(tx, ctx)
     )
     const [after] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, link.id))
-    if (after?.state === 'linked') return true
+    return after?.state === 'linked' ? 'adopted' : 'unknown'
   }
-  return false
+  return complete ? 'absent' : 'unknown'
 }
 
 /**
- * `issue_create`: posts the task as a new issue of the link's repository and links it (pending → linked). An earlier
- * attempt (its marker is written before every POST) is looked for first, so a lost answer never makes two issues.
+ * `issue_create`: posts the task as a new issue of the link's repository and links it (pending → linked). Every POST is
+ * an attempt recorded first (time, login, id) and carries its marker; before posting again the earlier attempt is
+ * looked for, so a lost answer never makes two issues.
  */
 export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'pending_create') return DONE
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const { link } = sync
-  const verified = await verifyRepository(config, link)
+  const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
-  if (link.createAttemptAt && (await adoptEarlierCreate(config, sync, verified.repository))) {
-    await enqueueSyncOp(db, { kind: 'issue_push', taskId: sync.task.id, actorUserId: op.actorUserId })
-    return DONE
+  if (link.createAttemptAt && link.createAttemptId) {
+    const earlier = await recoverEarlierCreate(config, sync, verified.repository)
+    if (earlier === 'adopted') return DONE
+    if (earlier === 'unknown') return deferFor(PAUSED_RETRY_MS, 'Checking whether the issue was created')
   }
   if (sync.task.deletedAt) {
     // Deleted before its issue existed: nothing to create.
@@ -643,11 +703,12 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     }
   }
   const labels = labelsFor(local.type!, local.priority!)
-  for (const name of labels) await ensureLabel(config, link, name)
+  for (const name of labels) await ensureLabel(config, op, link, name)
   const logins = await loginsOfGithubIds(local.assignees)
   const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
-    // What is posted and who posts it, written before the POST: only an issue matching it is ever adopted (its echo,
-    // or after a lost answer).
+    // The attempt, written before the POST: only an issue carrying its marker is ever adopted (its echo, or after a
+    // lost answer).
+    const attemptId = randomUUID()
     const marked = await db
       .update(taskGithubIssue)
       .set({
@@ -659,15 +720,16 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
         snapAssigneeIds: local.assignees,
         createAttemptAt: new Date(),
         createAttemptBy: await writerLogin(config, as, op.actorUserId),
+        createAttemptId: attemptId,
         updatedAt: new Date(),
       })
       .where(and(eq(taskGithubIssue.id, link.id), eq(taskGithubIssue.state, 'pending_create')))
       .returning({ id: taskGithubIssue.id })
     // Adopted or removed meanwhile: post nothing.
     if (!marked.length) return null
-    return createIssue(ctx, link.repoFullName, {
+    return createIssue(ctx, link.repoId, {
       title: local.title,
-      body: local.description,
+      body: withAttemptMarker(local.description, attemptId),
       labels,
       assignees: [...logins.values()],
     })
@@ -677,6 +739,7 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
     await lockGithubIssues(tx, [{ repoId: link.repoId, number: answer.number }])
     const [current] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, link.id)).for('update')
+    await assertLeaseIn(tx, op)
     if (!current || current.state !== 'pending_create') return
     const fields = issueToFields(answer)
     const answerLabels = labelNames(answer)
@@ -709,9 +772,10 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
         updatedAt: new Date(),
       })
       .where(eq(taskGithubIssue.id, link.id))
+    // In the same transaction: whatever differs now (a Done task, labels or assignees GitHub dropped, edits made
+    // meanwhile, the marker in the body) is pushed next, even if this worker stops right after.
+    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: sync.task.id, actorUserId: op.actorUserId })
   })
-  // Whatever differs now (a Done task, assignees or labels GitHub dropped, edits made meanwhile) is pushed next.
-  await enqueueSyncOp(db, { kind: 'issue_push', taskId: sync.task.id, actorUserId: op.actorUserId })
   return DONE
 }
 
@@ -752,11 +816,10 @@ async function applyCommentRead(
 }
 
 /**
- * Links our comment row to the comment GitHub created, under the issue lock, unless the row moved on meanwhile (no
- * longer pending, and not already linked to this comment by its echo). A twin row an echo adopted with this id goes
- * back to pending and gets its own answer.
+ * Links our comment row to the comment GitHub created, under the issue lock and the op's lease, unless the row moved
+ * on meanwhile (no longer pending, and not already linked to this comment by its echo).
  */
-async function linkPostedComment(sync: SyncLink, taskCommentId: string, answer: GithubCommentPayload) {
+async function linkPostedComment(op: SyncOpRow, sync: SyncLink, taskCommentId: string, answer: GithubCommentPayload) {
   const { link } = sync
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
@@ -766,19 +829,9 @@ async function linkPostedComment(sync: SyncLink, taskCommentId: string, answer: 
       .from(taskGithubComment)
       .where(eq(taskGithubComment.taskCommentId, taskCommentId))
       .for('update')
+    await assertLeaseIn(tx, op)
     if (!row || row.issueLinkId !== link.id) return
     if (row.state !== 'pending' && row.githubCommentId !== answer.id) return
-    const [twin] = await tx
-      .select({ taskCommentId: taskGithubComment.taskCommentId })
-      .from(taskGithubComment)
-      .where(eq(taskGithubComment.githubCommentId, answer.id))
-      .for('update')
-    if (twin && twin.taskCommentId !== taskCommentId) {
-      await tx
-        .update(taskGithubComment)
-        .set({ githubCommentId: null, state: 'pending', updatedAt: new Date() })
-        .where(eq(taskGithubComment.taskCommentId, twin.taskCommentId))
-    }
     const keepNewer = row.remoteUpdatedAt && row.remoteUpdatedAt.getTime() > Date.parse(answer.updated_at)
     await tx
       .update(taskGithubComment)
@@ -793,42 +846,31 @@ async function linkPostedComment(sync: SyncLink, taskCommentId: string, answer: 
 }
 
 /**
- * A comment of ours whose POST got no answer: found among the issue's comments by the posted text, the login it was
- * posted as and its creation since the attempt started.
+ * Whether an earlier attempt posted the comment without its answer reaching Veerify: the issue's comments since the
+ * attempt started are listed and the one carrying its marker is the one. `unknown` when the listing was cut short.
  */
 async function findPostedComment(
   config: GithubAppConfig,
   link: TaskGithubIssueRow,
   row: typeof taskGithubComment.$inferSelect
-) {
-  if (!row.postAttemptAt) return null
+): Promise<GithubCommentPayload | 'absent' | 'unknown'> {
+  if (!row.postAttemptAt || !row.postAttemptId) return 'absent'
   const read = await readContext(config, link)
-  const { comments } = await listComments(
+  const { comments, complete } = await listComments(
     read,
-    link.repoFullName,
+    link.repoId,
     link.issueNumber!,
     attemptListingSince(row.postAttemptAt)
   )
-  const taken = new Set(
-    (
-      await db
-        .select({ id: taskGithubComment.githubCommentId })
-        .from(taskGithubComment)
-        .where(eq(taskGithubComment.issueLinkId, link.id))
-    ).map((item) => item.id)
-  )
-  const attempt = { at: row.postAttemptAt, by: row.postAttemptBy }
-  return (
-    comments.find(
-      (item) =>
-        !taken.has(item.id) &&
-        madeByAttempt(item, attempt) &&
-        normalizeGithubText(item.body ?? '') === normalizeGithubText(row.snapBody)
-    ) ?? null
-  )
+  const found = comments.find((item) => attemptMarkerOf(item.body) === row.postAttemptId)
+  if (found) return found
+  return complete ? 'absent' : 'unknown'
 }
 
-/** Deletes our mirror of a comment on GitHub: marked `deleting` first, so its delete echo leaves the task comment be. */
+/**
+ * Deletes our mirror of a comment on GitHub. The row is `deleting` before the DELETE (set already with the change
+ * that hid the comment, or here), so a delete echo only completes it and never touches the task comment.
+ */
 async function deleteMirror(
   config: GithubAppConfig,
   op: SyncOpRow,
@@ -845,16 +887,19 @@ async function deleteMirror(
   }
   await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
     try {
-      await deleteComment(ctx, link.repoFullName, githubCommentId)
+      await deleteComment(ctx, link.repoId, githubCommentId)
     } catch (error) {
       // Gone already, as the installation sees it.
       if (!goneForInstallation(error, as)) throw error
     }
   })
-  await db
-    .update(taskGithubComment)
-    .set({ state: 'deleted', updatedAt: new Date() })
-    .where(eq(taskGithubComment.taskCommentId, row.taskCommentId))
+  await db.transaction(async (tx) => {
+    await assertLeaseIn(tx, op)
+    await tx
+      .update(taskGithubComment)
+      .set({ state: 'deleted', updatedAt: new Date() })
+      .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), eq(taskGithubComment.state, 'deleting')))
+  })
 }
 
 /**
@@ -869,7 +914,7 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   if (sync.link.state === 'pending_create') return deferFor(60_000, 'The issue is being created')
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const { link } = sync
-  const verified = await verifyRepository(config, link)
+  const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
   const [comment] = await db
     .select()
@@ -882,18 +927,20 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   const wanted = Boolean(comment && !comment.deletedAt && !comment.internal && !sync.task.deletedAt)
 
   let row = synced && synced.issueLinkId === link.id ? synced : null
-  if (row?.state === 'pending') {
+  if (row?.state === 'pending' && row.postAttemptId) {
     // An earlier attempt may have posted it without an answer: adopt it rather than post twice.
     const found = await findPostedComment(config, link, row)
-    if (found) {
-      await linkPostedComment(sync, row.taskCommentId, found)
+    if (found === 'unknown') return deferFor(PAUSED_RETRY_MS, 'Checking whether the comment was posted')
+    if (found !== 'absent') {
+      await linkPostedComment(op, sync, row.taskCommentId, found)
       row = { ...row, state: 'linked', githubCommentId: found.id, snapBody: found.body ?? '' }
-    } else if (!wanted) {
-      await db
-        .delete(taskGithubComment)
-        .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), eq(taskGithubComment.state, 'pending')))
-      return DONE
     }
+  }
+  if (row?.state === 'pending' && !wanted) {
+    await db
+      .delete(taskGithubComment)
+      .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), eq(taskGithubComment.state, 'pending')))
+    return DONE
   }
 
   if (row && (row.state === 'deleting' || (!wanted && row.state === 'linked')) && row.githubCommentId) {
@@ -915,25 +962,36 @@ async function postComment(
   comment: typeof taskComment.$inferSelect
 ): Promise<OpOutcome> {
   const { link } = sync
+  // The issue at the link's number must still be ours (a transfer leaves another issue or none there).
+  try {
+    const issue = await getIssue(await readContext(config, link), link.repoId, link.issueNumber!)
+    if (issue.node_id !== link.issueNodeId) throw new GithubApiError(404, 'Another issue has this number')
+  } catch (error) {
+    if (!issueGone(error) && !(error instanceof GithubApiError && error.status === 404)) throw error
+    await enqueueSyncOp(db, { kind: 'issue_read', taskId: link.taskId })
+    return deferFor(60_000, 'Checking the issue on GitHub')
+  }
   const name = await authorName(comment.authorUserId)
   const answer = await withWriteAuth(config, op, link, comment.authorUserId, async (ctx, as) => {
     const text = await commentText(comment.body, as === 'installation' ? name : null)
-    // Written before the POST: only a comment with this text, by this login, created since now is adopted as ours.
+    // The attempt, written before the POST: only a comment carrying its marker is ever adopted as ours.
+    const attemptId = randomUUID()
     const attempt = {
       state: 'pending',
       githubCommentId: null,
       snapBody: text,
       postAttemptAt: new Date(),
       postAttemptBy: await writerLogin(config, as, comment.authorUserId),
+      postAttemptId: attemptId,
       updatedAt: new Date(),
     }
     await db
       .insert(taskGithubComment)
       .values({ taskCommentId: comment.id, issueLinkId: link.id, ...attempt })
       .onConflictDoUpdate({ target: taskGithubComment.taskCommentId, set: attempt })
-    return createComment(ctx, link.repoFullName, link.issueNumber!, text)
+    return createComment(ctx, link.repoId, link.issueNumber!, withAttemptMarker(text, attemptId))
   })
-  await linkPostedComment(sync, comment.id, answer)
+  await linkPostedComment(op, sync, comment.id, answer)
   return DONE
 }
 
@@ -946,13 +1004,13 @@ async function editComment(
   row: typeof taskGithubComment.$inferSelect
 ): Promise<OpOutcome> {
   const { link } = sync
-  const via = stripViaVeerifyPrefix(row.snapBody)
+  const via = stripViaVeerifyPrefix(stripAttemptMarker(row.snapBody))
   const local = await commentText(comment.body, via ? via.name : null)
   if (normalizeGithubText(local) === normalizeGithubText(row.snapBody)) return DONE
   const read = await readContext(config, link)
   let remote: GithubCommentPayload
   try {
-    remote = await getComment(read, link.repoFullName, row.githubCommentId!)
+    remote = await getComment(read, link.repoId, row.githubCommentId!)
   } catch (error) {
     if (!(error instanceof GithubApiError && error.status === 404)) throw error
     // Deleted on GitHub: a delete wins over an edit racing it.
@@ -971,7 +1029,7 @@ async function editComment(
   }
   // Ours posted with the installation token is edited with it; a person's own comment with their token.
   const answer = await withWriteAuth(config, op, link, via ? null : comment.authorUserId, (ctx) =>
-    updateComment(ctx, link.repoFullName, row.githubCommentId!, local)
+    updateComment(ctx, link.repoId, row.githubCommentId!, local)
   )
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
@@ -981,6 +1039,7 @@ async function editComment(
       .from(taskGithubComment)
       .where(eq(taskGithubComment.taskCommentId, row.taskCommentId))
       .for('update')
+    await assertLeaseIn(tx, op)
     // A newer edit (or a delete) applied meanwhile wins.
     if (!current || current.state !== 'linked' || current.githubCommentId !== row.githubCommentId) return
     if (current.remoteUpdatedAt && current.remoteUpdatedAt.getTime() > Date.parse(answer.updated_at)) return

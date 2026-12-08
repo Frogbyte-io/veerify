@@ -192,6 +192,7 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       })
     }
     const byId = /^\/repositories\/(\d+)$/.exec(path)
+    const underId = /^\/repositories\/(\d+)(\/.*)$/.exec(path)
     if (method === 'GET' && byId) {
       const repo = [...repos.values()].find((item) => item.id === Number(byId[1]))
       return repo
@@ -204,11 +205,16 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         : json(404, { message: 'Not Found' })
     }
     const match = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path)
-    if (!match) return json(404, { message: 'Not Found' })
-    const fullName = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`
-    const repo = repos.get(fullName.toLowerCase())
+    let repo: FakeRepo | undefined
+    let rest = ''
+    if (underId) {
+      repo = [...repos.values()].find((item) => item.id === Number(underId[1]))
+      rest = underId[2]!
+    } else if (match) {
+      repo = repos.get(`${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`.toLowerCase())
+      rest = match[3] ?? ''
+    }
     if (!repo) return json(404, { message: 'Not Found' })
-    const rest = match[3] ?? ''
     const etagOf = (value: unknown) => `"${createHash('sha1').update(JSON.stringify(value)).digest('hex')}"`
     const ifNoneMatch = new Headers(init.headers as HeadersInit).get('if-none-match')
     const get = (value: unknown) => {
@@ -231,12 +237,15 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     }
     if (rest === '/issues' && method === 'GET') {
       const since = call.query.get('since') ? Date.parse(call.query.get('since')!) : 0
+      const key = call.query.get('sort') === 'created' ? 'created_at' : 'updated_at'
+      const page = Number(call.query.get('page') || 1)
+      const perPage = Number(call.query.get('per_page') || 30)
       const list = [...repo.issues.values()]
         .filter((issue) => Date.parse(issue.updated_at) >= since)
         .filter((issue) => call.query.get('state') !== 'open' || issue.state === 'open')
-        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+        .sort((a, b) => Date.parse(b[key]) - Date.parse(a[key]) || b.number - a.number)
         .map(issueOut)
-      return get(list)
+      return get(list.slice((page - 1) * perPage, page * perPage))
     }
     const labelPath = /^\/labels\/(.+)$/.exec(rest)
     if (labelPath && method === 'GET') {

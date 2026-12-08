@@ -142,10 +142,16 @@ function issueRoute(
         }
       : { status: 404, body: { message: 'Not Found' } }
   }
+  // Repositories by id (`/repositories/{id}/...`, what the sync worker uses) or by name.
+  const underId = /^\/repositories\/(\d+)(\/.*)$/.exec(path)
   const match = /^\/repos\/([^/]+)\/([^/]+)(\/.*)$/.exec(path)
-  if (!match) return null
-  const name = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`.toLowerCase()
-  const rest = match[3]!
+  const byIdRepo = underId ? repositories.find((item) => item.id === Number(underId[1])) : null
+  if (underId && !byIdRepo) return { status: 404, body: { message: 'Not Found' } }
+  if (!underId && !match) return null
+  const name = byIdRepo
+    ? byIdRepo.full_name.toLowerCase()
+    : `${decodeURIComponent(match![1]!)}/${decodeURIComponent(match![2]!)}`.toLowerCase()
+  const rest = underId ? underId[2]! : match![3]!
   if (method !== 'GET') store.writes.push(`${method} ${rest}`)
   const issues = store.issues.get(name) ?? new Map<number, FakeGithubIssue>()
   store.issues.set(name, issues)
@@ -154,6 +160,9 @@ function issueRoute(
   const touch = (issue: FakeGithubIssue) => {
     issue.updated_at = new Date(Math.max(Date.now(), Date.parse(issue.updated_at) + 1000)).toISOString()
     return { status: 200, body: issue }
+  }
+  if (rest === '/issues' && method === 'GET') {
+    return { status: 200, body: [...issues.values()].sort((a, b) => b.number - a.number) }
   }
   if (rest === '/issues' && method === 'POST') {
     const number = Math.max(0, ...issues.keys()) + 1

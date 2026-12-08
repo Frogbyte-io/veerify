@@ -251,12 +251,14 @@ export const taskGithubIssue = pgTable(
     /** The last time every comment of the issue was read. */
     commentsFullReadAt: timestamp('comments_full_read_at'),
     /**
-     * While `pending_create`: when the worker started posting the issue and the GitHub login it posted as. Only an issue
-     * by that login, created since then, with the posted title, is adopted as this one (its echo, or after a lost
-     * answer); before the first attempt nothing is adopted.
+     * While `pending_create`: when the worker started posting the issue, the GitHub login it posted as and the attempt's
+     * id. Only an issue whose body carries that id's marker is adopted as this one (its echo, or after a lost answer);
+     * before the first attempt nothing is adopted.
      */
     createAttemptAt: timestamp('create_attempt_at'),
     createAttemptBy: text('create_attempt_by'),
+    /** The attempt's id, carried in the posted body as a hidden marker (`<!-- veerify:<id> -->`). */
+    createAttemptId: text('create_attempt_id'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -306,6 +308,8 @@ export const taskGithubComment = pgTable(
      */
     postAttemptAt: timestamp('post_attempt_at'),
     postAttemptBy: text('post_attempt_by'),
+    /** The attempt's id, carried in the posted text as a hidden marker. */
+    postAttemptId: text('post_attempt_id'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),

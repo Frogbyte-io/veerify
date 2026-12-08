@@ -1,5 +1,5 @@
 {
-  "id": "fcc31cf5-ba06-4f9d-b5d2-072bec1a95da",
+  "id": "ea031b2f-d331-43d4-9fbe-c5dc5cce230e",
   "prevId": "222e3876-cc55-4192-a5ae-a6801b385f8a",
   "version": "7",
   "dialect": "postgresql",
@@ -19364,6 +19364,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "post_attempt_id": {
+          "name": "post_attempt_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -19622,6 +19628,12 @@
         },
         "create_attempt_by": {
           "name": "create_attempt_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "create_attempt_id": {
+          "name": "create_attempt_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false

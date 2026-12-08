@@ -147,7 +147,7 @@ test('a task creates its GitHub issue from the task page and from quick-create',
   const issue = fakeIssue('Ship the importer')!
   expect(issue.labels.map((label) => label.name).sort()).toEqual(['priority:high', 'type:bug'])
   await expect.poll(async () => (await linkOf(first.id))?.state, { timeout: 30_000 }).toBe('linked')
-  await page.reload({ waitUntil: 'domcontentloaded' })
+  // The open page follows without a reload (the worker announces the task change).
   await expect(page.getByTestId('task-github-issue-link')).toHaveText(`${repo.full_name}#${issue.number}`, {
     timeout: 90_000,
   })

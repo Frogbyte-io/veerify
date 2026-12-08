@@ -431,6 +431,33 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B review round 2 (Sol, 2026-12-08)
+
+- **Repository id in every path (C2):** issue, label and comment calls go to `/repositories/{id}/...` (the form
+  GitHub's own redirects use), never `owner/repo`, so a rename can never send a write to another repository; a
+  comment is posted only after reading that the issue at the link's number is still the linked one.
+- **Fresh visibility gates every op (C1):** the by-id read applies a private or internal visibility at once (as a
+  delivery would) and the op waits unless this link's connection has the sharing confirmation; reads confirm the
+  visibility again after fetching content and apply it with that.
+- **Leases (C3):** an expired lease is never renewed; every single write renews it (`CallContext.beforeWrite`), label
+  creation included, and every write-back checks it in its transaction.
+- **Attempt markers in the posted text (C4):** each issue or comment POST carries `<!-- veerify:<attempt id> -->`
+  (hidden by GitHub; stripped from everything Veerify compares or shows). Only an object carrying the marker of a
+  pending attempt is adopted. Before posting again, every issue created since the attempt (or every comment since
+  it) is listed; when the listing cannot reach back that far the op waits instead of posting.
+- **Write-back (C5):** applies only while the link still holds the state the push read (`updated_at` and content);
+  when GitHub's answer shows other fields changed, the answer is not recorded as applied and the issue is read again.
+- **Hiding a comment (C6):** the change that makes a synced comment internal (or deletes it) marks its mirror
+  `deleting` in the same transaction; a GitHub delete of a comment that is internal now only completes the mirror.
+- **Deleted tasks (C7):** a read may break the link of a deleted task (its close then ends).
+- **Follow-up pushes (C8)** are queued in the transaction that links a created issue (worker answer or echo adoption).
+- **Read requests (C9)** from deliveries fold into a pending read with a new revision, so a read in flight whose answer
+  is stale runs again.
+- **Comment attribution (C10):** inbound edits compare in the snapshot's form (with the via-Veerify line when it has
+  one), and text from GitHub is stored without the via-Veerify line and the marker.
+- **Task page (C11):** the worker announces task changes after each op; the task page also looks again every few
+  seconds while its issue is being created.
+
 ## 07B review round 1 (Sol, 2026-12-08)
 
 - **Repository by id first (B1, B4):** every op resolves its repository with `GET /repositories/{id}` (installation

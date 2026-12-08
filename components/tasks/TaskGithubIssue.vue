@@ -73,7 +73,37 @@ export default {
   },
   emits: ['changed'],
   data() {
-    return { showConflict: false }
+    return { showConflict: false, pendingTimer: null, pendingChecks: 0 }
+  },
+  watch: {
+    'github.state': {
+      immediate: true,
+      handler(state) {
+        this.stopPendingChecks()
+        if (state === 'pending_create' && this.api) this.schedulePendingCheck()
+      },
+    },
+  },
+  beforeUnmount() {
+    this.stopPendingChecks()
+  },
+  methods: {
+    /**
+     * While the issue is being created the page looks again every few seconds (the worker also announces it; this
+     * covers a missed announcement), for at most about two minutes.
+     */
+    schedulePendingCheck() {
+      if (this.pendingChecks >= 40) return
+      this.pendingTimer = setTimeout(() => {
+        this.pendingChecks++
+        this.$emit('changed')
+        if (this.github.state === 'pending_create') this.schedulePendingCheck()
+      }, 3000)
+    },
+    stopPendingChecks() {
+      if (this.pendingTimer) clearTimeout(this.pendingTimer)
+      this.pendingTimer = null
+    },
   },
   computed: {
     sentence() {

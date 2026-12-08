@@ -62,17 +62,23 @@ async function issueGone(sync: SyncLink, error: GithubApiError): Promise<OpOutco
   return DONE
 }
 
-/** Reads the linked issue and applies it; the outcome instead when it could not be read. */
+/**
+ * Reads the linked issue and applies it; the outcome instead when it could not be read. The repository's visibility is
+ * confirmed again after the content was fetched, so content read after a change to private is never applied.
+ */
 async function readIssue(
+  config: GithubAppConfig,
   sync: SyncLink,
-  read: CallContext,
-  repository: VerifiedRepository
-): Promise<{ issue: GithubIssuePayload } | { outcome: OpOutcome }> {
+  read: CallContext
+): Promise<{ issue: GithubIssuePayload; repository: VerifiedRepository } | { outcome: OpOutcome }> {
   const { link } = sync
   try {
-    const issue = await getIssue(read, link.repoFullName, link.issueNumber!)
+    const issue = await getIssue(read, link.repoId, link.issueNumber!)
+    const confirmed = await verifyRepository(config, sync)
+    if ('outcome' in confirmed) return confirmed
+    const { repository } = confirmed
     await applyAsInstallation(link.installationRowId!, { issue, repository }, (tx, ctx) => applyIssueRead(tx, ctx))
-    return { issue }
+    return { issue, repository }
   } catch (error) {
     if (error instanceof GithubApiError && [301, 404, 410].includes(error.status)) {
       return { outcome: await issueGone(sync, error) }
@@ -81,25 +87,23 @@ async function readIssue(
   }
 }
 
-async function readableLink(
-  config: GithubAppConfig,
-  op: SyncOpRow
-): Promise<{ sync: SyncLink; repository: VerifiedRepository } | OpOutcome> {
+async function readableLink(config: GithubAppConfig, op: SyncOpRow): Promise<{ sync: SyncLink } | OpOutcome> {
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'linked' || !sync.link.installationRowId) return DONE
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const wait = quotaWait(sync.link.installationRowId)
   if (wait) return wait
-  const verified = await verifyRepository(config, sync.link)
+  // Identity and visibility first: nothing is read from a repository that turned private without the confirmation.
+  const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
-  return { sync, repository: verified.repository }
+  return { sync }
 }
 
 /** `issue_read`: the issue as it is on GitHub now, merged with the task. */
 export async function readIssueOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
   const readable = await readableLink(config, op)
   if ('kind' in readable) return readable
-  const result = await readIssue(readable.sync, await readContext(config, readable.sync.link), readable.repository)
+  const result = await readIssue(config, readable.sync, await readContext(config, readable.sync.link))
   return 'outcome' in result ? result.outcome : DONE
 }
 
@@ -111,13 +115,17 @@ export async function readIssueOp(config: GithubAppConfig, op: SyncOpRow): Promi
 export async function readCommentsOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
   const readable = await readableLink(config, op)
   if ('kind' in readable) return readable
-  const { sync, repository } = readable
+  const { sync } = readable
   const { link } = sync
   const startedAt = new Date()
   const read = await readContext(config, link)
-  const result = await readIssue(sync, read, repository)
+  const result = await readIssue(config, sync, read)
   if ('outcome' in result) return result.outcome
-  const { comments, complete } = await listComments(read, link.repoFullName, link.issueNumber!)
+  const { comments, complete } = await listComments(read, link.repoId, link.issueNumber!)
+  // And once more after the comments were fetched.
+  const confirmed = await verifyRepository(config, sync)
+  if ('outcome' in confirmed) return confirmed.outcome
+  const { repository } = confirmed
   for (const comment of comments) {
     await applyAsInstallation(
       link.installationRowId!,
@@ -143,7 +151,7 @@ export async function readCommentsOp(config: GithubAppConfig, op: SyncOpRow): Pr
   for (const row of synced) {
     if (!row.githubCommentId || seen.has(row.githubCommentId)) continue
     try {
-      await getComment(read, link.repoFullName, row.githubCommentId)
+      await getComment(read, link.repoId, row.githubCommentId)
       continue
     } catch (error) {
       if (!(error instanceof GithubApiError && error.status === 404)) throw error

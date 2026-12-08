@@ -15,6 +15,7 @@ import {
 import { notification } from '../../server/database/schema/notifications'
 import { task, taskComment } from '../../server/database/schema/tasks'
 import { setUserTokenSource } from '../../server/services/github/actor-token'
+import { stripAttemptMarker } from '../../server/services/github/attempts'
 import { resolveTaskConflict } from '../../server/services/github/conflicts'
 import { requestGithubIssue } from '../../server/services/github/issue-create'
 import { clearEtagCache } from '../../server/services/github/issues-api'
@@ -189,7 +190,7 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(github.writes()).toHaveLength(0)
       await runWorker()
       expect(github.writes().map((call) => [call.method, call.path, call.body])).toEqual([
-        ['PATCH', `/repos/acme/web/issues/${issue.number}`, { title: 'Draft 2' }],
+        ['PATCH', `/repositories/${repoId}/issues/${issue.number}`, { title: 'Draft 2' }],
       ])
       expect(repo.issues.get(issue.number)!.title).toBe('Draft 2')
       expect(await opsOf(taskId)).toHaveLength(0)
@@ -368,7 +369,7 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(
         github
           .writes()
-          .filter((call) => call.path === '/repos/acme/web/labels')
+          .filter((call) => call.path === `/repositories/${repoId}/labels`)
           .map((call) => call.as)
       ).toEqual(['installation', 'installation'])
       expect(await linkOfTask(taskId)).toMatchObject({ snapTypeLabel: 'bug', snapPriorityLabel: 'urgent' })
@@ -475,9 +476,11 @@ describe('GitHub outbound sync (real Postgres)', () => {
         requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
       ).rejects.toMatchObject({ statusCode: 409, data: { error: { code: 'TASK_ALREADY_LINKED' } } })
       await runWorker()
-      const post = github.writes().find((call) => call.method === 'POST' && call.path === '/repos/acme/web/issues')!
+      const post = github
+        .writes()
+        .find((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`)!
       expect(post.as).toBe('user:owner-gh')
-      expect(post.body).toEqual({
+      expect({ ...post.body, body: stripAttemptMarker(post.body.body) }).toEqual({
         title: 'Made in Veerify',
         body: 'Ask @member-gh',
         labels: ['type:bug', 'priority:high'],
@@ -503,7 +506,9 @@ describe('GitHub outbound sync (real Postgres)', () => {
       const created = await createTask(fx.proj, fx.ownerId, { title: 'Echo first', assigneeIds: [fx.memberId] })
       await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
       // The POST lands on GitHub, and its delivery arrives before the answer (lost here: a 502 after applying).
-      github.failNext((call) => call.method === 'POST' && call.path === '/repos/acme/web/issues', 502, { apply: true })
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 502, {
+        apply: true,
+      })
       await runWorker()
       const fake = [...repo.issues.values()].find((item) => item.title === 'Echo first')!
       expect(fake).toBeDefined()
@@ -521,7 +526,9 @@ describe('GitHub outbound sync (real Postgres)', () => {
     it('a create whose answer was lost finds the issue it made instead of posting twice', async () => {
       const created = await createTask(fx.proj, fx.ownerId, { title: 'Lost answer' })
       await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
-      github.failNext((call) => call.method === 'POST' && call.path === '/repos/acme/web/issues', 0, { apply: true })
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 0, {
+        apply: true,
+      })
       await runWorker()
       expect((await opsOf(created.id))[0]).toMatchObject({ kind: 'issue_create', lastStatus: 0 })
       await db
@@ -563,7 +570,7 @@ describe('GitHub outbound sync (real Postgres)', () => {
       })
       await runWorker()
       const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
-      expect(posted.body).toBe('**Mara Member** (via Veerify):\n\nThanks @owner-gh')
+      expect(stripAttemptMarker(posted.body)).toBe('**Mara Member** (via Veerify):\n\nThanks @owner-gh')
       const [synced] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
       expect(synced).toMatchObject({ state: 'linked', githubCommentId: posted.id, snapBody: posted.body })
       // The echo is not a second comment.
@@ -595,7 +602,8 @@ describe('GitHub outbound sync (real Postgres)', () => {
       github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 502, { apply: true })
       await runWorker()
       const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
-      expect(posted).toMatchObject({ body: 'Mine', user: { login: 'owner-gh' } })
+      expect(posted).toMatchObject({ user: { login: 'owner-gh' } })
+      expect(stripAttemptMarker(posted.body)).toBe('Mine')
       await deliver('issue_comment', { action: 'created', issue: repo.issues.get(issue.number), comment: posted })
       const [synced] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
       expect(synced).toMatchObject({ state: 'linked', githubCommentId: posted.id })
@@ -878,7 +886,9 @@ describe('GitHub outbound sync (real Postgres)', () => {
       try {
         await runWorker()
         expect(github.writes().some((call) => call.path.startsWith('/repos/acme/web/'))).toBe(false)
-        expect([...repo.comments.values()].map((item) => item.body)).toEqual(['Where does this go?'])
+        expect([...repo.comments.values()].map((item) => stripAttemptMarker(item.body))).toEqual([
+          'Where does this go?',
+        ])
       } finally {
         await db
           .update(githubRepoConnection)
@@ -903,7 +913,9 @@ describe('GitHub outbound sync (real Postgres)', () => {
       // The POST lands, then the worker stops before recording anything (no status on the op).
       const second = await createTask(fx.proj, fx.ownerId, { title: 'Worker stopped' })
       await requestGithubIssue({ projectId: fx.proj.id, taskId: second.id, connectionId, actorUserId: fx.ownerId })
-      github.failNext((call) => call.method === 'POST' && call.path === '/repos/acme/web/issues', 0, { apply: true })
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 0, {
+        apply: true,
+      })
       await runWorker()
       await db
         .update(githubSyncOp)
@@ -1078,6 +1090,161 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(fake.assignees.map((item) => item.login)).toEqual(['member-gh'])
       const [row] = await db.select().from(task).where(eq(task.id, created.id))
       expect(row).toMatchObject({ priority: 'high', type: 'bug', conflict: null })
+    })
+  })
+
+  describe('review round 2', () => {
+    it('C1: nothing is posted to a repository that turned private, even before Veerify knew', async () => {
+      const { taskId, issue } = await linkedTask()
+      repo.visibility = 'private'
+      await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Should wait' })
+      try {
+        await runWorker()
+        expect([...repo.comments.values()].filter((item) => item.issueNumber === issue.number)).toHaveLength(0)
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.repoVisibility).toBe('private')
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public' })
+          .where(eq(githubRepoConnection.id, connectionId))
+        await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+      }
+    })
+
+    it('C3: an expired lease is never renewed once another op of the task was claimed', async () => {
+      const { taskId } = await linkedTask()
+      await db.update(task).set({ title: 'Stale push' }).where(eq(task.id, taskId))
+      await enqueueSyncOp(db, { kind: 'issue_push', taskId, now: new Date(Date.now() - 5_000) })
+      const [push] = await claimDueOps(1, new Date(Date.now() + 10_000))
+      expect(push).toMatchObject({ kind: 'issue_push', taskId })
+      // The lease runs out; another op of the same task is claimed meanwhile.
+      await db
+        .update(githubSyncOp)
+        .set({ lockedUntil: new Date(Date.now() - 1000) })
+        .where(eq(githubSyncOp.id, push!.id))
+      await enqueueSyncOp(db, { kind: 'comments_read', taskId })
+      const [read] = (await claimDueOps(5, new Date(Date.now() + 10_000))).filter((op) => op.taskId === taskId)
+      expect(read).toBeDefined()
+      expect(await runSyncOp(readGithubAppConfig()!, push!)).toBe('failed')
+      expect(github.writes()).toHaveLength(0)
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+    })
+
+    it('C4: an echo is adopted only by the attempt whose marker it carries', async () => {
+      const first = await createTask(fx.proj, fx.ownerId, { title: 'Twin title' })
+      const second = await createTask(fx.proj, fx.ownerId, { title: 'Twin title' })
+      await requestGithubIssue({ projectId: fx.proj.id, taskId: first.id, connectionId, actorUserId: fx.ownerId })
+      // The first create fails without an answer and without reaching GitHub.
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 0)
+      await runWorker()
+      await requestGithubIssue({ projectId: fx.proj.id, taskId: second.id, connectionId, actorUserId: fx.ownerId })
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 502, {
+        apply: true,
+      })
+      await runWorker()
+      const made = [...repo.issues.values()].filter((item) => item.title === 'Twin title')
+      expect(made).toHaveLength(1)
+      await deliver('issues', { action: 'opened', issue: made[0] })
+      expect(await linkOfTask(first.id)).toMatchObject({ state: 'pending_create' })
+      expect(await linkOfTask(second.id)).toMatchObject({ state: 'linked', issueNumber: made[0]!.number })
+      // The adoption queued the push that follows a create.
+      expect((await opsOf(second.id)).map((op) => op.kind)).toContain('issue_push')
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(inArray(githubSyncOp.taskId, [first.id, second.id]))
+      await runWorker()
+      expect([...repo.issues.values()].filter((item) => item.title === 'Twin title')).toHaveLength(2)
+      expect(await linkOfTask(first.id)).toMatchObject({ state: 'linked' })
+    })
+
+    it('C5: an edit GitHub shows in the answer to a push of another field reaches the task', async () => {
+      const { taskId, issue } = await linkedTask({ title: 'Before' })
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Pushed title' })
+      github.beforeAnswer(
+        (call) => call.method === 'PATCH',
+        () => {
+          // Someone edits the body right before our PATCH lands; its delivery comes later.
+          const fake = repo.issues.get(issue.number)!
+          fake.body = 'Edited on GitHub meanwhile'
+        }
+      )
+      await runWorker()
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row).toMatchObject({ title: 'Pushed title', description: 'Edited on GitHub meanwhile' })
+    })
+
+    it('C6: a GitHub delete arriving after a comment became internal, before the worker, keeps the comment', async () => {
+      const { taskId, issue } = await linkedTask()
+      const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Hide me' })
+      await runWorker()
+      const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
+      await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: true })
+      repo.comments.delete(posted.id)
+      await deliver('issue_comment', { action: 'deleted', issue: repo.issues.get(issue.number), comment: posted })
+      const [row] = await db.select().from(taskComment).where(eq(taskComment.id, comment.id))
+      expect(row).toMatchObject({ deletedAt: null, internal: true })
+      await runWorker()
+      const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+      expect(mirror!.state).toBe('deleted')
+    })
+
+    it('C7: closing a deleted task whose issue is gone ends with a broken link', async () => {
+      const { taskId, issue } = await linkedTask()
+      repo.issues.delete(issue.number)
+      await softDeleteTask(fx.proj.id, taskId, fx.ownerId)
+      github.failNext((call) => call.method === 'GET' && call.path.endsWith(`/issues/${issue.number}`), 410)
+      github.failNext((call) => call.method === 'GET' && call.path.endsWith(`/issues/${issue.number}`), 410)
+      for (let round = 0; round < 3; round++) {
+        await db
+          .update(githubSyncOp)
+          .set({ notBefore: new Date(0) })
+          .where(eq(githubSyncOp.taskId, taskId))
+        await runWorker()
+      }
+      expect(await linkOfTask(taskId)).toMatchObject({ state: 'broken', brokenReason: 'deleted' })
+      expect(await opsOf(taskId)).toHaveLength(0)
+    })
+
+    it('C9: a read request made while a stale read is in flight is not lost', async () => {
+      const { issue } = await linkedTask()
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'private' })
+        .where(eq(githubRepoConnection.id, connectionId))
+      await enqueueSyncOp(db, { kind: 'repo_read', connectionId })
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}`,
+        async () => {
+          const payload = { ...repo.issues.get(issue.number)!, labels: [] }
+          await deliver('issues', {
+            action: 'edited',
+            issue: payload,
+            repository: { id: repoId, full_name: repo.full_name, visibility: 'private' },
+          })
+          await deliver('issues', { action: 'edited', issue: payload })
+        }
+      )
+      await runWorker()
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.repoVisibility).toBe('public')
+    })
+
+    it('C10: an untouched comment Veerify posted for someone is not seen as edited, and GitHub’s edit keeps no prefix', async () => {
+      const { taskId, issue } = await linkedTask()
+      const { comment } = await createTaskComment(fx.proj.id, taskId, fx.memberId, { body: 'Original' })
+      await runWorker()
+      const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
+      posted.body = '**Mara Member** (via Veerify):\n\nFixed on GitHub'
+      posted.updated_at = new Date(Date.now() + 60_000).toISOString()
+      await deliver('issue_comment', { action: 'edited', issue: repo.issues.get(issue.number), comment: posted })
+      const [row] = await db.select().from(taskComment).where(eq(taskComment.id, comment.id))
+      expect(row!.body).toBe('Fixed on GitHub')
+      expect(await opsOf(taskId)).toHaveLength(0)
     })
   })
 })
