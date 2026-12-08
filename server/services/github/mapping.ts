@@ -124,7 +124,7 @@ export function taskToIssueFields(
 }
 
 /** Code spans and fenced blocks: mentions inside them are left alone both ways. */
-const CODE_PATTERN = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g
+const CODE_PATTERN = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/g
 
 function outsideCode(text: string, transform: (part: string) => string): string {
   return text

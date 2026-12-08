@@ -125,6 +125,12 @@ describe('mentions', () => {
     expect(githubMentionLogins(`${text} @Mara-gh @x`)).toEqual(['mara-gh', 'x'])
   })
 
+  it('leaves tilde-fenced code alone too', () => {
+    const text = 'before\n~~~\n@mara-gh\n~~~\nafter @mara-gh'
+    expect(fromGithubMarkdown(text, userOf)).toBe('before\n~~~\n@mara-gh\n~~~\nafter @[Mara](user:user-mara)')
+    expect(githubMentionLogins('~~~\n@x\n~~~')).toEqual([])
+  })
+
   it('round trips: a member mention comes back as the same text, a plain name compares equal', () => {
     const github = 'Ping @mara-gh please'
     const stored = fromGithubMarkdown(github, userOf)
