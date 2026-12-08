@@ -285,13 +285,16 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   const issue = parseIssue(ctx.payload.issue)
   const repo = parseRepository(ctx.payload.repository)
   if (!issue || !repo || issue.pull_request || ctx.installation.suspendedAt) return
-  await refreshRepositoryName(tx, ctx.installation.id, repo)
 
   const changes = (ctx.payload.changes ?? {}) as { new_issue?: unknown; new_repository?: unknown }
   const moved =
     ctx.action === 'transferred'
       ? { issue: parseIssue(changes.new_issue), repo: parseRepository(changes.new_repository) }
       : null
+  // One lock order for every delivery: repository metadata rows first, then the issue locks, then the task space.
+  // A transfer refreshes its destination here too, before any issue lock (through this delivery's installation).
+  await refreshRepositoryName(tx, ctx.installation.id, repo)
+  if (moved?.repo) await refreshRepositoryName(tx, ctx.installation.id, moved.repo)
   await lockGithubIssues(tx, [
     { repoId: repo.id, number: issue.number },
     ...(moved?.issue && moved.repo ? [{ repoId: moved.repo.id, number: moved.issue.number }] : []),
@@ -527,7 +530,6 @@ async function transferLink(
     await reserveTransferredIssue(tx, link.id, moved.issue, moved.repo)
     return breakLink(tx, ctx, link, access, sender, 'transferred', to)
   }
-  await refreshRepositoryName(tx, target.installationRowId, moved.repo)
   const now = new Date()
   await tx
     .update(taskGithubIssue)

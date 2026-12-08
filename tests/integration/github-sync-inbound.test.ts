@@ -607,6 +607,60 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect((await tasksInProjects()).length).toBe(before)
     })
 
+    it('a transfer refreshes its destination before taking the issue locks, like every delivery', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const moved = newIssue({ assignees: [member], title: issue.title })
+      const renamed = { ...repo.moved, full_name: 'acme/moved-renamed' }
+      const [destination] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.moved.id)))
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let held!: () => void
+      const holding = new Promise<void>((resolve) => (held = resolve))
+      const holder = db.transaction(async (tx) => {
+        await tx.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, destination.id)).for('update')
+        held()
+        await released
+      })
+      await holding
+      const transferring = issuesEvent('transferred', issue, repo.web, {
+        changes: { new_issue: moved, new_repository: renamed },
+      })
+      try {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const waiting = await db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%github_repo_connection%'`
+          )
+          if ((waiting.rows[0]?.n ?? 0) > 0) break
+          if (Date.now() > deadline) throw new Error('the transfer never waited for the destination connection')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        // While it waits on the metadata row it holds no issue lock: another delivery of either issue could proceed.
+        for (const key of [
+          `github-issue:${repo.web.id}:${issue.number}`,
+          `github-issue:${repo.moved.id}:${moved.number}`,
+        ]) {
+          const free = await db.transaction(async (tx) =>
+            tx.execute<{ ok: boolean }>(sql`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as ok`)
+          )
+          expect(free.rows[0]?.ok).toBe(true)
+        }
+      } finally {
+        release()
+        await holder
+      }
+      await expect(transferring).resolves.toBe('processed')
+      expect(await linkOf(moved)).toMatchObject({ repoId: repo.moved.id, repoFullName: 'acme/moved-renamed' })
+      await db
+        .update(githubRepoConnection)
+        .set({ repoFullName: repo.moved.full_name })
+        .where(eq(githubRepoConnection.id, destination.id))
+    })
+
     it('ignores a late delivery from the old address of an issue that kept its node id when it moved', async () => {
       const issue = newIssue({ assignees: [member] })
       await issuesEvent('opened', issue)
