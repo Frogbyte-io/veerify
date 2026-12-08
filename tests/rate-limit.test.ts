@@ -6,10 +6,11 @@ import { setRateLimitStore } from '../server/services/rate-limit'
 import { createMemoryStore } from '../server/services/rate-limit/stores/memory'
 import { createRedisStore } from '../server/services/rate-limit/stores/redis'
 import type { RateLimitStore } from '../server/services/rate-limit/types'
-import { checkRateLimit, rateLimits, requireRateLimit } from '../server/utils/rate-limit'
+import { checkRateLimit, effectiveRateLimit, rateLimits, requireRateLimit } from '../server/utils/rate-limit'
 
-function makeEvent(ip = '203.0.113.1'): H3Event {
+function makeEvent(ip = '203.0.113.1', method?: string): H3Event {
   return {
+    method,
     node: {
       req: {
         headers: {},
@@ -190,5 +191,65 @@ describe('checkRateLimit / requireRateLimit call-site contract', () => {
     setRateLimitStore({ name: 'fake', consume: async () => true })
 
     await expect(requireRateLimit(makeEvent(), rateLimits.standard)).resolves.toBeUndefined()
+  })
+})
+
+describe('separate read bucket', () => {
+  afterEach(() => {
+    setRateLimitStore(null)
+  })
+
+  it('moves GET and HEAD on the shared default bucket to the larger read bucket', async () => {
+    const consume = vi.fn(async () => true)
+    setRateLimitStore({ name: 'fake', consume })
+
+    await checkRateLimit(makeEvent('203.0.113.1', 'GET'), rateLimits.standard)
+    await checkRateLimit(makeEvent('203.0.113.1', 'head'), rateLimits.relaxed)
+
+    expect(consume).toHaveBeenNthCalledWith(1, 'read:203.0.113.1', 60_000, 300)
+    expect(consume).toHaveBeenNthCalledWith(2, 'read:203.0.113.1', 60_000, 300)
+  })
+
+  it('keeps writes on the default bucket, so reads never spend the write budget', async () => {
+    const consume = vi.fn(async () => true)
+    setRateLimitStore({ name: 'fake', consume })
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+      await checkRateLimit(makeEvent('203.0.113.1', method), rateLimits.standard)
+    }
+
+    expect(consume).toHaveBeenCalledTimes(5)
+    for (const call of consume.mock.calls) expect(call).toEqual(['default:203.0.113.1', 60_000, 60])
+  })
+
+  it('leaves named buckets, explicit subjects and stricter limits unchanged on reads', () => {
+    const get = makeEvent('203.0.113.1', 'GET')
+    const named = { ...rateLimits.relaxed, identifier: 'public-review-go' }
+    const subject = { ...rateLimits.standard, subject: 'key-1' }
+    const stricter = { maxRequests: 10, windowSeconds: 60 }
+
+    expect(effectiveRateLimit(get, named)).toBe(named)
+    expect(effectiveRateLimit(get, subject)).toBe(subject)
+    expect(effectiveRateLimit(get, stricter)).toBe(stricter)
+    expect(effectiveRateLimit(get, rateLimits.strict)).toBe(rateLimits.strict)
+  })
+
+  it('denies the 301st read in a window while writes still go through', async () => {
+    setRateLimitStore(createMemoryStore())
+    const get = makeEvent('203.0.113.50', 'GET')
+    const post = makeEvent('203.0.113.50', 'POST')
+
+    for (let i = 0; i < 300; i++) expect(await checkRateLimit(get, rateLimits.standard)).toBe(true)
+    expect(await checkRateLimit(get, rateLimits.standard)).toBe(false)
+    expect(await checkRateLimit(post, rateLimits.standard)).toBe(true)
+  })
+
+  it('reports the read limit in the 429 body', async () => {
+    setRateLimitStore({ name: 'fake', consume: async () => false })
+
+    await expect(requireRateLimit(makeEvent('203.0.113.1', 'GET'), rateLimits.standard)).rejects.toMatchObject({
+      statusCode: 429,
+      data: { error: { details: { maxRequests: 300, windowSeconds: 60 } } },
+    })
   })
 })
