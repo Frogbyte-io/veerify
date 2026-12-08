@@ -388,6 +388,41 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await expect(disconnectRepository(proj(), fx.ownerId, mine.id)).rejects.toMatchObject({ statusCode: 404 })
   })
 
+  it('hands the default on disconnect to a connection that still has access before one that lost it', async () => {
+    const shared = base + 40
+    const third = { id: randomUUID(), organizationId: fx.orgId }
+    await db.insert(project).values({
+      ...third,
+      name: 'Third',
+      slug: `gh-repos-third-${base}`,
+      settings: { tasksEnabled: true },
+    })
+    try {
+      const connection = (projectId: string, minutes: number, extra: Record<string, unknown> = {}) => ({
+        id: randomUUID(),
+        projectId,
+        installationRowId: rows.mine,
+        repoId: shared,
+        repoFullName: 'acme/shared',
+        createdAt: new Date(Date.now() - (60 - minutes) * 60_000),
+        ...extra,
+      })
+      const first = connection(fx.proj.id, 0, { isDefault: true })
+      const lost = connection(fx.other.id, 1, { accessLostAt: new Date() })
+      const reachable = connection(third.id, 2)
+      await db.insert(githubRepoConnection).values([first, lost, reachable])
+
+      await disconnectRepository(proj(), fx.ownerId, first.id)
+      expect((await connectionsOf(shared)).find((row) => row.isDefault)?.projectId).toBe(third.id)
+      // With only a connection without access left, it keeps the default for when access is back.
+      await disconnectRepository(third, fx.ownerId, reachable.id)
+      expect((await connectionsOf(shared)).map((row) => [row.projectId, row.isDefault])).toEqual([[fx.other.id, true]])
+    } finally {
+      await db.delete(githubRepoConnection).where(eq(githubRepoConnection.repoId, shared))
+      await db.delete(project).where(eq(project.id, third.id))
+    }
+  })
+
   it('keeps defaults apart for the same repository id under two installations (a transferred repository)', async () => {
     const moved = base + 30
     // The other workspace's two Tasks projects; its owner (the outsider) is their admin.

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, eq, inArray, ne } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
@@ -380,7 +380,10 @@ export async function updateConnection(
   })
 }
 
-/** Disconnects a repository from the project; a default hands the flag to the oldest remaining connection. */
+/**
+ * Disconnects a repository from the project; a default hands the flag to the oldest remaining connection that still
+ * has access (or, if none has, to the oldest one, so the repository has a default once access is back).
+ */
 export async function disconnectRepository(
   proj: { id: string; organizationId: string },
   userId: string,
@@ -394,7 +397,11 @@ export async function disconnectRepository(
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)
       .where(and(sameRepository(connection), ne(githubRepoConnection.id, connection.id)))
-      .orderBy(asc(githubRepoConnection.createdAt), asc(githubRepoConnection.id))
+      .orderBy(
+        asc(sql`${githubRepoConnection.accessLostAt} is not null`),
+        asc(githubRepoConnection.createdAt),
+        asc(githubRepoConnection.id)
+      )
       .limit(1)
     if (next) {
       await tx

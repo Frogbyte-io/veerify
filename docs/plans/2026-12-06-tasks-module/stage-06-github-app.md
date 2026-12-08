@@ -143,7 +143,8 @@ rowId, { repositoryIds? })` (`tokens.ts`) takes the Veerify id of a `github_inst
     repository GitHub does not list is 404. One App installation per GitHub account and one workspace per
     installation means a repository can only ever be connected inside one workspace.
   - The first connection of a repository becomes its default; making another one default moves the flag in one
-    transaction; disconnecting the default passes it to the oldest remaining connection. Defaults are per repository
+    transaction; disconnecting the default passes it to the oldest remaining connection with access (else the
+    oldest one). Defaults are per repository
     of an installation: after a transfer to another GitHub account the repository id comes through another
     installation, whose connections and default never touch the old ones; routing uses the delivering installation's.
   - Label filters match one label name, case-insensitively, trimmed.
@@ -364,7 +365,8 @@ test `tests/github-app-config.test.ts`.
   installation lock, together with the check that the installation still belongs to the project's workspace.
 - **Default:** the first connection of a repository (across the workspace's projects) becomes its default.
   "Make default" moves the flag in the same transaction. Disconnecting the default passes it to the oldest remaining
-  connection of that repository. A default cannot be unset directly (choose another one instead).
+  connection of that repository that still has access (else to the oldest one, so it has a default once access is
+  back). A default cannot be unset directly (choose another one instead).
 - **Label filters:** one label name, trimmed, 1–50 characters; matched case-insensitively. Empty clears it.
 - **Who sees what:** project members see the project's connections (repository, Default, label filter, access lost)
   in Tasks settings; project admins (org owners/admins included) connect, edit and disconnect, and see the picker.

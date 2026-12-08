@@ -20618,7 +20618,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Disconnect a GitHub repository from the project",
-      "description": "Removes the connection. When it was the repository's default, the oldest remaining connection of the repository becomes the default. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Removes the connection. When it was the repository's default, the oldest remaining connection of the repository that still has access becomes the default (the oldest one, if none has). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTaskGithubConnection",
       "security": [
         {
