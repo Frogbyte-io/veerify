@@ -12,7 +12,8 @@ integration moves onto the App and is then removed.
 - **07A — inbound sync** (`agent/TASKS-07A-sync`, this PR, stacked on 06C):
   - `task_github_issue` (link + last-synced snapshot), `task_github_comment`, `task.conflict`,
     `github_repo_connection.auto_import` (chosen explicitly per connection; builds on 06B's default per installation +
-    repository, which 06B (#146) ships as a review fix);
+    repository and its installation-scoped `resolveIssueProject`), and the `github_sync_op` table (07A only queues
+    `comments_read`);
   - the field mapping (`server/services/github/mapping.ts`) and the three-way merge (`merge.ts`), shared with 07B;
   - `issues` and `issue_comment` webhooks → tasks and comments: auto-import, field updates, comments, deleted and
     transferred issues, repository renames and transfers between installations;
@@ -44,7 +45,7 @@ Playwright with the local fake GitHub API (`tests/e2e/helpers/github-app.ts`), O
 
 **Spec:** `docs/plans/2026-12-06-tasks-module/design.md` (Statuses; GitHub sync → GitHub → Veerify, Veerify →
 GitHub, Conflict rule, Pick-and-import, Rate limits and failures, Efficient reads; Mentions; Notifications) and the
-end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–06 plans and the code at 06C (8069391).
+end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–06 plans and the code at 06C (96c9bd5).
 
 ## User decisions this plan follows
 
@@ -87,14 +88,14 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   ("Choose whether issues from acme/web are imported automatically", Yes / No per connection) until each is set; it can
   be changed later with the same control. Members see the choice read-only.
 - **Default per installation + repository: not in 07A.** 06B (#146) makes the default unique per
-  `(installation_row_id, repo_id)` and routes only among the delivering installation's connections, as a review fix.
-  07A builds on that index and on `resolveIssueProject` as 06B ships it (rebase 07A onto it before Task 1).
+  `(installation_row_id, repo_id)`, and `resolveIssueProject(installationId, repoId, labels)` routes only among the
+  delivering installation's connections. 07A builds on both unchanged.
 - **`feedback_github_issue`** (07C, decided 2026-12-08): the "GitHub issue only" link, feedback ↔ issue without a task:
   `id`, `feedback_id` (unique, cascade), `connection_id` (set null), `installation_row_id` (set null), `repo_id`,
   `repo_full_name`, `issue_number`, `issue_id`, `issue_node_id` (unique), `state` (`pending_create` | `linked` |
   `broken`), `issue_open`, `issue_state_reason`, `remote_updated_at`, timestamps. Unique `(repo_id, issue_number)`.
   It syncs only the issue's open / closed state back to the feedback; title and body are not synced afterwards.
-- **`github_sync_op`** (07B, the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
+- **`github_sync_op`** (table in 07A, which only queues `comments_read`; worker and other kinds in 07B; the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
   (`issue_create`, `issue_push`, `issue_close`, `comment_push`, `comment_delete`, `issue_read`, `comments_read`,
   `feedback_issue`), `task_id?`, `feedback_id?` (for `feedback_issue`, which has no task), `task_comment_id?`, `github_comment_id?` (for deletes after the comment row is gone),
   `actor_user_id?`, `not_before`, `attempts`, `last_error` (our message, never GitHub's body), `locked_until`,
@@ -363,6 +364,31 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   `nuxt.config.ts`, docs) and tells deployments to delete the old OAuth app (`docs/github-app.md`). Rows left in the
   report when 07D migrates are listed in the migration's notice; the user decides before merge.
 
+## Decisions made while building 07A (2026-12-08)
+
+- **Feedback completed on a GitHub close ships in 07A** for posts linked to the task (`task_feedback_link`): the
+  inbound handler already sees the task closed from GitHub (`completeFeedbackForGithubClose`, after commit, never
+  throws). 07C adds the `feedback_github_issue` side.
+- **`github_sync_op` is created in 07A** (all planned columns), since 07A queues `comments_read`.
+- **Notifications:** `task_imported` and `task_sync_conflict` are gated by the existing "task assigned" toggle
+  (`taskAssigned`) instead of new preference keys.
+- **Assignees never conflict:** merged per person against one base, an add and a remove of the same person cannot
+  both happen; the set merge applies both sides' changes. `assignees` stays a possible conflict field for 07B's
+  resolve dialog only in name.
+- **Unknown type / priority:** no `type:*` label (or several) leaves the type alone; no `priority:*` label is `none`,
+  several leave it alone. At import a missing label snapshots the task's value, so nothing is pushed for it.
+- **GitHub-only assignees** are shown from `task_github_issue.github_assignees` (the issue's assignees as last
+  delivered).
+- **Paused links ignore every delivery**, `deleted` and `transferred` too (07B's reconcile detects them later).
+  A transfer whose destination issue already has a task (its `opened` came first) breaks the old link: one task per
+  issue wins.
+- **Comment echoes:** the adoption of a `pending` comment link by its text is in 07A's handler, so 07B only writes the
+  pending rows. Synced comments keep GitHub's `created_at` / `updated_at`.
+- **A moved repository's default** connection stays the default only when the delivering installation has none for
+  that repository yet.
+- **Activity from GitHub** has the mapped user as actor (else none) and `data.source = 'github'`, `data.login`; the
+  activity list shows `login (GitHub)` without a mapped user.
+
 ## Decisions on the open questions (2026-12-08)
 
 1. **Auto-sent feedback — decided: selectable per project**, "task + GitHub issue" or "GitHub issue only"
@@ -418,8 +444,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 **Files:** `server/database/schema/github.ts`, `server/database/schema/tasks.ts` (`conflict`), migration(s) from
 `yarn db:generate`; test `tests/integration/github-schema.test.ts`.
 
-- [ ] Before starting: 07A is rebased onto 06B's review fix (#146, default unique per installation + repository and
-      installation-scoped `resolveIssueProject`); 07A does not change that index or the resolver's signature.
+- [x] 07A is based on 06C (96c9bd5), which has 06B's default unique per installation + repository and the
+      installation-scoped `resolveIssueProject`; 07A does not change that index or the resolver's signature.
 - [ ] Tests: unique `(repo_id, issue_number)` and `issue_node_id`; one link per task; `auto_import` is `null` on
       existing connections after the migration.
 - [ ] Implement `task_github_issue`, `task_github_comment`, `task.conflict`, `github_repo_connection.auto_import`
