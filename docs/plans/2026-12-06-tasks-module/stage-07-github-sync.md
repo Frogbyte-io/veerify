@@ -437,7 +437,19 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   the link, so a late import-eligible delivery from there creates nothing.
 - **Realtime (S14)** compares GitHub-only assignees on every shown field (avatar included).
 
+## Review round 4 (Sol, 2026-12-08)
+
+- **Added repositories (S16):** an `installation_repositories` `added` applies the one-way visibility rule to every
+  workspace connection of the repository, an older installation's still-active one included.
+- **Installation rows first (S17):** issue and comment deliveries lock the delivering installation and every other
+  installation of the workspace connected to the repositories involved, `for share` in row id order, before any
+  connection row (connection writes lock installation, then connection).
+
 ## Follow-ups (declined in review, 2026-12-08)
+
+- **GitHub-only assignee display with an equal `updated_at` (S18, round 4):** a login or avatar change of a
+  GitHub-only assignee delivered with the same `updated_at` as the state applied is a no-op (same issue state), so the
+  task does not show it until the next change. Display only; rare.
 
 - **Repository move ordering (S9, round 2):** when the source installation's `removed` commits after the destination's
   `added`, the connection stays with the old installation and "Access lost". Rare; 07B's reconcile (which lists
