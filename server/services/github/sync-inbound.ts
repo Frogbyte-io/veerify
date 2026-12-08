@@ -24,6 +24,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
 import { formatTaskKey, positionBetween, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
+import { announceFeedbackStatusChange } from '~/server/utils/feedback-status'
 import { createLogger } from '~/server/utils/logger'
 import { notifyUser } from '~/server/utils/notifications'
 import {
@@ -513,6 +514,11 @@ async function applyIssueState(
   // Closed on GitHub since the last state applied (open in the snapshot, closed now), also when the task was already
   // Done here and the merge just converged. An echo of a close Veerify pushed (07B) finds the snapshot closed already.
   const closedOnGithub = link.snapOpen && !remote.open
+  // An issue closed on GitHub completes the feedback linked to its task, always (07 decision 2): written with the
+  // delivery, announced after it commits.
+  const feedbackChanges = closedOnGithub
+    ? await completeFeedbackForGithubClose(tx, projectId, existing.id, issue.state_reason)
+    : []
   ctx.after.push(async () => {
     if (changedTask) await publishTasksChanged(space)
     if (added.length) await notifyTaskAssigned({ task: ref, projectId, assigneeIds: added, actor: notifyAs })
@@ -533,8 +539,16 @@ async function applyIssueState(
       })
     }
     if (added.length || removed.length) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
-    // An issue closed on GitHub completes the feedback linked to its task, always (07 decision 2).
-    if (closedOnGithub) await completeFeedbackForGithubClose(projectId, existing.id, issue.state_reason, notifyAs)
+    for (const change of feedbackChanges) {
+      try {
+        await announceFeedbackStatusChange(change.before, change.updated, notifyAs)
+      } catch (error) {
+        logger.error('Failed to announce feedback completed from GitHub', {
+          feedbackId: change.updated.id,
+          errorName: error instanceof Error ? error.name : typeof error,
+        })
+      }
+    }
   })
 }
 

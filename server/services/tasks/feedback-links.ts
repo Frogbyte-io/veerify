@@ -3,8 +3,12 @@ import { and, asc, eq, ne, notInArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
 import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
-import { allowedFeedbackStatuses, changeFeedbackStatus } from '~/server/utils/feedback-status'
-import { createLogger } from '~/server/utils/logger'
+import {
+  allowedFeedbackStatuses,
+  changeFeedbackStatus,
+  writeFeedbackStatus,
+  type FeedbackRow,
+} from '~/server/utils/feedback-status'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
@@ -19,7 +23,6 @@ export type LinkedFeedbackDto = {
 }
 
 const COMPLETED = 'completed'
-const logger = createLogger('tasks')
 
 const linkedColumns = {
   id: feedback.id,
@@ -141,36 +144,36 @@ export async function completeLinkedFeedback(
 
 /**
  * The task's GitHub issue was closed on GitHub: every linked post of the project that is not `completed` or `closed`
- * yet becomes `completed` (`closed` for `not_planned`), through the feedback status flow and its notifications. A
- * status the project does not have is skipped. Never throws (it runs after the webhook delivery has committed).
+ * yet becomes `completed` (`closed` for `not_planned`), written in the caller's transaction (the webhook delivery's),
+ * so a redelivery after a failure applies it again. A status the project does not have is skipped. Returns the
+ * changes, to announce with `announceFeedbackStatusChange` once the transaction has committed.
  */
 export async function completeFeedbackForGithubClose(
+  tx: Tx,
   projectId: string,
   taskId: string,
-  stateReason: string | null | undefined,
-  actor: { id: string; name: string }
-): Promise<void> {
-  try {
-    const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
-    if (!(await allowedFeedbackStatuses(projectId)).includes(status)) return
-    const pending = await db
-      .select({ post: feedback })
-      .from(taskFeedbackLink)
-      .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
-      .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
-      .where(
-        and(
-          eq(taskFeedbackLink.taskId, taskId),
-          eq(feedback.projectId, projectId),
-          notInArray(feedback.status, [COMPLETED, 'closed'])
-        )
+  stateReason: string | null | undefined
+): Promise<{ before: FeedbackRow; updated: FeedbackRow }[]> {
+  const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
+  if (!(await allowedFeedbackStatuses(projectId)).includes(status)) return []
+  const pending = await tx
+    .select({ post: feedback })
+    .from(taskFeedbackLink)
+    .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
+    .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+    .where(
+      and(
+        eq(taskFeedbackLink.taskId, taskId),
+        eq(feedback.projectId, projectId),
+        notInArray(feedback.status, [COMPLETED, 'closed'])
       )
-      .orderBy(asc(taskFeedbackLink.createdAt))
-    for (const { post } of pending) await changeFeedbackStatus(post, status, actor, { onlyFromCurrent: true })
-  } catch (error) {
-    logger.error('Could not complete the feedback of a task closed on GitHub', {
-      taskId,
-      error: error instanceof Error ? error.message : String(error),
-    })
+    )
+    .orderBy(asc(taskFeedbackLink.createdAt))
+    .for('update', { of: feedback })
+  const changes: { before: FeedbackRow; updated: FeedbackRow }[] = []
+  for (const { post } of pending) {
+    const updated = await writeFeedbackStatus(tx, post, status, { onlyFromCurrent: true })
+    if (updated && updated.status !== post.status) changes.push({ before: post, updated })
   }
+  return changes
 }

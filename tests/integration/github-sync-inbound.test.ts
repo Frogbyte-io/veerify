@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
@@ -425,15 +425,13 @@ describe('GitHub inbound sync (real Postgres)', () => {
       await deliver('issues', { action: 'reopened', issue, repository: repo.web, sender: member })
       await updateTask(fx.proj.id, taskId, fx.ownerId, { status: 'done' })
       const postId = randomUUID()
-      await db
-        .insert(feedback)
-        .values({
-          id: postId,
-          projectId: fx.proj.id,
-          productId: fx.productIds.proj,
-          title: 'Later post',
-          status: 'open',
-        })
+      await db.insert(feedback).values({
+        id: postId,
+        projectId: fx.proj.id,
+        productId: fx.productIds.proj,
+        title: 'Later post',
+        status: 'open',
+      })
       await db.insert(taskFeedbackLink).values({ taskId, feedbackId: postId })
       issue = next(issue, { state: 'closed', state_reason: 'not_planned' })
       await deliver('issues', { action: 'closed', issue, repository: repo.web, sender: member })
@@ -444,6 +442,66 @@ describe('GitHub inbound sync (real Postgres)', () => {
       await deliver('issues', { action: 'closed', issue, repository: repo.web, sender: member })
       const [again] = await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, postId))
       expect(again.status).toBe('open')
+    })
+
+    it('writes the feedback change in the delivery’s transaction: not recorded until the feedback is written', async () => {
+      issue = next(issue, { state: 'open', state_reason: 'reopened' })
+      await deliver('issues', { action: 'reopened', issue, repository: repo.web, sender: member })
+      const postId = randomUUID()
+      await db
+        .insert(feedback)
+        .values({
+          id: postId,
+          projectId: fx.proj.id,
+          productId: fx.productIds.proj,
+          title: 'Held post',
+          status: 'open',
+        })
+      await db.insert(taskFeedbackLink).values({ taskId, feedbackId: postId })
+      issue = next(issue, { state: 'closed', state_reason: 'completed' })
+      const deliveryId = randomUUID()
+      deliveries.push(deliveryId)
+
+      // Another transaction holds the post. The delivery waits for it inside its own transaction, so its delivery
+      // row (written first) is not visible yet: a failure from here on would roll both back and a redelivery would
+      // apply the close again, instead of being a duplicate with the feedback never completed.
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let locked!: () => void
+      const isLocked = new Promise<void>((resolve) => (locked = resolve))
+      const holder = db.transaction(async (tx) => {
+        await tx.select().from(feedback).where(eq(feedback.id, postId)).for('update')
+        locked()
+        await released
+      })
+      await isLocked
+      const delivering = handleWebhookDelivery({
+        deliveryId,
+        event: 'issues',
+        payload: { installation: { id: inst.mine }, action: 'closed', issue, repository: repo.web, sender: member },
+      })
+      try {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const waiting = await db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%feedback%'`
+          )
+          if ((waiting.rows[0]?.n ?? 0) > 0) break
+          if (Date.now() > deadline) throw new Error('the delivery never waited for the feedback row')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        const recorded = await db
+          .select()
+          .from(githubWebhookDelivery)
+          .where(eq(githubWebhookDelivery.deliveryId, deliveryId))
+        expect(recorded).toHaveLength(0)
+      } finally {
+        release()
+        await holder
+      }
+      await expect(delivering).resolves.toBe('processed')
+      const [post] = await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, postId))
+      expect(post.status).toBe('completed')
     })
   })
 

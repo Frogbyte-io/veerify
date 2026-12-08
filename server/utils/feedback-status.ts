@@ -35,10 +35,26 @@ export async function changeFeedbackStatus(
   actor: { id: string; name: string },
   options: { onlyFromCurrent?: boolean } = {}
 ): Promise<FeedbackRow | null> {
+  const updated = await writeFeedbackStatus(db, fb, status, options)
+  if (!updated || updated.status === fb.status) return updated
+  await announceFeedbackStatusChange(fb, updated, actor)
+  return updated
+}
+
+/**
+ * The write half of `changeFeedbackStatus`, on `executor` (a transaction, so the change commits or rolls back with the
+ * caller's other writes). Call `announceFeedbackStatusChange` once it has committed and the status changed.
+ */
+export async function writeFeedbackStatus(
+  executor: Pick<typeof db, 'update'>,
+  fb: FeedbackRow,
+  status: string,
+  options: { onlyFromCurrent?: boolean } = {}
+): Promise<FeedbackRow | null> {
   const id = fb.id
   const now = new Date()
   const match = options.onlyFromCurrent ? and(eq(feedback.id, id), eq(feedback.status, fb.status)) : eq(feedback.id, id)
-  const [updated] = await db.update(feedback).set({ status, updatedAt: now }).where(match).returning()
+  const [updated] = await executor.update(feedback).set({ status, updatedAt: now }).where(match).returning()
   if (!updated) {
     if (options.onlyFromCurrent) return null
     // Deleted between the caller's lookup and this update: same answer as the lookup would give.
@@ -48,8 +64,19 @@ export async function changeFeedbackStatus(
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Feedback not found'),
     })
   }
-  if (updated.status === fb.status) return updated
+  return updated
+}
 
+/**
+ * Tells everyone the feedback status route tells about a status change (`fb` before, `updated` after): project
+ * members, subscribers (in-app and email), Discord, linked support contacts and the marketing review hook.
+ */
+export async function announceFeedbackStatusChange(
+  fb: FeedbackRow,
+  updated: FeedbackRow,
+  actor: { id: string; name: string }
+): Promise<void> {
+  const id = fb.id
   const subscribedEmails = new Set<string>()
   const notifParams = {
     type: 'status_change' as const,
@@ -128,6 +155,4 @@ export async function changeFeedbackStatus(
 
   // Marketing review requests for shipped statuses. Never throws into this flow.
   await onFeedbackStatusChanged(id)
-
-  return updated
 }
