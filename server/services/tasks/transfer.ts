@@ -252,7 +252,7 @@ async function planProjectMove(
   keys: { from: string; to: string },
   target: MoveTarget,
   actorUserId: string
-): Promise<ProjectMovePlan & { keptAssigneeIds: string[]; droppedFollowerIds: string[]; feedbackIds: string[] }> {
+): Promise<{ plan: ProjectMovePlan; droppedFollowerIds: string[]; feedbackIds: string[] }> {
   const fromProjectId = existing.projectId!
   const [assignees, followers, links, epicRow] = await Promise.all([
     executor.select({ id: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, existing.id)),
@@ -277,9 +277,10 @@ async function planProjectMove(
   const labels = await previewRelabelForMove(executor, existing.id, target.id)
   const inboxUnlinked = Boolean(
     existing.inboxConversationId &&
-      !(await mayLinkConversation(executor, existing.inboxConversationId, actorUserId, target.id))
+    !(await mayLinkConversation(executor, existing.inboxConversationId, actorUserId, target.id))
   )
-  return {
+  const droppedFeedback = links.filter((link) => link.projectId !== target.id)
+  const plan: ProjectMovePlan = {
     taskKey: keys.from,
     from: { id: fromProjectId, name: names.from },
     to: { id: target.id, name: names.to, key: keys.to },
@@ -288,12 +289,10 @@ async function planProjectMove(
     droppedFollowers: await peopleByName(executor, droppedFollowerIds),
     keptLabels: labels.kept,
     droppedLabels: labels.dropped,
-    droppedFeedback: links.filter((link) => link.projectId !== target.id).map(({ id, title }) => ({ id, title })),
+    droppedFeedback: droppedFeedback.map(({ id, title }) => ({ id, title })),
     inboxUnlinked,
-    keptAssigneeIds: assigneeIds.filter((id) => allowed.has(id)),
-    droppedFollowerIds,
-    feedbackIds: links.filter((link) => link.projectId !== target.id).map((link) => link.id),
   }
+  return { plan, droppedFollowerIds, feedbackIds: droppedFeedback.map((link) => link.id) }
 }
 
 /**
@@ -312,7 +311,7 @@ export async function previewProjectMove(
   return db.transaction(async (tx) => {
     const existing = await lockedTaskRow(tx, from, taskId)
     const { source } = await assertMayMoveBetweenProjects(tx, existing, fromProjectId, target, actorUserId)
-    const plan = await planProjectMove(
+    const { plan } = await planProjectMove(
       tx,
       existing,
       { from: source.name, to: target.name },
@@ -320,8 +319,7 @@ export async function previewProjectMove(
       target,
       actorUserId
     )
-    const { keptAssigneeIds: _a, droppedFollowerIds: _f, feedbackIds: _l, ...visible } = plan
-    return visible
+    return plan
   })
 }
 
@@ -350,7 +348,7 @@ export async function transferBetweenProjects(
     const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
     const oldKey = formatTaskKey(fromKey, existing.number)
     const newKey = formatTaskKey(settings.key, number)
-    const plan = await planProjectMove(
+    const { plan, droppedFollowerIds, feedbackIds } = await planProjectMove(
       tx,
       existing,
       { from: source.name, to: target.name },
@@ -359,22 +357,22 @@ export async function transferBetweenProjects(
       actorUserId
     )
     const droppedAssigneeIds = plan.droppedAssignees.map((person) => person.id)
-    const lostAccess = [...new Set([...droppedAssigneeIds, ...plan.droppedFollowerIds])]
+    const lostAccess = [...new Set([...droppedAssigneeIds, ...droppedFollowerIds])]
 
     if (droppedAssigneeIds.length) {
       await tx
         .delete(taskAssignee)
         .where(and(eq(taskAssignee.taskId, taskId), inArray(taskAssignee.userId, droppedAssigneeIds)))
     }
-    if (plan.droppedFollowerIds.length) {
+    if (droppedFollowerIds.length) {
       await tx
         .delete(taskFollower)
-        .where(and(eq(taskFollower.taskId, taskId), inArray(taskFollower.userId, plan.droppedFollowerIds)))
+        .where(and(eq(taskFollower.taskId, taskId), inArray(taskFollower.userId, droppedFollowerIds)))
     }
-    if (plan.feedbackIds.length) {
+    if (feedbackIds.length) {
       await tx
         .delete(taskFeedbackLink)
-        .where(and(eq(taskFeedbackLink.taskId, taskId), inArray(taskFeedbackLink.feedbackId, plan.feedbackIds)))
+        .where(and(eq(taskFeedbackLink.taskId, taskId), inArray(taskFeedbackLink.feedbackId, feedbackIds)))
     }
     await dropRowsOfPeopleWithoutAccess(tx, taskId, target.id, lostAccess)
     const labels = await relabelForMove(tx, taskId, target.id)
@@ -391,7 +389,9 @@ export async function transferBetweenProjects(
       })
       .where(eq(task.id, taskId))
       .returning()
-    await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, projectId: fromProjectId, number: existing.number })
+    await tx
+      .insert(taskKeyRedirect)
+      .values({ id: randomUUID(), taskId, projectId: fromProjectId, number: existing.number })
     if (plan.inboxUnlinked) await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'inbox_unlinked', data: {} }])
     await recordTaskActivity(tx, taskId, actorUserId, [
       {
