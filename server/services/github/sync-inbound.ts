@@ -107,6 +107,12 @@ export interface DeliveryContext {
    * history and notify nobody.
    */
   readingComments?: boolean
+  /**
+   * For a read: the issue state the link had applied when the read was sent to GitHub. When a delivery applied
+   * something else meanwhile (even with the same `updated_at`), the read may be older than it: it is not applied and
+   * the issue is read again.
+   */
+  readBasedOn?: { remoteUpdatedAt: Date | null; remoteState: GithubIssueState | null }
 }
 
 /** Issue actions that may make an unlinked issue a task (it may have been assigned or labeled only now). */
@@ -653,6 +659,18 @@ async function deliveryIsCurrent(
   link: TaskGithubIssueRow,
   issue: GithubIssuePayload
 ): Promise<boolean> {
+  if (ctx.action === 'read' && ctx.readBasedOn) {
+    const before = ctx.readBasedOn
+    const unchanged =
+      (before.remoteUpdatedAt?.getTime() ?? null) === (link.remoteUpdatedAt?.getTime() ?? null) &&
+      (before.remoteState === null
+        ? link.remoteState === null
+        : link.remoteState !== null && sameIssueState(before.remoteState, link.remoteState))
+    if (!unchanged) {
+      await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+      return false
+    }
+  }
   if (!link.remoteUpdatedAt) return true
   const at = new Date(issue.updated_at).getTime()
   const applied = link.remoteUpdatedAt.getTime()

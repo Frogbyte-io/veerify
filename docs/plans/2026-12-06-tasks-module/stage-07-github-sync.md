@@ -431,6 +431,24 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B review round 3 (Sol, 2026-12-08)
+
+- **Visibility after every fetch (D1):** a GitHub comment edit and a recovered create are applied only after the
+  repository's visibility is confirmed again, once their content was fetched.
+- **Comment attempts (D2, D4):** the attempt is recorded in one transaction that re-checks the comment (still public,
+  live, same text), its mirror (as read) and the op's lease; otherwise nothing is posted and the op runs again. Hiding
+  a comment marks a mirror that is still being posted `deleting` too; when its answer arrives it keeps that state and a
+  delete is queued, so the copy goes again. Issue create attempts are recorded under the lease likewise.
+- **Assignees (D3):** after an assignee write, the snapshot is the issue's assignees as read with Veerify's adds and
+  removes, not GitHub's whole answer; anyone else assigned meanwhile is read in (the answer then differs from what was
+  expected, so the issue is read again).
+- **Markers edited away (D5):** when a create whose answer was lost finds no issue with its marker but an unlinked
+  issue of the repository with the same title by the same login since the attempt, it does not post again: the task
+  shows "Veerify cannot tell yet whether the issue was created" and the op checks every 15 minutes. Rare (needs a lost
+  answer and an edit removing the marker); a project admin can delete the duplicate or the task.
+- **Reads based on a state (D6):** a read is applied only while the link still holds the issue state it had when the
+  read was sent; a delivery applied meanwhile (even within the same second) makes it read again.
+
 ## 07B review round 2 (Sol, 2026-12-08)
 
 - **Repository id in every path (C2):** issue, label and comment calls go to `/repositories/{id}/...` (the form

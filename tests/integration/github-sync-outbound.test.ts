@@ -13,7 +13,7 @@ import {
   taskGithubIssue,
 } from '../../server/database/schema/github'
 import { notification } from '../../server/database/schema/notifications'
-import { task, taskComment } from '../../server/database/schema/tasks'
+import { task, taskAssignee, taskComment } from '../../server/database/schema/tasks'
 import { setUserTokenSource } from '../../server/services/github/actor-token'
 import { stripAttemptMarker } from '../../server/services/github/attempts'
 import { resolveTaskConflict } from '../../server/services/github/conflicts'
@@ -1245,6 +1245,120 @@ describe('GitHub outbound sync (real Postgres)', () => {
       const [row] = await db.select().from(taskComment).where(eq(taskComment.id, comment.id))
       expect(row!.body).toBe('Fixed on GitHub')
       expect(await opsOf(taskId)).toHaveLength(0)
+    })
+  })
+
+  describe('review round 3', () => {
+    it('D1: a GitHub comment edit read while the repository turns private is not applied', async () => {
+      const { taskId, issue } = await linkedTask()
+      const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Mine' })
+      await runWorker()
+      const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
+      await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { body: 'Mine, edited' })
+      posted.body = 'Secret edit'
+      posted.updated_at = new Date(Date.now() + 60_000).toISOString()
+      github.beforeAnswer(
+        (call) => call.method === 'GET' && call.path.endsWith(`/issues/comments/${posted.id}`),
+        () => {
+          repo.visibility = 'private'
+        }
+      )
+      try {
+        await runWorker()
+        const [row] = await db.select().from(taskComment).where(eq(taskComment.id, comment.id))
+        expect(row!.body).toBe('Mine, edited')
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'public' })
+          .where(eq(githubRepoConnection.id, connectionId))
+        await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+      }
+    })
+
+    it('D2: a comment made internal before its post is never posted; one hidden during it is deleted again', async () => {
+      const { taskId, issue } = await linkedTask()
+      const early = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Hidden early' })
+      github.beforeAnswer(
+        (call) => call.method === 'GET' && call.path.endsWith(`/issues/${issue.number}`),
+        async () => {
+          await updateTaskComment(fx.proj.id, taskId, early.comment.id, fx.ownerId, { internal: true })
+        }
+      )
+      await runWorker()
+      expect(github.writes().filter((call) => call.path.endsWith('/comments'))).toHaveLength(0)
+
+      const late = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Hidden late' })
+      github.afterApplied(
+        (call) => call.method === 'POST' && call.path.endsWith('/comments'),
+        async () => {
+          await updateTaskComment(fx.proj.id, taskId, late.comment.id, fx.ownerId, { internal: true })
+        }
+      )
+      await runWorker()
+      expect([...repo.comments.values()].filter((item) => item.issueNumber === issue.number)).toHaveLength(0)
+      const [row] = await db.select().from(taskComment).where(eq(taskComment.id, late.comment.id))
+      expect(row).toMatchObject({ internal: true, deletedAt: null })
+    })
+
+    it('D3: an assignee added on GitHub while Veerify adds another is kept and read in', async () => {
+      const { taskId, issue } = await linkedTask()
+      github.beforeAnswer(
+        (call) => call.method === 'POST' && call.path.endsWith('/assignees'),
+        () => {
+          repo.issues.get(issue.number)!.assignees.push({ id: gh.owner.id, login: gh.owner.login, avatar_url: null })
+        }
+      )
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { assigneeIds: [fx.memberId] })
+      await runWorker()
+      const fake = repo.issues.get(issue.number)!
+      expect(fake.assignees.map((item) => item.login).sort()).toEqual(['member-gh', 'owner-gh'])
+      const assignees = await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, taskId))
+      expect(assignees.map((item) => item.userId).sort()).toEqual([fx.memberId, fx.ownerId].sort())
+    })
+
+    it('D5: a lost create whose marker was edited away is not posted again', async () => {
+      const created = await createTask(fx.proj, fx.ownerId, { title: 'Marker removed' })
+      await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 0, {
+        apply: true,
+      })
+      await runWorker()
+      const made = [...repo.issues.values()].find((item) => item.title === 'Marker removed')!
+      made.body = 'Rewritten on GitHub'
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, created.id))
+      await runWorker()
+      expect([...repo.issues.values()].filter((item) => item.title === 'Marker removed')).toHaveLength(1)
+      expect(await linkOfTask(created.id)).toMatchObject({ state: 'pending_create' })
+      expect((await linkOfTask(created.id)).syncError).toContain('cannot tell')
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, created.id))
+    })
+
+    it('D6: a read never rolls back a delivery applied while it was in flight', async () => {
+      const { taskId, issue } = await linkedTask({ title: 'X' })
+      const fake = repo.issues.get(issue.number)!
+      fake.title = 'A'
+      fake.updated_at = github.tick()
+      let repositoryReads = 0
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}` && ++repositoryReads === 2,
+        async () => {
+          // Edited to B within the same second; its delivery says it followed A.
+          fake.title = 'B'
+          await deliver('issues', {
+            action: 'edited',
+            issue: { ...fake, title: 'B' },
+            changes: { title: { from: 'A' } },
+          })
+        }
+      )
+      await enqueueSyncOp(db, { kind: 'issue_read', taskId })
+      await runWorker()
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row!.title).toBe('B')
     })
   })
 })

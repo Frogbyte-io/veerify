@@ -77,7 +77,10 @@ async function readIssue(
     const confirmed = await verifyRepository(config, sync)
     if ('outcome' in confirmed) return confirmed
     const { repository } = confirmed
-    await applyAsInstallation(link.installationRowId!, { issue, repository }, (tx, ctx) => applyIssueRead(tx, ctx))
+    await applyAsInstallation(link.installationRowId!, { issue, repository }, (tx, ctx) => {
+      ctx.readBasedOn = { remoteUpdatedAt: link.remoteUpdatedAt, remoteState: link.remoteState }
+      return applyIssueRead(tx, ctx)
+    })
     return { issue, repository }
   } catch (error) {
     if (error instanceof GithubApiError && [301, 404, 410].includes(error.status)) {

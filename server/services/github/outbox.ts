@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, gte, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
 
@@ -126,13 +126,16 @@ export async function enqueueCommentSync(
 
 /**
  * A comment's GitHub copy is to be deleted (the comment became internal or was deleted), recorded with that change: the
- * copy's delete delivery then only completes it, and the worker deletes it on GitHub.
+ * copy's delete delivery then only completes it, and the worker deletes it on GitHub (a copy still being posted is
+ * deleted once its answer arrives).
  */
 export async function markMirrorDeleting(tx: Tx, taskCommentId: string): Promise<void> {
   await tx
     .update(taskGithubComment)
     .set({ state: 'deleting', updatedAt: new Date() })
-    .where(and(eq(taskGithubComment.taskCommentId, taskCommentId), eq(taskGithubComment.state, 'linked')))
+    .where(
+      and(eq(taskGithubComment.taskCommentId, taskCommentId), inArray(taskGithubComment.state, ['linked', 'pending']))
+    )
 }
 
 /**
