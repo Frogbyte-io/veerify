@@ -8,14 +8,15 @@ import {
   githubRepoConnection,
   githubWebhookDelivery,
 } from '~/server/database/schema/github'
-import { applyRepositorySelection, bumpRepositoryAccess } from './repo-access'
+import { adoptMovedRepositories, applyRepositorySelection, bumpRepositoryAccess } from './repo-access'
+import { applyCommentEvent, applyIssueEvent, refreshRepositoryName, type AfterCommit } from './sync-inbound'
 import { forgetInstallationTokens } from './tokens'
 
 /**
  * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
- * module applies a delivery once (by `X-GitHub-Delivery`). Stage 06 handles the installation lifecycle, repository
- * access and revoked user authorizations; issue and
- * comment events are acknowledged without being stored until Stage 07 processes them.
+ * module applies a delivery once (by `X-GitHub-Delivery`): the installation lifecycle, repository access and revoked
+ * user authorizations (Stage 06), and issues and issue comments, which sync into tasks (Stage 07,
+ * `sync-inbound.ts`). Handling a delivery never calls GitHub.
  */
 
 const SIGNATURE_PATTERN = /^sha256=([0-9a-f]{64})$/i
@@ -30,7 +31,14 @@ export function verifyWebhookSignature(rawBody: Buffer, header: string | undefin
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-export const HANDLED_EVENTS = new Set(['ping', 'installation', 'installation_repositories', 'github_app_authorization'])
+export const HANDLED_EVENTS = new Set([
+  'ping',
+  'installation',
+  'installation_repositories',
+  'github_app_authorization',
+  'issues',
+  'issue_comment',
+])
 
 export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
 
@@ -102,6 +110,15 @@ async function markRepositoryAccess(
   }
 }
 
+function repositoriesOf(value: unknown): { id: number; fullName: string }[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((repo) => {
+    const id = safeId((repo as { id?: unknown })?.id)
+    const fullName = (repo as { full_name?: unknown })?.full_name
+    return id && typeof fullName === 'string' && fullName ? [{ id, fullName }] : []
+  })
+}
+
 function suspendedAtOf(installation: InstallationPayload, fallback: Date): Date {
   const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : fallback
   return Number.isNaN(at.getTime()) ? fallback : at
@@ -122,6 +139,7 @@ export async function handleWebhookDelivery(input: {
   const action = typeof input.payload.action === 'string' ? input.payload.action : null
   const installation = (input.payload.installation ?? {}) as InstallationPayload
   const installationId = safeId(installation.id)
+  const after: AfterCommit[] = []
 
   // `null`: a duplicate; otherwise the row whose cached tokens must go (or `false`).
   const forget = await db.transaction(async (tx): Promise<string | false | null> => {
@@ -151,6 +169,20 @@ export async function handleWebhookDelivery(input: {
       return false
     }
     if (input.event === 'ping' || !installationId) return false
+
+    if (input.event === 'issues' || input.event === 'issue_comment') {
+      // Shared: a concurrent unlink or suspension waits for this delivery, and deliveries do not wait for each other.
+      const [linked] = await tx
+        .select()
+        .from(githubInstallation)
+        .where(eq(githubInstallation.installationId, installationId))
+        .for('share')
+      if (!linked) return false
+      const context = { installation: linked, action, payload: input.payload, after }
+      if (input.event === 'issues') await applyIssueEvent(tx, context)
+      else await applyCommentEvent(tx, context)
+      return false
+    }
 
     // Remember the lifecycle state also for installations no workspace has linked yet: an install flow that is
     // checking this installation right now locks and reads this row before it links (`installations.ts`).
@@ -193,11 +225,23 @@ export async function handleWebhookDelivery(input: {
     // own added/removed repositories (which bump the revision too).
     await applyRepositorySelection(tx, row, installation.repository_selection)
     await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
-    if (input.event === 'installation_repositories') await bumpRepositoryAccess(tx, row.id)
+    if (input.event === 'installation_repositories') {
+      await bumpRepositoryAccess(tx, row.id)
+      if (action === 'added') {
+        const added = repositoriesOf(input.payload.repositories_added)
+        for (const repo of added) await refreshRepositoryName(tx, repo)
+        await adoptMovedRepositories(
+          tx,
+          row,
+          added.map((repo) => repo.id)
+        )
+      }
+    }
     return action === 'suspend' ? row.id : false
   })
 
   if (forget === null) return 'duplicate'
   if (forget) forgetInstallationTokens(forget)
+  for (const effect of after) await effect()
   return 'processed'
 }

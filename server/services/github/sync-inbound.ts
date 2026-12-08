@@ -1,0 +1,854 @@
+import { randomUUID } from 'node:crypto'
+import { and, eq, inArray, isNull, ne, or } from 'drizzle-orm'
+import type { db } from '~/server/database/drizzle'
+import { project } from '~/server/database/schema/feedback'
+import {
+  githubInstallation,
+  githubRepoConnection,
+  githubSyncOp,
+  taskGithubComment,
+  taskGithubIssue,
+  type GithubInstallationRow,
+  type GithubUserRef,
+  type TaskGithubIssueRow,
+} from '~/server/database/schema/github'
+import {
+  task,
+  taskAssignee,
+  taskComment,
+  taskMention,
+  type TaskConflict,
+  type TaskRow,
+} from '~/server/database/schema/tasks'
+import { isModuleEnabled } from '~/lib/modules'
+import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
+import { parseMentions } from '~/lib/task-mentions'
+import { formatTaskKey, positionBetween, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
+import { createLogger } from '~/server/utils/logger'
+import { notifyUser } from '~/server/utils/notifications'
+import {
+  notifyTaskAssigned,
+  notifyTaskFollowers,
+  notifyTaskMentioned,
+  publishTasksChanged,
+} from '~/server/utils/task-realtime'
+import { recordTaskActivity } from '~/server/services/tasks/activity'
+import { allocateTaskNumber } from '~/server/services/tasks/counter'
+import { completeFeedbackForGithubClose } from '~/server/services/tasks/feedback-links'
+import { addTaskFollowers } from '~/server/services/tasks/followers'
+import { syncTaskMentions } from '~/server/services/tasks/mentions'
+import { ensureTaskSettings } from '~/server/services/tasks/settings'
+import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
+import {
+  assigneeIdsOf,
+  completedAtFor,
+  lastPosition,
+  snapshotOf,
+  spaceInfo,
+  startNextOccurrence,
+} from '~/server/services/tasks/tasks'
+import { lockGithubIssues } from './issue-lock'
+import {
+  fromGithubMarkdown,
+  githubMentionLogins,
+  issueAssignees,
+  issueToFields,
+  labelNames,
+  taskToIssueFields,
+  toGithubMarkdown,
+  type GithubIssuePayload,
+  type IssueFields,
+} from './mapping'
+import { mergeComment, mergeIssue } from './merge'
+import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
+import { resolveIssueProject } from './routing'
+
+/**
+ * GitHub → Veerify (Stage 07A, `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`, "Inbound"). Runs inside
+ * the webhook delivery's transaction (the delivery row is already written), makes no GitHub calls, and leaves what
+ * must wait for the commit (notifications, realtime) in `after`. Lock order: delivery row → issue lock → task space.
+ */
+
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+const logger = createLogger('github')
+
+/** Work to do once the delivery's transaction has committed. Each never throws. */
+export type AfterCommit = () => Promise<void>
+
+export interface DeliveryContext {
+  /** The delivering installation, linked to a workspace and read under a share lock. */
+  installation: GithubInstallationRow
+  action: string | null
+  payload: Record<string, unknown>
+  after: AfterCommit[]
+}
+
+/** Issue actions that may make an unlinked issue a task (it may have been assigned or labeled only now). */
+const IMPORT_ACTIONS = new Set(['opened', 'assigned', 'labeled', 'edited'])
+
+interface Repository {
+  id: number
+  fullName: string
+}
+
+interface Sender {
+  id: number | null
+  login: string
+}
+
+function safeId(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+function parseRepository(value: unknown): Repository | null {
+  const repo = value as { id?: unknown; full_name?: unknown } | null | undefined
+  const id = safeId(repo?.id)
+  return id && typeof repo?.full_name === 'string' && repo.full_name ? { id, fullName: repo.full_name } : null
+}
+
+export function parseIssue(value: unknown): GithubIssuePayload | null {
+  const issue = value as Partial<GithubIssuePayload> | null | undefined
+  if (!issue || typeof issue !== 'object') return null
+  if (!safeId(issue.id) || !safeId(issue.number) || typeof issue.node_id !== 'string' || !issue.node_id) return null
+  if (typeof issue.title !== 'string' || typeof issue.state !== 'string') return null
+  if (typeof issue.updated_at !== 'string' || Number.isNaN(new Date(issue.updated_at).getTime())) return null
+  return issue as GithubIssuePayload
+}
+
+function parseSender(value: unknown): Sender {
+  const sender = value as { id?: unknown; login?: unknown } | null | undefined
+  return { id: safeId(sender?.id), login: typeof sender?.login === 'string' ? sender.login : 'GitHub' }
+}
+
+function issueRef(repoFullName: string, number: number | null): string {
+  return `${repoFullName}#${number ?? '?'}`
+}
+
+/**
+ * Every delivery names its repository by id: the stored name follows a rename with the next event (paths are always
+ * built from the stored name).
+ */
+export async function refreshRepositoryName(tx: Tx, repo: Repository): Promise<void> {
+  const now = new Date()
+  await tx
+    .update(githubRepoConnection)
+    .set({ repoFullName: repo.fullName, updatedAt: now })
+    .where(and(eq(githubRepoConnection.repoId, repo.id), ne(githubRepoConnection.repoFullName, repo.fullName)))
+  await tx
+    .update(taskGithubIssue)
+    .set({ repoFullName: repo.fullName, updatedAt: now })
+    .where(and(eq(taskGithubIssue.repoId, repo.id), ne(taskGithubIssue.repoFullName, repo.fullName)))
+}
+
+/** The link of an issue, by node id or by repository and number, locked for the delivery. */
+async function findLink(tx: Tx, nodeId: string, repoId: number, number: number) {
+  const [link] = await tx
+    .select()
+    .from(taskGithubIssue)
+    .where(
+      or(
+        eq(taskGithubIssue.issueNodeId, nodeId),
+        and(eq(taskGithubIssue.repoId, repoId), eq(taskGithubIssue.issueNumber, number))
+      )
+    )
+    .limit(1)
+    .for('update')
+  return link ?? null
+}
+
+/** The actor of a delivery: the Veerify user behind the sender when they can open the project, else the login. */
+async function actorFor(tx: Tx, projectId: string, sender: Sender) {
+  const user = sender.id ? (await projectUsersByGithubId(tx, projectId, [sender.id])).get(sender.id) : undefined
+  return {
+    userId: user?.id ?? null,
+    notifyAs: user ? { id: user.id, name: user.name } : { id: '', name: `${sender.login} (GitHub)` },
+  }
+}
+
+function withSource(entries: TaskActivityEntry[], sender: Sender): TaskActivityEntry[] {
+  return entries.map((entry) => ({ ...entry, data: { ...entry.data, source: 'github', login: sender.login } }))
+}
+
+function githubUsers(issue: GithubIssuePayload): GithubUserRef[] {
+  return issueAssignees(issue).map((item) => ({ id: item.id, login: item.login, avatarUrl: item.avatar_url ?? null }))
+}
+
+/** `@login` of people who can open the project become mentions; everyone else stays text. */
+async function toVeerifyMarkdown(tx: Tx, projectId: string, text: string): Promise<string> {
+  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(text))
+  return fromGithubMarkdown(text, (login) => users.get(login) ?? null)
+}
+
+interface LinkAccess {
+  row: TaskRow
+  projectId: string
+  /** The link does not sync right now (Tasks off, no reachable connection, deleted task); deliveries are ignored. */
+  paused: boolean
+}
+
+/**
+ * Whether this delivery may touch the link: the delivering installation is the link's own, or another installation of
+ * the task's workspace through which the repository is connected to the task's project. `null` means never.
+ */
+async function linkAccess(
+  tx: Tx,
+  link: TaskGithubIssueRow,
+  installation: GithubInstallationRow,
+  repoId: number
+): Promise<LinkAccess | null> {
+  const [found] = await tx
+    .select({ row: task, organizationId: project.organizationId, settings: project.settings })
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .where(eq(task.id, link.taskId))
+  if (!found?.row.projectId || found.organizationId !== installation.organizationId) return null
+  const projectId = found.row.projectId
+  const connections = await tx
+    .select({
+      installationRowId: githubRepoConnection.installationRowId,
+      accessLostAt: githubRepoConnection.accessLostAt,
+      suspendedAt: githubInstallation.suspendedAt,
+    })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        eq(githubRepoConnection.projectId, projectId),
+        eq(githubRepoConnection.repoId, repoId),
+        eq(githubInstallation.organizationId, installation.organizationId)
+      )
+    )
+  const own = link.installationRowId === installation.id
+  if (!own && !connections.some((item) => item.installationRowId === installation.id)) return null
+  const reachable = connections.some((item) => !item.accessLostAt && !item.suspendedAt)
+  const tasksOn = isModuleEnabled(found.settings as Record<string, unknown> | null, 'tasksEnabled')
+  return { row: found.row, projectId, paused: !reachable || !tasksOn || Boolean(found.row.deletedAt) }
+}
+
+/** An `issues` delivery. */
+export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
+  const issue = parseIssue(ctx.payload.issue)
+  const repo = parseRepository(ctx.payload.repository)
+  if (!issue || !repo || issue.pull_request || ctx.installation.suspendedAt) return
+  await refreshRepositoryName(tx, repo)
+
+  const changes = (ctx.payload.changes ?? {}) as { new_issue?: unknown; new_repository?: unknown }
+  const moved =
+    ctx.action === 'transferred'
+      ? { issue: parseIssue(changes.new_issue), repo: parseRepository(changes.new_repository) }
+      : null
+  await lockGithubIssues(tx, [
+    { repoId: repo.id, number: issue.number },
+    ...(moved?.issue && moved.repo ? [{ repoId: moved.repo.id, number: moved.issue.number }] : []),
+  ])
+
+  const sender = parseSender(ctx.payload.sender)
+  const link = await findLink(tx, issue.node_id, repo.id, issue.number)
+  if (!link) {
+    if (IMPORT_ACTIONS.has(ctx.action ?? '')) await importIssue(tx, ctx, issue, repo, sender)
+    return
+  }
+
+  const access = await linkAccess(tx, link, ctx.installation, repo.id)
+  if (!access || access.paused || link.state === 'pending_create') return
+  if (link.state === 'broken') return
+
+  if (ctx.action === 'deleted') {
+    await breakLink(tx, ctx, link, access, sender, 'deleted')
+    return
+  }
+  if (ctx.action === 'transferred') {
+    await transferLink(tx, ctx, link, access, sender, moved)
+    return
+  }
+  // An older delivery that came late: the newer state is applied already. Equal timestamps apply (idempotent).
+  if (link.remoteUpdatedAt && new Date(issue.updated_at).getTime() < link.remoteUpdatedAt.getTime()) return
+  await applyIssueState(tx, ctx, { link, access, issue, repo, sender })
+}
+
+async function breakLink(
+  tx: Tx,
+  ctx: DeliveryContext,
+  link: TaskGithubIssueRow,
+  access: LinkAccess,
+  sender: Sender,
+  reason: 'deleted' | 'transferred',
+  to?: string
+) {
+  const now = new Date()
+  await tx
+    .update(taskGithubIssue)
+    .set({ state: 'broken', brokenReason: reason, updatedAt: now })
+    .where(eq(taskGithubIssue.id, link.id))
+  const { userId } = await actorFor(tx, access.projectId, sender)
+  const entry: TaskActivityEntry =
+    reason === 'deleted'
+      ? { kind: 'github_issue_deleted', data: { issue: issueRef(link.repoFullName, link.issueNumber) } }
+      : {
+          kind: 'github_issue_transferred',
+          data: { from: issueRef(link.repoFullName, link.issueNumber), to, broken: true },
+        }
+  await recordTaskActivity(tx, link.taskId, userId, withSource([entry], sender))
+  ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
+}
+
+/**
+ * An issue moved to another repository. The link follows it when the new repository is connected to the task's
+ * project through an installation of the same workspace (and no other task has the new issue already); otherwise
+ * it breaks. Either way the destination's `opened` finds the issue linked and creates nothing.
+ */
+async function transferLink(
+  tx: Tx,
+  ctx: DeliveryContext,
+  link: TaskGithubIssueRow,
+  access: LinkAccess,
+  sender: Sender,
+  moved: { issue: GithubIssuePayload | null; repo: Repository | null } | null
+) {
+  const to = moved?.issue && moved.repo ? issueRef(moved.repo.fullName, moved.issue.number) : undefined
+  if (!moved?.issue || !moved.repo) return breakLink(tx, ctx, link, access, sender, 'transferred', to)
+  const [target] = await tx
+    .select({ installationRowId: githubRepoConnection.installationRowId })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        eq(githubRepoConnection.projectId, access.projectId),
+        eq(githubRepoConnection.repoId, moved.repo.id),
+        eq(githubInstallation.organizationId, ctx.installation.organizationId),
+        isNull(githubRepoConnection.accessLostAt)
+      )
+    )
+    .limit(1)
+  const taken = await findLink(tx, moved.issue.node_id, moved.repo.id, moved.issue.number)
+  if (!target || (taken && taken.id !== link.id)) return breakLink(tx, ctx, link, access, sender, 'transferred', to)
+  await refreshRepositoryName(tx, moved.repo)
+  const now = new Date()
+  await tx
+    .update(taskGithubIssue)
+    .set({
+      repoId: moved.repo.id,
+      repoFullName: moved.repo.fullName,
+      issueNumber: moved.issue.number,
+      issueId: moved.issue.id,
+      issueNodeId: moved.issue.node_id,
+      installationRowId: target.installationRowId,
+      updatedAt: now,
+    })
+    .where(eq(taskGithubIssue.id, link.id))
+  const { userId } = await actorFor(tx, access.projectId, sender)
+  await recordTaskActivity(
+    tx,
+    link.taskId,
+    userId,
+    withSource(
+      [{ kind: 'github_issue_transferred', data: { from: issueRef(link.repoFullName, link.issueNumber), to } }],
+      sender
+    )
+  )
+  ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
+}
+
+function snapshotFields(link: TaskGithubIssueRow): IssueFields {
+  return {
+    title: link.snapTitle,
+    description: link.snapBody,
+    open: link.snapOpen,
+    type: (link.snapTypeLabel as IssueFields['type']) ?? null,
+    priority: (link.snapPriorityLabel as IssueFields['priority']) ?? null,
+    assignees: link.snapAssigneeIds,
+  }
+}
+
+/** The conflicts now open: this merge's, keeping when each field's conflict was first seen. */
+function nextConflict(previous: TaskConflict | null, found: ReturnType<typeof mergeIssue>['conflicts']) {
+  const fields: TaskConflict['fields'] = {}
+  const now = new Date().toISOString()
+  for (const [field, values] of Object.entries(found) as [
+    keyof TaskConflict['fields'],
+    { veerify: unknown; github: unknown },
+  ][]) {
+    fields[field] = { ...values, detectedAt: previous?.fields[field]?.detectedAt ?? now }
+  }
+  return Object.keys(fields).length ? { fields } : null
+}
+
+/**
+ * "The issue is now this": merges the delivered issue with the task against the snapshot, applies GitHub's changes to
+ * the task, records conflicts, and moves the snapshot. Local changes stay for 07B's push.
+ */
+async function applyIssueState(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: { link: TaskGithubIssueRow; access: LinkAccess; issue: GithubIssuePayload; repo: Repository; sender: Sender }
+) {
+  const { link, issue, sender } = input
+  const { projectId } = input.access
+  const space = projectSpace(projectId)
+  await lockTaskSpaces(tx, [space])
+  const [existing] = await tx.select().from(task).where(eq(task.id, link.taskId))
+  if (!existing || existing.deletedAt || existing.projectId !== projectId) return
+
+  const remote = issueToFields(issue)
+  const current = await assigneeIdsOf(tx, existing.id)
+  const githubIdOf = await githubIdsOfUsers(tx, current)
+  const localIds = current.map((id) => githubIdOf.get(id)).filter((id): id is number => id !== undefined)
+  const loginOf = await githubLoginsOfUsers(
+    tx,
+    parseMentions(existing.description).map((mention) => mention.id)
+  )
+  const local = taskToIssueFields(existing, localIds, (id) => loginOf.get(id) ?? null)
+  const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
+  const localSet = new Set(localIds)
+  const result = mergeIssue(local, remote, snapshotFields(link), (id) => mapped.has(id) || localSet.has(id))
+
+  const fields: Partial<typeof task.$inferInsert> = {}
+  const apply = result.applyLocal
+  if (apply.title !== undefined) fields.title = apply.title
+  if (apply.description !== undefined) fields.description = await toVeerifyMarkdown(tx, projectId, apply.description)
+  if (apply.type) fields.type = apply.type
+  if (apply.priority) fields.priority = apply.priority
+  if (apply.open !== undefined) {
+    // Closed with any reason → Done; reopened → Todo (Backlog, In progress and Review stay local).
+    const status: TaskStatus = apply.open ? 'todo' : 'done'
+    fields.status = status
+    fields.completedAt = completedAtFor(status, existing)
+    fields.position = positionBetween(await lastPosition(tx, space, status), null)
+  }
+  const conflict = nextConflict(existing.conflict ?? null, result.conflicts)
+  const conflictChanged = JSON.stringify(conflict) !== JSON.stringify(existing.conflict ?? null)
+
+  let nextAssignees = current
+  if (apply.assignees) {
+    const userOfGithubId = new Map<number, string>([
+      ...[...githubIdOf.entries()].map(([userId, githubId]) => [githubId, userId] as [number, string]),
+      ...[...mapped.entries()].map(([githubId, user]) => [githubId, user.id] as [number, string]),
+    ])
+    const wanted = apply.assignees.map((id) => userOfGithubId.get(id)).filter((id): id is string => Boolean(id))
+    // Assignees without a GitHub account are not part of the sync: they stay.
+    nextAssignees = [...new Set([...current.filter((id) => !githubIdOf.has(id)), ...wanted])]
+  }
+  const added = nextAssignees.filter((id) => !current.includes(id))
+  const removed = current.filter((id) => !nextAssignees.includes(id))
+
+  const now = new Date()
+  const { userId: actorUserId, notifyAs } = await actorFor(tx, projectId, sender)
+  let updated = existing
+  if (Object.keys(fields).length || conflictChanged || added.length || removed.length) {
+    ;[updated] = await tx
+      .update(task)
+      .set({ ...fields, ...(conflictChanged ? { conflict } : {}), updatedAt: now })
+      .where(eq(task.id, existing.id))
+      .returning()
+  }
+  if (removed.length) {
+    await tx
+      .delete(taskAssignee)
+      .where(and(eq(taskAssignee.taskId, existing.id), inArray(taskAssignee.userId, removed)))
+  }
+  if (added.length) {
+    await tx
+      .insert(taskAssignee)
+      .values(added.map((userId) => ({ taskId: existing.id, userId })))
+      .onConflictDoNothing()
+    await addTaskFollowers(tx, existing.id, added)
+  }
+  await recordTaskActivity(
+    tx,
+    existing.id,
+    actorUserId,
+    withSource(diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, nextAssignees)), sender)
+  )
+  let mentioned: string[] = []
+  if (fields.description !== undefined) {
+    mentioned = await syncTaskMentions(tx, {
+      projectId,
+      taskId: existing.id,
+      commentId: null,
+      body: fields.description,
+      previousBody: existing.description,
+    })
+  }
+  const statusChanged = updated!.status !== existing.status
+  if (statusChanged && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
+
+  await tx
+    .update(taskGithubIssue)
+    .set({
+      snapTitle: result.snapshot.title,
+      snapBody: result.snapshot.description,
+      snapOpen: result.snapshot.open,
+      snapStateReason: issue.state_reason ?? null,
+      snapAssigneeIds: result.snapshot.assignees,
+      snapTypeLabel: result.snapshot.type,
+      snapPriorityLabel: result.snapshot.priority,
+      githubAssignees: githubUsers(issue),
+      remoteUpdatedAt: new Date(issue.updated_at),
+      syncedAt: now,
+      repoFullName: input.repo.fullName,
+      ...(link.installationRowId ? {} : { installationRowId: ctx.installation.id }),
+      updatedAt: now,
+    })
+    .where(eq(taskGithubIssue.id, link.id))
+
+  const changedTask = updated !== existing
+  const key = formatTaskKey((await spaceInfo(space))?.key ?? '', existing.number)
+  const ref = { id: existing.id, key, title: updated!.title }
+  const closedOnGithub = apply.open === false
+  ctx.after.push(async () => {
+    if (changedTask) await publishTasksChanged(space)
+    if (added.length) await notifyTaskAssigned({ task: ref, projectId, assigneeIds: added, actor: notifyAs })
+    if (mentioned.length) {
+      await notifyTaskMentioned({
+        task: ref,
+        projectId,
+        userIds: mentioned,
+        actor: notifyAs,
+        excerpt: updated!.description,
+      })
+    }
+    const follow = { task: ref, projectId, actor: notifyAs, exclude: [...added, ...mentioned] }
+    if (statusChanged) {
+      await notifyTaskFollowers({
+        ...follow,
+        event: { kind: 'status', statusLabel: TASK_STATUS_LABELS[updated!.status as TaskStatus] },
+      })
+    }
+    if (added.length || removed.length) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
+    // An issue closed on GitHub completes the feedback linked to its task, always (07 decision 2).
+    if (closedOnGithub) await completeFeedbackForGithubClose(projectId, existing.id, issue.state_reason, notifyAs)
+  })
+}
+
+/**
+ * An unlinked issue: it becomes a task in Backlog when it routes to a project whose connection imports automatically
+ * (`auto_import` true, not unanswered), it is open, and at least one assignee is someone who can open that project.
+ */
+async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePayload, repo: Repository, sender: Sender) {
+  if (issue.state === 'closed') return
+  const route = await resolveIssueProject(ctx.installation.installationId, repo.id, labelNames(issue))
+  if (!route.connection) return
+  const [connection] = await tx
+    .select({ autoImport: githubRepoConnection.autoImport, organizationId: project.organizationId, name: project.name })
+    .from(githubRepoConnection)
+    .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
+    .where(eq(githubRepoConnection.id, route.connection.id))
+  if (connection?.autoImport !== true || connection.organizationId !== ctx.installation.organizationId) return
+  const projectId = route.connection.projectId
+  const remote = issueToFields(issue)
+  const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
+  if (!mapped.size) return
+
+  const settings = await ensureTaskSettings({
+    id: projectId,
+    organizationId: connection.organizationId,
+    name: connection.name,
+  })
+  const space = projectSpace(projectId)
+  await lockTaskSpaces(tx, [space])
+  const { userId: creatorId, notifyAs } = await actorFor(tx, projectId, sender)
+  const assigneeIds = [...new Set([...mapped.values()].map((user) => user.id))]
+  const type = remote.type ?? 'task'
+  const priority = remote.priority ?? 'none'
+  const description = await toVeerifyMarkdown(tx, projectId, remote.description)
+  const now = new Date()
+  const [row] = await tx
+    .insert(task)
+    .values({
+      id: randomUUID(),
+      projectId,
+      number: await allocateTaskNumber(tx, projectId),
+      type,
+      status: 'backlog',
+      priority,
+      title: issue.title,
+      description,
+      position: positionBetween(await lastPosition(tx, space, 'backlog'), null),
+      createdByUserId: creatorId,
+    })
+    .returning()
+  await tx.insert(taskAssignee).values(assigneeIds.map((userId) => ({ taskId: row!.id, userId })))
+  await addTaskFollowers(tx, row!.id, [creatorId, ...assigneeIds])
+  const ref = issueRef(repo.fullName, issue.number)
+  await recordTaskActivity(tx, row!.id, creatorId, withSource([{ kind: 'created', data: { issue: ref } }], sender))
+  const mentioned = description
+    ? await syncTaskMentions(tx, { projectId, taskId: row!.id, commentId: null, body: description })
+    : []
+  await tx.insert(taskGithubIssue).values({
+    id: randomUUID(),
+    taskId: row!.id,
+    installationRowId: ctx.installation.id,
+    repoId: repo.id,
+    repoFullName: repo.fullName,
+    issueNumber: issue.number,
+    issueId: issue.id,
+    issueNodeId: issue.node_id,
+    state: 'linked',
+    snapTitle: remote.title,
+    snapBody: remote.description,
+    snapOpen: true,
+    snapStateReason: issue.state_reason ?? null,
+    snapAssigneeIds: remote.assignees,
+    // No (or several) type / priority labels: the task's value counts as agreed, so nothing is pushed for it.
+    snapTypeLabel: type,
+    snapPriorityLabel: priority,
+    githubAssignees: githubUsers(issue),
+    remoteUpdatedAt: new Date(issue.updated_at),
+    syncedAt: now,
+  })
+  // Its existing comments are read by 07B's worker (no GitHub calls while handling a delivery).
+  await tx
+    .insert(githubSyncOp)
+    .values({ id: randomUUID(), kind: 'comments_read', taskId: row!.id })
+    .onConflictDoNothing()
+
+  const key = formatTaskKey(settings.key, row!.number)
+  const taskRef = { id: row!.id, key, title: row!.title }
+  ctx.after.push(async () => {
+    await publishTasksChanged(space)
+    for (const userId of assigneeIds) {
+      if (userId === notifyAs.id) continue
+      try {
+        await notifyUser(userId, {
+          type: 'task_imported',
+          title: `${ref} assigned to you is now ${key}`,
+          body: row!.title,
+          link: `/tasks/${key}`,
+          projectId,
+          actorUserId: notifyAs.id || undefined,
+          actorName: notifyAs.name,
+        })
+      } catch (error) {
+        logger.error('Failed to notify about an imported issue', {
+          userId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    if (mentioned.length) {
+      await notifyTaskMentioned({ task: taskRef, projectId, userIds: mentioned, actor: notifyAs, excerpt: description })
+    }
+  })
+}
+
+interface GithubCommentPayload {
+  id: number
+  body?: string | null
+  user?: { id?: unknown; login?: unknown; avatar_url?: unknown } | null
+  created_at: string
+  updated_at: string
+}
+
+function parseComment(value: unknown): GithubCommentPayload | null {
+  const comment = value as Partial<GithubCommentPayload> | null | undefined
+  if (!comment || typeof comment !== 'object' || !safeId(comment.id)) return null
+  for (const at of [comment.created_at, comment.updated_at]) {
+    if (typeof at !== 'string' || Number.isNaN(new Date(at).getTime())) return null
+  }
+  return comment as GithubCommentPayload
+}
+
+/**
+ * An `issue_comment` delivery on a linked, syncing issue: created → a task comment (never internal), unless it is the
+ * echo of one Veerify posted (a `pending` comment link with the same GitHub-form text adopts it); edited → the newer
+ * side wins; deleted → the task comment is soft-deleted. Comments on pull requests and unlinked issues are ignored.
+ */
+export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
+  const issue = parseIssue(ctx.payload.issue)
+  const repo = parseRepository(ctx.payload.repository)
+  const comment = parseComment(ctx.payload.comment)
+  if (!issue || !repo || !comment || issue.pull_request || ctx.installation.suspendedAt) return
+  await refreshRepositoryName(tx, repo)
+  await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
+  const link = await findLink(tx, issue.node_id, repo.id, issue.number)
+  if (!link || link.state !== 'linked') return
+  const access = await linkAccess(tx, link, ctx.installation, repo.id)
+  if (!access || access.paused) return
+  const { projectId } = access
+  const space = projectSpace(projectId)
+  await lockTaskSpaces(tx, [space])
+  const [live] = await tx
+    .select({ id: task.id })
+    .from(task)
+    .where(and(eq(task.id, link.taskId), eq(task.projectId, projectId), isNull(task.deletedAt)))
+  if (!live) return
+
+  const sender = parseSender(ctx.payload.sender)
+  const [synced] = await tx
+    .select({ link: taskGithubComment, comment: taskComment })
+    .from(taskGithubComment)
+    .innerJoin(taskComment, eq(taskComment.id, taskGithubComment.taskCommentId))
+    .where(eq(taskGithubComment.githubCommentId, comment.id))
+    .for('update')
+  if (synced && synced.link.issueLinkId !== link.id) return
+
+  if (ctx.action === 'deleted') {
+    if (!synced || synced.link.state === 'deleted') return
+    await deleteSyncedComment(tx, ctx, { synced, sender, projectId })
+    return
+  }
+  if (ctx.action !== 'created' && ctx.action !== 'edited') return
+  if (synced) {
+    await editSyncedComment(tx, ctx, { synced, comment, projectId })
+    return
+  }
+  const remoteBody = comment.body ?? ''
+  const [pending] = await tx
+    .select({ taskCommentId: taskGithubComment.taskCommentId })
+    .from(taskGithubComment)
+    .where(
+      and(
+        eq(taskGithubComment.issueLinkId, link.id),
+        eq(taskGithubComment.state, 'pending'),
+        eq(taskGithubComment.snapBody, remoteBody)
+      )
+    )
+    .limit(1)
+    .for('update')
+  if (pending) {
+    // Ours, posted by 07B's worker: link it, create nothing and tell no one.
+    await tx
+      .update(taskGithubComment)
+      .set({
+        githubCommentId: comment.id,
+        state: 'linked',
+        remoteUpdatedAt: new Date(comment.updated_at),
+        updatedAt: new Date(),
+      })
+      .where(eq(taskGithubComment.taskCommentId, pending.taskCommentId))
+    return
+  }
+  await createSyncedComment(tx, ctx, { link, comment, projectId })
+}
+
+function commentAuthor(comment: GithubCommentPayload): Sender & { avatarUrl: string | null } {
+  return {
+    ...parseSender(comment.user),
+    avatarUrl: typeof comment.user?.avatar_url === 'string' ? comment.user.avatar_url : null,
+  }
+}
+
+async function taskRefOf(tx: Tx, projectId: string, taskId: string) {
+  const [row] = await tx.select({ number: task.number, title: task.title }).from(task).where(eq(task.id, taskId))
+  const key = formatTaskKey((await spaceInfo(projectSpace(projectId)))?.key ?? '', row?.number ?? 0)
+  return { id: taskId, key, title: row?.title ?? '' }
+}
+
+async function createSyncedComment(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: { link: TaskGithubIssueRow; comment: GithubCommentPayload; projectId: string }
+) {
+  const { link, comment, projectId } = input
+  const author = commentAuthor(comment)
+  const { userId, notifyAs } = await actorFor(tx, projectId, author)
+  const body = await toVeerifyMarkdown(tx, projectId, comment.body ?? '')
+  const [row] = await tx
+    .insert(taskComment)
+    .values({
+      id: randomUUID(),
+      taskId: link.taskId,
+      authorUserId: userId,
+      githubAuthor: { login: author.login, avatarUrl: author.avatarUrl },
+      body,
+      internal: false,
+      createdAt: new Date(comment.created_at),
+      updatedAt: new Date(comment.updated_at),
+    })
+    .returning()
+  await tx.insert(taskGithubComment).values({
+    taskCommentId: row!.id,
+    issueLinkId: link.id,
+    githubCommentId: comment.id,
+    state: 'linked',
+    snapBody: comment.body ?? '',
+    remoteUpdatedAt: new Date(comment.updated_at),
+  })
+  const mentioned = await syncTaskMentions(tx, { projectId, taskId: link.taskId, commentId: row!.id, body })
+  const ref = await taskRefOf(tx, projectId, link.taskId)
+  ctx.after.push(async () => {
+    await publishTasksChanged(projectSpace(projectId))
+    if (mentioned.length) {
+      await notifyTaskMentioned({ task: ref, projectId, userIds: mentioned, actor: notifyAs, excerpt: body })
+    }
+    await notifyTaskFollowers({
+      task: ref,
+      projectId,
+      actor: notifyAs,
+      event: { kind: 'comment', body },
+      exclude: mentioned,
+    })
+  })
+}
+
+type SyncedComment = { link: typeof taskGithubComment.$inferSelect; comment: typeof taskComment.$inferSelect }
+
+async function editSyncedComment(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: { synced: SyncedComment; comment: GithubCommentPayload; projectId: string }
+) {
+  const { synced, comment, projectId } = input
+  // A delete wins over an edit racing it; internal comments are not synced.
+  if (synced.link.state === 'deleted' || synced.comment.deletedAt || synced.comment.internal) return
+  const remoteAt = new Date(comment.updated_at)
+  if (synced.link.remoteUpdatedAt && remoteAt.getTime() < synced.link.remoteUpdatedAt.getTime()) return
+  const loginOf = await githubLoginsOfUsers(
+    tx,
+    parseMentions(synced.comment.body).map((mention) => mention.id)
+  )
+  const local = toGithubMarkdown(synced.comment.body, (id) => loginOf.get(id) ?? null)
+  const merged = mergeComment(
+    { body: local, updatedAt: synced.comment.updatedAt },
+    { body: comment.body ?? '', updatedAt: remoteAt },
+    synced.link.snapBody
+  )
+  const now = new Date()
+  await tx
+    .update(taskGithubComment)
+    .set({ snapBody: merged.snapshot, remoteUpdatedAt: remoteAt, updatedAt: now })
+    .where(eq(taskGithubComment.taskCommentId, synced.comment.id))
+  if (merged.action !== 'apply_remote') return
+  const body = await toVeerifyMarkdown(tx, projectId, comment.body ?? '')
+  await tx.update(taskComment).set({ body, updatedAt: remoteAt }).where(eq(taskComment.id, synced.comment.id))
+  const mentioned = await syncTaskMentions(tx, {
+    projectId,
+    taskId: synced.comment.taskId,
+    commentId: synced.comment.id,
+    body,
+    previousBody: synced.comment.body,
+  })
+  const { notifyAs } = await actorFor(tx, projectId, commentAuthor(comment))
+  const ref = await taskRefOf(tx, projectId, synced.comment.taskId)
+  ctx.after.push(async () => {
+    await publishTasksChanged(projectSpace(projectId))
+    if (mentioned.length) {
+      await notifyTaskMentioned({ task: ref, projectId, userIds: mentioned, actor: notifyAs, excerpt: body })
+    }
+  })
+}
+
+async function deleteSyncedComment(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: { synced: SyncedComment; sender: Sender; projectId: string }
+) {
+  const { synced, sender, projectId } = input
+  const now = new Date()
+  await tx
+    .update(taskGithubComment)
+    .set({ state: 'deleted', updatedAt: now })
+    .where(eq(taskGithubComment.taskCommentId, synced.comment.id))
+  if (synced.comment.deletedAt) return
+  await tx.update(taskComment).set({ deletedAt: now }).where(eq(taskComment.id, synced.comment.id))
+  await tx.delete(taskMention).where(eq(taskMention.commentId, synced.comment.id))
+  const { userId } = await actorFor(tx, projectId, sender)
+  await recordTaskActivity(
+    tx,
+    synced.comment.taskId,
+    userId,
+    withSource([{ kind: 'comment_deleted', data: { commentId: synced.comment.id } }], sender)
+  )
+  ctx.after.push(() => publishTasksChanged(projectSpace(projectId)))
+}

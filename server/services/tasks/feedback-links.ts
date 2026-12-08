@@ -1,9 +1,10 @@
 import { createError } from 'h3'
-import { and, asc, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, ne, notInArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
 import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
 import { allowedFeedbackStatuses, changeFeedbackStatus } from '~/server/utils/feedback-status'
+import { createLogger } from '~/server/utils/logger'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
@@ -18,6 +19,7 @@ export type LinkedFeedbackDto = {
 }
 
 const COMPLETED = 'completed'
+const logger = createLogger('tasks')
 
 const linkedColumns = {
   id: feedback.id,
@@ -135,4 +137,40 @@ export async function completeLinkedFeedback(
     })
   }
   return changed
+}
+
+/**
+ * The task's GitHub issue was closed on GitHub: every linked post of the project that is not `completed` or `closed`
+ * yet becomes `completed` (`closed` for `not_planned`), through the feedback status flow and its notifications. A
+ * status the project does not have is skipped. Never throws (it runs after the webhook delivery has committed).
+ */
+export async function completeFeedbackForGithubClose(
+  projectId: string,
+  taskId: string,
+  stateReason: string | null | undefined,
+  actor: { id: string; name: string }
+): Promise<void> {
+  try {
+    const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
+    if (!(await allowedFeedbackStatuses(projectId)).includes(status)) return
+    const pending = await db
+      .select({ post: feedback })
+      .from(taskFeedbackLink)
+      .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
+      .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+      .where(
+        and(
+          eq(taskFeedbackLink.taskId, taskId),
+          eq(feedback.projectId, projectId),
+          notInArray(feedback.status, [COMPLETED, 'closed'])
+        )
+      )
+      .orderBy(asc(taskFeedbackLink.createdAt))
+    for (const { post } of pending) await changeFeedbackStatus(post, status, actor, { onlyFromCurrent: true })
+  } catch (error) {
+    logger.error('Could not complete the feedback of a task closed on GitHub', {
+      taskId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
 }

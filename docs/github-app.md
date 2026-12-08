@@ -141,7 +141,27 @@ Repositories removed from the app's access on GitHub show "Access lost" and rout
 
 `POST /api/github/app/webhook` checks `X-Hub-Signature-256` on the raw body (HMAC-SHA256, constant-time) before
 parsing, and applies each `X-GitHub-Delivery` once (`github_webhook_delivery`); a failed delivery can be redelivered
-from the App's **Advanced** tab. Issue and comment events are acknowledged with 202 until Stage 07 handles them.
+from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliveries are kept 7 days
+(`tasks:github-deliveries-prune`, daily; GitHub redelivers for 3).
+
+## Issue sync (GitHub → Veerify)
+
+`issues` and `issue_comment` deliveries sync into tasks (`server/services/github/sync-inbound.ts`):
+
+- **Import.** When connecting a repository, the admin chooses whether its issues are imported automatically
+  (connections made before this have no answer yet and import nothing; Tasks settings shows a banner to choose). An
+  open issue that routes to a project with automatic import and is assigned to someone who can open that project
+  becomes a Backlog task with its title, body, `type:*` / `priority:*` labels and those assignees. An issue assigned
+  or labeled later is imported then. One task per issue, always.
+- **Updates.** Title, body, open / closed (closed → Done, reopened → Todo), type, priority and assignees follow
+  GitHub, merged against the last synced snapshot: a field changed on both sides is a conflict and neither side is
+  overwritten. Comments sync both ways from Stage 07B; GitHub comments arrive now, never as internal comments. An issue
+  closed on GitHub completes the feedback linked to its task (`closed` for "not planned").
+- **Deleted and transferred issues** keep their task with a broken-link badge, unless the issue moved to another
+  repository connected to the same project, which the task follows.
+- **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
+  shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
+- GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).
 
 ## Local development
 

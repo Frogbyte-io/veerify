@@ -1,0 +1,592 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { account, user } from '../../server/database/schema/auth'
+import { feedback, project } from '../../server/database/schema/feedback'
+import {
+  githubInstallation,
+  githubRepoConnection,
+  githubSyncOp,
+  githubWebhookDelivery,
+  taskGithubComment,
+  taskGithubIssue,
+} from '../../server/database/schema/github'
+import { notification } from '../../server/database/schema/notifications'
+import {
+  task,
+  taskActivity,
+  taskAssignee,
+  taskComment,
+  taskFeedbackLink,
+  taskFollower,
+} from '../../server/database/schema/tasks'
+import { handleWebhookDelivery } from '../../server/services/github/webhooks'
+import { updateTask } from '../../server/services/tasks/tasks'
+import { transferToPersonal } from '../../server/services/tasks/transfer'
+import { taskFixture } from './task-fixtures'
+
+/**
+ * Stage 07A: GitHub issue and comment deliveries become and update tasks. Deliveries go through
+ * `handleWebhookDelivery` (the route only adds the signature check, covered by the webhook suites and Playwright);
+ * GitHub is never called while handling them.
+ */
+describe('GitHub inbound sync (real Postgres)', () => {
+  const fx = taskFixture('gh_sync')
+  const base = randomInt(1e12, 2 ** 46)
+  const inst = { mine: base, theirs: base + 1, second: base + 2 }
+  const rows = { mine: randomUUID(), theirs: randomUUID(), second: randomUUID() }
+  const repo = {
+    web: { id: base + 10, full_name: 'acme/web' },
+    api: { id: base + 11, full_name: 'acme/api' },
+    manual: { id: base + 12, full_name: 'acme/manual' },
+    unanswered: { id: base + 13, full_name: 'acme/unanswered' },
+    labeled: { id: base + 14, full_name: 'acme/labeled' },
+    other: { id: base + 15, full_name: 'acme/other' },
+    moved: { id: base + 16, full_name: 'acme/moved' },
+  }
+  const gh = { owner: base + 100, member: base + 101, stranger: base + 102 }
+  const deliveries: string[] = []
+  let issueNumber = 1
+  let clock = Date.UTC(2026, 11, 8, 9)
+
+  function deliver(event: string, payload: Record<string, any>, installationId = inst.mine, deliveryId = randomUUID()) {
+    deliveries.push(deliveryId)
+    return handleWebhookDelivery({ deliveryId, event, payload: { installation: { id: installationId }, ...payload } })
+  }
+
+  /** A fresh issue, unique per call; `updated_at` moves forward each time unless given. */
+  function newIssue(overrides: Record<string, any> = {}) {
+    const number = issueNumber++
+    return {
+      id: base + 1000 + number,
+      node_id: `I_${base}_${number}`,
+      number,
+      title: `Issue ${number}`,
+      body: 'Steps to reproduce',
+      state: 'open',
+      state_reason: null,
+      labels: [] as { name: string }[],
+      assignees: [] as { id: number; login: string }[],
+      updated_at: new Date((clock += 60_000)).toISOString(),
+      ...overrides,
+    }
+  }
+
+  function next(issue: Record<string, any>, changes: Record<string, any> = {}) {
+    return { ...issue, ...changes, updated_at: new Date((clock += 60_000)).toISOString() }
+  }
+
+  const member = { id: gh.member, login: 'member-gh' }
+  const owner = { id: gh.owner, login: 'owner-gh' }
+  const stranger = { id: gh.stranger, login: 'stranger' }
+
+  function issuesEvent(
+    action: string,
+    issue: Record<string, any>,
+    repository = repo.web,
+    extra: Record<string, any> = {}
+  ) {
+    return deliver('issues', { action, issue, repository, sender: owner, ...extra }, extra.installationId ?? inst.mine)
+  }
+
+  async function linkOf(issue: { node_id: string }) {
+    const [row] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+    return row ?? null
+  }
+
+  async function taskOf(issue: { node_id: string }) {
+    const link = await linkOf(issue)
+    if (!link) return null
+    const [row] = await db.select().from(task).where(eq(task.id, link.taskId))
+    const assignees = await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, row.id))
+    return { ...row, assigneeIds: assignees.map((item) => item.userId).sort(), link }
+  }
+
+  async function tasksInProjects() {
+    return db
+      .select()
+      .from(task)
+      .where(inArray(task.projectId, [fx.proj.id, fx.other.id]))
+  }
+
+  beforeAll(async () => {
+    await fx.setup()
+    const installation = (id: string, organizationId: string, installationId: number) => ({
+      id,
+      organizationId,
+      installationId,
+      accountId: installationId,
+      accountLogin: `acct-${installationId}`,
+      accountType: 'Organization',
+      repositorySelection: 'all',
+    })
+    await db
+      .insert(githubInstallation)
+      .values([
+        installation(rows.mine, fx.orgId, inst.mine),
+        installation(rows.theirs, fx.otherOrgId, inst.theirs),
+        installation(rows.second, fx.orgId, inst.second),
+      ])
+    const connection = (projectId: string, r: { id: number; full_name: string }, extra: Record<string, any> = {}) => ({
+      id: randomUUID(),
+      projectId,
+      installationRowId: rows.mine,
+      repoId: r.id,
+      repoFullName: r.full_name,
+      isDefault: true,
+      autoImport: true,
+      ...extra,
+    })
+    await db
+      .insert(githubRepoConnection)
+      .values([
+        connection(fx.proj.id, repo.web),
+        connection(fx.other.id, repo.api),
+        connection(fx.proj.id, repo.manual, { autoImport: false }),
+        connection(fx.proj.id, repo.unanswered, { autoImport: null }),
+        connection(fx.proj.id, repo.labeled, { isDefault: false, labelFilter: 'veerify' }),
+        connection(fx.proj.id, repo.moved),
+      ])
+    const now = new Date()
+    await db.insert(account).values(
+      [
+        [fx.ownerId, gh.owner],
+        [fx.memberId, gh.member],
+        [fx.outsiderId, gh.stranger],
+      ].map(([userId, githubId]) => ({
+        id: randomUUID(),
+        accountId: String(githubId),
+        providerId: 'github',
+        userId: String(userId),
+        createdAt: now,
+        updatedAt: now,
+      }))
+    )
+    await db.update(user).set({ githubLogin: 'owner-gh' }).where(eq(user.id, fx.ownerId))
+    await db.update(user).set({ githubLogin: 'member-gh' }).where(eq(user.id, fx.memberId))
+    await db.update(user).set({ githubLogin: 'stranger' }).where(eq(user.id, fx.outsiderId))
+  })
+
+  afterAll(async () => {
+    if (deliveries.length) {
+      await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
+    }
+    await fx.teardown()
+  })
+
+  describe('import', () => {
+    it('makes an open issue assigned to a project member a Backlog task, linked with a snapshot', async () => {
+      const issue = newIssue({
+        title: 'Crash on save',
+        body: 'cc @member-gh and @nobody',
+        labels: [{ name: 'type:bug' }, { name: 'priority:high' }],
+        assignees: [member, stranger],
+      })
+      await expect(issuesEvent('opened', issue)).resolves.toBe('processed')
+      const imported = await taskOf(issue)
+      expect(imported).toMatchObject({
+        projectId: fx.proj.id,
+        status: 'backlog',
+        type: 'bug',
+        priority: 'high',
+        title: 'Crash on save',
+        description: `cc @[${fx.memberId}](user:${fx.memberId}) and @nobody`,
+        createdByUserId: fx.ownerId,
+        assigneeIds: [fx.memberId],
+      })
+      expect(imported!.link).toMatchObject({
+        state: 'linked',
+        repoId: repo.web.id,
+        issueNumber: issue.number,
+        installationRowId: rows.mine,
+        snapTitle: 'Crash on save',
+        snapBody: 'cc @member-gh and @nobody',
+        snapOpen: true,
+        snapAssigneeIds: [gh.member, gh.stranger],
+        snapTypeLabel: 'bug',
+        snapPriorityLabel: 'high',
+      })
+      expect(imported!.link.githubAssignees.map((item) => item.login)).toEqual(['member-gh', 'stranger'])
+      const ops = await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, imported!.id))
+      expect(ops.map((op) => op.kind)).toEqual(['comments_read'])
+      const notes = await db
+        .select()
+        .from(notification)
+        .where(and(eq(notification.userId, fx.memberId), eq(notification.type, 'task_imported')))
+      expect(notes).toHaveLength(1)
+      expect(notes[0].title).toContain(`acme/web#${issue.number}`)
+      const [created] = await db.select().from(taskActivity).where(eq(taskActivity.taskId, imported!.id))
+      expect(created).toMatchObject({ kind: 'created', actorUserId: fx.ownerId })
+      expect(created.data).toMatchObject({ source: 'github', login: 'owner-gh', issue: `acme/web#${issue.number}` })
+    })
+
+    it('imports nothing when the issue is unassigned, unrouted, not auto-imported, closed, or the project cannot take it', async () => {
+      const before = (await tasksInProjects()).length
+      await issuesEvent('opened', newIssue())
+      await issuesEvent('opened', newIssue({ assignees: [stranger] }))
+      await issuesEvent('opened', newIssue({ assignees: [member], state: 'closed' }))
+      await issuesEvent('opened', newIssue({ assignees: [member] }), repo.labeled)
+      await issuesEvent('opened', newIssue({ assignees: [member] }), repo.manual)
+      await issuesEvent('opened', newIssue({ assignees: [member] }), repo.unanswered)
+      // From another workspace's installation: its own connections only (none).
+      await deliver(
+        'issues',
+        {
+          action: 'opened',
+          issue: newIssue({ assignees: [member] }),
+          repository: repo.web,
+          sender: owner,
+        },
+        inst.theirs
+      )
+      // Tasks off in the project, then access lost on the connection.
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: false } })
+        .where(eq(project.id, fx.proj.id))
+      await issuesEvent('opened', newIssue({ assignees: [member] }))
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: true } })
+        .where(eq(project.id, fx.proj.id))
+      await db
+        .update(githubRepoConnection)
+        .set({ accessLostAt: new Date() })
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      await issuesEvent('opened', newIssue({ assignees: [member] }))
+      await db
+        .update(githubRepoConnection)
+        .set({ accessLostAt: null })
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      expect((await tasksInProjects()).length).toBe(before)
+    })
+
+    it('imports an issue once it is assigned or labeled later', async () => {
+      const issue = newIssue()
+      await issuesEvent('opened', issue)
+      expect(await linkOf(issue)).toBeNull()
+      await issuesEvent('assigned', next(issue, { assignees: [member] }))
+      expect((await taskOf(issue))?.assigneeIds).toEqual([fx.memberId])
+
+      const labeled = newIssue({ assignees: [member] })
+      await issuesEvent('opened', labeled, repo.labeled)
+      expect(await linkOf(labeled)).toBeNull()
+      await issuesEvent('labeled', next(labeled, { labels: [{ name: 'Veerify' }] }), repo.labeled)
+      expect((await taskOf(labeled))?.projectId).toBe(fx.proj.id)
+    })
+
+    it('makes one task when the same issue arrives twice at once', async () => {
+      const issue = newIssue({ assignees: [member] })
+      const results = await Promise.all([
+        deliver('issues', { action: 'opened', issue, repository: repo.web, sender: owner }),
+        deliver('issues', { action: 'assigned', issue, repository: repo.web, sender: owner }),
+      ])
+      expect(results).toEqual(['processed', 'processed'])
+      const links = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+      expect(links).toHaveLength(1)
+    })
+  })
+
+  describe('a linked issue', () => {
+    let issue: Record<string, any>
+    let taskId = ''
+
+    beforeAll(async () => {
+      issue = newIssue({ assignees: [member], labels: [{ name: 'type:task' }] })
+      await issuesEvent('opened', issue)
+      taskId = (await taskOf(issue))!.id
+      // The owner follows it, so they hear about changes.
+      await db.insert(taskFollower).values({ taskId, userId: fx.ownerId }).onConflictDoNothing()
+    })
+
+    it('follows edits, closes and reopens, assignees and labels, with GitHub as the source', async () => {
+      issue = next(issue, { title: 'Renamed on GitHub' })
+      await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+      expect((await taskOf(issue))!.title).toBe('Renamed on GitHub')
+      const [renamed] = await db
+        .select()
+        .from(taskActivity)
+        .where(and(eq(taskActivity.taskId, taskId), eq(taskActivity.kind, 'title_changed')))
+      expect(renamed).toMatchObject({ actorUserId: fx.memberId })
+      expect(renamed.data).toMatchObject({ source: 'github', login: 'member-gh', to: 'Renamed on GitHub' })
+
+      issue = next(issue, { state: 'closed', state_reason: 'not_planned' })
+      await deliver('issues', { action: 'closed', issue, repository: repo.web, sender: member })
+      expect((await taskOf(issue))!.status).toBe('done')
+      const followerNotes = await db
+        .select()
+        .from(notification)
+        .where(and(eq(notification.userId, fx.ownerId), eq(notification.type, 'task_activity')))
+      expect(followerNotes.some((note) => note.title.includes('Done'))).toBe(true)
+
+      issue = next(issue, { state: 'open', state_reason: 'reopened' })
+      await deliver('issues', { action: 'reopened', issue, repository: repo.web, sender: member })
+      expect((await taskOf(issue))!.status).toBe('todo')
+
+      issue = next(issue, { assignees: [owner] })
+      await deliver('issues', { action: 'assigned', issue, repository: repo.web, sender: member })
+      expect((await taskOf(issue))!.assigneeIds).toEqual([fx.ownerId])
+
+      issue = next(issue, { labels: [{ name: 'type:story' }, { name: 'priority:urgent' }] })
+      await deliver('issues', { action: 'labeled', issue, repository: repo.web, sender: member })
+      expect(await taskOf(issue)).toMatchObject({ type: 'story', priority: 'urgent' })
+    })
+
+    it('skips a delivery older than the state already applied', async () => {
+      const stale = { ...issue, title: 'Old title', updated_at: new Date(clock - 3_600_000).toISOString() }
+      await deliver('issues', { action: 'edited', issue: stale, repository: repo.web, sender: member })
+      expect((await taskOf(issue))!.title).toBe('Renamed on GitHub')
+    })
+
+    it('records a conflict when both sides changed a field, and applies the others', async () => {
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Renamed in Veerify' })
+      issue = next(issue, { title: 'Renamed again on GitHub', body: 'New body' })
+      await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+      const current = (await taskOf(issue))!
+      expect(current.title).toBe('Renamed in Veerify')
+      expect(current.description).toBe('New body')
+      expect(current.conflict?.fields.title).toMatchObject({
+        veerify: 'Renamed in Veerify',
+        github: 'Renamed again on GitHub',
+      })
+      expect(current.link.snapTitle).toBe('Renamed on GitHub')
+      // GitHub takes the Veerify title (07B's push, or by hand): the conflict clears.
+      issue = next(issue, { title: 'Renamed in Veerify' })
+      await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+      const cleared = (await taskOf(issue))!
+      expect(cleared.conflict).toBeNull()
+      expect(cleared.link.snapTitle).toBe('Renamed in Veerify')
+    })
+
+    it('ignores deliveries from another workspace’s installation and while the link is paused', async () => {
+      await deliver(
+        'issues',
+        {
+          action: 'edited',
+          issue: next(issue, { title: 'From elsewhere' }),
+          repository: repo.web,
+          sender: member,
+        },
+        inst.theirs
+      )
+      expect((await taskOf(issue))!.title).toBe('Renamed in Veerify')
+
+      await db
+        .update(githubRepoConnection)
+        .set({ accessLostAt: new Date() })
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      await deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'While paused' }),
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await taskOf(issue))!.title).toBe('Renamed in Veerify')
+      await db
+        .update(githubRepoConnection)
+        .set({ accessLostAt: null })
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+    })
+
+    it('keeps a linked task out of personal space', async () => {
+      await expect(transferToPersonal(fx.proj.id, taskId, { id: fx.ownerId, canManage: true })).rejects.toMatchObject({
+        statusCode: 409,
+      })
+    })
+
+    it('completes the linked feedback when the issue is closed on GitHub', async () => {
+      const posts = ['open', 'completed'].map((status) => ({
+        id: randomUUID(),
+        projectId: fx.proj.id,
+        productId: fx.productIds.proj,
+        title: `Post ${status}`,
+        status,
+      }))
+      await db.insert(feedback).values(posts)
+      await db.insert(taskFeedbackLink).values(posts.map((post) => ({ taskId, feedbackId: post.id })))
+      issue = next(issue, { state: 'closed', state_reason: 'completed' })
+      await deliver('issues', { action: 'closed', issue, repository: repo.web, sender: member })
+      const after = await db
+        .select({ id: feedback.id, status: feedback.status })
+        .from(feedback)
+        .where(
+          inArray(
+            feedback.id,
+            posts.map((post) => post.id)
+          )
+        )
+      expect(after.map((post) => post.status).sort()).toEqual(['completed', 'completed'])
+    })
+  })
+
+  describe('deleted, transferred and renamed', () => {
+    it('breaks the link of a deleted issue and keeps the task', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      await issuesEvent('deleted', issue)
+      const current = (await taskOf(issue))!
+      expect(current.link).toMatchObject({ state: 'broken', brokenReason: 'deleted' })
+      expect(current.deletedAt).toBeNull()
+    })
+
+    it('follows an issue transferred to a repository connected to the same project', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const { id: taskId } = (await taskOf(issue))!
+      const moved = newIssue({ assignees: [member], title: issue.title })
+      await issuesEvent('transferred', issue, repo.web, {
+        changes: { new_issue: moved, new_repository: repo.moved },
+      })
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link).toMatchObject({
+        state: 'linked',
+        repoId: repo.moved.id,
+        repoFullName: 'acme/moved',
+        issueNumber: moved.number,
+        issueNodeId: moved.node_id,
+      })
+      // The destination's `opened` finds it linked.
+      const before = (await tasksInProjects()).length
+      await issuesEvent('opened', moved, repo.moved)
+      expect((await tasksInProjects()).length).toBe(before)
+    })
+
+    it('breaks the link of an issue transferred to a repository of another project or not connected', async () => {
+      for (const destination of [repo.api, { id: base + 99, full_name: 'acme/elsewhere' }]) {
+        const issue = newIssue({ assignees: [member] })
+        await issuesEvent('opened', issue)
+        const { id: taskId } = (await taskOf(issue))!
+        const moved = newIssue({ assignees: [member] })
+        await issuesEvent('transferred', issue, repo.web, {
+          changes: { new_issue: moved, new_repository: destination },
+        })
+        const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+        expect(link).toMatchObject({ state: 'broken', brokenReason: 'transferred', repoId: repo.web.id })
+      }
+    })
+
+    it('refreshes repository names from every delivery', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      await issuesEvent('edited', next(issue), { id: repo.web.id, full_name: 'acme/web-renamed' })
+      expect((await linkOf(issue))!.repoFullName).toBe('acme/web-renamed')
+      const [connection] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      expect(connection.repoFullName).toBe('acme/web-renamed')
+      await issuesEvent('edited', next(issue), repo.web)
+    })
+
+    it('moves a repository’s connections to the workspace installation it moved to', async () => {
+      await db.insert(githubRepoConnection).values({
+        id: randomUUID(),
+        projectId: fx.other.id,
+        installationRowId: rows.mine,
+        repoId: repo.other.id,
+        repoFullName: repo.other.full_name,
+        isDefault: true,
+        autoImport: true,
+        accessLostAt: new Date(),
+      })
+      await deliver(
+        'installation_repositories',
+        {
+          action: 'added',
+          installation: { id: inst.second, repository_selection: 'selected' },
+          repositories_added: [{ id: repo.other.id, full_name: 'new-owner/other' }],
+        },
+        inst.second
+      )
+      const [moved] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.repoId, repo.other.id))
+      expect(moved).toMatchObject({
+        installationRowId: rows.second,
+        accessLostAt: null,
+        repoFullName: 'new-owner/other',
+      })
+    })
+  })
+
+  describe('comments', () => {
+    let issue: Record<string, any>
+    let taskId = ''
+    let commentId = base + 5000
+
+    function commentEvent(action: string, comment: Record<string, any>, target = issue, sender = member) {
+      return deliver('issue_comment', { action, issue: target, comment, repository: repo.web, sender })
+    }
+
+    function newComment(overrides: Record<string, any> = {}) {
+      const at = new Date((clock += 60_000)).toISOString()
+      return { id: commentId++, body: 'Looks good', user: member, created_at: at, updated_at: at, ...overrides }
+    }
+
+    async function syncedComment(githubCommentId: number) {
+      const [row] = await db
+        .select({ comment: taskComment, link: taskGithubComment })
+        .from(taskGithubComment)
+        .innerJoin(taskComment, eq(taskComment.id, taskGithubComment.taskCommentId))
+        .where(eq(taskGithubComment.githubCommentId, githubCommentId))
+      return row ?? null
+    }
+
+    beforeAll(async () => {
+      issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      taskId = (await taskOf(issue))!.id
+    })
+
+    it('creates task comments by the mapped user, or by the GitHub author; never internal; mentions notify', async () => {
+      const mine = newComment({ body: 'Ping @owner-gh' })
+      await commentEvent('created', mine)
+      const synced = (await syncedComment(mine.id))!
+      expect(synced.comment).toMatchObject({
+        taskId,
+        authorUserId: fx.memberId,
+        internal: false,
+        body: `Ping @[${fx.ownerId}](user:${fx.ownerId})`,
+      })
+      expect(synced.comment.githubAuthor).toMatchObject({ login: 'member-gh' })
+      expect(synced.link).toMatchObject({ state: 'linked', snapBody: 'Ping @owner-gh' })
+      const mentions = await db
+        .select()
+        .from(notification)
+        .where(and(eq(notification.userId, fx.ownerId), eq(notification.type, 'task_mention')))
+      expect(mentions.length).toBeGreaterThan(0)
+
+      const foreign = newComment({ user: { id: 77, login: 'outsider', avatar_url: 'https://x/y.png' } })
+      await commentEvent('created', foreign)
+      expect((await syncedComment(foreign.id))!.comment).toMatchObject({
+        authorUserId: null,
+        githubAuthor: { login: 'outsider', avatarUrl: 'https://x/y.png' },
+      })
+    })
+
+    it('applies the newer edit, and soft-deletes deleted comments', async () => {
+      const comment = newComment()
+      await commentEvent('created', comment)
+      const edited = { ...comment, body: 'Edited on GitHub', updated_at: new Date((clock += 60_000)).toISOString() }
+      await commentEvent('edited', edited)
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Edited on GitHub')
+      // An older edit arriving late changes nothing.
+      await commentEvent('edited', { ...comment, body: 'Older' })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Edited on GitHub')
+
+      await commentEvent('deleted', edited)
+      const deleted = (await syncedComment(comment.id))!
+      expect(deleted.comment.deletedAt).not.toBeNull()
+      expect(deleted.link.state).toBe('deleted')
+    })
+
+    it('ignores pull request comments and comments on unlinked issues', async () => {
+      const onPr = newComment()
+      await commentEvent('created', onPr, { ...issue, pull_request: { url: 'x' } })
+      expect(await syncedComment(onPr.id)).toBeNull()
+      const unlinked = newComment()
+      await commentEvent('created', unlinked, newIssue())
+      expect(await syncedComment(unlinked.id)).toBeNull()
+    })
+  })
+})

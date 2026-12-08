@@ -31,6 +31,10 @@ export type NotificationType =
   | 'task_due'
   /** A reminder the user set on a task (`server/services/tasks/custom-reminders.ts`); no toggle: they asked for it. */
   | 'task_reminder'
+  /** A GitHub issue assigned to the user became a task (`server/services/github/sync-inbound.ts`). */
+  | 'task_imported'
+  /** A task assigned to the user and its GitHub issue were changed differently (Stage 07B). */
+  | 'task_sync_conflict'
 
 /**
  * Which user preference key gates each notification type.
@@ -54,6 +58,9 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   task_mention: 'taskMentions',
   task_activity: 'taskFollowing',
   task_due: 'taskDueReminders',
+  // Both are about tasks assigned to the user, so the assignment toggle covers them.
+  task_imported: 'taskAssigned',
+  task_sync_conflict: 'taskAssigned',
 }
 
 /**

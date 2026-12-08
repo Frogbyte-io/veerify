@@ -189,7 +189,7 @@ async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | nul
   if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
 }
 
-function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
+export function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
   return {
     status: row.status,
     type: row.type,
@@ -203,7 +203,7 @@ function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
   }
 }
 
-async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
+export async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
   const rows = await tx
     .select({ userId: taskAssignee.userId })
     .from(taskAssignee)
@@ -211,7 +211,7 @@ async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
   return rows.map((row) => row.userId)
 }
 
-function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
+export function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
   if (status !== 'done') return null
   return previous?.status === 'done' ? previous.completedAt : new Date()
 }
@@ -661,7 +661,7 @@ function recurrenceUpdate(
 }
 
 /** A recurring task just moved into Done: its next occurrence goes to the end of Todo in the same space. */
-async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
+export async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
   if (!completed.recurrence) return
   const position = positionBetween(await lastPosition(tx, space, 'todo'), null)
   await createNextOccurrence(tx, completed, { actorUserId, position })
