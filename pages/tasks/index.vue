@@ -66,7 +66,7 @@
       <Skeleton v-for="n in 5" :key="n" class="h-[420px] w-[300px] shrink-0 rounded-xl" />
     </div>
 
-    <TaskAllProjects v-else-if="gate === 'all' && !error" />
+    <TaskAllProjects v-else-if="gate === 'all' && !error" ref="allProjects" />
 
     <TaskProjectGate
       v-else-if="gate || error"
@@ -155,6 +155,17 @@
         <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
           Clear filters
         </Button>
+        <Button
+          v-if="filters.layout !== 'timeline'"
+          size="sm"
+          :variant="selectMode ? 'secondary' : 'ghost'"
+          :aria-pressed="selectMode"
+          data-testid="tasks-select"
+          @click="setSelectMode(!selectMode)"
+        >
+          <Icon name="lucide:list-checks" class="mr-2 h-4 w-4" />
+          Select
+        </Button>
         <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
       </div>
 
@@ -199,7 +210,12 @@
                   :key="task.id"
                   :task="task"
                   :to="taskLink(task)"
+                  quick-done
+                  :select-mode="selectMode"
+                  :selected="selectedTaskIds.includes(task.id)"
                   @open="openTask"
+                  @toggle-done="toggleTaskDone"
+                  @select="toggleTaskSelected"
                 />
               </VueDraggable>
               <div
@@ -237,6 +253,7 @@
           <table class="w-full text-sm">
             <thead class="border-b text-left text-xs text-muted-foreground">
               <tr>
+                <th class="w-10 px-4 py-2"><span class="sr-only">Done</span></th>
                 <th v-for="column in listColumns" :key="column.key" class="px-4 py-2 font-medium">
                   <button
                     type="button"
@@ -260,24 +277,42 @@
             </thead>
             <tbody>
               <tr v-if="!sortedTasks.length">
-                <td :colspan="isPersonal ? 7 : 9" class="px-4 py-10 text-center text-muted-foreground">
+                <td :colspan="isPersonal ? 8 : 10" class="px-4 py-10 text-center text-muted-foreground">
                   {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                 </td>
               </tr>
               <tr
                 v-for="task in sortedTasks"
                 :key="task.id"
-                class="cursor-pointer border-b last:border-0 hover:bg-muted/50"
+                class="cursor-pointer border-b last:border-0 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                :class="{ 'bg-primary/5': selectMode && selectedTaskIds.includes(task.id) }"
+                tabindex="0"
+                :aria-selected="selectMode ? (selectedTaskIds.includes(task.id) ? 'true' : 'false') : undefined"
+                :data-task-id="task.id"
                 :data-testid="`tasks-list-row-${task.key}`"
-                @click="openTask(task)"
+                @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
+                @keydown.enter.self="openTask(task)"
               >
+                <td class="px-4 py-2">
+                  <span class="inline-flex items-center gap-3">
+                    <Checkbox
+                      v-if="selectMode"
+                      :model-value="selectedTaskIds.includes(task.id)"
+                      :aria-label="`Select ${task.key}`"
+                      :data-testid="`task-select-${task.key}`"
+                      @update:model-value="toggleTaskSelected(task)"
+                      @click.stop
+                    />
+                    <TaskDoneCheck :task="task" @toggle="toggleTaskDone" />
+                  </span>
+                </td>
                 <td class="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">{{ task.key }}</td>
                 <td class="px-4 py-2 font-medium">
                   <NuxtLink
                     :to="taskLink(task)"
                     class="hover:underline focus-visible:underline"
                     :data-testid="`tasks-list-link-${task.key}`"
-                    @click.stop
+                    @click.stop="onListLinkClick($event, task)"
                     >{{ task.title }}</NuxtLink
                   >
                 </td>
@@ -296,6 +331,15 @@
         </CardContent>
       </Card>
     </div>
+
+    <TaskBulkBar
+      v-if="ready && selectMode && filters.layout !== 'timeline'"
+      class="mt-4"
+      :tasks="selectedTasks"
+      @update="bulkUpdateSelected"
+      @delete="bulkDeleteSelected"
+      @clear="clearTaskSelection"
+    />
 
     <TaskQuickCreateDialog
       v-if="project && ready"
@@ -318,9 +362,11 @@ import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
+import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
 import {
+  PERSONAL_SPACE,
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
   TASK_STATUSES,
@@ -343,7 +389,7 @@ const SELECT_CLASS =
 export default {
   name: 'TasksPage',
   components: { VueDraggable },
-  mixins: [tasksPageMixin, taskViewsMixin],
+  mixins: [tasksPageMixin, taskViewsMixin, taskActionsMixin],
 
   data() {
     return {
@@ -415,9 +461,21 @@ export default {
     },
     /** The palette's New task (or New personal task here) opens this board's quick-create, like N. */
     paletteCommands() {
+      // All projects: the quick actions of its list (X, D, Esc).
+      if (this.gate === 'all' && !this.isLoading) {
+        return {
+          actions: this.taskActionCommands().map((action) => ({
+            ...action,
+            run: () => this.runAllProjects(action.id),
+          })),
+        }
+      }
       if (!this.ready) return {}
       const handler = { run: () => this.openCreate('backlog'), shortcut: ['N'] }
-      return { handlers: { [this.isPersonal ? 'tasks.new-personal' : 'tasks.new']: handler } }
+      return {
+        handlers: { [this.isPersonal ? 'tasks.new-personal' : 'tasks.new']: handler },
+        actions: this.filters.layout === 'timeline' ? [] : this.taskActionCommands(),
+      }
     },
   },
 
@@ -432,6 +490,7 @@ export default {
     '$route.query.new': 'openCreateFromQuery',
     'project.id'(id, previous) {
       this.resetBoardMoves()
+      this.clearTaskSelection()
       if (!previous) return
       // Views and epics belong to one project: the old project's tabs go, and its view and epic filter leave the
       // URL quietly (they would empty the new board). The new project's views load on their own.
@@ -445,6 +504,7 @@ export default {
     // All projects or a switched-off tool hides the board, even when the project stays the same.
     gate(value) {
       if (value) this.resetBoardMoves()
+      this.clearTaskSelection()
     },
     // Changes announced while the board was loading are read once it shows, and a waiting `?new=1` opens.
     ready(value) {
@@ -580,17 +640,18 @@ export default {
     /** Shows a list response, unless a card is being dragged or moved: then one refresh runs afterwards. */
     /** Returns whether the list was applied. */
     applyTasks(list) {
-      if (this.dragging || this.movesInFlight > 0) {
+      if (this.dragging || this.movesInFlight > 0 || this.taskWritesInFlight > 0) {
         this.refreshPending = true
         return false
       }
       this.tasks = list
       this.columns = groupBoardColumns(list.map((task) => ({ ...task })))
+      this.pruneTaskSelection()
       return true
     },
 
     runPendingRefresh() {
-      if (!this.refreshPending || this.dragging || this.movesInFlight > 0) return
+      if (!this.refreshPending || this.dragging || this.movesInFlight > 0 || this.taskWritesInFlight > 0) return
       this.refreshPending = false
       this.onTasksRealtimeChange()
     },
@@ -615,7 +676,7 @@ export default {
       }
       // Epics may have been added or renamed too; their list never moves cards.
       this.loadEpics()
-      if (this.dragging || this.movesInFlight > 0) {
+      if (this.dragging || this.movesInFlight > 0 || this.taskWritesInFlight > 0) {
         this.refreshPending = true
         return
       }
@@ -762,6 +823,57 @@ export default {
 
     taskLink(task) {
       return { path: `/tasks/${task.key}`, query: { from: this.$route.fullPath } }
+    },
+
+    onListLinkClick(event, task) {
+      if (!this.selectMode) return
+      event.preventDefault()
+      this.toggleTaskSelected(task)
+    },
+
+    /** A palette quick action while All projects is shown: its list holds the tasks and the selection. */
+    runAllProjects(id) {
+      const list = this.$refs.allProjects
+      const action = list?.taskActionCommands().find((item) => item.id === id)
+      if (action) action.run()
+    },
+
+    // Quick actions (lib/task-actions-mixin.ts) on this board. Only tasks of the space shown are touched, so an
+    // answer for a project the page has left never lands on the new one.
+    ownsTask(task) {
+      return Boolean(this.project) && (task.projectId ?? PERSONAL_SPACE) === this.project.id
+    },
+    taskActionsList() {
+      return this.ready ? this.tasks : []
+    },
+    taskActionsReplace(changed) {
+      const byId = new Map(changed.filter((task) => this.ownsTask(task)).map((task) => [task.id, task]))
+      if (!byId.size) return
+      this.tasks = this.tasks.map((task) => byId.get(task.id) || task)
+      this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+    },
+    taskActionsRemove(ids) {
+      this.tasks = this.tasks.filter((task) => !ids.includes(task.id))
+      this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+    },
+    taskActionsInsert(restored) {
+      const mine = restored.filter((task) => this.ownsTask(task) && !this.tasks.some((item) => item.id === task.id))
+      if (!mine.length) return
+      this.tasks = [...this.tasks, ...mine]
+      this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+    },
+    taskActionsBegin() {
+      this.taskWritesInFlight++
+      this.taskRefreshWanted = true
+      // Reads started before the write would show the old state: dropped, and one refresh runs at the end.
+      this.listRequest++
+    },
+    taskActionsRefresh() {
+      this.refreshPending = false
+      this.onTasksRealtimeChange()
+    },
+    taskActionsActive() {
+      return this.ready && !this.showCreate && !this.dragging && this.filters.layout !== 'timeline'
     },
   },
 }

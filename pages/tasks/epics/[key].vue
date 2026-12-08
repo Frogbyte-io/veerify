@@ -70,17 +70,23 @@
       <section class="space-y-2" data-testid="epic-tasks">
         <h2 class="text-sm font-semibold">Tasks</h2>
         <p v-if="!tasks.length" class="text-sm text-muted-foreground">No tasks in this epic yet.</p>
-        <NuxtLink
+        <div
           v-for="task in tasks"
           :key="task.id"
-          :to="{ path: `/tasks/${task.key}`, query: { from: `/tasks?epic=${epic.id}` } }"
-          class="flex items-center gap-3 rounded-lg border p-3 text-sm hover:border-primary/50"
-          :data-testid="`epic-task-${task.key}`"
+          class="relative flex items-center gap-3 rounded-lg border p-3 text-sm hover:border-primary/50"
+          :data-task-id="task.id"
         >
+          <TaskDoneCheck class="z-10" :task="task" @toggle="toggleTaskDone" />
           <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
-          <span class="truncate">{{ task.title }}</span>
+          <!-- Stretched over the row, so the whole row opens the task; the checkbox sits above it. -->
+          <NuxtLink
+            :to="{ path: `/tasks/${task.key}`, query: { from: `/tasks?epic=${epic.id}` } }"
+            class="truncate after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
+            :data-testid="`epic-task-${task.key}`"
+            >{{ task.title }}</NuxtLink
+          >
           <Badge variant="secondary" class="ml-auto shrink-0">{{ statusLabel(task.status) }}</Badge>
-        </NuxtLink>
+        </div>
       </section>
     </div>
 
@@ -106,6 +112,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import taskActionsMixin from '~/lib/task-actions-mixin'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import { TASK_STATUS_LABELS } from '~/lib/tasks'
 
@@ -122,7 +129,7 @@ const formOf = (epic) => ({
 /** One epic of the active project: edit it and see its tasks. */
 export default {
   name: 'TaskEpicPage',
-  mixins: [tasksPageMixin],
+  mixins: [tasksPageMixin, taskActionsMixin],
   data() {
     return {
       epic: null,
@@ -187,6 +194,26 @@ export default {
     },
     statusLabel(status) {
       return TASK_STATUS_LABELS[status] || status
+    },
+    // Quick actions (lib/task-actions-mixin.ts): the Done checkbox; the refetch also updates the progress counts.
+    taskActionsList() {
+      return this.tasks
+    },
+    taskActionsReplace(changed) {
+      const byId = new Map(changed.map((task) => [task.id, task]))
+      this.tasks = this.tasks.map((task) => byId.get(task.id) || task)
+    },
+    taskActionsRemove(ids) {
+      this.tasks = this.tasks.filter((task) => !ids.includes(task.id))
+    },
+    taskActionsInsert(restored) {
+      this.tasks = [...this.tasks, ...restored.filter((task) => !this.tasks.some((item) => item.id === task.id))]
+    },
+    taskActionsRefresh() {
+      this.onTasksRealtimeChange()
+    },
+    taskActionsActive() {
+      return this.ready && !this.showDelete
     },
     /** Sends only the fields edited here, so a change someone else made meanwhile is not undone. */
     async save() {

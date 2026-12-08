@@ -1,13 +1,29 @@
 <template>
   <Card
-    class="group cursor-grab select-none transition-all hover:border-primary/50 active:cursor-grabbing"
+    class="group cursor-grab select-none transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+    :class="{ 'border-primary bg-primary/5': selected }"
+    tabindex="0"
+    :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
     :data-testid="`task-card-${task.key}`"
     :data-task-id="task.id"
-    @click="$emit('open', task)"
+    @click="selectMode ? $emit('select', task) : $emit('open', task)"
+    @keydown.enter.self="$emit('open', task)"
   >
     <CardContent class="space-y-3 p-4">
       <div class="flex items-center justify-between gap-2">
-        <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
+        <span class="inline-flex min-w-0 items-center gap-2">
+          <Checkbox
+            v-if="selectMode"
+            :model-value="selected"
+            :aria-label="`Select ${task.key}`"
+            :data-testid="`task-select-${task.key}`"
+            @update:model-value="$emit('select', task)"
+            @click.stop
+          />
+          <TaskDoneCheck v-if="quickDone" :task="task" @toggle="$emit('toggle-done', task)" />
+          <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
+          <slot name="chip" />
+        </span>
         <span class="inline-flex items-center gap-2">
           <Icon
             v-if="task.recurrence"
@@ -26,7 +42,7 @@
           draggable="false"
           class="hover:underline focus-visible:underline focus-visible:outline-none"
           :data-testid="`task-card-link-${task.key}`"
-          @click.stop
+          @click.stop="onLinkClick"
           >{{ task.title }}</NuxtLink
         >
       </h4>
@@ -55,8 +71,21 @@ export default {
     task: { type: Object, required: true },
     /** Route of the task page (with the board's `from` query). */
     to: { type: [String, Object], required: true },
+    /** Shows the round Done checkbox (`toggle-done`). */
+    quickDone: { type: Boolean, default: false },
+    /** Select mode: a click selects (`select`) instead of opening. */
+    selectMode: { type: Boolean, default: false },
+    selected: { type: Boolean, default: false },
   },
-  emits: ['open'],
+  emits: ['open', 'toggle-done', 'select'],
+  methods: {
+    /** In select mode the title selects too, instead of opening the task. */
+    onLinkClick(event) {
+      if (!this.selectMode) return
+      event.preventDefault()
+      this.$emit('select', this.task)
+    },
+  },
   computed: {
     repeatLabel() {
       return describeRecurrence(parseRecurrence(this.task.recurrence), { dated: Boolean(this.task.dueDate) })

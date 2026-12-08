@@ -70,6 +70,17 @@
         <option value="">Any due date</option>
         <option v-for="option in dueOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
       </select>
+      <Button
+        v-if="filters.layout !== 'timeline'"
+        size="sm"
+        :variant="selectMode ? 'secondary' : 'ghost'"
+        :aria-pressed="selectMode"
+        data-testid="tasks-all-select"
+        @click="setSelectMode(!selectMode)"
+      >
+        <Icon name="lucide:list-checks" class="mr-2 h-4 w-4" />
+        Select
+      </Button>
       <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
     </div>
 
@@ -100,13 +111,29 @@
         @update:scale="setFilter('scale', $event)"
         @update:lanes="setFilter('lanes', $event)"
       />
-      <TaskGroupedList v-else :groups="groups" :projects="projects" />
+      <TaskGroupedList
+        v-else
+        :groups="groups"
+        :projects="projects"
+        quick-done
+        :select-mode="selectMode"
+        :selected-ids="selectedTaskIds"
+        @toggle-done="toggleTaskDone"
+        @select="toggleTaskSelected"
+      />
       <div v-if="hasMore" class="flex justify-center">
         <Button variant="outline" :disabled="loadingMore" data-testid="tasks-all-more" @click="loadMore">
           Load more
         </Button>
       </div>
     </template>
+    <TaskBulkBar
+      v-if="selectMode && filters.layout !== 'timeline'"
+      :tasks="selectedTasks"
+      @update="bulkUpdateSelected"
+      @delete="bulkDeleteSelected"
+      @clear="clearTaskSelection"
+    />
   </div>
 </template>
 
@@ -114,6 +141,7 @@
 import { apiErrorMessage } from '~/lib/api-error'
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 import { applyViewQuery, defaultViewState } from '~/lib/task-views'
+import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
@@ -126,12 +154,13 @@ const SELECT_CLASS =
 
 /**
  * All projects on `/tasks`: the tasks of every project in view, grouped by project (personal tasks never
- * appear here). Read-only rows that open each task in its own project; refreshes when any of them changes.
+ * appear here). Rows open each task in its own project and take quick actions there (Done, select, bulk changes);
+ * refreshes when any of them changes.
  * Filters live in the URL (on top of an open saved view), like the project board's.
  */
 export default {
   name: 'TaskAllProjects',
-  mixins: [taskViewsMixin],
+  mixins: [taskViewsMixin, taskActionsMixin],
   data() {
     return {
       tasks: [],
@@ -294,6 +323,11 @@ export default {
         this.refreshQueued = true
         return
       }
+      // Quick actions in flight: one refresh runs once they settle (taskActionsEnd).
+      if (this.taskWritesInFlight) {
+        this.taskRefreshWanted = true
+        return
+      }
       const request = ++this.request
       // Load more waits: its rows would be replaced by this refresh's answer.
       this.loadingMore = true
@@ -305,6 +339,11 @@ export default {
           PAGE
         )
         if (request !== this.request) return
+        // A quick action started meanwhile: this answer may predate it.
+        if (this.taskWritesInFlight) {
+          this.taskRefreshWanted = true
+          return
+        }
         this.apply(data)
         this.refreshError = null
         this.moreError = null
@@ -319,7 +358,29 @@ export default {
       this.tasks = data?.tasks || []
       this.projects = data?.projects || []
       this.hasMore = Boolean(data?.hasMore)
+      this.pruneTaskSelection()
       this.startRealtime()
+    },
+
+    // Quick actions (lib/task-actions-mixin.ts).
+    taskActionsList() {
+      return this.tasks
+    },
+    taskActionsReplace(changed) {
+      const byId = new Map(changed.map((task) => [task.id, task]))
+      this.tasks = this.tasks.map((task) => byId.get(task.id) || task)
+    },
+    taskActionsRemove(ids) {
+      this.tasks = this.tasks.filter((task) => !ids.includes(task.id))
+    },
+    taskActionsInsert(restored) {
+      this.tasks = appendTasks(this.tasks, restored)
+    },
+    taskActionsRefresh() {
+      this.refresh()
+    },
+    taskActionsActive() {
+      return !this.loading && !this.error && this.filters.layout !== 'timeline'
     },
 
     startRealtime() {
