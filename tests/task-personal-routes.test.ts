@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   createTaskComment: vi.fn(),
   transferToProject: vi.fn(),
   transferToPersonal: vi.fn(),
+  transferBetweenProjects: vi.fn(),
+  previewProjectMove: vi.fn(),
   publishTasksChanged: vi.fn(),
   notifyTaskMentioned: vi.fn(),
   notifyTaskAssigned: vi.fn(),
@@ -56,6 +58,8 @@ vi.mock('~/server/services/tasks/comments', () => ({ createTaskComment: mocks.cr
 vi.mock('~/server/services/tasks/transfer', () => ({
   transferToProject: mocks.transferToProject,
   transferToPersonal: mocks.transferToPersonal,
+  transferBetweenProjects: mocks.transferBetweenProjects,
+  previewProjectMove: mocks.previewProjectMove,
 }))
 vi.mock('~/server/utils/task-realtime', () => ({
   publishTasksChanged: mocks.publishTasksChanged,
@@ -171,11 +175,58 @@ describe('transfer', () => {
       mocks.getTask.mockResolvedValue({ id: 't3', projectId: 'p1', key: 'VEER-3' })
     })
 
-    it('to another project is 400', async () => {
+    const other = { ...project, id: 'p2', name: 'Ops' }
+    const byId = (projects: Record<string, unknown>[]) => async (id: string) => {
+      const found = projects.find((item) => item.id === id)
+      if (!found) throw Object.assign(new Error('Forbidden'), { statusCode: 403 })
+      return { project: found, role: 'member' }
+    }
+
+    it('to another project of the workspace moves it and publishes on both projects', async () => {
       state.body = { to: 'p2' }
+      mocks.requireProjectRole.mockImplementation(byId([project, other]))
+      mocks.transferBetweenProjects.mockResolvedValue({ id: 't3', projectId: 'p2', key: 'OPS-1' })
       const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
+      await expect(handler(event)).resolves.toMatchObject({ data: { key: 'OPS-1' } })
+      expect(mocks.transferBetweenProjects).toHaveBeenCalledWith('p1', 't3', other, 'u1')
+      expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+      expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p2')
+    })
+
+    it.each([
+      ['another workspace', { ...other, organizationId: 'o2' }, 400],
+      ['Tasks off there', { ...other, settings: {} }, 403],
+      ['its own project', null, 400],
+    ])('to a project in %s is refused before the service', async (_label, target, status) => {
+      state.body = { to: target ? 'p2' : 'p1' }
+      mocks.requireProjectRole.mockImplementation(byId(target ? [project, target] : [project]))
+      const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
+      await expect(handler(event)).rejects.toMatchObject({ statusCode: status })
+      expect(mocks.transferBetweenProjects).not.toHaveBeenCalled()
+    })
+
+    it('to a project the caller cannot open fails with the access error', async () => {
+      state.body = { to: 'p9' }
+      mocks.requireProjectRole.mockImplementation(byId([project]))
+      const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
+      await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 })
+      expect(mocks.transferBetweenProjects).not.toHaveBeenCalled()
+    })
+
+    it('the preview checks the target and returns the plan', async () => {
+      state.query = { to: 'p2' }
+      mocks.requireProjectRole.mockImplementation(byId([project, other]))
+      mocks.previewProjectMove.mockResolvedValue({ droppedLabels: ['ui'] })
+      const handler = await route('projects/[projectId]/[taskRef]/transfer.get')
+      await expect(handler(event)).resolves.toMatchObject({ data: { droppedLabels: ['ui'] } })
+      expect(mocks.previewProjectMove).toHaveBeenCalledWith('p1', 't3', other, 'u1')
+    })
+
+    it('the preview of a move to personal is 400', async () => {
+      state.query = { to: 'personal' }
+      const handler = await route('projects/[projectId]/[taskRef]/transfer.get')
       await expect(handler(event)).rejects.toMatchObject({ statusCode: 400 })
-      expect(mocks.transferToPersonal).not.toHaveBeenCalled()
+      expect(mocks.previewProjectMove).not.toHaveBeenCalled()
     })
 
     it('to personal passes the caller and canManage, and publishes on both spaces', async () => {
