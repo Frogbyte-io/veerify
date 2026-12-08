@@ -38,46 +38,6 @@
       </div>
 
       <div
-        v-else-if="canManage && unanswered.length"
-        class="mb-4 space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
-        data-testid="task-github-auto-banner"
-      >
-        <p class="text-sm font-medium">Choose whether issues are imported automatically</p>
-        <p class="text-xs text-muted-foreground">
-          Open issues that come to this project and are assigned to someone who can open it can become tasks by
-          themselves. Until you choose, nothing is imported from these repositories.
-        </p>
-        <div
-          v-for="connection in unanswered"
-          :key="connection.id"
-          class="flex flex-wrap items-center justify-between gap-2"
-          :data-testid="`task-github-auto-banner-${connection.repoFullName}`"
-        >
-          <span class="text-sm">Import issues from {{ connection.repoFullName }} automatically?</span>
-          <span class="flex gap-1">
-            <Button
-              size="sm"
-              variant="outline"
-              :disabled="busy !== null"
-              data-testid="task-github-auto-banner-yes"
-              @click="setAutoImport(connection, true)"
-            >
-              Yes
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              :disabled="busy !== null"
-              data-testid="task-github-auto-banner-no"
-              @click="setAutoImport(connection, false)"
-            >
-              No
-            </Button>
-          </span>
-        </div>
-      </div>
-
-      <div
         v-if="!isLoading && !error && canManage && unshared.length"
         class="mb-4 space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
         data-testid="task-github-share-banner"
@@ -179,10 +139,10 @@
                 :key="String(choice.value)"
                 type="button"
                 :disabled="busy !== null"
-                :aria-pressed="connection.autoImport === choice.value"
+                :aria-pressed="(connection.autoImport === true) === choice.value"
                 :class="[
                   'px-2.5 py-1 text-xs transition-colors',
-                  connection.autoImport === choice.value
+                  (connection.autoImport === true) === choice.value
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 ]"
@@ -247,32 +207,9 @@
           <DialogTitle>Connect repositories</DialogTitle>
           <DialogDescription>
             Repositories the GitHub accounts connected in Workspace settings give the Veerify app access to. Pick one or
-            more.
+            more. Issues are not imported automatically; you can turn that on per repository afterwards.
           </DialogDescription>
         </DialogHeader>
-        <fieldset
-          class="space-y-2 rounded-md border p-3"
-          :disabled="busy !== null"
-          data-testid="task-github-picker-auto"
-        >
-          <legend class="px-1 text-sm font-medium">Import issues assigned to project members automatically?</legend>
-          <p v-if="!sharing" class="text-xs text-muted-foreground">
-            Applies to every repository you connect now. Open issues that come to this project and are assigned to
-            someone who can open it become tasks by themselves. You can change this later per repository.
-          </p>
-          <div class="flex gap-4">
-            <label v-for="choice in autoChoices" :key="String(choice.value)" class="flex items-center gap-2 text-sm">
-              <input
-                v-model="pickerAutoImport"
-                type="radio"
-                name="task-github-auto-import"
-                :value="choice.value"
-                :data-testid="`task-github-picker-auto-${choice.value ? 'yes' : 'no'}`"
-              />
-              {{ choice.label }}
-            </label>
-          </div>
-        </fieldset>
         <div
           v-if="sharing"
           class="flex shrink-0 flex-col gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
@@ -415,8 +352,7 @@
             <Button
               v-if="!progress"
               class="w-full sm:w-auto"
-              :disabled="busy !== null || selected.length === 0 || pickerAutoImport === null"
-              :title="pickerAutoImport === null ? 'Choose Yes or No for automatic import first' : undefined"
+              :disabled="busy !== null || selected.length === 0"
               data-testid="task-github-picker-connect"
               @click="connectSelected(false)"
             >
@@ -500,8 +436,6 @@ export default {
       sharing: null,
       /** Counts connect batches; a project switch or unmount bumps it, which stops the running batch. */
       batch: 0,
-      /** The connect dialog's answer to the auto-import question; nothing is preselected. */
-      pickerAutoImport: null,
       autoChoices: [
         { value: true, label: 'Yes' },
         { value: false, label: 'No' },
@@ -516,10 +450,6 @@ export default {
     /** Connections whose repository content may not sync yet: not public, and sharing not confirmed. */
     unshared() {
       return this.connections.filter((connection) => !connection.contentShared)
-    },
-    /** Connections made before automatic import existed, still waiting for an admin's choice. */
-    unanswered() {
-      return this.connections.filter((connection) => connection.autoImport === null)
     },
     selectedRepositories() {
       return this.repositories.filter((repo) => !repo.connected && this.selected.includes(repo.repoId))
@@ -599,7 +529,6 @@ export default {
       if (this.busy !== null) return
       this.pickerOpen = true
       this.search = ''
-      this.pickerAutoImport = null
       this.selected = []
       this.failures = {}
       this.notes = {}
@@ -638,7 +567,7 @@ export default {
      * sharing confirmation (`confirmedSharing`). Failures stay picked with their reason so the admin can retry.
      */
     async connectSelected(confirmedSharing = false) {
-      if (this.busy !== null || this.pickerAutoImport === null) return
+      if (this.busy !== null) return
       const repos = this.selectedRepositories
       if (!repos.length) return
       // Only repositories the admin saw listed in the sharing confirmation are sent with `confirmPrivate`.
@@ -650,7 +579,6 @@ export default {
       }
       const batch = ++this.batch
       const api = this.api
-      const autoImport = this.pickerAutoImport
       this.busy = 'connect'
       // Back to the list, which shows each repository's progress.
       this.sharing = null
@@ -664,7 +592,8 @@ export default {
               method: 'POST',
               body: {
                 repoId: repo.repoId,
-                autoImport,
+                // New connections start without automatic import; it is set per repository afterwards.
+                autoImport: false,
                 ...(confirmed.has(repo.repoId) ? { confirmPrivate: true } : {}),
               },
             }),
@@ -765,7 +694,8 @@ export default {
     },
 
     setAutoImport(connection, autoImport) {
-      if (connection.autoImport === autoImport) return
+      // Connections from before automatic import existed (`null`) count as off.
+      if ((connection.autoImport === true) === autoImport) return
       return this.patch(
         connection,
         { autoImport },
@@ -792,8 +722,7 @@ export default {
 
     autoImportText(connection) {
       if (connection.autoImport === true) return 'Imports issues assigned to project members automatically'
-      if (connection.autoImport === false) return 'Does not import issues automatically'
-      return 'Automatic import not chosen yet'
+      return 'Does not import issues automatically'
     },
 
     makeDefault(connection) {

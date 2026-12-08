@@ -153,8 +153,6 @@ test('an admin connects repositories from the picker, sets a label filter, moves
   // The picker lists the installation's repositories, read from (fake) GitHub, and searches them.
   await card.getByTestId('task-github-repos-connect').click()
   await expect(page.getByTestId(`task-github-picker-acme-${RUN}/api`)).toBeVisible()
-  // Automatic import is asked first, nothing preselected.
-  await page.getByTestId('task-github-picker-auto-no').check()
   await page.getByTestId('task-github-picker-search').fill('web')
   await expect(page.getByTestId(`task-github-picker-acme-${RUN}/api`)).toHaveCount(0)
   await page.getByTestId(`task-github-picker-acme-${RUN}/web`).check()
@@ -352,9 +350,8 @@ test('an admin connects several repositories at once, with one sharing confirmat
   await expect(picker('api')).toBeChecked()
   await expect(page.getByTestId('task-github-picker-count')).toHaveText('3 selected')
   await expect(connect).toHaveText('Connect 3 repositories')
-  // Automatic import is still unanswered.
-  await expect(connect).toBeDisabled()
-  await page.getByTestId('task-github-picker-auto-no').check()
+  // No automatic-import question: a selection is enough.
+  await expect(page.getByTestId('task-github-picker-auto-no')).toHaveCount(0)
   await expect(connect).toBeEnabled()
   await page.screenshot({ path: test.info().outputPath('connect-repositories-phone.png') })
 
@@ -379,7 +376,7 @@ test('an admin connects several repositories at once, with one sharing confirmat
     await expect(card.getByTestId(`task-github-repo-${batchOwner}/${name}`)).toBeVisible()
   }
   await expect(connect).toHaveCount(0)
-  // Only the confirmed private and internal repositories are sent with the confirmation.
+  // Only the confirmed private and internal repositories are sent with the confirmation; automatic import is off.
   // In the picker's order, which is GitHub's.
   expect([...bodies].sort((a, b) => a.repoId - b.repoId)).toEqual([
     { repoId: batchRepo.web, autoImport: false, confirmPrivate: true },
@@ -407,7 +404,6 @@ test('an admin connects several repositories at once, with one sharing confirmat
   await card.getByTestId('task-github-repos-connect').click()
   await expect(page.getByTestId(`task-github-picker-row-${batchOwner}/web`)).toContainText('Connected')
   await expect(picker('web')).toHaveCount(0)
-  await page.getByTestId('task-github-picker-auto-yes').check()
   await picker('docs').check()
   await page.getByTestId('task-github-picker-search').fill('sdk')
   await picker('sdk').check()
@@ -447,7 +443,6 @@ test('leaving the page during a batch stops it before the next repository', asyn
     if (route.request().method() === 'POST') await held
     await route.continue()
   })
-  await page.getByTestId('task-github-picker-auto-no').check()
   await page.getByTestId(`task-github-picker-${batchOwner}/cli`).check()
   await page.getByTestId(`task-github-picker-${batchOwner}/app`).check()
   await page.getByTestId('task-github-picker-connect').click()
@@ -481,7 +476,6 @@ test('Stop ends a batch after the current repository; one connected meanwhile is
   const picker = (name: string) => page.getByTestId(`task-github-picker-${batchOwner}/${name}`)
 
   // Another admin connects lib (auto-import on) after this picker loaded.
-  await page.getByTestId('task-github-picker-auto-no').check()
   await picker('lib').check()
   await picker('ops').check()
   await picker('zen').check()

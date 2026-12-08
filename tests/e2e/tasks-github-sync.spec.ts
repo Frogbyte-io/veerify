@@ -172,20 +172,20 @@ test('connecting asks about auto-import; assigned issues appear, close and break
   await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
   await card.getByTestId('task-github-repos-connect').click()
   const connect = page.getByTestId('task-github-picker-connect')
-  await page.getByTestId(`task-github-picker-${repo.web.full_name}`).check()
+  // The dialog asks nothing about automatic import: a selection is enough.
   await expect(connect).toBeDisabled()
-  await expect(page.getByTestId('task-github-picker-auto-yes')).not.toBeChecked()
-  await expect(page.getByTestId('task-github-picker-auto-no')).not.toBeChecked()
-  await page.getByTestId('task-github-picker-auto-yes').check()
+  await expect(page.getByTestId('task-github-picker-auto-yes')).toHaveCount(0)
+  await page.getByTestId(`task-github-picker-${repo.web.full_name}`).check()
   await expect(connect).toBeEnabled()
   await connect.click()
+  // New connections start with automatic import off; it is turned on per repository in the card.
   const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
+  await expect(web.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true')
+  await web.getByTestId('task-github-repo-auto-yes').click()
   await expect(web.getByTestId('task-github-repo-auto-yes')).toHaveAttribute('aria-pressed', 'true')
-  await expect(card.getByTestId('task-github-auto-banner')).toHaveCount(0)
 
   // A private repository connects only after confirming that its issues become visible to the whole project.
   await card.getByTestId('task-github-repos-connect').click()
-  await page.getByTestId('task-github-picker-auto-no').check()
   await page.getByTestId(`task-github-picker-${repo.secret.full_name}`).check()
   await page.getByTestId('task-github-picker-connect').click()
   await expect(page.getByTestId('task-github-picker-share')).toContainText(
@@ -271,9 +271,11 @@ test('a link whose repository lost access shows Not syncing', async ({ page }) =
   await expect(page.getByTestId('task-github-sync')).toHaveText('Synced with GitHub.', { timeout: 90_000 })
 })
 
-test('connections made before auto-import get a banner; the answer decides what is imported', async ({ page }) => {
+test('connections made before auto-import count as off until the per-repository switch turns it on', async ({
+  page,
+}) => {
   test.skip(!projectId, 'Needs the project from the first test')
-  // Two connections as Stage 06B left them: no answer yet.
+  // Two connections as Stage 06B left them: no answer.
   const [installation] = await db
     .select({ id: githubInstallation.id })
     .from(githubInstallation)
@@ -290,24 +292,21 @@ test('connections made before auto-import get a banner; the answer decides what 
   )
   await login(page)
 
-  // Unanswered: nothing is imported.
+  // No answer: nothing is imported.
   const early = issue()
   await deliver(page.request, 'issues', { action: 'opened', issue: early, repository: repo.yes, sender })
   expect(await taskKeyOf(early.node_id)).toBeNull()
 
+  // No banner asks about it; the card shows them as off, and an admin turns one on.
   await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
-  const banner = page.getByTestId('task-github-auto-banner')
-  await expect(banner).toBeVisible({ timeout: 90_000 })
-  await banner
-    .getByTestId(`task-github-auto-banner-${repo.yes.full_name}`)
-    .getByTestId('task-github-auto-banner-yes')
-    .click()
-  await expect(banner.getByTestId(`task-github-auto-banner-${repo.yes.full_name}`)).toHaveCount(0)
-  await banner
-    .getByTestId(`task-github-auto-banner-${repo.no.full_name}`)
-    .getByTestId('task-github-auto-banner-no')
-    .click()
-  await expect(banner).toHaveCount(0)
+  const card = page.getByTestId('task-github-repos')
+  const yesRow = card.getByTestId(`task-github-repo-${repo.yes.full_name}`)
+  await expect(yesRow.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true', {
+    timeout: 90_000,
+  })
+  await expect(page.getByTestId('task-github-auto-banner')).toHaveCount(0)
+  await yesRow.getByTestId('task-github-repo-auto-yes').click()
+  await expect(yesRow.getByTestId('task-github-repo-auto-yes')).toHaveAttribute('aria-pressed', 'true')
 
   // Their visibility is unknown (no delivery said yet): nothing syncs until an admin confirms sharing.
   const share = page.getByTestId('task-github-share-banner')
@@ -317,6 +316,12 @@ test('connections made before auto-import get a banner; the answer decides what 
     .getByTestId('task-github-share-banner-confirm')
     .click()
   await expect(share.getByTestId(`task-github-share-banner-${repo.yes.full_name}`)).toHaveCount(0)
+  // Shared too, so only the missing answer keeps its issues out.
+  await share
+    .getByTestId(`task-github-share-banner-${repo.no.full_name}`)
+    .getByTestId('task-github-share-banner-confirm')
+    .click()
+  await expect(share).toHaveCount(0)
   const answers = await db
     .select({ repoId: githubRepoConnection.repoId, autoImport: githubRepoConnection.autoImport })
     .from(githubRepoConnection)
@@ -328,7 +333,7 @@ test('connections made before auto-import get a banner; the answer decides what 
     )
   expect(Object.fromEntries(answers.map((item) => [item.repoId, item.autoImport]))).toEqual({
     [repo.yes.id]: true,
-    [repo.no.id]: false,
+    [repo.no.id]: null,
   })
 
   const yes = issue()
@@ -339,7 +344,7 @@ test('connections made before auto-import get a banner; the answer decides what 
   expect(await taskKeyOf(no.node_id)).toBeNull()
 })
 
-test('a project member sees the auto-import choice read-only and no banner', async ({ browser }) => {
+test('a project member sees the auto-import choice read-only', async ({ browser }) => {
   test.skip(!projectId || !member, 'Needs the project and member from the first test')
   await db
     .update(githubRepoConnection)
@@ -362,8 +367,7 @@ test('a project member sees the auto-import choice read-only and no banner', asy
     )
     await expect(
       card.getByTestId(`task-github-repo-${repo.no.full_name}`).getByTestId('task-github-repo-auto')
-    ).toHaveText('Automatic import not chosen yet')
-    await expect(card.getByTestId('task-github-auto-banner')).toHaveCount(0)
+    ).toHaveText('Does not import issues automatically')
     await expect(card.getByTestId('task-github-repo-auto-yes')).toHaveCount(0)
   } finally {
     await context.close()
