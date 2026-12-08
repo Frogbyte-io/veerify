@@ -141,7 +141,9 @@ interface GitHubSearchResponse {
 
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
-  await requireRateLimit(event, rateLimits.standard)
+  // Named so it stays at 60/min instead of the read bucket: each call can spend the linked
+  // credential's shared GitHub quota.
+  await requireRateLimit(event, { ...rateLimits.standard, identifier: 'github-issues' })
 
   const { projectId, repo, query, state, page, per_page } = validateQuery(event, searchIssuesQuerySchema)
   const { owner, repo: repoName } = parseRepoFullName(repo)
