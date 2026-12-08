@@ -81,11 +81,11 @@ jobs:
       # The E2E job (push only) serves this build instead of building again.
       # Tarred so permissions and symlinks survive, and because .output is a hidden path.
       - name: Pack build output
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        if: github.event_name == 'push'
         run: tar -cf build-output.tar .output
 
       - name: Upload build output
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: build-output
@@ -95,7 +95,7 @@ jobs:
 
   e2e:
     name: E2E (Playwright)
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    if: github.event_name == 'push'
     needs: build
     # Pinned: ubuntu-latest is 26.04, where Playwright 1.58 cannot install chromium.
     runs-on: ubuntu-24.04
