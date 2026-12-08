@@ -20,6 +20,11 @@
                   task.title
                 }}</NuxtLink>
               </td>
+              <td v-if="showLabels" class="px-4 py-2">
+                <div class="flex flex-wrap gap-1">
+                  <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
+                </div>
+              </td>
               <td v-if="showProject" class="whitespace-nowrap px-4 py-2 text-muted-foreground">
                 {{ projectLabel(task) }}
               </td>
@@ -50,6 +55,8 @@ export default {
     groups: { type: Array, required: true },
     projects: { type: Array, default: () => [] },
     showProject: { type: Boolean, default: false },
+    // Each row's label chips (the project list grouped by label).
+    showLabels: { type: Boolean, default: false },
   },
   methods: {
     link(task) {

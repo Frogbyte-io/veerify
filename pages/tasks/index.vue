@@ -253,7 +253,7 @@
         <p v-if="!sortedTasks.length" class="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
           {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
         </p>
-        <TaskGroupedList v-else :groups="labelGroups" />
+        <TaskGroupedList v-else :groups="labelGroups" show-labels />
       </div>
 
       <!-- List -->
