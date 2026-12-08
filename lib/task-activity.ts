@@ -1,3 +1,4 @@
+import { describeRecurrence, parseRecurrence, sameRecurrence } from '~/lib/task-recurrence'
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, TASK_TYPE_LABELS } from '~/lib/tasks'
 
 /** What the task activity log records (`task_activity.kind`). */
@@ -10,11 +11,13 @@ export const TASK_ACTIVITY_KINDS = [
   'title_changed',
   'epic_changed',
   'dates_changed',
+  'recurrence_changed',
   'feedback_linked',
   'feedback_unlinked',
   'comment_deleted',
   'moved_to_project',
   'moved_to_personal',
+  'inbox_unlinked',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -30,9 +33,14 @@ export type TaskSnapshot = {
   /** Calendar dates `YYYY-MM-DD`; absent counts as no date. */
   startDate?: string | null
   dueDate?: string | null
+  /** The repeat rule as stored; absent counts as none. */
+  recurrence?: unknown
 }
 
-const FIELD_KINDS: [keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate'>, TaskActivityKind][] = [
+const FIELD_KINDS: [
+  keyof Omit<TaskSnapshot, 'assigneeIds' | 'startDate' | 'dueDate' | 'recurrence'>,
+  TaskActivityKind,
+][] = [
   ['title', 'title_changed'],
   ['status', 'status_changed'],
   ['type', 'type_changed'],
@@ -57,6 +65,11 @@ export function diffTaskActivity(before: TaskSnapshot, after: TaskSnapshot): Tas
   const to = dates(after)
   if (from.startDate !== to.startDate || from.dueDate !== to.dueDate) {
     entries.push({ kind: 'dates_changed', data: { from, to } })
+  }
+  const ruleBefore = parseRecurrence(before.recurrence)
+  const ruleAfter = parseRecurrence(after.recurrence)
+  if (!sameRecurrence(ruleBefore, ruleAfter)) {
+    entries.push({ kind: 'recurrence_changed', data: { from: ruleBefore, to: ruleAfter } })
   }
   return entries
 }
@@ -102,7 +115,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
   const { from, to, title } = entry.data
   switch (entry.kind) {
     case 'created':
-      return 'created the task'
+      return from ? `created it as the next occurrence of ${String(from)}` : 'created the task'
     case 'status_changed':
       return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`
     case 'priority_changed':
@@ -115,6 +128,12 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return to ? 'changed the epic' : 'removed the epic'
     case 'dates_changed':
       return describeDates(from, to)
+    case 'recurrence_changed': {
+      const rule = parseRecurrence(to)
+      if (!rule) return 'stopped it repeating'
+      const text = describeRecurrence(rule)
+      return `set it to repeat ${text.charAt(0).toLowerCase()}${text.slice(1)}`
+    }
     case 'assignees_changed': {
       const added = people(entry.data.added, name)
       const removed = people(entry.data.removed, name)
@@ -130,6 +149,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `moved it to ${String(to)}`
     case 'moved_to_personal':
       return `moved it to personal tasks as ${String(to)}`
+    case 'inbox_unlinked':
+      return 'unlinked its Inbox conversation when it moved into this project'
     default:
       return 'changed the task'
   }

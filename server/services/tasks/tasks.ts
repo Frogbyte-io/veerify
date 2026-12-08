@@ -21,6 +21,7 @@ import {
 import { db } from '~/server/database/drizzle'
 import { organization, user } from '~/server/database/schema/auth'
 import { project } from '~/server/database/schema/feedback'
+import { conversation } from '~/server/database/schema/support'
 import {
   epic,
   task,
@@ -31,6 +32,7 @@ import {
 } from '~/server/database/schema/tasks'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
+import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import {
   formatEpicKey,
@@ -57,6 +59,7 @@ import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
 import { addTaskFollowers } from './followers'
+import { createNextOccurrence } from './recurrence'
 import { linkTaskFeedback } from './feedback-links'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
@@ -88,6 +91,12 @@ export type TaskDto = {
   startDate: string | null
   /** Calendar date `YYYY-MM-DD`, on or after `startDate`; or null. */
   dueDate: string | null
+  /** Repeat rule; a new occurrence is created when the task is completed. */
+  recurrence: TaskRecurrence | null
+  /** The occurrence this task was created from. */
+  previousTaskId: string | null
+  /** The Inbox conversation the task was created from. */
+  inboxConversationId: string | null
   assignees: { id: string; name: string; image: string | null }[]
   epicId: string | null
   epic: { id: string; key: string; title: string } | null
@@ -159,6 +168,23 @@ async function assertAssignable(projectId: string, assigneeIds: string[] | undef
   }
 }
 
+/** A conversation to link must still exist; held (`for share`) until the task is stored. */
+async function assertLiveConversation(tx: Tx, conversationId: string | undefined) {
+  if (!conversationId) return
+  const [row] = await tx
+    .select({ id: conversation.id })
+    .from(conversation)
+    .where(and(eq(conversation.id, conversationId), isNull(conversation.deletedAt)))
+    .for('share')
+  if (!row) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Conversation not found'),
+    })
+  }
+}
+
 async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | null | undefined) {
   if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
 }
@@ -173,6 +199,7 @@ function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
     assigneeIds,
     startDate: row.startDate,
     dueDate: row.dueDate,
+    recurrence: row.recurrence,
   }
 }
 
@@ -221,6 +248,9 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     position: row.position,
     startDate: row.startDate ?? null,
     dueDate: row.dueDate ?? null,
+    recurrence: parseRecurrence(row.recurrence),
+    previousTaskId: row.previousTaskId ?? null,
+    inboxConversationId: row.inboxConversationId ?? null,
     assignees: assignees
       .filter((assignee) => assignee.taskId === row.id)
       .map(({ id, name, image }) => ({ id, name, image })),
@@ -286,6 +316,7 @@ export async function createTaskDetailed(
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
     await assertProjectEpic(tx, project.id, input.epicId)
+    await assertLiveConversation(tx, input.inboxConversationId)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
     const [inserted] = await tx
@@ -300,6 +331,8 @@ export async function createTaskDetailed(
         epicId: input.epicId ?? null,
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
+        recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
+        inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -322,6 +355,10 @@ export async function createTaskDetailed(
         body: inserted!.description,
       })
     }
+    // Created in Done counts as completed: a recurring task starts its next occurrence.
+    if (inserted!.status === 'done') {
+      await startNextOccurrence(tx, { kind: 'project', projectId: project.id }, inserted!, actorUserId)
+    }
     return inserted!
   })
 
@@ -337,6 +374,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
   const status = input.status ?? 'backlog'
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
+    await assertLiveConversation(tx, input.inboxConversationId)
     const number = await allocatePersonalTaskNumber(tx, userId)
     const position = positionBetween(await lastPosition(tx, space, status), null)
     const [inserted] = await tx
@@ -350,6 +388,8 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
         priority: input.priority ?? 'none',
         startDate: input.startDate ?? null,
         dueDate: input.dueDate ?? null,
+        recurrence: input.recurrence ? anchorRecurrence(input.recurrence, input.dueDate ?? null) : null,
+        inboxConversationId: input.inboxConversationId ?? null,
         title: input.title,
         description: input.description ?? '',
         position,
@@ -360,6 +400,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
     await recordTaskActivity(tx, inserted!.id, userId, [{ kind: 'created', data: {} }])
     // The owner follows, so the task keeps them informed once it moves into a project.
     await addTaskFollowers(tx, inserted!.id, [userId])
+    if (inserted!.status === 'done') await startNextOccurrence(tx, space, inserted!, userId)
     return inserted!
   })
   return taskToDto(space, row)
@@ -466,6 +507,7 @@ export async function updateTask(
       .update(task)
       .set({
         ...fields,
+        ...recurrenceUpdate(existing, fields),
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
         // A card patched into another column goes to its end; reordering is the move endpoint's job.
         ...(fields.status && fields.status !== existing.status
@@ -506,6 +548,8 @@ export async function updateTask(
         previousBody: existing.description,
       })
     }
+    // Last, so the next occurrence copies the assignees and followers this same write set.
+    if (changed.status && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     return updated!
   })
 
@@ -573,6 +617,7 @@ export async function moveTaskDetailed(
       .where(eq(task.id, taskId))
       .returning()
     statusChanged = existing.status !== input.status
+    if (statusChanged && input.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     if (statusChanged) {
       await recordTaskActivity(tx, taskId, actorUserId, [
         { kind: 'status_changed', data: { from: existing.status, to: input.status } },
@@ -582,6 +627,44 @@ export async function moveTaskDetailed(
   })
 
   return { task: await taskToDto(space, row), statusChanged }
+}
+
+/**
+ * The stored rule after a patch: a new rule, or a due date the user changed, sets a monthly rule's anchor day from
+ * the due date (`anchorRecurrence`); a patch touching neither leaves the rule alone.
+ */
+function recurrenceUpdate(
+  existing: TaskRow,
+  fields: { recurrence?: TaskRecurrence | null; dueDate?: string | null }
+): { recurrence?: TaskRecurrence | null } {
+  const dueDate = fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
+  const rule = parseRecurrence(existing.recurrence)
+  if (fields.recurrence !== undefined) {
+    // The same rule resent with an unchanged due date keeps its anchor (a 31st series stays on the 31st in February).
+    const next = fields.recurrence
+    const same =
+      next &&
+      rule &&
+      dueDate === existing.dueDate &&
+      next.freq === rule.freq &&
+      next.interval === rule.interval &&
+      next.fromCompletion === rule.fromCompletion &&
+      next.weekdays.join() === rule.weekdays.join()
+    if (same) return { recurrence: rule }
+    return { recurrence: fields.recurrence ? anchorRecurrence(fields.recurrence, dueDate) : null }
+  }
+  // Only a due date that actually changes moves the anchor: resending 28 Feb keeps a 31st series on the 31st.
+  if (fields.dueDate && fields.dueDate !== existing.dueDate && rule?.freq === 'monthly') {
+    return { recurrence: anchorRecurrence(rule, fields.dueDate) }
+  }
+  return {}
+}
+
+/** A recurring task just moved into Done: its next occurrence goes to the end of Todo in the same space. */
+async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
+  if (!completed.recurrence) return
+  const position = positionBetween(await lastPosition(tx, space, 'todo'), null)
+  await createNextOccurrence(tx, completed, { actorUserId, position })
 }
 
 export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {
@@ -609,6 +692,8 @@ export type AcrossFilters = {
   /** A due bucket, measured from `today` (the viewer's calendar date). */
   due?: DueFilter
   today?: string
+  /** Tasks created from this Inbox conversation. */
+  inboxConversationId?: string
 }
 
 /**
@@ -642,6 +727,7 @@ export async function listTasksAcross(params: {
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))
   conditions.push(...dueConditions(filters.due, filters.today))
+  if (filters.inboxConversationId) conditions.push(eq(task.inboxConversationId, filters.inboxConversationId))
   if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
   else if (filters.assignee === 'none') {
     conditions.push(

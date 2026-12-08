@@ -872,7 +872,7 @@ export const openapiPaths = {
       "tags": [
         "Internal"
       ],
-      "summary": "Send due-date reminders for tasks",
+      "summary": "Send due-date and custom reminders for tasks",
       "operationId": "cronTasksDueReminders",
       "responses": {
         "200": {
@@ -15529,6 +15529,48 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/support/conversations/{id}/tasks": {
+    "get": {
+      "tags": [
+        "Support"
+      ],
+      "summary": "Tasks created from a conversation",
+      "description": "The tasks linked to this Inbox conversation that the caller can open: tasks of projects they can open with Tasks on, and their own personal tasks (never anyone else's). `createIn` is the conversation's project when the caller can create tasks there, else null (a new task then goes to their personal tasks). Requires access to the conversation's inbox. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listConversationTasks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks, createIn }`: tasks (as the task list returns them, newest update first, at most 100) and `createIn` ({ id, name } or null)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this conversation's inbox"
+        },
+        "404": {
+          "description": "Conversation not found"
+        }
+      }
+    }
+  },
   "/api/support/conversations/combined": {
     "get": {
       "tags": [
@@ -18135,7 +18177,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Create a task",
-      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. With `projectId` = `personal` it creates a personal task (`ME-12`) visible only to the caller, without assignees, epic, feedback link or mentions. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Creates a task with the project's next key (e.g. VEER-31) at the bottom of its status column. Assignees must be able to open the project and are notified, as are people mentioned in the description as `@[Name](user:<id>)`. Any project member; the Tasks tool must be on. With `projectId` = `personal` it creates a personal task (`ME-12`) visible only to the caller, without assignees, epic, feedback link or mentions. `inboxConversationId` links an Inbox conversation the caller can open (403/404 otherwise); a project task only one of that same project (400 otherwise). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTask",
       "security": [
         {
@@ -18232,9 +18274,51 @@ export const openapiPaths = {
                   "nullable": true,
                   "description": "Calendar date YYYY-MM-DD, on or after startDate; null clears it"
                 },
+                "recurrence": {
+                  "type": "object",
+                  "nullable": true,
+                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules counted from the due date keep its day of month (returned as monthDay, clamped in short months; set from the due date, not sent); after-done monthly rules take the completion date's day. null stops repeating.",
+                  "required": [
+                    "freq"
+                  ],
+                  "properties": {
+                    "freq": {
+                      "type": "string",
+                      "enum": [
+                        "daily",
+                        "weekly",
+                        "monthly"
+                      ]
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99,
+                      "default": 1
+                    },
+                    "weekdays": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6
+                      },
+                      "maxItems": 7,
+                      "description": "Weekly only: 0 = Sunday ... 6 = Saturday"
+                    },
+                    "fromCompletion": {
+                      "type": "boolean",
+                      "description": "Count from the completion date instead of the due date"
+                    }
+                  }
+                },
                 "feedbackId": {
                   "type": "string",
                   "description": "Links the new task to this feedback post of the project"
+                },
+                "inboxConversationId": {
+                  "type": "string",
+                  "description": "Links the new task to this Inbox conversation, which the caller must be able to open; a project task only to a conversation of the same project"
                 }
               }
             }
@@ -18467,6 +18551,44 @@ export const openapiPaths = {
                   "format": "date",
                   "nullable": true,
                   "description": "Calendar date YYYY-MM-DD, on or after startDate; null clears it"
+                },
+                "recurrence": {
+                  "type": "object",
+                  "nullable": true,
+                  "description": "Repeat rule; when the task is completed the next occurrence is created in Todo with the next due date. Monthly rules counted from the due date keep its day of month (returned as monthDay, clamped in short months; set from the due date, not sent); after-done monthly rules take the completion date's day. null stops repeating.",
+                  "required": [
+                    "freq"
+                  ],
+                  "properties": {
+                    "freq": {
+                      "type": "string",
+                      "enum": [
+                        "daily",
+                        "weekly",
+                        "monthly"
+                      ]
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 99,
+                      "default": 1
+                    },
+                    "weekdays": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 6
+                      },
+                      "maxItems": 7,
+                      "description": "Weekly only: 0 = Sunday ... 6 = Saturday"
+                    },
+                    "fromCompletion": {
+                      "type": "boolean",
+                      "description": "Count from the completion date instead of the due date"
+                    }
+                  }
                 }
               }
             }
@@ -19494,6 +19616,191 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/reminders": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List my reminders on a task",
+      "description": "The caller's own pending reminders on the task (nobody sees anyone else's), soonest first. Any project member (or the owner of a personal task); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskReminders",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of reminders: id, remindAt (ISO instant)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Remind me about a task",
+      "description": "Adds a reminder for the caller at `remindAt` (in the future; at most 20 pending per person and task). The reminder job sends it as an in-app notification within about 5 minutes of that time, unless the task is Done or deleted by then. Any project member (or the owner of a personal task); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskReminder",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "remindAt"
+              ],
+              "properties": {
+                "remindAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "ISO date and time with offset"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The reminder: id, remindAt"
+        },
+        "400": {
+          "description": "Validation failed, a time in the past, or too many reminders"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or reminder not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/reminders/{reminderId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete my reminder",
+      "description": "Removes one of the caller's pending reminders on the task. Any project member (or the owner of a personal task); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskReminder",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "path",
+          "name": "reminderId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or reminder not found"
         }
       }
     }

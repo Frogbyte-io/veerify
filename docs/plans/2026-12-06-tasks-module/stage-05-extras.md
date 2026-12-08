@@ -67,8 +67,9 @@ tasks; Inbox conversation; Notifications). Base: the stage 01–04 plans.
   (for `due`), `remind_at`, `sent_at`, `created_at`; unique `(task_id, user_id, due_date)` for `kind = 'due'`):
   - A due reminder goes to each assignee of a project task (who can still open the project, with Tasks on) and to
     the owner of a personal task, on the due date in their timezone, at their reminder hour (default 09:00). Done or
-    deleted tasks never remind. Unassigned project tasks remind nobody (**open question 1**).
-  - The job `tasks:due-reminders` runs every 15 minutes (`*/15 * * * *`, plus `/api/cron/tasks-due-reminders` for
+    deleted tasks never remind. Unassigned project tasks remind nobody in 05A; from 05B they remind their followers (**question 1, decided**).
+  - The job `tasks:due-reminders` runs every 15 minutes in 05A (`*/15 * * * *`) and every 5 from 05B, for custom
+    reminders (`*/5 * * * *`, plus `/api/cron/tasks-due-reminders` for
     external schedulers, like the other jobs). It reads open tasks due within a day of the UTC date, and for each
     recipient whose local date is the due date and whose local hour has reached their reminder hour, opens one
     transaction that takes the task's space lock, re-reads the task (same space, not Done or deleted, same due
@@ -81,17 +82,17 @@ nothing`) and the notification together; realtime and push go out after the comm
     "VEER-3 is due today", the task title as body, a link with `?project=` for project tasks. Web push follows.
   - **Reminder hour and timezone:** Settings → Notifications gets an hour select (`taskReminderHour`, 0–23) next to the
     toggle. The timezone (`taskReminderTimeZone`) is the browser's, sent once per app load by the Tasks pages and the
-    notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**open question 2**). Without a recorded timezone, UTC.
+    notification settings page (so it follows the user when they travel), and shown read-only under the hour select. No timezone picker (**question 2, decided**). Without a recorded timezone, UTC.
 - **Migration:** one migration `0086` with `task_follower` and `task_reminder`. Existing tasks get no follower rows
   (nobody followed before this stage); new activity fills them.
 
-## Open questions (picked the simplest option; confirm or change)
+## Questions (decided 2026-12-07)
 
-1. **Who gets the default due-date reminder?** Picked: assignees, or the owner of a personal task. Unassigned project
-   tasks remind nobody, and followers get no due reminder. Alternatives: remind the creator when nobody is assigned;
-   remind followers too.
-2. **Timezone for reminders.** Picked: the browser timezone last seen on a Tasks page or in notification settings,
-   shown read-only. Alternative: an explicit timezone picker in Settings → Notifications (or a workspace timezone).
+1. **Who gets the default due-date reminder?** Decided: an assigned project task reminds only its assignees; a project
+   task with no assignee reminds its followers (once per person and due date, eligibility and access re-checked
+   under the space lock at claim time); a personal task reminds only its owner. Built in 05B.
+2. **Timezone for reminders.** Decided: the browser timezone last seen on a Tasks page or in notification settings,
+   shown read-only; no picker.
 
 ## Global Constraints
 
@@ -200,21 +201,61 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
 
 ---
 
-# Part 05B — recurrence, custom reminders, task from Inbox (next PR, stacked on 05A)
+# Part 05B — recurrence, custom reminders, task from Inbox (`agent/TASKS-05B-recurrence-inbox`, stacked on 05A)
 
-Written against the 05A code; refine file details when 05B starts.
+## 05B decisions (builder's call, recorded here)
 
-- **Recurrence.** `task.recurrence` jsonb `{ freq: 'daily' | 'weekly' | 'monthly', interval: 1..99, weekdays?: 0..6[],
-fromCompletion?: boolean }` and `task.previous_task_id`. Needs a due date (or uses today). When a task moves into
-  Done (PATCH or board move), inside the same transaction, the next occurrence is created in Todo with the next due
-  date (from the due date, or from the completion date for `fromCompletion`), the start date shifted by the same
-  amount, the same type, priority, epic, assignees, followers and recurrence, and `previous_task_id` set; the old
-  task keeps its rule but no longer repeats (moving it out of Done and back never creates a second occurrence — the
-  next occurrence is found by `previous_task_id`). GitHub links are never copied. Activity `recurrence_changed` and
-  "Created from VEER-12". Repeat selects in quick-create and on the task page.
-- **Custom reminders.** `task_reminder` rows with `kind = 'custom'` and a `remind_at` the user picks on the task
-  page ("Remind me" with date and time, listed with delete); only for themselves; the 05A job sends due ones once.
-- **Task from Inbox.** `task.inbox_conversation_id` (FK, set null). "Create task" on a conversation opens quick-create
-  with the subject as title, the conversation's project (or Personal when the conversation has none or Tasks is
-  off), and links it. The conversation shows its linked tasks; the task page shows the conversation (for people who
-  can open it).
+- **One migration `0087`:** `task.recurrence` (jsonb, null = does not repeat), `task.previous_task_id` (FK to `task`,
+  set null) with a **unique** index, `task.inbox_conversation_id` (FK to `conversation`, set null) with an index, and
+  the pending-reminder index on `task_reminder (remind_at) where sent_at is null` for the custom-reminder query.
+- **Repeat rules** (`lib/task-recurrence.ts`): `{ freq: daily | weekly | monthly, interval: 1..99, weekdays: 0..6[]
+(weekly only, Monday-based weeks), fromCompletion: boolean }`. Monthly rules keep their day of month
+  (question 3, decided): the rule stores `monthDay`, set by the server from the due date when the rule is set or the
+  user moves the due date (never sent by the client, and not logged as a rule change), carried to every occurrence and
+  clamped per month only: 31 Jan → 28 Feb (29 in a leap year) → 31 Mar. "After done" rules count from the completion
+  day instead.
+- **Next occurrence** (`server/services/tasks/recurrence.ts`), in the transaction that moves a task into Done (PATCH or
+  board move), under the space lock the write already holds:
+  - The due date moves on from the due date, or from the completion date for "after done" rules and tasks without
+    a due date. The completion date is the completing user's calendar date in their reminder timezone (UTC when
+    none is recorded). A start date keeps its distance to the due date.
+  - It copies the space, type, priority, title, description, epic, assignees, followers and the rule, starts in Todo
+    at the end of the column, gets the next key and records `created` with `fromKey`. Mentions in the copied
+    description are restored without notifications; nobody is notified about the new occurrence (it shows through
+    `tasks.changed`).
+  - **At most one next occurrence per task:** the unique index on `previous_task_id` plus an existence check under the
+    lock. Moving a task out of Done and back, two completions racing, or a completion racing a board move never
+    create a second one (`on conflict do nothing`). A deleted next occurrence is not re-created.
+  - Changing the rule records `recurrence_changed`. Personal tasks repeat too. No GitHub fields exist yet to skip.
+- **Custom reminders:** "Remind me" on the task page takes a local date and time (sent as an ISO instant). Only for
+  yourself, in the future, at most 20 pending per person and task; listed with delete. Notification type
+  `task_reminder` ("Reminder: VEER-3"), not gated by the due-date toggle (you asked for it), still off with
+  "in-app notifications" off. The reminder job, now every 5 minutes so custom reminders arrive close to their time, also sends
+  due custom reminders, oldest first (the pending index),
+  each in one transaction that locks the task's space, re-reads the reminder (`for update`, still unsent) and the
+  live task, re-checks Tasks on and the recipient's access, then marks it sent and inserts the notification
+  together; realtime and push after the commit. A reminder whose task is Done or deleted, or whose recipient lost
+  access, is marked sent without a notification (it never fires later). Moving a task to personal deletes other
+  people's pending reminders.
+- **Personal task patches** never take `inboxConversationId` (create-only, like project tasks), so a link always
+  went through the conversation access check.
+- **Task from Inbox:**
+  - `inboxConversationId` on task create (like `feedbackId`): the caller must open the conversation
+    (`requireConversationAccess`). A project task may link only a conversation of that same project (the task route
+    already requires opening the project with Tasks on), so its content only lands where Tasks is on and the creator
+    has access; a personal task may link any conversation the caller can open. Create-only (not patchable).
+  - The conversation's Details panel gets a Tasks section: its linked tasks the viewer can open (tasks of projects
+    they open with Tasks on, and their own personal ones) and "Create task", which opens quick-create defaulting to
+    the conversation's project when the viewer can create tasks there, else Personal. The subject is offered as the
+    title only while Personal is selected (project members may not open the Inbox).
+  - The task page shows the linked conversation (subject, link to the Inbox) only when the viewer can open it.
+
+- **Due reminders for unassigned tasks (question 1, decided):** a project task with no assignee reminds its followers
+  on the due date. The scan picks assignees, or followers when there are none; the claim re-reads both under the space
+  lock (a task assigned after the scan reminds only its assignees; an unassigned one only people still following) and
+  re-checks the follower's access.
+
+## Questions (05B, decided 2026-12-07)
+
+3. **Monthly repeats** keep their original day of month (stored anchor day, clamped per month).
+4. **No notification** when the next occurrence is created; it appears on boards through `tasks.changed`.

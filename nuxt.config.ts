@@ -88,10 +88,11 @@ export default defineNuxtConfig({
         'support:sending-domains-poll',
         'support:sla-breach',
         'marketing:review-requests',
+        'tasks:due-reminders',
       ],
       // Marketing Hub (docs/plans/2026-10-09-marketing-hub)
       '*/10 * * * *': ['marketing:competitors-check', 'domains:status-refresh'],
-      '*/15 * * * *': ['example:ping', 'device-login:cleanup', 'tasks:due-reminders'],
+      '*/15 * * * *': ['example:ping', 'device-login:cleanup'],
       '0 * * * *': ['marketing:visibility-schedule'],
       '45 * * * *': ['support:trash-purge'],
       '25 * * * *': ['status:retention'],

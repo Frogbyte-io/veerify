@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
+import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
 import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
 import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -17,6 +18,16 @@ const calendarDate = z
     return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value)
   }, 'Not a valid date')
 
+/** A repeat rule (`lib/task-recurrence.ts`), stored in its canonical form. */
+const recurrence = z
+  .object({
+    freq: z.enum(RECURRENCE_FREQS),
+    interval: z.number().int().min(1).max(RECURRENCE_INTERVAL_MAX).optional(),
+    weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+    fromCompletion: z.boolean().optional(),
+  })
+  .transform((value) => parseRecurrence(value)!)
+
 const taskFields = {
   title: z.string().trim().min(1, 'Title is required').max(300, 'Title must be 300 characters or fewer'),
   description: z.string().max(50000, 'Description must be 50000 characters or fewer'),
@@ -27,6 +38,7 @@ const taskFields = {
   epicId: z.string().min(1).nullable(),
   startDate: calendarDate.nullable(),
   dueDate: calendarDate.nullable(),
+  recurrence: recurrence.nullable(),
 }
 
 export const TASK_DATES_ORDER_MESSAGE = 'The start date must be on or before the due date'
@@ -52,14 +64,17 @@ const createTaskObject = z.object({
   epicId: taskFields.epicId.optional(),
   startDate: taskFields.startDate.optional(),
   dueDate: taskFields.dueDate.optional(),
+  recurrence: taskFields.recurrence.optional(),
   // Links the new task to this feedback post of the same project.
   feedbackId: z.string().min(1).optional(),
+  // Links the new task to this Inbox conversation (the route checks access and, for a project task, its project).
+  inboxConversationId: z.string().min(1).optional(),
 })
 
 export const createTaskSchema = createTaskObject.superRefine(datesInOrder)
 
 export const updateTaskSchema = createTaskObject
-  .omit({ feedbackId: true })
+  .omit({ feedbackId: true, inboxConversationId: true })
   .partial()
   // Linking is its own endpoint: refuse instead of silently dropping it.
   .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
@@ -70,7 +85,11 @@ export const updateTaskSchema = createTaskObject
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
  * with 400 instead of the schema dropping them silently.
  */
-export const updatePersonalTaskSchema = createTaskObject.partial().superRefine(notEmpty).superRefine(datesInOrder)
+export const updatePersonalTaskSchema = createTaskObject
+  .omit({ inboxConversationId: true })
+  .partial()
+  .superRefine(notEmpty)
+  .superRefine(datesInOrder)
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
@@ -179,6 +198,14 @@ export const addTaskLinkSchema = z.object({
       }
     }, 'Enter an http or https URL'),
   title: z.string().trim().max(200, 'Title must be 200 characters or fewer').optional(),
+})
+
+/** A custom reminder: an instant with its offset, e.g. from a local date and time in the browser. */
+export const createTaskReminderSchema = z.object({
+  remindAt: z
+    .string()
+    .datetime({ offset: true, message: 'Use an ISO date and time' })
+    .transform((value) => new Date(value)),
 })
 
 /** A project view names its project; All projects and My tasks views belong to the active workspace. */

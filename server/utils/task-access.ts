@@ -6,6 +6,7 @@ import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { requireAuth } from './auth-middleware'
 import { requireProjectRole, type ProjectRow } from './project-access'
 import { createErrorResponse, ErrorCode } from './response'
+import { requireConversationAccess } from './support-access'
 
 function forbidden(message: string): never {
   throw createError({
@@ -54,4 +55,21 @@ export async function requireTaskSpace(event: H3Event): Promise<{
   }
   const { session, project, canManage } = await requireTasksAccess(event)
   return { session, space: project.id, project, canManage }
+}
+
+/**
+ * An Inbox conversation a new task may link: the caller must open it (404/403, via its inbox), and a project task
+ * (`projectId`, already checked for Tasks access) only links a conversation of that same project (400), so the
+ * conversation's content only lands where the creator can open Tasks, or in their own personal tasks (`null`).
+ */
+export async function requireLinkableConversation(conversationId: string, userId: string, projectId: string | null) {
+  const linked = await requireConversationAccess(conversationId, userId)
+  if (projectId && linked.projectId !== projectId) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'This conversation belongs to another project'),
+    })
+  }
+  return linked
 }

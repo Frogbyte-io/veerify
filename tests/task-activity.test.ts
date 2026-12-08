@@ -126,3 +126,22 @@ describe('describeTaskActivity moves', () => {
     )
   })
 })
+
+describe('repeat rules in the activity log', () => {
+  const base = { status: 'todo', type: 'task', priority: 'none', title: 'x', epicId: null, assigneeIds: [] }
+
+  it('records a changed rule, and not an unchanged one', async () => {
+    const { diffTaskActivity, describeTaskActivity } = await import('~/lib/task-activity')
+    const rule = { freq: 'weekly', interval: 2, weekdays: [1], fromCompletion: false, monthDay: null }
+    const entries = diffTaskActivity({ ...base, recurrence: null }, { ...base, recurrence: rule })
+    expect(entries).toEqual([{ kind: 'recurrence_changed', data: { from: null, to: rule } }])
+    expect(diffTaskActivity({ ...base, recurrence: rule }, { ...base, recurrence: { ...rule } })).toEqual([])
+    expect(describeTaskActivity(entries[0]!, () => '')).toBe('set it to repeat every 2 weeks on Mon')
+    expect(describeTaskActivity({ kind: 'recurrence_changed', data: { from: rule, to: null } }, () => '')).toBe(
+      'stopped it repeating'
+    )
+    expect(describeTaskActivity({ kind: 'created', data: { from: 'VEER-3' } }, () => '')).toBe(
+      'created it as the next occurrence of VEER-3'
+    )
+  })
+})

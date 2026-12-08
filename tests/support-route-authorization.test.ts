@@ -307,6 +307,7 @@ const conversationUpdate = (await import('~/server/api/support/conversations/[id
 const conversationFeedback = (await import('~/server/api/support/conversations/[id]/feedback.post')).default
 const conversationFeedbackSearch = (await import('~/server/api/support/conversations/[id]/feedback.get')).default
 const conversationFeedbackLink = (await import('~/server/api/support/conversations/[id]/feedback.put')).default
+const conversationTasks = (await import('~/server/api/support/conversations/[id]/tasks.get')).default
 const conversationClaim = (await import('~/server/api/support/conversations/[id]/claim.post')).default
 const conversationReadState = (await import('~/server/api/support/conversations/[id]/read-state.put')).default
 const participantCreate = (await import('~/server/api/support/conversations/[id]/participants/index.post')).default
@@ -836,6 +837,12 @@ const executableBoundaryCases: BoundaryCase[] = [
     }),
   },
   {
+    name: 'conversations/[id]/tasks.get',
+    ...boundary(conversationTasks, 'requireConversationAccess', ['conversation-1', 'user-1'], {
+      params: { id: 'conversation-1' },
+    }),
+  },
+  {
     name: 'conversations/[id]/claim.post',
     ...boundary(conversationClaim, 'requireConversationAccess', ['conversation-1', 'user-1'], {
       params: { id: 'conversation-1' },
@@ -952,7 +959,7 @@ function collectSupportRouteFiles(directory: string, prefix = ''): string[] {
 
 describe('executable support route authorization inventory', () => {
   it('invokes every authenticated support route at its intended access boundary', async () => {
-    expect(executableBoundaryCases).toHaveLength(61)
+    expect(executableBoundaryCases).toHaveLength(62)
 
     for (const route of executableBoundaryCases) {
       state.body = route.body ?? {}

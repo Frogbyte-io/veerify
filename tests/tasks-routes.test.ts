@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   updateTaskSettings: vi.fn(),
   notifyTaskAssigned: vi.fn(),
   notifyTaskFollowers: vi.fn(),
+  requireLinkableConversation: vi.fn(),
   publishTasksChanged: vi.fn(),
   requireAuth: vi.fn(),
   getProjectById: vi.fn(),
@@ -39,6 +40,7 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
 
 vi.mock('~/server/utils/task-access', () => ({
   requireTasksAccess: mocks.requireTasksAccess,
+  requireLinkableConversation: mocks.requireLinkableConversation,
   requireTaskSpace: async (e: never) => {
     const access = await mocks.requireTasksAccess(e)
     return { ...access, space: access.project.id }
@@ -103,6 +105,17 @@ describe('task routes', () => {
     expect(state.status).toBe(201)
     expect(mocks.createTask).toHaveBeenCalledWith(project, 'u1', { title: 'Fix' })
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
+  })
+
+  it('create checks a linked Inbox conversation against the caller and the project before creating', async () => {
+    state.body = { title: 'From inbox', inboxConversationId: 'c1' }
+    mocks.requireLinkableConversation.mockRejectedValueOnce(
+      Object.assign(new Error('Bad Request'), { statusCode: 400 })
+    )
+    const handler = await route('projects/[projectId]/index.post')
+    await expect(handler(event)).rejects.toMatchObject({ statusCode: 400 })
+    expect(mocks.requireLinkableConversation).toHaveBeenCalledWith('c1', 'u1', 'p1')
+    expect(mocks.createTask).not.toHaveBeenCalled()
   })
 
   it('create notifies the assignees', async () => {

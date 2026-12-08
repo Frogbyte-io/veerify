@@ -1,10 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { task, taskAssignee, taskFeedbackLink, taskKeyRedirect, taskMention } from '~/server/database/schema/tasks'
+import {
+  task,
+  taskAssignee,
+  taskFeedbackLink,
+  taskKeyRedirect,
+  taskMention,
+  taskReminder,
+} from '~/server/database/schema/tasks'
 import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { requireConversationAccess } from '~/server/utils/support-access'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
 import { addTaskFollowers, keepOnlyFollower } from './followers'
@@ -29,6 +37,19 @@ export async function taskHasGithubLink(_tx: Tx, _taskId: string): Promise<boole
   return false
 }
 
+/** Whether `userId` can open the conversation and it belongs to `projectId`. */
+async function mayLinkConversation(tx: Tx, conversationId: string, userId: string, projectId: string) {
+  try {
+    const linked = await requireConversationAccess(conversationId, userId, tx)
+    return linked.projectId === projectId && !linked.deletedAt
+  } catch (err) {
+    // Only "cannot open it" clears the link; anything else (a database error) fails the move.
+    const statusCode = (err as { statusCode?: number } | null)?.statusCode
+    if (statusCode === 403 || statusCode === 404) return false
+    throw err
+  }
+}
+
 /**
  * Moves the owner's personal task into a project: it takes the project's next key and the end of its status
  * column, and keeps its comments, links, activity, status, priority, type and description. The old `ME-n`
@@ -47,12 +68,24 @@ export async function transferToProject(
     const existing = await lockedTaskRow(tx, from, taskId)
     const number = await allocateTaskNumber(tx, target.id)
     const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
+    // An Inbox link follows the project rule of new tasks: only a conversation of the target project the mover
+    // can open stays linked; anything else is cleared, so its content does not reach the project through the link.
+    const keepLink =
+      !existing.inboxConversationId ||
+      (await mayLinkConversation(tx, existing.inboxConversationId, ownerUserId, target.id))
     const [updated] = await tx
       .update(task)
-      .set({ ...spaceColumns(to), number, position, updatedAt: new Date() })
+      .set({
+        ...spaceColumns(to),
+        number,
+        position,
+        ...(keepLink ? {} : { inboxConversationId: null }),
+        updatedAt: new Date(),
+      })
       .where(eq(task.id, taskId))
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
+    if (!keepLink) await recordTaskActivity(tx, taskId, ownerUserId, [{ kind: 'inbox_unlinked', data: {} }])
     await restoreTaskMentions(tx, taskId, target.id)
     // The owner keeps following it in the project (tasks made before following existed have no row yet).
     await addTaskFollowers(tx, taskId, [ownerUserId])
@@ -97,6 +130,10 @@ export async function transferToPersonal(
     await tx.delete(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
     await tx.delete(taskMention).where(eq(taskMention.taskId, taskId))
     await keepOnlyFollower(tx, taskId, actor.id)
+    // Other people's reminders could never be sent any more.
+    await tx
+      .delete(taskReminder)
+      .where(and(eq(taskReminder.taskId, taskId), ne(taskReminder.userId, actor.id), isNull(taskReminder.sentAt)))
     const [updated] = await tx
       .update(task)
       .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: new Date() })

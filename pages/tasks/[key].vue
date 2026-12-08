@@ -198,6 +198,14 @@
             />
           </label>
         </div>
+        <TaskRepeatEditor
+          :value="task.recurrence"
+          :dated="Boolean(task.dueDate)"
+          :select-class="selectClass"
+          :disabled="busy"
+          @change="save({ recurrence: $event })"
+        />
+        <TaskReminders :api="taskApi" />
         <div v-if="!isPersonal" class="space-y-1">
           <span class="text-xs text-muted-foreground">Assignees</span>
           <div class="flex flex-wrap gap-1.5">
@@ -221,6 +229,7 @@
             <span v-if="!assigneeChoices.length" class="text-xs text-muted-foreground">No members to assign</span>
           </div>
         </div>
+        <TaskInboxConversation v-if="task.inboxConversationId" :conversation-id="task.inboxConversationId" />
         <p v-if="isPersonal" class="text-xs text-muted-foreground" data-testid="task-personal-note">
           Personal: only you can see this task.
         </p>

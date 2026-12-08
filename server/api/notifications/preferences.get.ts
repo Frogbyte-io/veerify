@@ -39,7 +39,7 @@ const DEFAULT_PREFERENCES = {
   taskMentions: true,
   // Status changes, comments and assignee changes on tasks the user follows.
   taskFollowing: true,
-  // A reminder on the due date of tasks assigned to the user (and their personal tasks).
+  // A reminder on the due date of tasks assigned to the user, unassigned tasks they follow and their personal tasks.
   taskDueReminders: true,
   // The local hour (0-23) due-date reminders are sent at, in `taskReminderTimeZone` (UTC until a browser sets it).
   taskReminderHour: 9,

@@ -3,7 +3,7 @@ import { and, between, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { project } from '~/server/database/schema/feedback'
-import { task, taskAssignee, taskProjectSettings, taskReminder } from '~/server/database/schema/tasks'
+import { task, taskAssignee, taskFollower, taskProjectSettings, taskReminder } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
 import { addDays, todayInZone } from '~/lib/task-timeline'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
@@ -56,7 +56,8 @@ export function reminderDueNow(params: { dueDate: string; now: Date; timeZone: s
 }
 
 /**
- * The `tasks:due-reminders` job: tells each assignee of an open project task (or the owner of a personal task) on
+ * The `tasks:due-reminders` job: tells each assignee of an open project task (its followers while nobody is
+ * assigned; the owner of a personal task) on
  * its due date, at their reminder hour in their timezone, that it is due today. Recipients must still open the
  * project with Tasks on, and want `task_due` notifications. The `task_reminder` row (unique per task, person and
  * due date) and the notification are stored in one transaction, so a reminder goes out once, also with several
@@ -104,6 +105,25 @@ export async function runTaskDueReminders(
         .from(taskAssignee)
         .where(inArray(taskAssignee.taskId, projectTaskIds))
     : []
+  // Unassigned project tasks remind their followers instead.
+  const byTask = (rows: { taskId: string; userId: string }[]) => {
+    const map = new Map<string, { taskId: string; userId: string }[]>()
+    for (const row of rows) {
+      const bucket = map.get(row.taskId)
+      if (bucket) bucket.push(row)
+      else map.set(row.taskId, [row])
+    }
+    return map
+  }
+  const assigneesByTask = byTask(assignees)
+  const unassignedIds = projectTaskIds.filter((id) => !assigneesByTask.has(id))
+  const followers = unassignedIds.length
+    ? await db
+        .select({ taskId: taskFollower.taskId, userId: taskFollower.userId })
+        .from(taskFollower)
+        .where(inArray(taskFollower.taskId, unassignedIds))
+    : []
+  const followersByTask = byTask(followers)
   // Reminders already sent for these due dates need no claim (the claim below still guards against races).
   const sentRows = await db
     .select({ taskId: taskReminder.taskId, userId: taskReminder.userId, dueDate: taskReminder.dueDate })
@@ -113,11 +133,11 @@ export async function runTaskDueReminders(
     )
   const alreadySent = new Set(sentRows.map((r) => `${r.taskId}:${r.userId}:${r.dueDate}`))
   const pairs = live
-    .flatMap((row) =>
-      row.projectId
-        ? assignees.filter((a) => a.taskId === row.id).map((a) => ({ row, userId: a.userId }))
-        : [{ row, userId: row.ownerUserId! }]
-    )
+    .flatMap((row) => {
+      if (!row.projectId) return [{ row, userId: row.ownerUserId! }]
+      const recipients = assigneesByTask.get(row.id) ?? followersByTask.get(row.id) ?? []
+      return recipients.map((r) => ({ row, userId: r.userId }))
+    })
     .filter(({ row, userId }) => !alreadySent.has(`${row.id}:${userId}:${row.dueDate}`))
   if (!pairs.length) return { sent: 0 }
 
@@ -168,11 +188,19 @@ export async function runTaskDueReminders(
         }
         if (live.projectId) {
           if (!isModuleEnabled(live.projectSettings as Record<string, unknown> | null, 'tasksEnabled')) return null
-          const [assigned] = await tx
-            .select({ userId: taskAssignee.userId })
-            .from(taskAssignee)
-            .where(and(eq(taskAssignee.taskId, row.id), eq(taskAssignee.userId, userId)))
-          if (!assigned || !(await hasProjectAccess(live.projectId, userId, tx))) return null
+          // Assignees, or the followers while nobody is assigned: as the task is now, not as scanned.
+          const assigneeIds = (
+            await tx.select({ userId: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, row.id))
+          ).map((a) => a.userId)
+          let eligible = assigneeIds.includes(userId)
+          if (!assigneeIds.length) {
+            const [following] = await tx
+              .select({ userId: taskFollower.userId })
+              .from(taskFollower)
+              .where(and(eq(taskFollower.taskId, row.id), eq(taskFollower.userId, userId)))
+            eligible = Boolean(following)
+          }
+          if (!eligible || !(await hasProjectAccess(live.projectId, userId, tx))) return null
         } else if (live.ownerUserId !== userId) {
           return null
         }
