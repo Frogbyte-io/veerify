@@ -1,0 +1,146 @@
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
+import { readGithubAppConfig, type GithubAppConfig } from './config'
+import { GithubApiError } from './http'
+import {
+  BACKGROUND_KINDS,
+  claimDueOps,
+  deferOp,
+  failOp,
+  finishOp,
+  retryAt,
+  type SyncOpKind,
+  type SyncOpRow,
+} from './outbox'
+import './quota'
+import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
+import { createIssueForOp, pushIssue, setSyncError, syncComment, type OpOutcome } from './sync-outbound'
+
+/**
+ * The GitHub sync worker (Stage 07B): claims due `github_sync_op` rows (`for update skip locked` with a lease, so
+ * several instances never send one op twice) and runs them. Kicked in-process after a change commits, and every minute
+ * by `tasks:github-sync`. Failures retry with `Retry-After` / the rate-limit reset when GitHub sends one, otherwise 60 s
+ * doubling to 15 minutes, and are never dropped; a 422 (or a title too long for GitHub) stops and shows on the task.
+ */
+
+const logger = createLogger('github')
+
+const BATCH = 20
+/** A run stops claiming new ops after this long (the next tick or kick continues). */
+const RUN_BUDGET_MS = 45_000
+
+type Handler = (config: GithubAppConfig, op: SyncOpRow) => Promise<OpOutcome>
+
+const HANDLERS: Partial<Record<SyncOpKind, Handler>> = {
+  issue_create: createIssueForOp,
+  issue_push: pushIssue,
+  issue_close: pushIssue,
+  comment_push: syncComment,
+  comment_delete: syncComment,
+  issue_read: readIssueOp,
+  comments_read: readCommentsOp,
+  repo_read: readRepositoryOp,
+}
+
+/** Veerify's words for a failure; never GitHub's body. */
+export function failureMessage(error: unknown): { message: string; status: number } {
+  if (!(error instanceof GithubApiError)) return { message: 'Veerify could not finish the sync', status: -1 }
+  if (error.rateLimited) return { message: 'GitHub’s rate limit was reached; retrying after it resets', status: 429 }
+  if (error.status === 0) return { message: 'GitHub could not be reached', status: 0 }
+  if (error.status >= 500) return { message: 'GitHub had an error', status: error.status }
+  if (error.status === 401) return { message: 'GitHub did not accept the app’s credentials', status: 401 }
+  if (error.status === 403) return { message: 'GitHub refused access to the repository', status: 403 }
+  if (error.status === 404 || error.status === 410) {
+    return { message: 'The issue or repository was not found on GitHub', status: error.status }
+  }
+  if (error.status === 301) return { message: 'The repository moved on GitHub', status: 301 }
+  return { message: `GitHub answered ${error.status}`, status: error.status }
+}
+
+/** Ops a person caused show their failure on the task ("Sync pending"); background reads do not. */
+function showsOnTask(op: SyncOpRow): boolean {
+  return !BACKGROUND_KINDS.has(op.kind as SyncOpKind) && Boolean(op.taskId)
+}
+
+export async function runSyncOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome | 'failed'> {
+  const handler = HANDLERS[op.kind as SyncOpKind]
+  if (!handler) {
+    // `feedback_issue` arrives with 07C: kept, never dropped.
+    await deferOp(op, new Date(Date.now() + 60 * 60_000), 'Not handled yet')
+    return { kind: 'defer', at: new Date(), reason: 'Not handled yet' }
+  }
+  try {
+    const outcome = await handler(config, op)
+    if (outcome.kind === 'defer') await deferOp(op, outcome.at, outcome.reason)
+    else {
+      if (outcome.kind === 'refused' && showsOnTask(op)) await setSyncError(op.taskId, outcome.message)
+      await finishOp(op)
+    }
+    return outcome
+  } catch (error) {
+    const { message, status } = failureMessage(error)
+    if (error instanceof GithubApiError && error.status === 422) {
+      // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
+      if (showsOnTask(op)) await setSyncError(op.taskId, 'GitHub refused the change it was sent')
+      await finishOp(op)
+      return 'failed'
+    }
+    const attempts = op.attempts + 1
+    await failOp(op, {
+      message,
+      status,
+      at: retryAt(attempts, error instanceof GithubApiError ? error : {}),
+    })
+    if (showsOnTask(op)) await setSyncError(op.taskId, message)
+    logger.warn('GitHub sync op failed', {
+      opId: op.id,
+      kind: op.kind,
+      attempts,
+      status,
+      ...(error instanceof GithubApiError ? {} : safeErrorFields(error)),
+    })
+    return 'failed'
+  }
+}
+
+/** Runs due ops until none are left or the run's time is up. */
+export async function runDueSyncOps(options: { now?: () => Date; budgetMs?: number } = {}) {
+  const config = readGithubAppConfig()
+  const summary = { processed: 0, failed: 0 }
+  if (!config) return summary
+  const now = options.now ?? (() => new Date())
+  const started = Date.now()
+  while (Date.now() - started < (options.budgetMs ?? RUN_BUDGET_MS)) {
+    const ops = await claimDueOps(BATCH, now())
+    if (!ops.length) break
+    for (const op of ops) {
+      const outcome = await runSyncOp(config, op)
+      summary.processed++
+      if (outcome === 'failed') summary.failed++
+    }
+  }
+  return summary
+}
+
+let running: Promise<unknown> | null = null
+let again = false
+
+/** One background run at a time per process; a kick during a run makes it look once more (`sync-kick.ts`). */
+export function kickSyncWorker(): void {
+  if (running) {
+    again = true
+    return
+  }
+  running = (async () => {
+    do {
+      again = false
+      try {
+        await runDueSyncOps({ budgetMs: 10_000 })
+      } catch (error) {
+        logger.warn('GitHub sync kick failed', safeErrorFields(error))
+      }
+    } while (again)
+  })().finally(() => {
+    running = null
+  })
+}

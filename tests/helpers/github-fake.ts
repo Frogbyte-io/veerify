@@ -1,0 +1,360 @@
+import { createHash } from 'node:crypto'
+import { vi } from 'vitest'
+
+/**
+ * A stateful fake of the GitHub REST endpoints the issue sync uses (Stage 07B), installed as the global `fetch`.
+ * Repositories, issues, labels and comments live in memory; every call is recorded (with its headers, so tests can see
+ * which token wrote). Tokens: installation tokens are minted as `ghs_inst_<installationId>_<n>`; a user token is
+ * `ghu_<login>` (tests hand them out through `setUserTokenSource`). Never reaches GitHub.
+ */
+
+export interface FakeUser {
+  id: number
+  login: string
+}
+
+export interface FakeIssue {
+  id: number
+  node_id: string
+  number: number
+  title: string
+  body: string | null
+  state: 'open' | 'closed'
+  state_reason: string | null
+  labels: { name: string }[]
+  assignees: { id: number; login: string; avatar_url: string | null }[]
+  updated_at: string
+  user: { id: number; login: string }
+}
+
+export interface FakeComment {
+  id: number
+  issueNumber: number
+  body: string
+  user: { id: number; login: string; avatar_url: string | null }
+  created_at: string
+  updated_at: string
+}
+
+export interface FakeRepo {
+  id: number
+  full_name: string
+  visibility: 'public' | 'private' | 'internal'
+  labels: Set<string>
+  issues: Map<number, FakeIssue>
+  comments: Map<number, FakeComment>
+  nextNumber: number
+}
+
+export interface FakeCall {
+  method: string
+  path: string
+  query: URLSearchParams
+  body: any
+  token: string | null
+  /** `installation`, `user:<login>`, `app` or `none`. */
+  as: string
+}
+
+interface Failure {
+  match: (call: FakeCall) => boolean
+  status: number
+  headers?: Record<string, string>
+  /** Apply the call anyway before failing (an answer lost on the way back). */
+  apply?: boolean
+}
+
+const BOT = { id: 9_000_001, login: 'veerify[bot]', avatar_url: null }
+
+export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBase?: number } = {}) {
+  const apiUrl = options.apiUrl ?? 'https://api.github.invalid'
+  const users = new Map((options.users ?? []).map((item) => [item.login.toLowerCase(), item]))
+  const repos = new Map<string, FakeRepo>()
+  const calls: FakeCall[] = []
+  const failures: Failure[] = []
+  let nextId = options.idBase ?? 7_000_000_000
+  let clock = Math.floor(Date.now() / 1000) * 1000
+  let minted = 0
+  let rateLimit: { limit: number; remaining: number; reset: number } | null = null
+
+  const tick = () => new Date((clock += 1000)).toISOString()
+
+  function addRepo(input: { id: number; full_name: string; visibility?: FakeRepo['visibility'] }) {
+    const repo: FakeRepo = {
+      id: input.id,
+      full_name: input.full_name,
+      visibility: input.visibility ?? 'public',
+      labels: new Set(),
+      issues: new Map(),
+      comments: new Map(),
+      nextNumber: 1,
+    }
+    repos.set(input.full_name.toLowerCase(), repo)
+    return repo
+  }
+
+  function userRef(login: string) {
+    const found = users.get(login.toLowerCase())
+    return { id: found?.id ?? 0, login: found?.login ?? login, avatar_url: null }
+  }
+
+  function addIssue(repo: FakeRepo, input: Partial<FakeIssue> & { title: string }) {
+    const number = input.number ?? repo.nextNumber++
+    repo.nextNumber = Math.max(repo.nextNumber, number + 1)
+    const issue: FakeIssue = {
+      id: nextId++,
+      node_id: `I_fake_${repo.id}_${number}`,
+      number,
+      body: null,
+      state: 'open',
+      state_reason: null,
+      labels: [],
+      assignees: [],
+      updated_at: tick(),
+      user: { id: BOT.id, login: BOT.login },
+      ...input,
+    }
+    repo.issues.set(number, issue)
+    return issue
+  }
+
+  function addComment(repo: FakeRepo, issueNumber: number, body: string, login: string) {
+    const at = tick()
+    const comment: FakeComment = {
+      id: nextId++,
+      issueNumber,
+      body,
+      user: login === BOT.login ? BOT : userRef(login),
+      created_at: at,
+      updated_at: at,
+    }
+    repo.comments.set(comment.id, comment)
+    return comment
+  }
+
+  /** Makes the next matching call fail once with `status` (and headers). */
+  function failNext(match: (call: FakeCall) => boolean, status: number, extra: Omit<Failure, 'match' | 'status'> = {}) {
+    failures.push({ match, status, ...extra })
+  }
+
+  function setRateLimit(value: typeof rateLimit) {
+    rateLimit = value
+  }
+
+  function json(status: number, body: unknown, headers: Record<string, string> = {}) {
+    const all: Record<string, string> = { 'content-type': 'application/json', ...headers }
+    if (rateLimit) {
+      all['x-ratelimit-limit'] = String(rateLimit.limit)
+      all['x-ratelimit-remaining'] = String(rateLimit.remaining)
+      all['x-ratelimit-reset'] = String(rateLimit.reset)
+    }
+    return new Response(status === 204 || status === 304 ? null : JSON.stringify(body), { status, headers: all })
+  }
+
+  function issueOut(issue: FakeIssue) {
+    return { ...issue, labels: issue.labels.map((label) => ({ name: label.name })), assignees: [...issue.assignees] }
+  }
+
+  function handle(call: FakeCall, init: RequestInit, actor: { id: number; login: string; avatar_url: string | null }) {
+    const { method, path } = call
+    const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path)
+    if (method === 'POST' && mint) {
+      return json(201, {
+        token: `ghs_inst_${mint[1]}_${minted++}`,
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+    }
+    const byId = /^\/repositories\/(\d+)$/.exec(path)
+    if (method === 'GET' && byId) {
+      const repo = [...repos.values()].find((item) => item.id === Number(byId[1]))
+      return repo
+        ? json(200, {
+            id: repo.id,
+            full_name: repo.full_name,
+            private: repo.visibility !== 'public',
+            visibility: repo.visibility,
+          })
+        : json(404, { message: 'Not Found' })
+    }
+    const match = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path)
+    if (!match) return json(404, { message: 'Not Found' })
+    const fullName = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`
+    const repo = repos.get(fullName.toLowerCase())
+    if (!repo) return json(404, { message: 'Not Found' })
+    const rest = match[3] ?? ''
+    const etagOf = (value: unknown) => `"${createHash('sha1').update(JSON.stringify(value)).digest('hex')}"`
+    const ifNoneMatch = new Headers(init.headers as HeadersInit).get('if-none-match')
+    const get = (value: unknown) => {
+      const etag = etagOf(value)
+      return ifNoneMatch === etag ? json(304, null, { etag }) : json(200, value, { etag })
+    }
+
+    if (rest === '/issues' && method === 'POST') {
+      const assignees = (call.body.assignees ?? []).map((login: string) => userRef(login))
+      for (const name of call.body.labels ?? []) repo.labels.add(name)
+      const issue = addIssue(repo, {
+        title: call.body.title,
+        body: call.body.body ?? null,
+        labels: (call.body.labels ?? []).map((name: string) => ({ name })),
+        assignees,
+        user: { id: actor.id, login: actor.login },
+      })
+      return json(201, issueOut(issue))
+    }
+    if (rest === '/issues' && method === 'GET') {
+      const since = call.query.get('since') ? Date.parse(call.query.get('since')!) : 0
+      const list = [...repo.issues.values()]
+        .filter((issue) => Date.parse(issue.updated_at) >= since)
+        .filter((issue) => call.query.get('state') !== 'open' || issue.state === 'open')
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+        .map(issueOut)
+      return get(list)
+    }
+    const labelPath = /^\/labels\/(.+)$/.exec(rest)
+    if (labelPath && method === 'GET') {
+      const name = decodeURIComponent(labelPath[1]!)
+      return [...repo.labels].some((label) => label.toLowerCase() === name.toLowerCase())
+        ? json(200, { name })
+        : json(404, { message: 'Not Found' })
+    }
+    if (rest === '/labels' && method === 'POST') {
+      if ([...repo.labels].some((label) => label.toLowerCase() === String(call.body.name).toLowerCase())) {
+        return json(422, { message: 'Validation Failed' })
+      }
+      repo.labels.add(call.body.name)
+      return json(201, { name: call.body.name })
+    }
+    const commentPath = /^\/issues\/comments\/(\d+)$/.exec(rest)
+    if (commentPath) {
+      const comment = repo.comments.get(Number(commentPath[1]))
+      if (!comment) return json(404, { message: 'Not Found' })
+      if (method === 'GET') return get(comment)
+      if (method === 'PATCH') {
+        comment.body = call.body.body
+        comment.updated_at = tick()
+        return json(200, comment)
+      }
+      if (method === 'DELETE') {
+        repo.comments.delete(comment.id)
+        return json(204, null)
+      }
+    }
+    const issuePath = /^\/issues\/(\d+)(\/.*)?$/.exec(rest)
+    if (!issuePath) return json(404, { message: 'Not Found' })
+    const issue = repo.issues.get(Number(issuePath[1]))
+    if (!issue) return json(404, { message: 'Not Found' })
+    const sub = issuePath[2] ?? ''
+    if (sub === '' && method === 'GET') return get(issueOut(issue))
+    if (sub === '' && method === 'PATCH') {
+      if (call.body.title !== undefined) issue.title = call.body.title
+      if (call.body.body !== undefined) issue.body = call.body.body
+      if (call.body.state !== undefined) {
+        issue.state = call.body.state
+        issue.state_reason = call.body.state === 'closed' ? (call.body.state_reason ?? 'completed') : 'reopened'
+      }
+      issue.updated_at = tick()
+      return json(200, issueOut(issue))
+    }
+    if (sub === '/labels' && method === 'POST') {
+      for (const name of call.body.labels ?? []) {
+        repo.labels.add(name)
+        if (!issue.labels.some((label) => label.name.toLowerCase() === name.toLowerCase())) issue.labels.push({ name })
+      }
+      issue.updated_at = tick()
+      return json(200, issue.labels)
+    }
+    const removeLabel = /^\/labels\/(.+)$/.exec(sub)
+    if (removeLabel && method === 'DELETE') {
+      const name = decodeURIComponent(removeLabel[1]!)
+      const before = issue.labels.length
+      issue.labels = issue.labels.filter((label) => label.name !== name)
+      if (issue.labels.length === before) return json(404, { message: 'Label does not exist' })
+      issue.updated_at = tick()
+      return json(200, issue.labels)
+    }
+    if (sub === '/assignees' && (method === 'POST' || method === 'DELETE')) {
+      const logins: string[] = call.body.assignees ?? []
+      if (method === 'POST') {
+        for (const login of logins) {
+          if (!issue.assignees.some((item) => item.login.toLowerCase() === login.toLowerCase())) {
+            issue.assignees.push(userRef(login))
+          }
+        }
+      } else {
+        const gone = new Set(logins.map((login) => login.toLowerCase()))
+        issue.assignees = issue.assignees.filter((item) => !gone.has(item.login.toLowerCase()))
+      }
+      issue.updated_at = tick()
+      return json(method === 'POST' ? 201 : 200, issueOut(issue))
+    }
+    if (sub === '/comments' && method === 'GET') {
+      const since = call.query.get('since') ? Date.parse(call.query.get('since')!) : 0
+      const list = [...repo.comments.values()]
+        .filter((comment) => comment.issueNumber === issue.number && Date.parse(comment.updated_at) >= since)
+        .sort((a, b) => a.id - b.id)
+      const page = Number(call.query.get('page') || 1)
+      const perPage = Number(call.query.get('per_page') || 30)
+      return get(list.slice((page - 1) * perPage, page * perPage))
+    }
+    if (sub === '/comments' && method === 'POST') {
+      return json(201, addComment(repo, issue.number, call.body.body, actor.login))
+    }
+    return json(404, { message: 'Not Found' })
+  }
+
+  const fetchMock = vi.fn(async (input: URL | string | Request, init: RequestInit = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (`${url.protocol}//${url.host}` !== apiUrl) throw new TypeError(`fetch to ${url.host} is not faked`)
+    const method = (init.method ?? 'GET').toUpperCase()
+    const authorization = new Headers(init.headers as HeadersInit).get('authorization') ?? ''
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : null
+    const as = !token
+      ? 'none'
+      : token.startsWith('ghs_inst_')
+        ? 'installation'
+        : token.startsWith('ghu_')
+          ? `user:${token.slice(4)}`
+          : 'app'
+    const call: FakeCall = {
+      method,
+      path: decodeURI(url.pathname),
+      query: url.searchParams,
+      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      token,
+      as,
+    }
+    calls.push(call)
+    const failure = failures.find((item) => item.match(call))
+    const actor = as.startsWith('user:') ? userRef(as.slice(5)) : BOT
+    if (failure) {
+      failures.splice(failures.indexOf(failure), 1)
+      if (failure.apply) handle(call, init, actor)
+      if (failure.status === 0) throw new TypeError('fetch failed')
+      return json(failure.status, { message: 'failed' }, failure.headers ?? {})
+    }
+    return handle(call, init, actor)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  /** Calls to the API proper (not token mints). */
+  const apiCalls = () => calls.filter((call) => !call.path.startsWith('/app/'))
+  const writes = () => apiCalls().filter((call) => call.method !== 'GET')
+
+  return {
+    repos,
+    calls,
+    apiCalls,
+    writes,
+    addRepo,
+    addIssue,
+    addComment,
+    failNext,
+    setRateLimit,
+    tick,
+    bot: BOT,
+    reset() {
+      calls.length = 0
+      failures.length = 0
+    },
+  }
+}

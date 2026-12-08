@@ -46,8 +46,8 @@ export function labelNames(issue: Pick<GithubIssuePayload, 'labels'>): string[] 
     .filter((name): name is string => Boolean(name))
 }
 
-/** `Type: Bug`, `type:bug` and `type : bug` are the same label for us. */
-function prefixed(label: string, prefix: 'type' | 'priority'): string | null {
+/** `Type: Bug`, `type:bug` and `type : bug` are the same label for us: the lowercase value after the prefix. */
+export function prefixed(label: string, prefix: 'type' | 'priority'): string | null {
   const match = /^\s*([a-z]+)\s*:\s*(.+?)\s*$/i.exec(label)
   if (!match || match[1]!.toLowerCase() !== prefix) return null
   return match[2]!.toLowerCase()

@@ -79,6 +79,7 @@ export default defineNuxtConfig({
         'marketing:visibility-advance',
         'imports:advance',
         'status:checks',
+        'tasks:github-sync',
       ],
       '*/5 * * * *': [
         'marketing:mentions-poll',

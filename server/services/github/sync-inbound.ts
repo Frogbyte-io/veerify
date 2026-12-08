@@ -63,7 +63,8 @@ import {
   type GithubIssuePayload,
   type IssueFields,
 } from './mapping'
-import { mergeComment, mergeIssue } from './merge'
+import { mergeComment, mergeIssue, type MergeResult } from './merge'
+import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
 import { resolveIssueProject } from './routing'
 import { deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
@@ -85,9 +86,22 @@ export type AfterCommit = () => Promise<void>
 export interface DeliveryContext {
   /** The delivering installation, linked to a workspace and read under a share lock. */
   installation: GithubInstallationRow
+  /** The webhook's action; `read` when the issue was read from GitHub by the sync worker or the reconcile (07B). */
   action: string | null
   payload: Record<string, unknown>
   after: AfterCommit[]
+  /** Set by `applyIssueState`: the merge it applied (the worker pushes what is left on the Veerify side). */
+  merged?: MergeResult | null
+  /**
+   * The worker's own read before a push: what is left to push is pushed by that same op, so no `issue_push` is
+   * queued for it.
+   */
+  noPushQueue?: boolean
+  /**
+   * A full read of the issue's comments (07B `comments_read`): comments written before the issue became a task are its
+   * history and notify nobody.
+   */
+  readingComments?: boolean
 }
 
 /** Issue actions that may make an unlinked issue a task (it may have been assigned or labeled only now). */
@@ -416,6 +430,7 @@ async function linkAccess(
 
 /** An `issues` delivery. */
 export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
+  ctx.merged = null
   const issue = parseIssue(ctx.payload.issue)
   const repo = parseRepository(ctx.payload.repository)
   if (!issue || !repo || issue.pull_request || ctx.installation.suspendedAt) return
@@ -460,7 +475,11 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   ])
 
   const sender = parseSender(ctx.payload.sender)
-  const link = await findLink(tx, issue.node_id, repo.id, issue.number)
+  let link: TaskGithubIssueRow | null = await findLink(tx, issue.node_id, repo.id, issue.number)
+  // The echo of an issue Veerify is creating (07B): its `pending_create` link adopts it instead of an import.
+  if (!link && ctx.action !== 'deleted' && ctx.action !== 'transferred') {
+    link = await adoptPendingCreate(tx, ctx.installation, issue, repo)
+  }
   if (!link) {
     if (ctx.action === 'closed' || ctx.action === 'deleted' || ctx.action === 'reopened') {
       await markUnlinkedIssue(tx, ctx.action, issue, repo)
@@ -487,6 +506,84 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   }
   if (!(await deliveryIsCurrent(tx, ctx, link, issue))) return
   await applyIssueState(tx, ctx, { link, access, issue, repo, sender })
+}
+
+/**
+ * An issue Veerify created (07B): the `pending_create` link of the same repository, made through this workspace, whose
+ * posted title (`snap_title`, written before the POST) is the issue's, adopts it: the link gets the issue's address and
+ * ids, and the delivery then applies to it like to any linked issue. Locked with the issue lock held; the worker's
+ * write-back of the create answer takes the same lock and finds the link adopted.
+ */
+export async function adoptPendingCreate(
+  tx: Tx,
+  installation: Pick<GithubInstallationRow, 'organizationId'>,
+  issue: GithubIssuePayload,
+  repo: Pick<Repository, 'id' | 'fullName'>
+): Promise<TaskGithubIssueRow | null> {
+  const [pending] = await tx
+    .select({ link: taskGithubIssue })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(project, eq(project.id, task.projectId))
+    .where(
+      and(
+        eq(taskGithubIssue.state, 'pending_create'),
+        eq(taskGithubIssue.repoId, repo.id),
+        eq(taskGithubIssue.snapTitle, issue.title),
+        eq(project.organizationId, installation.organizationId)
+      )
+    )
+    .orderBy(asc(taskGithubIssue.createdAt))
+    .limit(1)
+    .for('update', { of: taskGithubIssue })
+  if (!pending) return null
+  const [adopted] = await tx
+    .update(taskGithubIssue)
+    .set({
+      state: 'linked',
+      issueNumber: issue.number,
+      issueId: issue.id,
+      issueNodeId: issue.node_id,
+      repoFullName: repo.fullName,
+      remoteUpdatedAt: null,
+      remoteState: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(taskGithubIssue.id, pending.link.id))
+    .returning()
+  return adopted ?? null
+}
+
+/**
+ * The issue as the sync worker or the reconcile read it from GitHub (07B), applied like a delivery whose action is
+ * `read` (`ctx.payload` carries `issue` and `repository`). Returns the merge it applied, or null when nothing was
+ * (paused, broken or unlinked, or older than what a delivery applied meanwhile).
+ */
+export async function applyIssueRead(tx: Tx, ctx: DeliveryContext): Promise<MergeResult | null> {
+  ctx.action = 'read'
+  await applyIssueEvent(tx, ctx)
+  return ctx.merged ?? null
+}
+
+/**
+ * A read found the linked issue gone (07B): 410 → `deleted`, 404 → `not_found`, moved elsewhere → `transferred`.
+ * Applied only to a link that still syncs through this installation, at the address that was read.
+ */
+export async function breakLinkAfterRead(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: { linkId: string; repoId: number; number: number; reason: 'deleted' | 'transferred' | 'not_found' }
+): Promise<boolean> {
+  await lockRepositoryConnections(tx, ctx.installation, [input.repoId])
+  await lockGithubIssues(tx, [{ repoId: input.repoId, number: input.number }])
+  const [link] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, input.linkId)).for('update')
+  if (!link || link.state !== 'linked' || link.repoId !== input.repoId || link.issueNumber !== input.number) {
+    return false
+  }
+  const access = await linkAccess(tx, link, ctx.installation, { id: input.repoId, visibility: null })
+  if (!access || access.paused) return false
+  await breakLink(tx, ctx, link, access, { id: null, login: 'GitHub' }, input.reason)
+  return true
 }
 
 export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
@@ -530,6 +627,8 @@ async function deliveryIsCurrent(
   if (!link.remoteUpdatedAt) return true
   const at = new Date(issue.updated_at).getTime()
   const applied = link.remoteUpdatedAt.getTime()
+  // A read from GitHub is the issue as it is now: as new as what was applied is enough.
+  if (ctx.action === 'read') return at >= applied
   if (at !== applied) return at > applied
   const incoming = issueStateOf(issue)
   if (link.remoteState && sameIssueState(link.remoteState, incoming)) return false
@@ -637,7 +736,7 @@ async function breakLink(
   link: TaskGithubIssueRow,
   access: LinkAccess,
   sender: Sender,
-  reason: 'deleted' | 'transferred',
+  reason: 'deleted' | 'transferred' | 'not_found',
   to?: string
 ) {
   const now = new Date()
@@ -646,14 +745,16 @@ async function breakLink(
     .set({ state: 'broken', brokenReason: reason, updatedAt: now })
     .where(eq(taskGithubIssue.id, link.id))
   const { userId } = await actorFor(tx, access.projectId, sender)
-  const entry: TaskActivityEntry =
+  const entry: TaskActivityEntry | null =
     reason === 'deleted'
       ? { kind: 'github_issue_deleted', data: { issue: issueRef(link.repoFullName, link.issueNumber) } }
-      : {
-          kind: 'github_issue_transferred',
-          data: { from: issueRef(link.repoFullName, link.issueNumber), to, broken: true },
-        }
-  await recordTaskActivity(tx, link.taskId, userId, withSource([entry], sender))
+      : reason === 'transferred'
+        ? {
+            kind: 'github_issue_transferred',
+            data: { from: issueRef(link.repoFullName, link.issueNumber), to, broken: true },
+          }
+        : null
+  if (entry) await recordTaskActivity(tx, link.taskId, userId, withSource([entry], sender))
   ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
 }
 
@@ -724,7 +825,7 @@ async function transferLink(
   ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
 }
 
-function snapshotFields(link: TaskGithubIssueRow): IssueFields {
+export function snapshotFields(link: TaskGithubIssueRow): IssueFields {
   return {
     title: link.snapTitle,
     description: link.snapBody,
@@ -792,6 +893,11 @@ async function applyIssueState(
   }
   const conflict = nextConflict(existing.conflict ?? null, result.conflicts)
   const conflictChanged = JSON.stringify(conflict) !== JSON.stringify(existing.conflict ?? null)
+  // Fields newly in conflict: the assignees hear about each once (07B, `task_sync_conflict`).
+  const newConflictFields = Object.keys(conflict?.fields ?? {}).filter(
+    (field) => !existing.conflict?.fields[field as keyof TaskConflict['fields']]
+  )
+  ctx.merged = result
 
   let nextAssignees = current
   if (apply.assignees) {
@@ -869,6 +975,14 @@ async function applyIssueState(
     })
     .where(eq(taskGithubIssue.id, link.id))
 
+  // Veerify-side changes the merge left to push (made while the link was paused, before 07B, or racing this
+  // delivery) go out with the worker; it reads the issue again first.
+  const pushPending = Object.keys(result.push).some(
+    (field) => !(field in result.conflicts) && result.push[field as keyof IssueFields] !== undefined
+  )
+  if (pushPending && !ctx.noPushQueue) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: existing.id })
+  const conflictAssignees = newConflictFields.length ? nextAssignees : []
+
   // What the task API shows of the issue changed (GitHub-only assignees, the "Unassigned on GitHub" badge), even
   // when the task row did not: open boards and task pages refetch either way.
   const newGithubAssignees = githubUsers(issue)
@@ -905,6 +1019,9 @@ async function applyIssueState(
       })
     }
     if (added.length || removed.length) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
+    if (conflictAssignees.length) {
+      await notifySyncConflict({ task: ref, projectId, userIds: conflictAssignees, fields: newConflictFields })
+    }
     for (const change of feedbackChanges) {
       try {
         await announceFeedbackStatusChange(change.before, change.updated, notifyAs)
@@ -916,6 +1033,41 @@ async function applyIssueState(
       }
     }
   })
+}
+
+const CONFLICT_FIELD_LABELS: Record<string, string> = {
+  title: 'title',
+  description: 'description',
+  assignees: 'assignees',
+  type: 'type',
+  priority: 'priority',
+  open: 'open / closed state',
+}
+
+/** Tells the task's assignees that fields changed on both sides and wait for a choice. Never throws. */
+async function notifySyncConflict(input: {
+  task: { id: string; key: string; title: string }
+  projectId: string
+  userIds: string[]
+  fields: string[]
+}) {
+  const names = input.fields.map((field) => CONFLICT_FIELD_LABELS[field] ?? field).join(', ')
+  for (const userId of new Set(input.userIds)) {
+    try {
+      await notifyUser(userId, {
+        type: 'task_sync_conflict',
+        title: `${input.task.key} changed in Veerify and on GitHub`,
+        body: `Choose which ${names} to keep`,
+        link: `/tasks/${input.task.key}`,
+        projectId: input.projectId,
+      })
+    } catch (error) {
+      logger.error('Failed to notify about a GitHub sync conflict', {
+        userId,
+        errorName: error instanceof Error ? error.name : typeof error,
+      })
+    }
+  }
 }
 
 /**
@@ -1205,8 +1357,11 @@ async function createSyncedComment(
   })
   const mentioned = await syncTaskMentions(tx, { projectId, taskId: link.taskId, commentId: row!.id, body })
   const ref = await taskRefOf(tx, projectId, link.taskId)
+  // Comments the issue had before it became a task (read with it, 07B) are history: nobody is notified of them.
+  const history = Boolean(ctx.readingComments) && new Date(comment.created_at).getTime() < link.createdAt.getTime()
   ctx.after.push(async () => {
     await publishTasksChanged(projectSpace(projectId))
+    if (history) return
     if (mentioned.length) {
       await notifyTaskMentioned({ task: ref, projectId, userIds: mentioned, actor: notifyAs, excerpt: body })
     }

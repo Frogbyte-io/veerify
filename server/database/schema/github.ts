@@ -166,6 +166,12 @@ export interface GithubIssueState {
   assigneeIds: number[]
 }
 
+/** What the reconcile compares between sweeps to tell whether an issue changed (Stage 07B). */
+export interface GithubIssueFingerprint {
+  status: string
+  comments: string
+}
+
 /** A GitHub user as Veerify shows them (assignees who are not Veerify users, comment authors). */
 export interface GithubUserRef {
   id: number
@@ -224,6 +230,20 @@ export const taskGithubIssue = pgTable(
      */
     remoteState: jsonb('remote_state').$type<GithubIssueState | null>(),
     syncedAt: timestamp('synced_at'),
+    /**
+     * Why the last push to GitHub failed, in Veerify's words (never GitHub's body), while it keeps failing or waits
+     * for a change (a 422); cleared by the next successful push (Stage 07B).
+     */
+    syncError: text('sync_error'),
+    syncErrorAt: timestamp('sync_error_at'),
+    /** The reconcile's last cheap read of the issue (state, `updatedAt`, assignees, labels, comment counts). */
+    fingerprint: jsonb('fingerprint').$type<GithubIssueFingerprint | null>(),
+    /** When the reconcile reads this issue next; `null` = not polled (closed for a day; webhooks still apply). */
+    nextReadAt: timestamp('next_read_at'),
+    /** Reads in a row that could not reach the issue. */
+    readFailures: integer('read_failures').notNull().default(0),
+    /** The last time every comment of the issue was read. */
+    commentsFullReadAt: timestamp('comments_full_read_at'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -233,6 +253,7 @@ export const taskGithubIssue = pgTable(
       .notNull(),
   },
   (table) => ({
+    nextReadIdx: index('task_github_issue_next_read_idx').on(table.nextReadAt),
     repoIssueIdx: uniqueIndex('task_github_issue_repo_issue_idx').on(table.repoId, table.issueNumber),
     nodeIdx: uniqueIndex('task_github_issue_node_idx').on(table.issueNodeId),
     installationIdx: index('task_github_issue_installation_idx').on(table.installationRowId),
@@ -307,8 +328,18 @@ export const githubSyncOp = pgTable(
       .$defaultFn(() => new Date())
       .notNull(),
     attempts: integer('attempts').notNull().default(0),
+    /**
+     * Bumped by every enqueue that coalesces into the row. The worker deletes a finished op only when the revision is
+     * still the one it claimed; a change made meanwhile runs the op again.
+     */
+    revision: integer('revision').notNull().default(0),
     /** Veerify's own message, never GitHub's response body. */
     lastError: text('last_error'),
+    /**
+     * The HTTP status of the last failure, `0` when GitHub could not be reached. A create that failed without an answer
+     * (0 or 5xx) may have happened on GitHub: the retry looks for it before posting again.
+     */
+    lastStatus: integer('last_status'),
     lockedUntil: timestamp('locked_until'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

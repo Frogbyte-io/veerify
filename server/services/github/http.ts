@@ -7,12 +7,51 @@ import type { GithubAppConfig } from './config'
 export class GithubApiError extends Error {
   /** HTTP status, or 0 when GitHub could not be reached. */
   readonly status: number
+  /** From `Retry-After` (seconds), when GitHub sent it. */
+  readonly retryAfterMs: number | null
+  /** From `x-ratelimit-reset` (epoch ms), when GitHub sent it. */
+  readonly rateLimitReset: number | null
+  /** A primary or secondary rate limit (429, or 403 with no requests left or a `Retry-After`). */
+  readonly rateLimited: boolean
 
-  constructor(status: number, message: string) {
+  constructor(
+    status: number,
+    message: string,
+    details: { retryAfterMs?: number | null; rateLimitReset?: number | null; rateLimited?: boolean } = {}
+  ) {
     super(message)
     this.name = 'GithubApiError'
     this.status = status
+    this.retryAfterMs = details.retryAfterMs ?? null
+    this.rateLimitReset = details.rateLimitReset ?? null
+    this.rateLimited = details.rateLimited ?? false
   }
+}
+
+/** The rate-limit headers of a response (header values only, never the body). */
+export function rateLimitOf(headers: Headers) {
+  const number = (name: string) => {
+    const value = headers.get(name)
+    if (value === null || value.trim() === '') return null
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  const retryAfter = number('retry-after')
+  const reset = number('x-ratelimit-reset')
+  return {
+    limit: number('x-ratelimit-limit'),
+    remaining: number('x-ratelimit-remaining'),
+    resetAt: reset === null ? null : reset * 1000,
+    retryAfterMs: retryAfter === null ? null : Math.max(0, retryAfter * 1000),
+  }
+}
+
+type QuotaObserver = (key: string, quota: ReturnType<typeof rateLimitOf>) => void
+let quotaObserver: QuotaObserver | null = null
+
+/** Registers who keeps the rate-limit headers of responses made with a `quotaKey` (`quota.ts`). */
+export function observeGithubQuota(observer: QuotaObserver | null) {
+  quotaObserver = observer
 }
 
 export const GITHUB_API_VERSION = '2022-11-28'
@@ -34,6 +73,10 @@ export interface GithubRequest {
   body?: unknown
   /** Overrides `Accept` (GitHub's OAuth endpoints on the web host answer form-encoded without `application/json`). */
   accept?: string
+  /** Sent as `If-None-Match`: a `304` answer comes back as status 304 with no data instead of an error. */
+  etag?: string
+  /** The installation row whose rate limit this request counts against (`quota.ts`). */
+  quotaKey?: string
 }
 
 export interface GithubResponse<T> {
@@ -71,6 +114,7 @@ export async function githubRequest<T = unknown>(
   const auth = authorization(request.auth)
   if (auth) headers.Authorization = auth
   if (request.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (request.etag) headers['If-None-Match'] = request.etag
 
   let response: Response
   try {
@@ -78,17 +122,30 @@ export async function githubRequest<T = unknown>(
       method: request.method ?? 'GET',
       headers,
       body: request.body === undefined ? undefined : JSON.stringify(request.body),
-      redirect: 'error',
+      // A 301 (a renamed or transferred repository) is an answer of its own, never followed with the token.
+      redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
   } catch {
     throw new GithubApiError(0, `GitHub could not be reached (${request.method ?? 'GET'} ${url.pathname})`)
   }
 
+  const quota = rateLimitOf(response.headers)
+  if (request.quotaKey && quotaObserver) quotaObserver(request.quotaKey, quota)
+  if (response.status === 304 && request.etag) {
+    await response.body?.cancel().catch(() => undefined)
+    return { status: 304, data: null as T, headers: response.headers }
+  }
   if (!response.ok) {
     // Drain the body without reading it into any message.
     await response.body?.cancel().catch(() => undefined)
-    throw new GithubApiError(response.status, `GitHub answered ${response.status} (${url.pathname})`)
+    const rateLimited =
+      response.status === 429 || (response.status === 403 && (quota.remaining === 0 || quota.retryAfterMs !== null))
+    throw new GithubApiError(response.status, `GitHub answered ${response.status} (${url.pathname})`, {
+      retryAfterMs: quota.retryAfterMs,
+      rateLimitReset: quota.resetAt,
+      rateLimited,
+    })
   }
 
   let text = ''
