@@ -6,6 +6,7 @@
     :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
     :data-testid="`task-card-${task.key}`"
     :data-task-id="task.id"
+    @click.capture="blockLinkInSelectMode"
     @click="selectMode ? $emit('select', task) : $emit('open', task)"
     @keydown.enter.self="$emit('open', task)"
   >
@@ -42,7 +43,7 @@
           draggable="false"
           class="hover:underline focus-visible:underline focus-visible:outline-none"
           :data-testid="`task-card-link-${task.key}`"
-          @click.stop="onLinkClick"
+          @click.stop="selectMode && $emit('select', task)"
           >{{ task.title }}</NuxtLink
         >
       </h4>
@@ -79,11 +80,9 @@ export default {
   },
   emits: ['open', 'toggle-done', 'select'],
   methods: {
-    /** In select mode the title selects too, instead of opening the task. */
-    onLinkClick(event) {
-      if (!this.selectMode) return
-      event.preventDefault()
-      this.$emit('select', this.task)
+    /** In select mode the title selects too, instead of opening the task (runs before the link navigates). */
+    blockLinkInSelectMode(event) {
+      if (this.selectMode && event.target?.closest?.('a')) event.preventDefault()
     },
   },
   computed: {

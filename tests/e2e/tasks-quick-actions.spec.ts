@@ -36,7 +36,14 @@ test.afterAll(async () => {
 })
 
 async function login(page: Page) {
-  await loginViaProgrammaticPage(page, owner)
+  // These tests are short: sign-in's rate limit (a few per 10 s per address) may answer 429; wait it out once.
+  try {
+    await loginViaProgrammaticPage(page, owner)
+  } catch (error) {
+    if (!String(error).includes('(429)')) throw error
+    await page.waitForTimeout(11_000)
+    await loginViaProgrammaticPage(page, owner)
+  }
   if (!projectId) {
     const created = await page.request.post('/api/projects', { data: { name: `E2E Quick ${RUN}`, slug: SLUG } })
     expect(created.status(), await created.text()).toBe(201)
@@ -59,6 +66,11 @@ async function stored(request: APIRequestContext, id: string, space = projectId)
   if (response.status() === 404) return null
   expect(response.ok(), await response.text()).toBeTruthy()
   return (await response.json()).data as Task
+}
+
+/** Undo on the toast that says `text` (an earlier toast may still be showing its own Undo). */
+async function undo(page: Page, text: string | RegExp) {
+  await page.locator('[data-sonner-toast]', { hasText: text }).getByRole('button', { name: 'Undo' }).click()
 }
 
 async function columnKeys(page: Page, status: string): Promise<string[]> {
@@ -92,7 +104,7 @@ test('ticking a card moves it to Done; Undo puts it back in its slot', async ({ 
   await expect(page.getByTestId(`task-done-${b.key}`)).toHaveAttribute('aria-checked', 'true')
   expect((await stored(page.request, b.id))?.status).toBe('done')
 
-  await page.getByRole('button', { name: 'Undo' }).click()
+  await undo(page, 'marked done')
   await expect(page.getByTestId('tasks-column-todo').getByTestId(`task-card-${b.key}`)).toBeVisible()
   await expect.poll(async () => (await stored(page.request, b.id))?.status).toBe('todo')
   expect((await stored(page.request, b.id))?.position).toBe(b.position)
@@ -134,7 +146,7 @@ test('My tasks: select two, set status, Undo; delete two, Undo restores both', a
   await expect(page.getByText('2 tasks moved to Review')).toBeVisible()
   await expect.poll(async () => (await stored(page.request, one.id, 'personal'))?.status).toBe('review')
   expect((await stored(page.request, two.id, 'personal'))?.status).toBe('review')
-  await page.getByRole('button', { name: 'Undo' }).click()
+  await undo(page, '2 tasks moved to Review')
   await expect.poll(async () => (await stored(page.request, one.id, 'personal'))?.status).toBe('backlog')
   expect((await stored(page.request, two.id, 'personal'))?.status).toBe('todo')
 
@@ -143,7 +155,7 @@ test('My tasks: select two, set status, Undo; delete two, Undo restores both', a
   await expect(page.getByTestId(`task-row-${two.key}`)).toHaveCount(0)
   await expect(page.getByTestId('task-bulk-bar')).toHaveCount(0)
   await expect.poll(async () => await stored(page.request, one.id, 'personal')).toBeNull()
-  await page.getByRole('button', { name: 'Undo' }).click()
+  await undo(page, '2 tasks deleted')
   await expect(page.getByTestId(`task-row-${one.key}`)).toBeVisible()
   await expect(page.getByTestId(`task-row-${two.key}`)).toBeVisible()
   await expect.poll(async () => (await stored(page.request, two.id, 'personal'))?.status).toBe('todo')

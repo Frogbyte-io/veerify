@@ -298,6 +298,7 @@
                 :aria-selected="selectMode ? (selectedTaskIds.includes(task.id) ? 'true' : 'false') : undefined"
                 :data-task-id="task.id"
                 :data-testid="`tasks-list-row-${task.key}`"
+                @click.capture="selectMode && $event.target?.closest?.('a') && $event.preventDefault()"
                 @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
                 @keydown.enter.self="openTask(task)"
               >
@@ -320,7 +321,7 @@
                     :to="taskLink(task)"
                     class="hover:underline focus-visible:underline"
                     :data-testid="`tasks-list-link-${task.key}`"
-                    @click.stop="onListLinkClick($event, task)"
+                    @click.stop="selectMode && toggleTaskSelected(task)"
                     >{{ task.title }}</NuxtLink
                   >
                 </td>
@@ -862,12 +863,6 @@ export default {
 
     taskLink(task) {
       return { path: `/tasks/${task.key}`, query: { from: this.$route.fullPath } }
-    },
-
-    onListLinkClick(event, task) {
-      if (!this.selectMode) return
-      event.preventDefault()
-      this.toggleTaskSelected(task)
     },
 
     /** A palette quick action while All projects is shown: its list holds the tasks and the selection. */

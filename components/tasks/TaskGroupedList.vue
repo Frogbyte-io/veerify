@@ -16,6 +16,7 @@
             :aria-selected="selectMode ? (selectedIds.includes(task.id) ? 'true' : 'false') : undefined"
             :data-task-id="task.id"
             :data-testid="`task-row-${task.key}`"
+            @click.capture="blockLinkInSelectMode"
             @click="selectMode && $emit('select', task)"
           >
             <Checkbox
@@ -33,7 +34,6 @@
               class="min-w-0 flex-1 truncate font-medium hover:underline"
               :class="{ 'text-muted-foreground line-through': task.status === 'done' }"
               :data-testid="`task-row-link-${task.key}`"
-              @click="onLinkClick($event, task)"
               >{{ task.title }}</NuxtLink
             >
             <span v-if="showProject" class="hidden shrink-0 whitespace-nowrap text-muted-foreground sm:inline">
@@ -75,11 +75,9 @@ export default {
     link(task) {
       return taskHref(task, this.$route.fullPath)
     },
-    onLinkClick(event, task) {
-      if (!this.selectMode) return
-      event.preventDefault()
-      event.stopPropagation()
-      this.$emit('select', task)
+    /** Select mode: a click on the title selects the row (bubbling to it) instead of opening the task. */
+    blockLinkInSelectMode(event) {
+      if (this.selectMode && event.target?.closest?.('a')) event.preventDefault()
     },
     statusLabel(status) {
       return TASK_STATUS_LABELS[status] || status
