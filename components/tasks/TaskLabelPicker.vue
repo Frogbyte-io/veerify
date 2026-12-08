@@ -100,7 +100,7 @@ export default {
   },
   emits: ['change', 'created', 'creating'],
   data() {
-    return { open: false, search: '', creating: false, max: LABELS_PER_TASK }
+    return { open: false, search: '', creating: false, unmounted: false, max: LABELS_PER_TASK }
   },
   computed: {
     full() {
@@ -125,6 +125,11 @@ export default {
     open(value) {
       if (!value) this.clearSearch()
     },
+  },
+  beforeUnmount() {
+    this.unmounted = true
+    // Whoever waits for a create must not wait forever for a picker that is gone.
+    if (this.creating) this.$emit('creating', false)
   },
   methods: {
     clearSearch() {
@@ -154,14 +159,16 @@ export default {
       try {
         const response = await $fetch(`${this.api}/labels`, { method: 'POST', body: { name } })
         const label = response.data
+        // The picker is gone (dialog closed, destination changed): the label exists, nothing else changes.
+        if (this.unmounted) return
         this.$emit('created', label)
         this.clearSearch()
         if (!this.full) this.$emit('change', [...this.selected, label.id], { add: [label.id] })
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not create the label'))
+        if (!this.unmounted) toast.error(apiErrorMessage(err, 'Could not create the label'))
       } finally {
         this.creating = false
-        this.$emit('creating', false)
+        if (!this.unmounted) this.$emit('creating', false)
       }
     },
   },

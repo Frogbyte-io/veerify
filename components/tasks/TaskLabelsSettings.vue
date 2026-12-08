@@ -5,7 +5,13 @@
       description="Tag tasks across the board. Anyone in the project can add labels to tasks and create new ones from a task's label picker."
     >
       <template #actions>
-        <Button size="sm" :disabled="isLoading || Boolean(error)" data-testid="task-labels-new" @click="openCreate">
+        <Button
+          v-if="isAdmin"
+          size="sm"
+          :disabled="isLoading || Boolean(error)"
+          data-testid="task-labels-new"
+          @click="openCreate"
+        >
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
           New label
         </Button>
@@ -251,7 +257,7 @@ export default {
       this.showForm = true
     },
     async submit() {
-      if (!this.canSubmit) return
+      if (!this.canSubmit || !this.isAdmin) return
       this.saving = true
       this.formError = null
       const name = normalizeLabelName(this.form.name)

@@ -162,6 +162,7 @@ test('a member adds labels on the task page, creates one from the picker and see
     await page.goto('/tasks/settings?tab=labels', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('task-labels-row-Needs design')).toBeVisible({ timeout: PAGE_LOAD })
     await expect(page.getByTestId('task-labels-readonly')).toBeVisible()
+    await expect(page.getByTestId('task-labels-new')).toHaveCount(0)
     await expect(page.getByTestId('task-labels-edit-Frontend')).toHaveCount(0)
     await expect(page.getByTestId('task-labels-delete-Frontend')).toHaveCount(0)
     const labels = await labelsByName(page.request)

@@ -176,13 +176,16 @@ function assertPersonalFields(input: {
   assigneeIds?: string[]
   labelIds?: string[]
   addLabelIds?: string[]
+  removeLabelIds?: string[]
   epicId?: string | null
   feedbackId?: string
 }) {
   if (input.assigneeIds?.length || input.epicId || input.feedbackId) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
   }
-  if (input.labelIds?.length || input.addLabelIds?.length) badRequest('Personal tasks have no labels')
+  if (input.labelIds?.length || input.addLabelIds?.length || input.removeLabelIds?.length) {
+    badRequest('Personal tasks have no labels')
+  }
 }
 
 /** Start on or before due, checked on the pair as it will be stored (a patch may send one side). */

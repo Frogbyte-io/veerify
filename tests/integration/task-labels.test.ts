@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { task, taskLabel, taskLabelAssignment } from '../../server/database/schema/tasks'
+import { task, taskLabel, taskLabelAssignment, taskView } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import {
   createLabel,
@@ -27,7 +27,7 @@ import { transferToPersonal } from '../../server/services/tasks/transfer'
 import { createTaskView, getTaskView, updateTaskView } from '../../server/services/tasks/views'
 import { project } from '../../server/database/schema/feedback'
 import { LABELS_PER_PROJECT } from '../../lib/task-labels'
-import { taskFixture } from './task-fixtures'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_labels')
 
@@ -283,11 +283,15 @@ describe('task labels (real Postgres)', () => {
         code: 'UNKNOWN_LABEL',
       })
       const mine = await createPersonalTask(f.memberId, { title: 'Personal delta' })
-      expect(
-        await failure(
-          updateTask({ kind: 'personal', userId: f.memberId }, mine.id, f.memberId, { addLabelIds: [a.id] })
-        )
-      ).toMatchObject({ status: 400 })
+      const personal = { kind: 'personal' as const, userId: f.memberId }
+      expect(await failure(updateTask(personal, mine.id, f.memberId, { addLabelIds: [a.id] }))).toMatchObject({
+        status: 400,
+      })
+      expect(await failure(updateTask(personal, mine.id, f.memberId, { removeLabelIds: [a.id] }))).toMatchObject({
+        status: 400,
+      })
+      const [row] = await db.select().from(task).where(eq(task.id, mine.id))
+      expect(row!.updatedAt.toISOString()).toBe(mine.updatedAt)
     })
 
     it('a task only ever shows labels of the project it was read in, and none when personal', async () => {
@@ -353,6 +357,22 @@ describe('task labels (real Postgres)', () => {
       await deleteLabel(f.proj.id, c.id)
       const renamed = await updateTaskView(f.memberId, view.id, { name: 'Renamed' })
       expect(renamed.config.filters.labels).toBe('')
+
+      // A rename waiting behind a concurrent config save keeps that save's config.
+      const d = await createLabel(f.proj.id, f.memberId, { name: 'view d' })
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx
+            .update(taskView)
+            .set({ config: { ...renamed.config, filters: { ...renamed.config.filters, labels: d.id } } })
+            .where(eq(taskView.id, view.id))
+        },
+        () => updateTaskView(f.memberId, view.id, { name: 'Renamed again' })
+      )
+      expect(settled.status).toBe('fulfilled')
+      const final = await getTaskView(f.memberId, view.id)
+      expect(final).toMatchObject({ name: 'Renamed again' })
+      expect(final!.config.filters.labels).toBe(d.id)
     })
   })
 })

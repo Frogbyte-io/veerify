@@ -230,6 +230,7 @@ export default {
       this.status = this.defaultStatus
       this.assigneeIds = []
       this.labelIds = [...this.defaultLabelIds]
+      this.labelCreating = false
       this.dueDate = ''
       this.repeat = ''
       this.epicId = this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
@@ -276,8 +277,20 @@ export default {
         this.$emit('update:open', false)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not create the task')
+        if (err?.data?.error?.code === 'UNKNOWN_LABEL') await this.pruneDeletedLabels()
       } finally {
         this.saving = false
+      }
+    },
+    /** A label was deleted meanwhile: drop it from the selection (the rest of the draft stays) so a retry works. */
+    async pruneDeletedLabels() {
+      try {
+        const response = await $fetch(`/api/tasks/projects/${this.projectId}/labels`)
+        const known = new Set((response.data || []).map((label) => label.id))
+        this.labelIds = this.labelIds.filter((id) => known.has(id))
+        this.error = 'A label was deleted meanwhile and has been removed. Create the task again.'
+      } catch {
+        // Keep the error shown; the user can remove the label by hand.
       }
     },
   },

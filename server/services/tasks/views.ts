@@ -233,14 +233,25 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
   const values: Partial<typeof taskView.$inferInsert> = { updatedAt: new Date() }
   if (patch.name !== undefined) values.name = patch.name
   if (patch.visibility !== undefined) values.visibility = patch.visibility
-  // Every save stores a canonical config: a rename or re-share also drops labels deleted since.
-  values.config = await storedConfig(
-    found.row.scope as TaskViewScope,
-    found.row.projectId,
-    patch.config !== undefined ? patch.config : found.row.config
-  )
-  const [row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
-  if (!row) viewNotFound()
+  const scope = found.row.scope as TaskViewScope
+  const row = await db.transaction(async (tx) => {
+    // Every save stores a canonical config: a rename or re-share also drops labels deleted since. Without a new
+    // config, the stored one is read under a row lock, so a concurrent config save is never written back over.
+    const [locked] = await tx
+      .select({ config: taskView.config })
+      .from(taskView)
+      .where(authorizedRowWhere(found.row, userId))
+      .for('update')
+    if (!locked) viewNotFound()
+    values.config = await storedConfig(
+      scope,
+      found.row.projectId,
+      patch.config !== undefined ? patch.config : locked.config
+    )
+    const [updated] = await tx.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
+    if (!updated) viewNotFound()
+    return updated
+  })
   // Re-shared as private by an admin: it is the owner's alone from now on.
   const organizationRole = await getOrganizationRole(row.organizationId, userId)
   return toDto(row, found.ownerName, canEditView(row, userId, organizationRole))

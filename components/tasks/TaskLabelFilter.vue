@@ -81,6 +81,10 @@ export default {
     ids() {
       return this.isNone ? [] : splitViewSet(this.modelValue)
     },
+    /** Selected ids that are still labels of the project (a deleted one must not hold a slot). */
+    liveIds() {
+      return this.ids.filter((id) => this.labels.some((label) => label.id === id))
+    },
     summary() {
       if (!this.modelValue) return 'Any label'
       if (this.isNone) return 'No label'
@@ -97,8 +101,8 @@ export default {
       this.$emit('update:modelValue', this.isNone ? '' : 'none')
     },
     toggle(id) {
-      if (this.ids.includes(id)) this.emitIds(this.ids.filter((item) => item !== id))
-      else if (this.ids.length < TASK_VIEW_LABELS_MAX) this.emitIds([...this.ids, id])
+      if (this.liveIds.includes(id)) this.emitIds(this.liveIds.filter((item) => item !== id))
+      else if (this.liveIds.length < TASK_VIEW_LABELS_MAX) this.emitIds([...this.liveIds, id])
     },
   },
 }
