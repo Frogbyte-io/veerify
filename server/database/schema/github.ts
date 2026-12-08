@@ -1,7 +1,19 @@
-import { bigint, boolean, index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import {
+  bigint,
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { organization, user } from './auth'
-import { project } from './feedback'
+import { feedback, project } from './feedback'
+import { task, taskComment } from './tasks'
 
 /**
  * The Veerify GitHub App (Stage 06, `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code lives in
@@ -105,6 +117,12 @@ export const githubRepoConnection = pgTable(
     isDefault: boolean('is_default').notNull().default(false),
     /** Set while the repository is removed from the installation on GitHub. */
     accessLostAt: timestamp('access_lost_at'),
+    /**
+     * Whether open issues routed here and assigned to someone who can open the project become tasks by themselves
+     * (Stage 07). Chosen explicitly when connecting; `null` (connections made before Stage 07) is not chosen yet and
+     * counts as off.
+     */
+    autoImport: boolean('auto_import'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -124,3 +142,159 @@ export const githubRepoConnection = pgTable(
 )
 
 export type GithubRepoConnectionRow = typeof githubRepoConnection.$inferSelect
+
+/** A GitHub user as Veerify shows them (assignees who are not Veerify users, comment authors). */
+export interface GithubUserRef {
+  id: number
+  login: string
+  avatarUrl?: string | null
+}
+
+/**
+ * A task linked to a GitHub issue (Stage 07, `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`): one task
+ * per issue and one issue per task, as database constraints. The `snap_*` columns are the snapshot both sides agreed on
+ * last, in GitHub form; the three-way merge (`server/services/github/merge.ts`) compares the task and the issue with
+ * it. Links are never deleted while their task exists (a soft-deleted task keeps its link, so its issue is never
+ * imported again).
+ */
+export const taskGithubIssue = pgTable(
+  'task_github_issue',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .unique()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    /** The installation the link was made or last moved through. */
+    installationRowId: text('installation_row_id').references(() => githubInstallation.id, { onDelete: 'set null' }),
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    /** For display and paths; refreshed from every delivery of the repository. */
+    repoFullName: text('repo_full_name').notNull(),
+    /** Null only while `pending_create`. */
+    issueNumber: integer('issue_number'),
+    issueId: bigint('issue_id', { mode: 'number' }),
+    issueNodeId: text('issue_node_id'),
+    /** `pending_create` | `linked` | `broken` */
+    state: text('state').notNull().default('linked'),
+    /** `deleted` | `transferred` | `not_found`, while `broken`. */
+    brokenReason: text('broken_reason'),
+    snapTitle: text('snap_title').notNull().default(''),
+    snapBody: text('snap_body').notNull().default(''),
+    snapOpen: boolean('snap_open').notNull().default(true),
+    snapStateReason: text('snap_state_reason'),
+    /** GitHub user ids. */
+    snapAssigneeIds: bigint('snap_assignee_ids', { mode: 'number' })
+      .array()
+      .notNull()
+      .default(sql`'{}'::bigint[]`),
+    /** The task type the `type:*` label gave (`bug`, `story`, `task`), or null. */
+    snapTypeLabel: text('snap_type_label'),
+    /** The priority the `priority:*` label gave (`none` without one), or null. */
+    snapPriorityLabel: text('snap_priority_label'),
+    /** The issue's assignees as last delivered, to show the ones who are not Veerify users. */
+    githubAssignees: jsonb('github_assignees').$type<GithubUserRef[]>().notNull().default([]),
+    /** The newest `issue.updated_at` applied; older deliveries are skipped. */
+    remoteUpdatedAt: timestamp('remote_updated_at'),
+    syncedAt: timestamp('synced_at'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    repoIssueIdx: uniqueIndex('task_github_issue_repo_issue_idx').on(table.repoId, table.issueNumber),
+    nodeIdx: uniqueIndex('task_github_issue_node_idx').on(table.issueNodeId),
+    installationIdx: index('task_github_issue_installation_idx').on(table.installationRowId),
+    stateCheck: check('task_github_issue_state_check', sql`${table.state} in ('pending_create','linked','broken')`),
+    brokenCheck: check(
+      'task_github_issue_broken_check',
+      sql`(${table.state} = 'broken') = (${table.brokenReason} is not null) and (${table.brokenReason} is null or ${table.brokenReason} in ('deleted','transferred','not_found'))`
+    ),
+    issueCheck: check(
+      'task_github_issue_issue_check',
+      sql`${table.state} = 'pending_create' or (${table.issueNumber} is not null and ${table.issueNodeId} is not null)`
+    ),
+  })
+)
+
+export type TaskGithubIssueRow = typeof taskGithubIssue.$inferSelect
+
+/** A task comment synced with an issue comment. `snap_body` is the GitHub-side text both sides agreed on last. */
+export const taskGithubComment = pgTable(
+  'task_github_comment',
+  {
+    taskCommentId: text('task_comment_id')
+      .primaryKey()
+      .references(() => taskComment.id, { onDelete: 'cascade' }),
+    issueLinkId: text('issue_link_id')
+      .notNull()
+      .references(() => taskGithubIssue.id, { onDelete: 'cascade' }),
+    /** Null only while `pending`. */
+    githubCommentId: bigint('github_comment_id', { mode: 'number' }).unique(),
+    /** `pending` | `linked` | `deleted` */
+    state: text('state').notNull().default('linked'),
+    snapBody: text('snap_body').notNull().default(''),
+    remoteUpdatedAt: timestamp('remote_updated_at'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    issueIdx: index('task_github_comment_issue_idx').on(table.issueLinkId),
+    stateCheck: check('task_github_comment_state_check', sql`${table.state} in ('pending','linked','deleted')`),
+  })
+)
+
+export type TaskGithubCommentRow = typeof taskGithubComment.$inferSelect
+
+/**
+ * Work for GitHub, done outside the request or delivery that caused it (a Postgres outbox, like
+ * `support_outbound_delivery`). Stage 07A only enqueues `comments_read` (an imported issue's existing comments); the
+ * worker and the other kinds arrive with Stage 07B. One pending row per kind, task, feedback post and comment: a burst
+ * of changes is one op, and the worker works from the state at send time, never from a queued payload.
+ */
+export const githubSyncOp = pgTable(
+  'github_sync_op',
+  {
+    id: text('id').primaryKey(),
+    /** `issue_create` | `issue_push` | `issue_close` | `comment_push` | `comment_delete` | `issue_read` | `comments_read` | `feedback_issue` */
+    kind: text('kind').notNull(),
+    taskId: text('task_id').references(() => task.id, { onDelete: 'cascade' }),
+    feedbackId: text('feedback_id').references(() => feedback.id, { onDelete: 'cascade' }),
+    taskCommentId: text('task_comment_id'),
+    githubCommentId: bigint('github_comment_id', { mode: 'number' }),
+    actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+    notBefore: timestamp('not_before')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    /** Veerify's own message, never GitHub's response body. */
+    lastError: text('last_error'),
+    lockedUntil: timestamp('locked_until'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pendingIdx: uniqueIndex('github_sync_op_pending_idx').on(
+      table.kind,
+      sql`coalesce(${table.taskId}, '')`,
+      sql`coalesce(${table.feedbackId}, '')`,
+      sql`coalesce(${table.taskCommentId}, '')`
+    ),
+    dueIdx: index('github_sync_op_due_idx').on(table.notBefore),
+    kindCheck: check(
+      'github_sync_op_kind_check',
+      sql`${table.kind} in ('issue_create','issue_push','issue_close','comment_push','comment_delete','issue_read','comments_read','feedback_issue')`
+    ),
+  })
+)
