@@ -98,6 +98,3 @@ export const selectors = {
 
 export const workspaceTabSelector = (key: string) => `[data-testid="workspace-tab-${key}"]`
 export const projectSettingsTabSelector = (key: string) => `[data-testid="project-settings-tab-${key}"]`
-export const projectSwitcherItemSelector = (projectId: string) => `[data-testid="project-switcher-item-${projectId}"]`
-export const feedbackItemSelector = (id: string) => `[data-testid="feedback-item-${id}"]`
-export const feedbackItemDeleteSelector = (id: string) => `[data-testid="feedback-item-delete-${id}"]`
