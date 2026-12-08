@@ -135,6 +135,9 @@ jobs:
       GITHUB_CLIENT_ID: playwright-e2e-github-client
       GITHUB_CLIENT_SECRET: playwright-e2e-github-secret
       PLAYWRIGHT_SKIP_IS_FAILURE: '1'
+      # Test-only: turns off Better-Auth's sign-in rate limit (every spec signs in from 127.0.0.1). Honoured only
+      # with a loopback http BETTER_AUTH_URL and CI set; see lib/e2e-auth-rate-limit.ts.
+      E2E_DISABLE_AUTH_RATE_LIMIT: '1'
     steps:
       - uses: actions/checkout@v4
 

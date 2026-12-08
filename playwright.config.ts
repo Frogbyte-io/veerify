@@ -86,6 +86,10 @@ export default defineConfig({
           SUPPORT_SENDING_DOMAIN_PROVIDER: process.env.SUPPORT_SENDING_DOMAIN_PROVIDER ?? 'fake',
           // Test-only key so encrypted settings (Discord webhooks) can be saved; never a production value.
           SECRETS_ENCRYPTION_KEY: process.env.SECRETS_ENCRYPTION_KEY || 'e2e0'.repeat(16),
+          // Better-Auth's own limiter allows 3 sign-ins per 10 s per IP, and every spec signs in from 127.0.0.1.
+          // Test-only: ignored unless BETTER_AUTH_URL is loopback http and, on a production build, CI is set
+          // (lib/e2e-auth-rate-limit.ts).
+          E2E_DISABLE_AUTH_RATE_LIMIT: '1',
           ...e2eGithubApp,
         },
       },

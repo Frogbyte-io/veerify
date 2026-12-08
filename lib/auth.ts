@@ -21,6 +21,7 @@ import {
   sendPasswordResetEmail,
 } from './email'
 import { createConsola } from 'consola'
+import { isAuthRateLimitDisabledForE2e } from './e2e-auth-rate-limit'
 
 const logger = createConsola().withTag('veerify').withTag('auth')
 
@@ -68,6 +69,16 @@ if (!betterAuthSecret) {
   throw new Error('BETTER_AUTH_SECRET is required in production')
 }
 
+// End-to-end runs only (lib/e2e-auth-rate-limit.ts): Playwright signs everyone in from 127.0.0.1, which Better-Auth's
+// sign-in limit (3 per 10 s per IP) refuses from the third login on. Needs the flag, a loopback http app URL and, in a
+// production build, CI=1.
+const authRateLimitDisabledForE2e = isAuthRateLimitDisabledForE2e()
+if (authRateLimitDisabledForE2e) {
+  logger.warn(
+    'E2E_DISABLE_AUTH_RATE_LIMIT is active: Better-Auth rate limiting is OFF. This must only happen in an end-to-end test run.'
+  )
+}
+
 // "Sign in with GitHub" runs on the Veerify GitHub App's OAuth client (docs/github-app.md), and only when the whole
 // App config is valid. Existing GitHub users keep their Veerify user: better-auth finds their account row by the
 // numeric GitHub user id (`account.accountId`), which is the same for the App as it was for the old OAuth app.
@@ -109,6 +120,7 @@ export const auth = betterAuth({
         }
         return []
       },
+  ...(authRateLimitDisabledForE2e ? { rateLimit: { enabled: false } } : {}),
   advanced: {
     useSecureCookies,
     crossSubDomainCookies: {

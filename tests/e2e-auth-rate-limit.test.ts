@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest'
+import { isAuthRateLimitDisabledForE2e } from '~/lib/e2e-auth-rate-limit'
+
+const e2eRun = {
+  E2E_DISABLE_AUTH_RATE_LIMIT: '1',
+  BETTER_AUTH_URL: 'http://localhost:4173',
+  NODE_ENV: 'production',
+  CI: '1',
+}
+
+describe('isAuthRateLimitDisabledForE2e', () => {
+  it('is on for a CI end-to-end run against a production build', () => {
+    expect(isAuthRateLimitDisabledForE2e(e2eRun)).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, CI: 'true' })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL: 'http://127.0.0.1:4173' })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL: 'http://[::1]:4173' })).toBe(true)
+  })
+
+  it('is on in development and test without CI', () => {
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', CI: undefined })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'test', CI: undefined })).toBe(true)
+  })
+
+  it('is ignored in production without the CI marker', () => {
+    for (const CI of [undefined, '', '0', 'false', 'yes']) {
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, CI })).toBe(false)
+    }
+    // Unset NODE_ENV counts as production.
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: undefined, CI: undefined })).toBe(false)
+  })
+
+  it('is ignored for any app URL that is not loopback http', () => {
+    for (const BETTER_AUTH_URL of [
+      undefined,
+      '',
+      'not a url',
+      'https://localhost:4173',
+      'https://app.veerify.com',
+      'http://app.veerify.com',
+      'http://localhost.veerify.com',
+      'http://10.0.0.5:3000',
+      'http://preview-org.localhost:4173',
+    ]) {
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL })).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', BETTER_AUTH_URL })).toBe(false)
+    }
+  })
+
+  it('needs the flag to be exactly 1', () => {
+    for (const E2E_DISABLE_AUTH_RATE_LIMIT of [undefined, '', '0', 'true', ' 1', 'yes']) {
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, E2E_DISABLE_AUTH_RATE_LIMIT })).toBe(false)
+    }
+  })
+})
