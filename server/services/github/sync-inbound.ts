@@ -221,6 +221,45 @@ export async function lockRepositoryConnections(
 }
 
 /**
+ * The first locks of an issue or comment delivery: the delivering installation's row and the rows of every other
+ * installation of its workspace connected to the repositories the delivery concerns (a transfer's destination too),
+ * all `for share`, in row id order. Connection writes lock their installation row first and then the connection, so a
+ * delivery must not hold a connection while it waits for an installation row (the foreign key of a link moving to
+ * another installation takes one). Returns the delivering installation, or null when it is not linked.
+ */
+export async function lockDeliveryInstallations(
+  tx: Tx,
+  installationId: number,
+  payload: Record<string, unknown>
+): Promise<GithubInstallationRow | null> {
+  const [own] = await tx
+    .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
+    .from(githubInstallation)
+    .where(eq(githubInstallation.installationId, installationId))
+  if (!own) return null
+  const changes = (payload.changes ?? {}) as { new_repository?: unknown }
+  const repoIds = [parseRepository(payload.repository)?.id, parseRepository(changes.new_repository)?.id].filter(
+    (id): id is number => Boolean(id)
+  )
+  const others = repoIds.length
+    ? await tx
+        .selectDistinct({ id: githubRepoConnection.installationRowId })
+        .from(githubRepoConnection)
+        .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+        .where(
+          and(inArray(githubRepoConnection.repoId, repoIds), eq(githubInstallation.organizationId, own.organizationId))
+        )
+    : []
+  let delivering: GithubInstallationRow | null = null
+  for (const id of [...new Set([own.id, ...others.map((row) => row.id)])].sort()) {
+    const [row] = await tx.select().from(githubInstallation).where(eq(githubInstallation.id, id)).for('share')
+    if (row?.id === own.id) delivering = row
+  }
+  // Unlinked meanwhile (the row is gone, or now belongs to another workspace): nothing to do.
+  return delivering && delivering.organizationId === own.organizationId ? delivering : null
+}
+
+/**
  * What a webhook may do to a stored visibility: make it more restrictive only. A delivery saying private or internal
  * marks public (or unknown) connections so; one saying public never unlocks anything (it may be late, or older than a
  * change to private): a connection stored private, internal or unknown gets a `repo_read` op instead, so 07B's worker

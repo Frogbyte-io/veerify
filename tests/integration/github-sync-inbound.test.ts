@@ -1136,6 +1136,63 @@ describe('GitHub inbound sync (real Postgres)', () => {
       await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connection.id))
     })
 
+    it('a transfer to another installation’s repository does not deadlock with a settings change there', async () => {
+      const destinationRepo = { id: base + 21, full_name: 'acme/dest-settings', visibility: 'public' }
+      const destinationId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: destinationId,
+        projectId: fx.proj.id,
+        installationRowId: rows.second,
+        repoId: destinationRepo.id,
+        repoFullName: destinationRepo.full_name,
+        autoImport: true,
+        repoVisibility: 'public',
+      })
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const moved = newIssue({ assignees: [member], title: issue.title })
+      // A connection settings write on the destination: its installation row first, then the connection.
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let holding!: () => void
+      const held = new Promise<void>((resolve) => (holding = resolve))
+      const settings = db.transaction(async (tx) => {
+        await tx.select().from(githubInstallation).where(eq(githubInstallation.id, rows.second)).for('update')
+        holding()
+        await released
+        await tx.execute(sql`set local lock_timeout = '5s'`)
+        await tx
+          .update(githubRepoConnection)
+          .set({ labelFilter: 'settings' })
+          .where(eq(githubRepoConnection.id, destinationId))
+      })
+      await held
+      const transferring = issuesEvent('transferred', issue, repo.web, {
+        changes: { new_issue: moved, new_repository: destinationRepo },
+      })
+      try {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const waiting = await db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%github_installation%'`
+          )
+          if ((waiting.rows[0]?.n ?? 0) > 0) break
+          if (Date.now() > deadline) throw new Error('the transfer never waited for the destination installation')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      } finally {
+        release()
+      }
+      await settings
+      await expect(transferring).resolves.toBe('processed')
+      expect(await linkOf(moved)).toMatchObject({ repoId: destinationRepo.id, installationRowId: rows.second })
+      const [destination] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(eq(githubRepoConnection.id, destinationId))
+      expect(destination.labelFilter).toBe('settings')
+    })
+
     it('a transfer marks its destination private through another installation of the workspace', async () => {
       const destinationRepo = { id: base + 19, full_name: 'acme/dest-second', visibility: 'private' }
       const destinationId = randomUUID()

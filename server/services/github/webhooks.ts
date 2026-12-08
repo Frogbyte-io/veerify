@@ -20,6 +20,7 @@ import {
   applyCommentEvent,
   applyDeliveredVisibility,
   applyIssueEvent,
+  lockDeliveryInstallations,
   lockRepositoryConnections,
   publishProjectsAfter,
   refreshRepositoryName,
@@ -189,12 +190,11 @@ export async function handleWebhookDelivery(input: {
     if (input.event === 'ping' || !installationId) return false
 
     if (input.event === 'issues' || input.event === 'issue_comment') {
-      // Shared: a concurrent unlink or suspension waits for this delivery, and deliveries do not wait for each other.
-      const [linked] = await tx
-        .select()
-        .from(githubInstallation)
-        .where(eq(githubInstallation.installationId, installationId))
-        .for('share')
+      // Shared, and in row id order with every other installation of the workspace whose connections this delivery
+      // may touch (a transfer's destination under another one): a concurrent unlink, suspension or connection
+      // change waits for this delivery, deliveries do not wait for each other, and installation rows are always
+      // locked before connection rows, as connection writes do.
+      const linked = await lockDeliveryInstallations(tx, installationId, input.payload)
       if (!linked) return false
       const context = { installation: linked, action, payload: input.payload, after }
       if (input.event === 'issues') await applyIssueEvent(tx, context)
