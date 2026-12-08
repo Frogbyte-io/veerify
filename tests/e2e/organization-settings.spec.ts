@@ -293,6 +293,7 @@ test('owner can add billing contact emails for receipt copy', async ({ page }) =
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
 
   await cleanupTemporaryOrganizations(page.request)
+  const originalContext = await getActiveContext(page.request)
 
   const orgSlug = `org-e2e-billing-${Date.now()}`
   const created = await createOrganization(page.request, `Org Billing ${Date.now()}`, orgSlug)
@@ -342,6 +343,6 @@ test('owner can add billing contact emails for receipt copy', async ({ page }) =
         .toEqual(expect.arrayContaining([normalizedEmail]))
     }
   } finally {
-    await deleteOrganizationIfExists(page.request, orgSlug)
+    await restoreActiveContext(page.request, originalContext, { id: created.id, slugs: [orgSlug] })
   }
 })
