@@ -23,7 +23,7 @@ import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { flowIdMatches, newInstallState, nonceMatches, randomToken, type InstallState } from './install-state'
 import { applyRepositorySelection } from './repo-access'
-import { lockWorkspaceRepositories, repoIdsOfInstallation } from './repo-lock'
+import { lockInstallationRepositories, RepositoryLocksChanged, withRepositoryLockRetry } from './repo-lock'
 import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -343,92 +343,104 @@ async function linkInstallation(
   checked: Checkpoint
 ): Promise<InstallOutcome> {
   const { checkedAt } = checked
-  return db.transaction(async (tx) => {
-    // A relink may restore lost connections (`applyRepositorySelection`): the workspace repository locks come first.
-    const [linkedBefore] = await tx
-      .select({ id: githubInstallation.id })
-      .from(githubInstallation)
-      .where(
-        and(
-          eq(githubInstallation.installationId, installation.id),
-          eq(githubInstallation.organizationId, organizationId)
+  return withRepositoryLockRetry(() =>
+    db.transaction(async (tx) => {
+      // A relink may restore lost connections (`applyRepositorySelection`): the workspace repository locks come first,
+      // read again under them (S20).
+      const [linkedBefore] = await tx
+        .select({ id: githubInstallation.id })
+        .from(githubInstallation)
+        .where(
+          and(
+            eq(githubInstallation.installationId, installation.id),
+            eq(githubInstallation.organizationId, organizationId)
+          )
         )
-      )
-    if (linkedBefore)
-      await lockWorkspaceRepositories(tx, organizationId, await repoIdsOfInstallation(tx, linkedBefore.id))
-    const [membership] = await tx
-      .select({ role: member.role })
-      .from(member)
-      .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
-      .for('update')
-    if (!isOrganizationAdminRole(membership?.role)) {
-      logger.warn('GitHub install refused: the user is no longer a workspace admin', { userId, organizationId })
-      return 'denied'
-    }
+      if (linkedBefore) {
+        const locked = await lockInstallationRepositories(tx, linkedBefore.id)
+        if (locked && locked.organizationId !== organizationId) throw new RepositoryLocksChanged()
+      }
+      // Then the lifecycle row and the installation row, before the membership (S17): webhooks lock the lifecycle row
+      // and then the installation row, and a repository connect locks the installation row and then membership.
+      await tx
+        .insert(githubInstallationState)
+        .values({ installationId: installation.id, updatedAt: new Date(0) })
+        .onConflictDoNothing({ target: githubInstallationState.installationId })
+      const [lifecycle] = await tx
+        .select()
+        .from(githubInstallationState)
+        .where(eq(githubInstallationState.installationId, installation.id))
+        .for('update')
+      await tx
+        .select({ id: githubInstallation.id })
+        .from(githubInstallation)
+        .where(eq(githubInstallation.installationId, installation.id))
+        .for('update')
+      const [membership] = await tx
+        .select({ role: member.role })
+        .from(member)
+        .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+        .for('update')
+      if (!isOrganizationAdminRole(membership?.role)) {
+        logger.warn('GitHub install refused: the user is no longer a workspace admin', { userId, organizationId })
+        return 'denied'
+      }
 
-    // Inserted as "never reported" (epoch) when no webhook has written it, and locked either way.
-    await tx
-      .insert(githubInstallationState)
-      .values({ installationId: installation.id, updatedAt: new Date(0) })
-      .onConflictDoNothing({ target: githubInstallationState.installationId })
-    const [lifecycle] = await tx
-      .select()
-      .from(githubInstallationState)
-      .where(eq(githubInstallationState.installationId, installation.id))
-      .for('update')
-    if (lifecycle?.deletedAt) {
-      logger.warn('GitHub install refused: the installation was removed on GitHub', {
-        organizationId,
-        installationId: installation.id,
-      })
-      return 'removed'
-    }
-    // A suspend or unsuspend webhook that arrived after GitHub was read is newer than that read.
-    const details = detailsOf(installation)
-    if (lifecycle && lifecycle.updatedAt.getTime() >= checkedAt.getTime()) details.suspendedAt = lifecycle.suspendedAt
+      // The lifecycle row was inserted as "never reported" (epoch) when no webhook had written it, and locked above.
+      if (lifecycle?.deletedAt) {
+        logger.warn('GitHub install refused: the installation was removed on GitHub', {
+          organizationId,
+          installationId: installation.id,
+        })
+        return 'removed'
+      }
+      // A suspend or unsuspend webhook that arrived after GitHub was read is newer than that read.
+      const details = detailsOf(installation)
+      if (lifecycle && lifecycle.updatedAt.getTime() >= checkedAt.getTime()) details.suspendedAt = lifecycle.suspendedAt
 
-    const [inserted] = await tx
-      .insert(githubInstallation)
-      .values({
-        id: randomUUID(),
-        organizationId,
-        installationId: installation.id,
-        linkedByUserId: userId,
-        ...details,
-      })
-      .onConflictDoNothing({ target: githubInstallation.installationId })
-      .returning({ id: githubInstallation.id })
-    if (inserted) return 'connected'
+      const [inserted] = await tx
+        .insert(githubInstallation)
+        .values({
+          id: randomUUID(),
+          organizationId,
+          installationId: installation.id,
+          linkedByUserId: userId,
+          ...details,
+        })
+        .onConflictDoNothing({ target: githubInstallation.installationId })
+        .returning({ id: githubInstallation.id })
+      if (inserted) return 'connected'
 
-    const [existing] = await tx
-      .select()
-      .from(githubInstallation)
-      .where(eq(githubInstallation.installationId, installation.id))
-      .for('update')
-    if (!existing || existing.organizationId !== organizationId) {
-      logger.warn('GitHub install refused: the installation belongs to another workspace', {
-        organizationId,
-        installationId: installation.id,
-      })
-      return 'taken'
-    }
-    const { repositorySelection, ...rest } = details
-    await tx
-      .update(githubInstallation)
-      .set({
-        ...rest,
-        suspendedAt: details.suspendedAt ? (existing.suspendedAt ?? details.suspendedAt) : null,
-        updatedAt: new Date(),
-      })
-      .where(eq(githubInstallation.id, existing.id))
-    // A switch to all repositories seen here first (before its webhook) restores lost connections, like the webhook.
-    // But only if no webhook changed repository access since GitHub was read: then GitHub's answer is older than the
-    // webhook's state, which wins (a stale `all` must not clear a newer removal).
-    if (existing.id === checked.rowId && existing.repositoryAccessRevision === checked.accessRevision) {
-      await applyRepositorySelection(tx, existing, repositorySelection)
-    }
-    return 'connected'
-  })
+      const [existing] = await tx
+        .select()
+        .from(githubInstallation)
+        .where(eq(githubInstallation.installationId, installation.id))
+        .for('update')
+      if (!existing || existing.organizationId !== organizationId) {
+        logger.warn('GitHub install refused: the installation belongs to another workspace', {
+          organizationId,
+          installationId: installation.id,
+        })
+        return 'taken'
+      }
+      const { repositorySelection, ...rest } = details
+      await tx
+        .update(githubInstallation)
+        .set({
+          ...rest,
+          suspendedAt: details.suspendedAt ? (existing.suspendedAt ?? details.suspendedAt) : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(githubInstallation.id, existing.id))
+      // A switch to all repositories seen here first (before its webhook) restores lost connections, like the webhook.
+      // But only if no webhook changed repository access since GitHub was read: then GitHub's answer is older than the
+      // webhook's state, which wins (a stale `all` must not clear a newer removal).
+      if (existing.id === checked.rowId && existing.repositoryAccessRevision === checked.accessRevision) {
+        await applyRepositorySelection(tx, existing, repositorySelection)
+      }
+      return 'connected'
+    })
+  )
 }
 
 export interface InstallationDto {
@@ -476,14 +488,18 @@ export async function listInstallations(
 
 /** Forgets an installation in Veerify (the App stays installed on GitHub). 404 when it is not this workspace's. */
 export async function unlinkInstallation(organizationId: string, id: string) {
-  // Its connections go with it: under the locks of their workspace repositories, taken first.
-  const [removed] = await db.transaction(async (tx) => {
-    await lockWorkspaceRepositories(tx, organizationId, await repoIdsOfInstallation(tx, id))
-    return tx
-      .delete(githubInstallation)
-      .where(and(eq(githubInstallation.id, id), eq(githubInstallation.organizationId, organizationId)))
-      .returning({ id: githubInstallation.id })
-  })
+  // Its connections go with it, and its links lose their installation: under the locks of every workspace repository it
+  // touches (connections and links, S21), taken first and read again under them (S20).
+  const [removed] = await withRepositoryLockRetry(() =>
+    db.transaction(async (tx) => {
+      const locked = await lockInstallationRepositories(tx, id)
+      if (!locked || locked.organizationId !== organizationId) return []
+      return tx
+        .delete(githubInstallation)
+        .where(and(eq(githubInstallation.id, id), eq(githubInstallation.organizationId, organizationId)))
+        .returning({ id: githubInstallation.id })
+    })
+  )
   if (!removed) {
     throw createError({
       statusCode: 404,

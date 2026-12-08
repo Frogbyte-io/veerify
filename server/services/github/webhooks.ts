@@ -26,7 +26,14 @@ import {
   refreshRepositoryName,
   type AfterCommit,
 } from './sync-inbound'
-import { lockWorkspaceRepositories, repoIdsOfInstallation } from './repo-lock'
+import {
+  lockInstallationRepositories,
+  lockWorkspaceRepositories,
+  RepositoryLocksChanged,
+  withRepositoryLockRetry,
+} from './repo-lock'
+import { queueLinkReads } from './outbox'
+import { kickSyncOps } from './sync-kick'
 import { forgetInstallationTokens } from './tokens'
 
 /**
@@ -161,141 +168,154 @@ export async function handleWebhookDelivery(input: {
   const installationId = safeId(installation.id)
   const after: AfterCommit[] = []
 
-  // `null`: a duplicate; otherwise the row whose cached tokens must go (or `false`).
-  const forget = await db.transaction(async (tx): Promise<string | false | null> => {
-    const [recorded] = await tx
-      .insert(githubWebhookDelivery)
-      .values({ deliveryId: input.deliveryId, event: input.event, action, installationId })
-      .onConflictDoNothing({ target: githubWebhookDelivery.deliveryId })
-      .returning({ deliveryId: githubWebhookDelivery.deliveryId })
-    if (!recorded) return null
-    if (input.event === 'github_app_authorization') {
-      // A user revoked the App's authorization on GitHub: drop the tokens Veerify stored for them. They can still
-      // sign in (GitHub asks them to authorize again); until then Stage 07 acts through the installation token.
-      const githubUserId = safeId((input.payload.sender as { id?: unknown } | undefined)?.id)
-      if (action === 'revoked' && githubUserId) {
-        await tx
-          .update(account)
-          .set({
-            accessToken: null,
-            refreshToken: null,
-            idToken: null,
-            accessTokenExpiresAt: null,
-            refreshTokenExpiresAt: null,
-            updatedAt: new Date(),
-          })
-          .where(and(eq(account.providerId, 'github'), eq(account.accountId, String(githubUserId))))
+  // `null`: a duplicate; otherwise the row whose cached tokens must go (or `false`). Run again from the start when the
+  // repositories it locked turned out incomplete under the locks (S20).
+  const forget = await withRepositoryLockRetry(() =>
+    db.transaction(async (tx): Promise<string | false | null> => {
+      after.length = 0
+      const [recorded] = await tx
+        .insert(githubWebhookDelivery)
+        .values({ deliveryId: input.deliveryId, event: input.event, action, installationId })
+        .onConflictDoNothing({ target: githubWebhookDelivery.deliveryId })
+        .returning({ deliveryId: githubWebhookDelivery.deliveryId })
+      if (!recorded) return null
+      if (input.event === 'github_app_authorization') {
+        // A user revoked the App's authorization on GitHub: drop the tokens Veerify stored for them. They can still
+        // sign in (GitHub asks them to authorize again); until then Stage 07 acts through the installation token.
+        const githubUserId = safeId((input.payload.sender as { id?: unknown } | undefined)?.id)
+        if (action === 'revoked' && githubUserId) {
+          await tx
+            .update(account)
+            .set({
+              accessToken: null,
+              refreshToken: null,
+              idToken: null,
+              accessTokenExpiresAt: null,
+              refreshTokenExpiresAt: null,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(account.providerId, 'github'), eq(account.accountId, String(githubUserId))))
+        }
+        return false
       }
-      return false
-    }
-    if (input.event === 'ping' || !installationId) return false
+      if (input.event === 'ping' || !installationId) return false
 
-    // The workspace repository locks first (`repo-lock.ts`), before any installation, connection or issue lock: every
-    // repository this delivery may touch, read again under them.
-    const [known] = await tx
-      .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
-      .from(githubInstallation)
-      .where(eq(githubInstallation.installationId, installationId))
-    if (known) {
-      const changes = (input.payload.changes ?? {}) as { new_repository?: { id?: unknown } }
-      const repoIds =
-        input.event === 'issues' || input.event === 'issue_comment'
-          ? [
-              safeId((input.payload.repository as { id?: unknown } | undefined)?.id),
-              safeId(changes.new_repository?.id),
-            ].filter((id): id is number => id !== null)
-          : [
-              ...(await repoIdsOfInstallation(tx, known.id)),
-              ...repositoryIds(input.payload.repositories_added),
-              ...repositoryIds(input.payload.repositories_removed),
-            ]
-      await lockWorkspaceRepositories(tx, known.organizationId, repoIds)
-    }
+      // The workspace repository locks first (`repo-lock.ts`), before any installation, connection or issue lock: every
+      // repository this delivery may touch, read again under them.
+      const [known] = await tx
+        .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
+        .from(githubInstallation)
+        .where(eq(githubInstallation.installationId, installationId))
+      if (known && (input.event === 'issues' || input.event === 'issue_comment')) {
+        const changes = (input.payload.changes ?? {}) as { new_repository?: { id?: unknown } }
+        const repoIds = [
+          safeId((input.payload.repository as { id?: unknown } | undefined)?.id),
+          safeId(changes.new_repository?.id),
+        ].filter((id): id is number => id !== null)
+        await lockWorkspaceRepositories(tx, known.organizationId, repoIds)
+      } else if (known) {
+        // Every repository of the installation (connections and links) and of the payload, read again under the locks.
+        const locked = await lockInstallationRepositories(tx, known.id, [
+          ...repositoryIds(input.payload.repositories_added),
+          ...repositoryIds(input.payload.repositories_removed),
+        ])
+        if (locked && locked.organizationId !== known.organizationId) throw new RepositoryLocksChanged()
+      }
 
-    if (input.event === 'issues' || input.event === 'issue_comment') {
-      // Shared, and in row id order with every other installation of the workspace whose connections this delivery
-      // may touch (a transfer's destination under another one): a concurrent unlink, suspension or connection
-      // change waits for this delivery, deliveries do not wait for each other, and installation rows are always
-      // locked before connection rows, as connection writes do.
-      const linked = await lockDeliveryInstallations(tx, installationId, input.payload)
-      // Linked to another workspace since the repository locks were taken: they do not cover it, so do nothing.
-      if (!linked || linked.organizationId !== known?.organizationId) return false
-      const context = { installation: linked, action, payload: input.payload, after }
-      if (input.event === 'issues') await applyIssueEvent(tx, context)
-      else await applyCommentEvent(tx, context)
-      return false
-    }
+      if (input.event === 'issues' || input.event === 'issue_comment') {
+        // Shared, and in row id order with every other installation of the workspace whose connections this delivery
+        // may touch (a transfer's destination under another one): a concurrent unlink, suspension or connection
+        // change waits for this delivery, deliveries do not wait for each other, and installation rows are always
+        // locked before connection rows, as connection writes do.
+        const linked = await lockDeliveryInstallations(tx, installationId, input.payload)
+        // Linked to another workspace since the repository locks were taken: they do not cover it, so do nothing.
+        if (!linked || linked.organizationId !== known?.organizationId) return false
+        const context = { installation: linked, action, payload: input.payload, after }
+        if (input.event === 'issues') await applyIssueEvent(tx, context)
+        else await applyCommentEvent(tx, context)
+        return false
+      }
 
-    // Remember the lifecycle state also for installations no workspace has linked yet: an install flow that is
-    // checking this installation right now locks and reads this row before it links (`installations.ts`).
-    if (input.event === 'installation' && LIFECYCLE_ACTIONS.has(action ?? '')) {
-      const now = new Date()
-      const lifecycle =
-        action === 'deleted'
-          ? { deletedAt: now }
-          : { suspendedAt: action === 'suspend' ? suspendedAtOf(installation, now) : null }
+      // Remember the lifecycle state also for installations no workspace has linked yet: an install flow that is
+      // checking this installation right now locks and reads this row before it links (`installations.ts`).
+      if (input.event === 'installation' && LIFECYCLE_ACTIONS.has(action ?? '')) {
+        const now = new Date()
+        const lifecycle =
+          action === 'deleted'
+            ? { deletedAt: now }
+            : { suspendedAt: action === 'suspend' ? suspendedAtOf(installation, now) : null }
+        await tx
+          .insert(githubInstallationState)
+          .values({ installationId, ...lifecycle, updatedAt: now })
+          .onConflictDoUpdate({ target: githubInstallationState.installationId, set: { ...lifecycle, updatedAt: now } })
+      }
+
+      // A repository move touches several installations: all of them are locked first, in order.
+      const moveLocks =
+        input.event === 'installation_repositories' && action === 'added'
+          ? await lockInstallationsForMove(tx, installationId, repositoryIds(input.payload.repositories_added))
+          : new Set<string>()
+      const [row] = await tx
+        .select()
+        .from(githubInstallation)
+        .where(eq(githubInstallation.installationId, installationId))
+        .for('update')
+      // Only the verified install flow links an installation; events for unlinked ones change nothing.
+      if (!row) return false
+
+      if (input.event === 'installation' && action === 'deleted') {
+        await tx.delete(githubInstallation).where(eq(githubInstallation.id, row.id))
+        return row.id
+      }
+
+      const update: Partial<typeof githubInstallation.$inferInsert> = { ...accountDetails(installation) }
+      if (input.event === 'installation' && action === 'suspend') {
+        update.suspendedAt = suspendedAtOf(installation, new Date())
+      } else if (input.event === 'installation' && action === 'unsuspend') {
+        update.suspendedAt = null
+      }
       await tx
-        .insert(githubInstallationState)
-        .values({ installationId, ...lifecycle, updatedAt: now })
-        .onConflictDoUpdate({ target: githubInstallationState.installationId, set: { ...lifecycle, updatedAt: now } })
-    }
-
-    // A repository move touches several installations: all of them are locked first, in order.
-    const moveLocks =
-      input.event === 'installation_repositories' && action === 'added'
-        ? await lockInstallationsForMove(tx, installationId, repositoryIds(input.payload.repositories_added))
-        : new Set<string>()
-    const [row] = await tx
-      .select()
-      .from(githubInstallation)
-      .where(eq(githubInstallation.installationId, installationId))
-      .for('update')
-    // Only the verified install flow links an installation; events for unlinked ones change nothing.
-    if (!row) return false
-
-    if (input.event === 'installation' && action === 'deleted') {
-      await tx.delete(githubInstallation).where(eq(githubInstallation.id, row.id))
-      return row.id
-    }
-
-    const update: Partial<typeof githubInstallation.$inferInsert> = { ...accountDetails(installation) }
-    if (input.event === 'installation' && action === 'suspend') {
-      update.suspendedAt = suspendedAtOf(installation, new Date())
-    } else if (input.event === 'installation' && action === 'unsuspend') {
-      update.suspendedAt = null
-    }
-    await tx
-      .update(githubInstallation)
-      .set({ ...update, updatedAt: new Date() })
-      .where(eq(githubInstallation.id, row.id))
-    // A selection change (bumps the access revision; a switch to `all` clears lost markers), then the delivery's
-    // own added/removed repositories (which bump the revision too).
-    await applyRepositorySelection(tx, row, installation.repository_selection)
-    await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
-    if (input.event === 'installation_repositories') {
-      await bumpRepositoryAccess(tx, row.id)
-      if (action === 'added') {
-        const added = repositoriesOf(input.payload.repositories_added)
-        await adoptMovedRepositories(
-          tx,
-          row,
-          added.map((repo) => repo.id),
-          moveLocks
-        )
-        // After the adoption, so moved connections take the name they have under this installation.
-        for (const repo of added) {
-          publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
-          // Only ever tightened from a webhook, on every connection of the repository in the workspace, as for issue
-          // deliveries (an older installation's connection may still be active). Their installations are locked above.
-          const connections = await lockRepositoryConnections(tx, row, [repo.id])
-          publishProjectsAfter({ after }, await applyDeliveredVisibility(tx, connections, repo.visibility))
+        .update(githubInstallation)
+        .set({ ...update, updatedAt: new Date() })
+        .where(eq(githubInstallation.id, row.id))
+      // A selection change (bumps the access revision; a switch to `all` clears lost markers), then the delivery's
+      // own added/removed repositories (which bump the revision too).
+      await applyRepositorySelection(tx, row, installation.repository_selection)
+      await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
+      if (input.event === 'installation_repositories') {
+        await bumpRepositoryAccess(tx, row.id)
+        if (action === 'added') {
+          const added = repositoriesOf(input.payload.repositories_added)
+          await adoptMovedRepositories(
+            tx,
+            row,
+            added.map((repo) => repo.id),
+            moveLocks
+          )
+          // After the adoption, so moved connections take the name they have under this installation.
+          for (const repo of added) {
+            publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
+            // Only ever tightened from a webhook, on every connection of the repository in the workspace, as for issue
+            // deliveries (an older installation's connection may still be active). Their installations are locked above.
+            const connections = await lockRepositoryConnections(tx, row, [repo.id])
+            publishProjectsAfter({ after }, await applyDeliveredVisibility(tx, connections, repo.visibility))
+          }
         }
       }
-    }
-    return action === 'suspend' ? row.id : false
-  })
+      // Access restored: linked issues of the repositories added back (or moved here), or of an unsuspended installation,
+      // are read again right away.
+      if (input.event === 'installation_repositories' && action === 'added') {
+        await queueLinkReads(tx, row.id, repositoryIds(input.payload.repositories_added))
+      } else if (input.event === 'installation' && action === 'unsuspend') {
+        await queueLinkReads(tx, row.id)
+      }
+      return action === 'suspend' ? row.id : false
+    })
+  )
 
   if (forget === null) return 'duplicate'
+  // Reads and pushes it queued run now (the minute job otherwise).
+  kickSyncOps()
   if (forget) forgetInstallationTokens(forget)
   for (const effect of after) await effect()
   return 'processed'

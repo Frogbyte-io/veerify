@@ -329,10 +329,18 @@ export function publishProjectsAfter(ctx: { after: AfterCommit[] }, projectIds: 
 }
 
 /** The link of an issue, by node id or by repository and number, locked for the delivery. */
-async function findLink(tx: Tx, nodeId: string, repoId: number, number: number) {
-  const [link] = await tx
-    .select()
+async function findLink(
+  tx: Tx,
+  organizationId: string,
+  nodeId: string,
+  repoId: number,
+  number: number
+): Promise<TaskGithubIssueRow | null | 'foreign'> {
+  const [found] = await tx
+    .select({ id: taskGithubIssue.id, organizationId: project.organizationId })
     .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(project, eq(project.id, task.projectId))
     .where(
       or(
         eq(taskGithubIssue.issueNodeId, nodeId),
@@ -340,7 +348,11 @@ async function findLink(tx: Tx, nodeId: string, repoId: number, number: number) 
       )
     )
     .limit(1)
-    .for('update')
+  if (!found) return null
+  // Another workspace's link: never locked from here (this delivery holds only its own workspace's repository lock,
+  // S13), never touched, and the issue is not imported again (one task per issue).
+  if (found.organizationId !== organizationId) return 'foreign'
+  const [link] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, found.id)).for('update')
   return link ?? null
 }
 
@@ -500,7 +512,9 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   ])
 
   const sender = parseSender(ctx.payload.sender)
-  let link: TaskGithubIssueRow | null = await findLink(tx, issue.node_id, repo.id, issue.number)
+  const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
+  if (found === 'foreign') return
+  let link: TaskGithubIssueRow | null = found
   // The echo of an issue Veerify is creating (07B): its `pending_create` link adopts it instead of an import.
   if (!link && ctx.action !== 'deleted' && ctx.action !== 'transferred') {
     link = await adoptPendingCreate(tx, ctx.installation, issue, repo)
@@ -831,8 +845,14 @@ async function transferLink(
       )
     )
     .limit(1)
-  const taken = await findLink(tx, moved.issue.node_id, moved.repo.id, moved.issue.number)
-  if (!target || (taken && taken.id !== link.id)) {
+  const taken = await findLink(
+    tx,
+    ctx.installation.organizationId,
+    moved.issue.node_id,
+    moved.repo.id,
+    moved.issue.number
+  )
+  if (!target || taken === 'foreign' || (taken && taken.id !== link.id)) {
     await reserveTransferredIssue(tx, link.id, moved.issue, moved.repo)
     return breakLink(tx, ctx, link, access, sender, 'transferred', to)
   }
@@ -1291,7 +1311,8 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   publishProjectsAfter(ctx, await applyDeliveredVisibility(tx, locked, repo.visibility))
   publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
   await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
-  const link = await findLink(tx, issue.node_id, repo.id, issue.number)
+  const link = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
+  if (link === 'foreign') return
   if (!link) {
     // The issue may become a task later, and the comments then read with it: remember the delete meanwhile.
     if (ctx.action === 'deleted') await markDeletedComment(tx, issue, repo, comment)

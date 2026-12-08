@@ -1,0 +1,407 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { account, user } from '../../server/database/schema/auth'
+import {
+  githubInstallation,
+  githubRepoConnection,
+  githubSyncOp,
+  githubWebhookDelivery,
+  taskGithubIssue,
+} from '../../server/database/schema/github'
+import { task, taskAssignee } from '../../server/database/schema/tasks'
+import { withAttemptMarker } from '../../server/services/github/attempts'
+import { clearEtagCache } from '../../server/services/github/issues-api'
+import { issueStateOf } from '../../server/services/github/sync-inbound'
+import { unlinkInstallation } from '../../server/services/github/installations'
+import { requestFreshRead } from '../../server/services/github/outbox'
+import { resetQuotas } from '../../server/services/github/quota'
+import { reconcileSweep } from '../../server/services/github/reconcile'
+import { repoIdsOfInstallation } from '../../server/services/github/repo-lock'
+import { clearLabelCache } from '../../server/services/github/sync-outbound'
+import { runDueSyncOps } from '../../server/services/github/sync-worker'
+import { createTask } from '../../server/services/tasks/tasks'
+import { stubGithubEnv } from '../helpers/github-mock'
+import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
+
+/**
+ * Stage 07B2: the reconcile (fingerprints in GraphQL batches, the "since" sweep, repository names and access from the
+ * installation's listing), reading on task open, and the installation-lifecycle hardening (S20, S21, S9). GitHub is the
+ * in-memory fake (`tests/helpers/github-fake.ts`).
+ */
+describe('GitHub reconcile (real Postgres)', () => {
+  const fx = taskFixture('gh_recon')
+  const base = randomInt(1e12, 2 ** 46)
+  const installationId = base
+  const rowId = randomUUID()
+  const otherRowId = randomUUID()
+  const repoId = base + 10
+  const gh = { owner: { id: base + 100, login: 'owner-gh' }, member: { id: base + 101, login: 'member-gh' } }
+  let github: ReturnType<typeof fakeGithub>
+  let repo: FakeRepo
+  let connectionId = ''
+  let nextNumber = 1
+  let idBase = base + 5000
+  const deliveries: string[] = []
+
+  const runWorker = () => runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 20_000 })
+
+  async function linkOfTask(taskId: string) {
+    const [row] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+    return row
+  }
+
+  async function opsOf(taskId: string) {
+    return db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+  }
+
+  /** A task linked to a fake issue, with the issue's state applied (as after a delivery). */
+  async function linkedTask(title = `Task ${randomUUID().slice(0, 8)}`) {
+    const issue = github.addIssue(repo, { title, body: '', labels: [{ name: 'type:task' }] })
+    const created = await createTask(fx.proj, fx.ownerId, { title })
+    await db.insert(taskGithubIssue).values({
+      id: randomUUID(),
+      taskId: created.id,
+      installationRowId: rowId,
+      repoId,
+      repoFullName: repo.full_name,
+      issueNumber: issue.number,
+      issueId: issue.id,
+      issueNodeId: issue.node_id,
+      state: 'linked',
+      snapTitle: title,
+      snapBody: '',
+      snapOpen: true,
+      snapTypeLabel: 'task',
+      snapPriorityLabel: 'none',
+      snapAssigneeIds: [],
+      remoteUpdatedAt: new Date(issue.updated_at),
+      remoteState: issueStateOf(issue as never),
+      commentsFullReadAt: new Date(),
+    })
+    return { taskId: created.id, issue }
+  }
+
+  beforeAll(async () => {
+    stubGithubEnv()
+    await fx.setup()
+    const installation = (id: string, number: number) => ({
+      id,
+      organizationId: fx.orgId,
+      installationId: number,
+      accountId: number,
+      accountLogin: `acme-${number}`,
+      accountType: 'Organization',
+      repositorySelection: 'all',
+    })
+    await db
+      .insert(githubInstallation)
+      .values([installation(rowId, installationId), installation(otherRowId, base + 1)])
+    // The second installation is suspended: the sweep reads only through the first.
+    await db.update(githubInstallation).set({ suspendedAt: new Date() }).where(eq(githubInstallation.id, otherRowId))
+    connectionId = randomUUID()
+    await db.insert(githubRepoConnection).values({
+      id: connectionId,
+      projectId: fx.proj.id,
+      installationRowId: rowId,
+      repoId,
+      repoFullName: 'acme/web',
+      isDefault: true,
+      autoImport: true,
+      repoVisibility: 'public',
+      sinceSweptAt: new Date(),
+    })
+    const now = new Date()
+    await db.insert(account).values(
+      [
+        [fx.ownerId, gh.owner.id],
+        [fx.memberId, gh.member.id],
+      ].map(([userId, githubId]) => ({
+        id: randomUUID(),
+        accountId: String(githubId),
+        providerId: 'github',
+        userId: String(userId),
+        createdAt: now,
+        updatedAt: now,
+      }))
+    )
+    await db.update(user).set({ githubLogin: gh.owner.login }).where(eq(user.id, fx.ownerId))
+    await db.update(user).set({ githubLogin: gh.member.login }).where(eq(user.id, fx.memberId))
+  })
+
+  beforeEach(() => {
+    github = fakeGithub({ users: [gh.owner, gh.member], idBase })
+    repo = github.addRepo({ id: repoId, full_name: 'acme/web' })
+    repo.nextNumber = nextNumber
+    resetQuotas()
+    clearEtagCache()
+    clearLabelCache()
+  })
+
+  afterEach(async () => {
+    nextNumber = repo.nextNumber + 1
+    idBase += 100_000
+    vi.unstubAllGlobals()
+    // Every test starts from a quiet outbox and due links.
+    await db.delete(githubSyncOp).where(sql`true`)
+  })
+
+  afterAll(async () => {
+    vi.unstubAllEnvs()
+    if (deliveries.length)
+      await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
+    await fx.teardown()
+  })
+
+  it('reads nothing for issues whose fingerprints did not change', async () => {
+    const { taskId } = await linkedTask()
+    await reconcileSweep()
+    expect(await opsOf(taskId)).toHaveLength(0)
+    expect((await linkOfTask(taskId)).fingerprint).not.toBeNull()
+    expect(github.apiCalls().filter((call) => call.path.includes('/issues/'))).toHaveLength(0)
+    // A second sweep compares with the stored fingerprints: still nothing.
+    await reconcileSweep()
+    expect(await opsOf(taskId)).toHaveLength(0)
+  })
+
+  it('applies an edit whose webhook was missed', async () => {
+    const { taskId, issue } = await linkedTask('Before')
+    await reconcileSweep()
+    const fake = repo.issues.get(issue.number)!
+    fake.title = 'Edited on GitHub, delivery lost'
+    fake.updated_at = github.tick()
+    await reconcileSweep()
+    expect((await opsOf(taskId)).map((op) => op.kind)).toContain('issue_read')
+    await runWorker()
+    const [row] = await db.select().from(task).where(eq(task.id, taskId))
+    expect(row!.title).toBe('Edited on GitHub, delivery lost')
+  })
+
+  it('imports an issue whose opened and assigned deliveries were missed, once', async () => {
+    const issue = github.addIssue(repo, {
+      title: 'Missed import',
+      assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+    })
+    await db
+      .update(githubRepoConnection)
+      .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+      .where(eq(githubRepoConnection.id, connectionId))
+    await reconcileSweep()
+    await reconcileSweep()
+    const links = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+    expect(links).toHaveLength(1)
+    const assignees = await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, links[0]!.taskId))
+    expect(assignees.map((item) => item.userId)).toEqual([fx.memberId])
+    // The second sweep's listing came back as 304 from the ETag cache.
+    const sinceCalls = github.apiCalls().filter((call) => call.path === `/repositories/${repoId}/issues`)
+    expect(sinceCalls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('adopts a pending create whose answer and echo were both lost, without a second issue', async () => {
+    const created = await createTask(fx.proj, fx.ownerId, { title: 'Lost create' })
+    const attemptId = randomUUID()
+    const attemptAt = new Date(Date.now() - 60_000)
+    await db.insert(taskGithubIssue).values({
+      id: randomUUID(),
+      taskId: created.id,
+      installationRowId: rowId,
+      repoId,
+      repoFullName: repo.full_name,
+      state: 'pending_create',
+      snapTitle: 'Lost create',
+      createAttemptAt: attemptAt,
+      createAttemptBy: 'veerify-test[bot]',
+      createAttemptId: attemptId,
+    })
+    const made = github.addIssue(repo, { title: 'Lost create', body: withAttemptMarker('', attemptId) })
+    await db
+      .update(githubRepoConnection)
+      .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+      .where(eq(githubRepoConnection.id, connectionId))
+    await reconcileSweep()
+    expect(await linkOfTask(created.id)).toMatchObject({ state: 'linked', issueNodeId: made.node_id })
+    expect([...repo.issues.values()].filter((item) => item.title === 'Lost create')).toHaveLength(1)
+  })
+
+  it('finds a deleted issue through its unknown node and breaks the link', async () => {
+    const { taskId, issue } = await linkedTask()
+    repo.issues.delete(issue.number)
+    await reconcileSweep()
+    expect((await linkOfTask(taskId)).readFailures).toBe(1)
+    await runWorker()
+    expect(await linkOfTask(taskId)).toMatchObject({ state: 'broken', brokenReason: 'not_found' })
+  })
+
+  it('reads in batches of 25; a failed batch only puts off its own issues', async () => {
+    const tasks = []
+    for (let index = 0; index < 30; index++) tasks.push(await linkedTask())
+    github.failNext((call) => call.path === '/graphql', 502)
+    await reconcileSweep()
+    const graphql = github.calls.filter((call) => call.path === '/graphql')
+    expect(graphql.map((call) => call.body.variables.ids.length).sort((a, b) => a - b)).toEqual([5, 25])
+    const links = await db
+      .select()
+      .from(taskGithubIssue)
+      .where(
+        inArray(
+          taskGithubIssue.taskId,
+          tasks.map((item) => item.taskId)
+        )
+      )
+    const failed = links.filter((link) => link.readFailures === 1)
+    expect([5, 25]).toContain(failed.length)
+    expect(failed.every((link) => link.nextReadAt && link.nextReadAt.getTime() > Date.now() + 10 * 60_000)).toBe(true)
+    expect(links.filter((link) => link.fingerprint).length).toBe(30 - failed.length)
+  })
+
+  it('does not poll issues closed for more than a day, and holds everything while the quota is low', async () => {
+    const { taskId } = await linkedTask()
+    await db
+      .update(taskGithubIssue)
+      .set({ snapOpen: false, remoteUpdatedAt: new Date(Date.now() - 2 * 24 * 60 * 60_000) })
+      .where(eq(taskGithubIssue.taskId, taskId))
+    const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+    await reconcileSweep()
+    const asked = github.calls
+      .filter((call) => call.path === '/graphql')
+      .flatMap((call) => call.body.variables.ids as string[])
+    expect(asked).not.toContain(link!.issueNodeId)
+
+    const open = await linkedTask()
+    github.setRateLimit({ limit: 5000, remaining: 10, reset: Math.floor(Date.now() / 1000) + 600 })
+    await reconcileSweep() // records the low quota from its first answer
+    github.reset()
+    await reconcileSweep()
+    expect(github.calls.filter((call) => call.path === '/graphql')).toHaveLength(0)
+    expect(await opsOf(open.taskId)).toHaveLength(0)
+  })
+
+  it('follows a rename and restores access from the installation’s listing, and reads the links again', async () => {
+    const { taskId } = await linkedTask()
+    await db
+      .update(githubRepoConnection)
+      .set({ accessLostAt: new Date() })
+      .where(eq(githubRepoConnection.id, connectionId))
+    github.repos.delete('acme/web')
+    repo.full_name = 'acme/renamed'
+    github.repos.set('acme/renamed', repo)
+    try {
+      await reconcileSweep()
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection).toMatchObject({ repoFullName: 'acme/renamed', accessLostAt: null })
+      expect((await linkOfTask(taskId)).repoFullName).toBe('acme/renamed')
+      expect((await opsOf(taskId)).map((op) => op.kind).sort()).toEqual(['comments_read', 'issue_read'])
+    } finally {
+      await db
+        .update(githubRepoConnection)
+        .set({ repoFullName: 'acme/web' })
+        .where(eq(githubRepoConnection.id, connectionId))
+      await db.update(taskGithubIssue).set({ repoFullName: 'acme/web' }).where(eq(taskGithubIssue.repoId, repoId))
+    }
+  })
+
+  it('S9: moves a connection stranded under another installation of the workspace once this one lists the repository', async () => {
+    const movedRepoId = base + 30
+    github.addRepo({ id: movedRepoId, full_name: 'acme/moved' })
+    const stranded = randomUUID()
+    await db.insert(githubRepoConnection).values({
+      id: stranded,
+      projectId: fx.other.id,
+      installationRowId: otherRowId,
+      repoId: movedRepoId,
+      repoFullName: 'old-owner/moved',
+      autoImport: false,
+      repoVisibility: 'public',
+      accessLostAt: new Date(),
+    })
+    await reconcileSweep()
+    const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, stranded))
+    expect(connection).toMatchObject({ installationRowId: rowId, accessLostAt: null, repoFullName: 'acme/moved' })
+  })
+
+  it('reads a linked issue when its task is opened, at most once a minute', async () => {
+    const { taskId } = await linkedTask()
+    await db.update(taskGithubIssue).set({ syncedAt: new Date() }).where(eq(taskGithubIssue.taskId, taskId))
+    expect(await requestFreshRead(taskId)).toBe(false)
+    await db
+      .update(taskGithubIssue)
+      .set({ syncedAt: new Date(Date.now() - 2 * 60_000) })
+      .where(eq(taskGithubIssue.taskId, taskId))
+    expect(await requestFreshRead(taskId)).toBe(true)
+    expect(await requestFreshRead(taskId)).toBe(true)
+    expect((await opsOf(taskId)).map((op) => op.kind)).toEqual(['issue_read'])
+  })
+
+  describe('installation lifecycle', () => {
+    it('S21: repositories with only issue links left are locked by unlink', async () => {
+      const lonelyRepo = base + 40
+      const created = await createTask(fx.proj, fx.ownerId, { title: 'Only a link' })
+      await db.insert(taskGithubIssue).values({
+        id: randomUUID(),
+        taskId: created.id,
+        installationRowId: otherRowId,
+        repoId: lonelyRepo,
+        repoFullName: 'acme/lonely',
+        issueNumber: 1,
+        issueId: base + 41,
+        issueNodeId: `I_lonely_${base}`,
+        state: 'linked',
+      })
+      const ids = await db.transaction((tx) => repoIdsOfInstallation(tx, otherRowId))
+      expect(ids).toContain(lonelyRepo)
+    })
+
+    it('S20: unlink locks a repository connected while it waited, read again under the locks', async () => {
+      const temp = randomUUID()
+      const tempInstallation = base + 50
+      await db.insert(githubInstallation).values({
+        id: temp,
+        organizationId: fx.orgId,
+        installationId: tempInstallation,
+        accountId: tempInstallation,
+        accountLogin: 'temp',
+        accountType: 'Organization',
+        repositorySelection: 'all',
+      })
+      const high = base + 61
+      const low = base + 60
+      await db.insert(githubRepoConnection).values({
+        id: randomUUID(),
+        projectId: fx.proj.id,
+        installationRowId: temp,
+        repoId: high,
+        repoFullName: 'acme/high',
+        autoImport: false,
+        repoVisibility: 'public',
+      })
+      const lowConnection = randomUUID()
+      // The unlink reads {high} and waits for its lock; meanwhile a connection of a lower repository commits.
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`github-repo:${fx.orgId}:${high}`}, 0))`)
+          await tx.insert(githubRepoConnection).values({
+            id: lowConnection,
+            projectId: fx.proj.id,
+            installationRowId: temp,
+            repoId: low,
+            repoFullName: 'acme/low',
+            autoImport: false,
+            repoVisibility: 'public',
+          })
+        },
+        () => unlinkInstallation(fx.orgId, temp)
+      )
+      expect(settled.status).toBe('fulfilled')
+      const left = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.installationRowId, temp)))
+      expect(left).toHaveLength(0)
+      const [gone] = await db.select().from(githubInstallation).where(eq(githubInstallation.id, temp))
+      expect(gone).toBeUndefined()
+    })
+  })
+})
