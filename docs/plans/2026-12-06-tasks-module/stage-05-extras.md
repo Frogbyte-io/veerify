@@ -205,7 +205,7 @@ timezone), `SettingsNotifications.vue`; tests `tests/task-reminders.test.ts`,
 
 ## 05B decisions (builder's call, recorded here)
 
-- **One migration `0084`:** `task.recurrence` (jsonb, null = does not repeat), `task.previous_task_id` (FK to `task`,
+- **One migration `0087`:** `task.recurrence` (jsonb, null = does not repeat), `task.previous_task_id` (FK to `task`,
   set null) with a **unique** index, `task.inbox_conversation_id` (FK to `conversation`, set null) with an index, and
   the pending-reminder index on `task_reminder (remind_at) where sent_at is null` for the custom-reminder query.
 - **Repeat rules** (`lib/task-recurrence.ts`): `{ freq: daily | weekly | monthly, interval: 1..99, weekdays: 0..6[]
