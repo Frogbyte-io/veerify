@@ -10,6 +10,11 @@ const STORAGE_DRIVER = process.env.STORAGE_DRIVER || 'local'
 
 test.setTimeout(60_000)
 
+/** Time plus a random part: concurrent runs never share a slug, so cleanup never takes another run's workspace. */
+function uniqueSuffix() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
 async function createOrganization(request: APIRequestContext, name: string, slug: string) {
   const response = await request.post('/api/orgs', {
     data: {
@@ -161,7 +166,7 @@ test('owner can view, update, and delete the workspace from workspace settings',
   await cleanupTemporaryOrganizations(page.request)
   const originalContext = await getActiveContext(page.request)
 
-  const baseSlug = `org-e2e-${Date.now()}`
+  const baseSlug = `org-e2e-${uniqueSuffix()}`
   const updatedSlug = `${baseSlug}-updated`
   const originalName = `Org E2E ${Date.now()}`
   let createdId: string | null = null
@@ -299,7 +304,7 @@ test('owner can add billing contact emails for receipt copy', async ({ page }) =
   await cleanupTemporaryOrganizations(page.request)
   const originalContext = await getActiveContext(page.request)
 
-  const orgSlug = `org-e2e-billing-${Date.now()}`
+  const orgSlug = `org-e2e-billing-${uniqueSuffix()}`
   let createdId: string | null = null
 
   try {
