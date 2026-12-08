@@ -8,7 +8,12 @@ import {
   githubRepoConnection,
   githubWebhookDelivery,
 } from '~/server/database/schema/github'
-import { adoptMovedRepositories, applyRepositorySelection, bumpRepositoryAccess } from './repo-access'
+import {
+  adoptMovedRepositories,
+  applyRepositorySelection,
+  bumpRepositoryAccess,
+  lockInstallationsForMove,
+} from './repo-access'
 import { applyCommentEvent, applyIssueEvent, refreshRepositoryName, type AfterCommit } from './sync-inbound'
 import { forgetInstallationTokens } from './tokens'
 
@@ -212,6 +217,11 @@ export async function handleWebhookDelivery(input: {
         .onConflictDoUpdate({ target: githubInstallationState.installationId, set: { ...lifecycle, updatedAt: now } })
     }
 
+    // A repository move touches several installations: all of them are locked first, in order.
+    const moveLocks =
+      input.event === 'installation_repositories' && action === 'added'
+        ? await lockInstallationsForMove(tx, installationId, repositoryIds(input.payload.repositories_added))
+        : new Set<string>()
     const [row] = await tx
       .select()
       .from(githubInstallation)
@@ -246,7 +256,8 @@ export async function handleWebhookDelivery(input: {
         await adoptMovedRepositories(
           tx,
           row,
-          added.map((repo) => repo.id)
+          added.map((repo) => repo.id),
+          moveLocks
         )
         // After the adoption, so moved connections take the name they have under this installation.
         for (const repo of added) await refreshRepositoryName(tx, row.id, repo)

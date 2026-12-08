@@ -682,6 +682,78 @@ describe('GitHub inbound sync (real Postgres)', () => {
         repoFullName: 'new-owner/other',
       })
     })
+
+    it('a move locks every installation involved before it touches a connection', async () => {
+      const movedRepo = base + 17
+      const strandedId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: strandedId,
+        projectId: fx.other.id,
+        installationRowId: rows.mine,
+        repoId: movedRepo,
+        repoFullName: 'acme/moving',
+        autoImport: true,
+        accessLostAt: new Date(),
+      })
+      // The delivering installation already has the repository connected elsewhere: the old order updated that row
+      // first and then waited for the old installation while holding it.
+      await db.insert(githubRepoConnection).values({
+        id: randomUUID(),
+        projectId: fx.proj.id,
+        installationRowId: rows.second,
+        repoId: movedRepo,
+        repoFullName: 'new-owner/moving',
+        autoImport: false,
+        accessLostAt: new Date(),
+      })
+      // A late delivery of the old installation holds its row (as issue deliveries do, shared).
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let held!: () => void
+      const holding = new Promise<void>((resolve) => (held = resolve))
+      const holder = db.transaction(async (tx) => {
+        await tx.select().from(githubInstallation).where(eq(githubInstallation.id, rows.mine)).for('share')
+        held()
+        await released
+      })
+      await holding
+      const moving = deliver(
+        'installation_repositories',
+        {
+          action: 'added',
+          installation: { id: inst.second, repository_selection: 'selected' },
+          repositories_added: [{ id: movedRepo, full_name: 'new-owner/moving' }],
+        },
+        inst.second
+      )
+      try {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const waiting = await db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%github_installation%'`
+          )
+          if ((waiting.rows[0]?.n ?? 0) > 0) break
+          if (Date.now() > deadline) throw new Error('the move never waited for the old installation')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        // While it waits, it holds no connection row: the late delivery could still write them.
+        await db.transaction(async (tx) => {
+          await tx.execute(sql`set local lock_timeout = '1s'`)
+          await tx.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, strandedId)).for('update')
+          await tx
+            .select()
+            .from(githubRepoConnection)
+            .where(eq(githubRepoConnection.installationRowId, rows.second))
+            .for('update')
+        })
+      } finally {
+        release()
+        await holder
+      }
+      await expect(moving).resolves.toBe('processed')
+      const [moved] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, strandedId))
+      expect(moved).toMatchObject({ installationRowId: rows.second, accessLostAt: null })
+    })
   })
 
   describe('comments', () => {
