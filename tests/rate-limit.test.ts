@@ -222,17 +222,19 @@ describe('separate read bucket', () => {
     for (const call of consume.mock.calls) expect(call).toEqual(['default:203.0.113.1', 60_000, 60])
   })
 
-  it('leaves named buckets, explicit subjects and stricter limits unchanged on reads', () => {
+  it('leaves named buckets, explicit subjects, stricter limits and other windows unchanged on reads', () => {
     const get = makeEvent('203.0.113.1', 'GET')
     const named = { ...rateLimits.relaxed, identifier: 'public-review-go' }
     const subject = { ...rateLimits.standard, subject: 'key-1' }
     const stricter = { maxRequests: 10, windowSeconds: 60 }
     const longerWindow = { maxRequests: 60, windowSeconds: 3600 }
+    const shorterWindow = { maxRequests: 60, windowSeconds: 30 }
 
     expect(effectiveRateLimit(get, named)).toBe(named)
     expect(effectiveRateLimit(get, subject)).toBe(subject)
     expect(effectiveRateLimit(get, stricter)).toBe(stricter)
     expect(effectiveRateLimit(get, longerWindow)).toBe(longerWindow)
+    expect(effectiveRateLimit(get, shorterWindow)).toBe(shorterWindow)
     expect(effectiveRateLimit(get, rateLimits.strict)).toBe(rateLimits.strict)
   })
 
