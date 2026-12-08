@@ -21,7 +21,7 @@
  *       200: { description: "{ organization: { id, slug, name }, member: { id, organizationId, userId, role }, project: project summary | null }" }
  *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "FORBIDDEN (personal API key) or NOT_INVITATION_RECIPIENT (sent to another address) (see data.code)" }
+ *       403: { description: "FORBIDDEN (personal API key, or a cross-site or same-site request: Sec-Fetch-Site / Origin check) or NOT_INVITATION_RECIPIENT (sent to another address) (see data.code)" }
  *       404: { description: "INVITATION_NOT_FOUND: unknown, already used or canceled" }
  *       409: { description: "EMAIL_ALREADY_IN_ORG or MEMBERSHIP_LIMIT_REACHED (see data.code)" }
  *       410: { description: "INVITATION_EXPIRED" }

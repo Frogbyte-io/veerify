@@ -23,7 +23,7 @@
  *       200: { description: "{ organization: { id, slug, name }, project: project summary | null }" }
  *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
- *       403: { description: "FORBIDDEN (personal API key), EMAIL_NOT_VERIFIED or NOT_JOINABLE (see data.code)" }
+ *       403: { description: "FORBIDDEN (personal API key, or a cross-site or same-site request: Sec-Fetch-Site / Origin check), EMAIL_NOT_VERIFIED or NOT_JOINABLE (see data.code)" }
  *       409: { description: "ALREADY_IN_WORKSPACE or MEMBERSHIP_LIMIT_REACHED (see data.code)" }
  *       429: { description: "Rate limit exceeded" }
  */
