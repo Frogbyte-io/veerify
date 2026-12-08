@@ -977,6 +977,57 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(await linkOf(issue)).not.toBeNull()
     })
 
+    it('waits for a concurrent visibility change before deciding whether a delivery may sync', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const { title } = (await taskOf(issue))!
+      const [connection] = await db
+        .select()
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id)))
+      // A concurrent private delivery has marked the repository private and not committed yet.
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let changed!: () => void
+      const changing = new Promise<void>((resolve) => (changed = resolve))
+      const holder = db.transaction(async (tx) => {
+        await tx
+          .update(githubRepoConnection)
+          .set({ repoVisibility: 'private' })
+          .where(eq(githubRepoConnection.id, connection.id))
+        changed()
+        await released
+      })
+      await changing
+      // This delivery does not say the visibility: it must see the other one's change, not the old `public`.
+      const delivering = deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'Raced title' }),
+        repository: repo.web,
+        sender: member,
+      })
+      try {
+        const deadline = Date.now() + 10_000
+        for (;;) {
+          const waiting = await db.execute<{ n: number }>(
+            sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%github_repo_connection%'`
+          )
+          if ((waiting.rows[0]?.n ?? 0) > 0) break
+          if (Date.now() > deadline) throw new Error('the delivery never waited for the visibility change')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      } finally {
+        release()
+        await holder
+      }
+      await expect(delivering).resolves.toBe('processed')
+      expect((await taskOf(issue))!.title).toBe(title)
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'public' })
+        .where(eq(githubRepoConnection.id, connection.id))
+    })
+
     it('stops updates, comments and notifications when a synced repository becomes private, until confirmed', async () => {
       const issue = newIssue({ assignees: [member] })
       await issuesEvent('opened', issue)

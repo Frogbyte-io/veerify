@@ -66,7 +66,7 @@ import {
 import { mergeComment, mergeIssue } from './merge'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
 import { resolveIssueProject } from './routing'
-import { connectionSharesContent, visibilityOf, type RepoVisibility } from './sharing'
+import { deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
 
 /**
  * GitHub → Veerify (Stage 07A, `docs/plans/2026-12-06-tasks-module/stage-07-github-sync.md`, "Inbound"). Runs inside
@@ -246,8 +246,9 @@ async function linkAccess(
   tx: Tx,
   link: TaskGithubIssueRow,
   installation: GithubInstallationRow,
-  repoId: number
+  repo: Pick<Repository, 'id' | 'visibility'>
 ): Promise<LinkAccess | null> {
+  const repoId = repo.id
   const [found] = await tx
     .select({ row: task, organizationId: project.organizationId, settings: project.settings })
     .from(task)
@@ -272,10 +273,14 @@ async function linkAccess(
         eq(githubInstallation.organizationId, installation.organizationId)
       )
     )
+    // Shared: a concurrent delivery changing the visibility (or an admin's confirmation) commits first and is seen.
+    .for('share', { of: githubRepoConnection })
   const own = link.installationRowId === installation.id
   if (!own && !connections.some((item) => item.installationRowId === installation.id)) return null
   // Synced only through a connection that reaches the repository and may share its content with the project (S1).
-  const reachable = connections.some((item) => !item.accessLostAt && !item.suspendedAt && connectionSharesContent(item))
+  const reachable = connections.some(
+    (item) => !item.accessLostAt && !item.suspendedAt && deliverySharesContent(item, repo.visibility)
+  )
   const tasksOn = isModuleEnabled(found.settings as Record<string, unknown> | null, 'tasksEnabled')
   return { row: found.row, projectId, paused: !reachable || !tasksOn || Boolean(found.row.deletedAt) }
 }
@@ -314,7 +319,7 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   // from where it was. It neither renames nor breaks the link at its new address.
   if (!atLinkAddress(link, repo, issue)) return
 
-  const access = await linkAccess(tx, link, ctx.installation, repo.id)
+  const access = await linkAccess(tx, link, ctx.installation, repo)
   if (!access || access.paused || link.state === 'pending_create') return
   if (link.state === 'broken') return
 
@@ -764,9 +769,10 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
     .from(githubRepoConnection)
     .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
     .where(eq(githubRepoConnection.id, route.connection.id))
+    .for('share', { of: githubRepoConnection })
   if (connection?.autoImport !== true || connection.organizationId !== ctx.installation.organizationId) return
   // A private or internal repository's issues reach the project only after an admin confirmed sharing them (S1).
-  if (!connectionSharesContent(connection)) return
+  if (!deliverySharesContent(connection, repo.visibility)) return
   const projectId = route.connection.projectId
   const remote = issueToFields(issue)
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
@@ -901,7 +907,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     return
   }
   if (link.state !== 'linked' || !atLinkAddress(link, repo, issue)) return
-  const access = await linkAccess(tx, link, ctx.installation, repo.id)
+  const access = await linkAccess(tx, link, ctx.installation, repo)
   if (!access || access.paused) return
   const { projectId } = access
   const space = projectSpace(projectId)

@@ -23,6 +23,19 @@ export function visibilityOf(
   return null
 }
 
+/**
+ * Whether a delivery's content may sync through a connection: when the delivery itself says the repository is private
+ * or internal, only with the admin's confirmation, whatever the connection stored (a public delivery processed
+ * meanwhile may have stored `public`); otherwise as `connectionSharesContent` says.
+ */
+export function deliverySharesContent(
+  connection: { repoVisibility: string | null; contentSharedAt: Date | null },
+  incoming: RepoVisibility | null
+): boolean {
+  if (incoming && incoming !== 'public') return connection.contentSharedAt !== null
+  return connectionSharesContent(connection)
+}
+
 /** Whether a connection's repository content may sync into its project. Unknown visibility counts as not public. */
 export function connectionSharesContent(connection: {
   repoVisibility: string | null
