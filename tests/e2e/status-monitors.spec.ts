@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { eq } from 'drizzle-orm'
+import { statusMonitor } from '../../server/database/schema/status'
 import { loginViaProgrammaticPage } from './helpers/auth'
+import { db } from './helpers/db'
 import { deleteProjectViaApi } from './helpers/projects'
 
 /**
@@ -119,8 +122,6 @@ test('an admin adds a heartbeat monitor that goes up after a ping', async ({ pag
 })
 
 test('a down monitor shows an open incident that members can acknowledge', async ({ page }) => {
-  // Waits out a one-minute heartbeat interval, longer than the default per-test timeout.
-  test.setTimeout(150_000)
   await login(page)
   // A heartbeat that never pings, with no grace: once its interval passes, one check confirms the outage.
   const created = await page.request.post(`/api/status/projects/${projectId}/monitors`, {
@@ -128,8 +129,12 @@ test('a down monitor shows an open incident that members can acknowledge', async
   })
   expect(created.status()).toBe(201)
   const monitorId = (await created.json()).data.id as string
-  // Not overdue until the interval has passed.
-  await page.waitForTimeout(61_000)
+  // Not overdue until the interval has passed: backdate the monitor instead of waiting a real minute.
+  // (The overdue arithmetic itself is unit-tested in tests/status-evaluate.test.ts.)
+  await db
+    .update(statusMonitor)
+    .set({ createdAt: new Date(Date.now() - 2 * 60_000) })
+    .where(eq(statusMonitor.id, monitorId))
   const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
   expect(check.ok(), await check.text()).toBeTruthy()
   expect((await check.json()).data.monitor.status).toBe('down')
