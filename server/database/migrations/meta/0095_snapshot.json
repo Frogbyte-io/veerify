@@ -1,5 +1,5 @@
 {
-  "id": "39264706-536d-4cdf-b99a-33a47a8b6b81",
+  "id": "810a2052-9cd3-4805-9b3a-3d299218ab0d",
   "prevId": "222e3876-cc55-4192-a5ae-a6801b385f8a",
   "version": "7",
   "dialect": "postgresql",
@@ -19595,9 +19595,15 @@
           "primaryKey": false,
           "notNull": false
         },
-        "sync_error_source": {
-          "name": "sync_error_source",
+        "comment_sync_error": {
+          "name": "comment_sync_error",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "comment_sync_error_at": {
+          "name": "comment_sync_error_at",
+          "type": "timestamp",
           "primaryKey": false,
           "notNull": false
         },

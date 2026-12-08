@@ -422,7 +422,6 @@ async function writeBack(
     const set: Partial<typeof taskGithubIssue.$inferInsert> = {
       syncError: error,
       syncErrorAt: error ? new Date() : null,
-      syncErrorSource: error ? 'issue' : null,
       pushInFlight: null,
       syncedAt: new Date(),
       updatedAt: new Date(),
@@ -493,18 +492,12 @@ export async function setSyncError(
   source: 'issue' | 'comment' = 'issue'
 ) {
   if (!taskId) return
-  if (message) {
-    await db
-      .update(taskGithubIssue)
-      .set({ syncError: message, syncErrorAt: new Date(), syncErrorSource: source })
-      .where(eq(taskGithubIssue.taskId, taskId))
-    return
-  }
-  // Cleared only by a success of the kind of op that set it: a comment that went through never hides a refused push.
-  await db
-    .update(taskGithubIssue)
-    .set({ syncError: null, syncErrorAt: null, syncErrorSource: null })
-    .where(and(eq(taskGithubIssue.taskId, taskId), eq(taskGithubIssue.syncErrorSource, source)))
+  // Issue pushes and comment syncs keep their own error: each success clears only its own.
+  const set =
+    source === 'issue'
+      ? { syncError: message, syncErrorAt: message ? new Date() : null }
+      : { commentSyncError: message, commentSyncErrorAt: message ? new Date() : null }
+  await db.update(taskGithubIssue).set(set).where(eq(taskGithubIssue.taskId, taskId))
 }
 
 /** Statuses after which the issue may be gone or moved: the read (`issue_read`) decides, not a retry. */
@@ -574,7 +567,20 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
     Object.entries(merged.push).filter(([field, value]) => value !== undefined && !(field in merged.conflicts))
   ) as Partial<IssueFields>
   if (!Object.keys(push).length) {
-    if (link.syncError) await setSyncError(sync.task.id, null)
+    // Nothing left to write: an earlier attempt's marker (its answer lost) is retired, so a later GitHub edit back to
+    // that value is never mistaken for our echo.
+    await db.transaction(async (tx) => {
+      await tx
+        .select({ id: taskGithubIssue.id })
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.id, link.id))
+        .for('update')
+      await assertLeaseIn(tx, op)
+      await tx
+        .update(taskGithubIssue)
+        .set({ pushInFlight: null, syncError: null, syncErrorAt: null })
+        .where(eq(taskGithubIssue.id, link.id))
+    })
     return DONE
   }
   return writeIssueFields(config, op, sync, issue, push)
@@ -660,6 +666,12 @@ async function writeIssueFields(
     )
   }
   await db.transaction(async (tx) => {
+    // The link row before the op row, as deliveries (which may queue this op) and write-backs lock them.
+    await tx
+      .select({ id: taskGithubIssue.id })
+      .from(taskGithubIssue)
+      .where(eq(taskGithubIssue.id, link.id))
+      .for('update')
     await assertLeaseIn(tx, op)
     await tx.update(taskGithubIssue).set({ pushInFlight: inFlight }).where(eq(taskGithubIssue.id, link.id))
   })
@@ -1015,6 +1027,11 @@ async function deleteMirror(
     }
   })
   await db.transaction(async (tx) => {
+    await tx
+      .select({ id: taskGithubComment.taskCommentId })
+      .from(taskGithubComment)
+      .where(eq(taskGithubComment.taskCommentId, row.taskCommentId))
+      .for('update')
     await assertLeaseIn(tx, op)
     await tx
       .update(taskGithubComment)

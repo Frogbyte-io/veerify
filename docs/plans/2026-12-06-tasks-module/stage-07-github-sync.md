@@ -450,9 +450,17 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   the merge counts a field as agreed when GitHub already shows that value, so our own echo arriving before the answer
   is never a change on GitHub, and a Veerify edit made meanwhile is pushed next instead of becoming a conflict. The
   write-back clears it.
-- **Sync errors per kind of op (F2):** `sync_error_source` (`issue` or `comment`) says which kind of op set the error;
-  a later success of that kind clears it, so a comment that goes through on retry clears its own error and never a
-  refused push's.
+- **Sync errors per kind of op (F2, final check G2):** issue pushes keep their error in `sync_error`, comment syncs in
+  `comment_sync_error`; each success clears only its own, so neither hides or clears the other. The task shows the push
+  error first, else the comment error.
+
+## 07B final check (Sol, 2026-12-08)
+
+- **Push marker retired (G1):** a push that finds nothing left to write (its earlier attempt's answer was lost but the
+  write landed) clears `push_in_flight` under the lease, so a later GitHub edit back to that value is never taken for
+  our echo.
+- **Lock order (G3):** recording the push marker and completing a comment delete lock the link (or mirror) row before
+  the op row, as deliveries and write-backs do.
 
 ## 07B review round 4 (Sol, 2026-12-08)
 

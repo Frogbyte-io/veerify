@@ -1435,14 +1435,14 @@ describe('GitHub outbound sync (real Postgres)', () => {
       await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Retry me' })
       github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 502)
       await runWorker()
-      expect((await linkOfTask(taskId)).syncError).toBe('GitHub had an error')
+      expect((await linkOfTask(taskId)).commentSyncError).toBe('GitHub had an error')
       await db
         .update(githubSyncOp)
         .set({ notBefore: new Date(0) })
         .where(eq(githubSyncOp.taskId, taskId))
       await runWorker()
       expect([...repo.comments.values()].filter((item) => item.issueNumber === issue.number)).toHaveLength(1)
-      expect((await linkOfTask(taskId)).syncError).toBeNull()
+      expect((await linkOfTask(taskId)).commentSyncError).toBeNull()
 
       // A push's refusal stays while a comment goes through.
       await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'y'.repeat(260) })
@@ -1451,6 +1451,43 @@ describe('GitHub outbound sync (real Postgres)', () => {
       await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Another' })
       await runWorker()
       expect((await linkOfTask(taskId)).syncError).toContain('256')
+    })
+  })
+
+  describe('final check (G1-G3)', () => {
+    it('G1: a retry that finds its write already on GitHub retires the push marker', async () => {
+      const { taskId, issue } = await linkedTask({ title: 'A' })
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'B' })
+      github.failNext((call) => call.method === 'PATCH', 0, { apply: true })
+      await runWorker()
+      expect((await linkOfTask(taskId)).pushInFlight).toMatchObject({ title: 'B' })
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, taskId))
+      await runWorker()
+      expect(repo.issues.get(issue.number)!.title).toBe('B')
+      expect(await linkOfTask(taskId)).toMatchObject({ pushInFlight: null, syncError: null, snapTitle: 'B' })
+    })
+
+    it('G2: a comment error and a push error are kept apart', async () => {
+      const { taskId } = await linkedTask()
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'z'.repeat(260) })
+      await runWorker()
+      await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Flaky' })
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 502)
+      await runWorker()
+      let link = await linkOfTask(taskId)
+      expect(link.syncError).toContain('256')
+      expect(link.commentSyncError).toBe('GitHub had an error')
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, taskId))
+      await runWorker()
+      link = await linkOfTask(taskId)
+      expect(link.syncError).toContain('256')
+      expect(link.commentSyncError).toBeNull()
     })
   })
 })

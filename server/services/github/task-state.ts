@@ -136,7 +136,7 @@ export async function githubStateOfTasks(rows: TaskForState[]): Promise<Map<stri
       badges,
       conflictFields,
       conflicts: conflictFields.map((field) => ({ field, ...row.conflict!.fields[field]! })),
-      syncError: link.syncError ?? null,
+      syncError: link.syncError ?? link.commentSyncError ?? null,
       githubOnlyAssignees: link.githubAssignees.filter((item) => !mapsToMember(item)),
     })
   }

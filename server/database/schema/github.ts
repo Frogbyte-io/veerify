@@ -242,8 +242,12 @@ export const taskGithubIssue = pgTable(
      */
     syncError: text('sync_error'),
     syncErrorAt: timestamp('sync_error_at'),
-    /** Which kind of op set `sync_error` (`issue` or `comment`): a later success of that kind clears it. */
-    syncErrorSource: text('sync_error_source'),
+    /**
+     * Why the last comment sync of the task failed, kept apart from `sync_error` (issue pushes): each kind's success
+     * clears only its own error, so one never hides or clears the other.
+     */
+    commentSyncError: text('comment_sync_error'),
+    commentSyncErrorAt: timestamp('comment_sync_error_at'),
     /**
      * The values a push is writing right now (GitHub form, by field), until its answer is written back. The echo of that
      * write may arrive first: a field whose GitHub value equals the value being written counts as agreed, so the echo
