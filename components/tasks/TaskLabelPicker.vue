@@ -16,19 +16,27 @@
       </slot>
     </PopoverTrigger>
     <PopoverContent class="w-64 p-0" align="start" :data-testid="`${testid}-popover`">
-      <!-- Re-mounted to clear the search after a create or when the picker closes. -->
-      <Command :key="resetKey">
-        <CommandInput
-          placeholder="Search or create…"
-          :data-testid="`${testid}-search`"
-          maxlength="50"
-          @input="search = $event.target.value"
-        />
+      <Command>
+        <!-- Filtered here, not by the command list: it only knows items that existed before the search. -->
+        <div class="flex h-9 items-center gap-2 border-b px-3">
+          <Icon name="lucide:search" class="h-4 w-4 shrink-0 opacity-50" />
+          <ListboxFilter
+            v-model="search"
+            auto-focus
+            maxlength="50"
+            placeholder="Search or create…"
+            aria-label="Search or create a label"
+            class="flex h-9 w-full bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground"
+            :data-testid="`${testid}-search`"
+          />
+        </div>
         <CommandList>
-          <CommandEmpty v-if="!createName">No labels yet.</CommandEmpty>
-          <CommandGroup>
+          <p v-if="!visibleLabels.length && !createName" class="py-6 text-center text-sm text-muted-foreground">
+            {{ labels.length ? 'No matching labels.' : 'No labels yet. Type a name to create one.' }}
+          </p>
+          <CommandGroup v-else>
             <CommandItem
-              v-for="label in labels"
+              v-for="label in visibleLabels"
               :key="label.id"
               :value="label.id"
               :data-testid="`${testid}-option-${label.name}`"
@@ -67,6 +75,7 @@
 </template>
 
 <script>
+import { ListboxFilter } from 'reka-ui'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { LABELS_PER_TASK, labelNameKey, normalizeLabelName } from '~/lib/task-labels'
@@ -77,6 +86,7 @@ import { LABELS_PER_TASK, labelNameKey, normalizeLabelName } from '~/lib/task-la
  */
 export default {
   name: 'TaskLabelPicker',
+  components: { ListboxFilter },
   props: {
     /** The project's labels ({ id, name, color }), by name. */
     labels: { type: Array, required: true },
@@ -89,7 +99,7 @@ export default {
   },
   emits: ['change', 'created'],
   data() {
-    return { open: false, search: '', resetKey: 0, creating: false, max: LABELS_PER_TASK }
+    return { open: false, search: '', creating: false, max: LABELS_PER_TASK }
   },
   computed: {
     full() {
@@ -97,6 +107,10 @@ export default {
     },
     triggerText() {
       return this.selected.length ? `Labels (${this.selected.length})` : 'Add labels'
+    },
+    visibleLabels() {
+      const key = labelNameKey(this.search)
+      return key ? this.labels.filter((label) => labelNameKey(label.name).includes(key)) : this.labels
     },
     /** The typed name when no label has it yet (ignoring case and spacing). */
     createName() {
@@ -114,7 +128,6 @@ export default {
   methods: {
     clearSearch() {
       this.search = ''
-      this.resetKey++
     },
     toggle(id) {
       if (this.disabled) return
