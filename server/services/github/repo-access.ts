@@ -66,6 +66,8 @@ export async function lockInstallationsForMove(
     .from(githubInstallation)
     .where(eq(githubInstallation.installationId, installationId))
   if (!delivering) return new Set()
+  // Every installation of the workspace with a connection of these repositories: those that lost them (a move), and
+  // those still connected, whose connections the visibility rule may tighten.
   const stranded = repoIds.length
     ? await tx
         .selectDistinct({ id: githubRepoConnection.installationRowId })
@@ -75,7 +77,6 @@ export async function lockInstallationsForMove(
           and(
             inArray(githubRepoConnection.repoId, repoIds),
             ne(githubRepoConnection.installationRowId, delivering.id),
-            isNotNull(githubRepoConnection.accessLostAt),
             eq(githubInstallation.organizationId, delivering.organizationId)
           )
         )

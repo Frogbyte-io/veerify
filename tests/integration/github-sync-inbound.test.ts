@@ -826,6 +826,32 @@ describe('GitHub inbound sync (real Postgres)', () => {
       })
     })
 
+    it('a private added through a new installation tightens the old installation’s still-active connection', async () => {
+      const movingRepo = base + 20
+      const activeId = randomUUID()
+      // Still active under the old installation: its `removed` has not arrived yet.
+      await db.insert(githubRepoConnection).values({
+        id: activeId,
+        projectId: fx.other.id,
+        installationRowId: rows.mine,
+        repoId: movingRepo,
+        repoFullName: 'acme/moving-private',
+        autoImport: true,
+        repoVisibility: 'public',
+      })
+      await deliver(
+        'installation_repositories',
+        {
+          action: 'added',
+          installation: { id: inst.second, repository_selection: 'selected' },
+          repositories_added: [{ id: movingRepo, full_name: 'new-owner/moving-private', private: true }],
+        },
+        inst.second
+      )
+      const [active] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, activeId))
+      expect(active).toMatchObject({ installationRowId: rows.mine, repoVisibility: 'private' })
+    })
+
     it('a move locks every installation involved before it touches a connection', async () => {
       const movedRepo = base + 17
       const strandedId = randomUUID()

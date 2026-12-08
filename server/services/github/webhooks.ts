@@ -20,6 +20,7 @@ import {
   applyCommentEvent,
   applyDeliveredVisibility,
   applyIssueEvent,
+  lockRepositoryConnections,
   publishProjectsAfter,
   refreshRepositoryName,
   type AfterCommit,
@@ -260,16 +261,9 @@ export async function handleWebhookDelivery(input: {
         // After the adoption, so moved connections take the name they have under this installation.
         for (const repo of added) {
           publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
-          // Only ever tightened from a webhook (`applyDeliveredVisibility`); the installation row is locked above.
-          const connections = await tx
-            .select({
-              id: githubRepoConnection.id,
-              projectId: githubRepoConnection.projectId,
-              repoVisibility: githubRepoConnection.repoVisibility,
-            })
-            .from(githubRepoConnection)
-            .where(and(eq(githubRepoConnection.installationRowId, row.id), eq(githubRepoConnection.repoId, repo.id)))
-            .for('no key update')
+          // Only ever tightened from a webhook, on every connection of the repository in the workspace, as for issue
+          // deliveries (an older installation's connection may still be active). Their installations are locked above.
+          const connections = await lockRepositoryConnections(tx, row, [repo.id])
           publishProjectsAfter({ after }, await applyDeliveredVisibility(tx, connections, repo.visibility))
         }
       }
