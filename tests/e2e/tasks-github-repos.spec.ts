@@ -26,6 +26,8 @@ const repo = { web: installationId + 1, api: installationId + 2 }
 let fakeGithub: Server | null = null
 let projectId = ''
 let secondProjectId = ''
+// Set once the access-lost test has connected both repositories to the project.
+let repositoriesConnected = false
 let organizationId = ''
 let member: WorkspaceMemberFixture | null = null
 const deliveryIds: string[] = []
@@ -212,10 +214,11 @@ test('a repository removed from the app on GitHub shows Access lost', async ({ p
   await expect(web.getByTestId('task-github-repo-default')).toBeVisible()
   await expect(api.getByTestId('task-github-repo-disconnect')).toBeEnabled()
   await page.unroute('**/github/connections/*')
+  repositoriesConnected = true
 })
 
 test('a project member sees the repositories but cannot change them', async ({ browser }) => {
-  test.skip(!projectId, 'Needs the project from the first test')
+  test.skip(!repositoriesConnected, 'Needs the connections from the access-lost test')
   const context = await browser.newContext()
   const page = await context.newPage()
   try {

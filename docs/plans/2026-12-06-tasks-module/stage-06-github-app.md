@@ -360,8 +360,9 @@ test `tests/github-app-config.test.ts`.
   Connecting reads it before GitHub lists the repositories and compares it under the installation lock; if a webhook
   changed access in between, it lists again once (so a repository removed meanwhile is 404), and a second change gives
   a retryable 409.
-- **Suspended installations:** connecting, label filters and "Make default" are refused (409) while the installation
-  is suspended on GitHub; disconnecting is allowed, so a project can still clean up. Each check runs under the
+- **Suspended installations:** label filters and "Make default" are refused (409) while the installation is suspended
+  on GitHub. Connecting a repository of a suspended installation is 404 (the listing skips it), or 409 when the
+  suspension is only seen under the installation lock, after the listing. Disconnecting is allowed, so a project can still clean up. Each check runs under the
   installation lock, together with the check that the installation still belongs to the project's workspace.
 - **Default:** the first connection of a repository (across the workspace's projects) becomes its default.
   "Make default" moves the flag in the same transaction. Disconnecting the default passes it to the oldest remaining

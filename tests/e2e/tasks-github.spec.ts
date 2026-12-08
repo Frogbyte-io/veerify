@@ -17,7 +17,7 @@ import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixt
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
-// playwright.config.ts sets this App unless the caller brings their own GITHUB_APP_* env.
+// playwright.config.ts always runs this throwaway App; a caller's own GITHUB_APP_* env is never used.
 const WEBHOOK_SECRET = E2E_GITHUB.webhookSecret
 
 const RUN = Date.now()
