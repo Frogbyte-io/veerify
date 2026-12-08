@@ -1,5 +1,5 @@
 import { withThreadDetails } from './helpers/support-details'
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Request, type BrowserContext, type Page } from '@playwright/test'
 import {
   cleanupSupportPermissionFixture,
   createSupportPermissionFixture,
@@ -674,7 +674,7 @@ test.describe.serial('support permission-aware navigation', () => {
     // first list reload that follows the save rather than counting calls from page load.
     await expect(page.locator('#general-name')).toHaveValue(fixture.primaryInboxName)
     let saved = false
-    let heldReload = false
+    let heldReload: Request | null = null
     let releaseReload!: () => void
     let reloadStarted!: () => void
     const reloadReady = new Promise<void>((resolve) => {
@@ -685,7 +685,7 @@ test.describe.serial('support permission-aware navigation', () => {
     })
     await page.route('**/api/support/inboxes?*', async (route) => {
       if (!saved || heldReload) return route.continue()
-      heldReload = true
+      heldReload = route.request()
       reloadStarted()
       await reloadRelease
       await route.fulfill({
@@ -709,9 +709,15 @@ test.describe.serial('support permission-aware navigation', () => {
     await reloadReady
     await page.locator('#inbox-switcher').selectOption(fixture.forbiddenInboxId)
     await expect(page.locator('#inbox-switcher')).toHaveValue(fixture.forbiddenInboxId)
+    const staleDelivered = page.waitForResponse((response) => response.request() === heldReload)
     releaseReload()
+    await staleDelivered
+    // Give the page a couple of frames to apply the stale body if it (wrongly) would.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await expect(page.locator('#general-name')).toHaveValue(fixture.forbiddenInboxName)
     await expect(page.getByText('STALE OLD RESPONSE')).toHaveCount(0)
+    // The switch abandons the old save, so the new inbox's form is editable again.
+    await expect(page.locator('#general-name')).toBeEnabled()
   })
 
   test('recovery discards a fallback inbox when status access is revoked', async ({ browser }) => {
