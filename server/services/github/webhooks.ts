@@ -243,12 +243,13 @@ export async function handleWebhookDelivery(input: {
       await bumpRepositoryAccess(tx, row.id)
       if (action === 'added') {
         const added = repositoriesOf(input.payload.repositories_added)
-        for (const repo of added) await refreshRepositoryName(tx, repo)
         await adoptMovedRepositories(
           tx,
           row,
           added.map((repo) => repo.id)
         )
+        // After the adoption, so moved connections take the name they have under this installation.
+        for (const repo of added) await refreshRepositoryName(tx, row.id, repo)
       }
     }
     return action === 'suspend' ? row.id : false

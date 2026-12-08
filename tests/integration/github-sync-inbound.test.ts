@@ -480,6 +480,31 @@ describe('GitHub inbound sync (real Postgres)', () => {
       await issuesEvent('edited', next(issue), repo.web)
     })
 
+    it('renames only the rows of the installation the name came through', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      // The same repository id named differently through another installation of this workspace, and through
+      // another workspace's installation (a repository moved to another account and renamed there).
+      for (const installationId of [inst.second, inst.theirs]) {
+        await deliver(
+          'issues',
+          {
+            action: 'edited',
+            issue: next(issue),
+            repository: { id: repo.web.id, full_name: 'new-owner/web' },
+            sender: owner,
+          },
+          installationId
+        )
+      }
+      expect((await linkOf(issue))!.repoFullName).toBe('acme/web')
+      const connections = await db
+        .select({ name: githubRepoConnection.repoFullName })
+        .from(githubRepoConnection)
+        .where(eq(githubRepoConnection.repoId, repo.web.id))
+      expect(connections.map((row) => row.name)).toEqual(['acme/web'])
+    })
+
     it('moves a repository’s connections to the workspace installation it moved to', async () => {
       await db.insert(githubRepoConnection).values({
         id: randomUUID(),

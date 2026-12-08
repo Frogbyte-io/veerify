@@ -127,18 +127,31 @@ function issueRef(repoFullName: string, number: number | null): string {
 
 /**
  * Every delivery names its repository by id: the stored name follows a rename with the next event (paths are always
- * built from the stored name).
+ * built from the stored name). Only the connections and links of the installation the name came through change: a
+ * repository moved to another account (and renamed there) never renames another installation's (or workspace's) rows.
  */
-export async function refreshRepositoryName(tx: Tx, repo: Repository): Promise<void> {
+export async function refreshRepositoryName(tx: Tx, installationRowId: string, repo: Repository): Promise<void> {
   const now = new Date()
   await tx
     .update(githubRepoConnection)
     .set({ repoFullName: repo.fullName, updatedAt: now })
-    .where(and(eq(githubRepoConnection.repoId, repo.id), ne(githubRepoConnection.repoFullName, repo.fullName)))
+    .where(
+      and(
+        eq(githubRepoConnection.installationRowId, installationRowId),
+        eq(githubRepoConnection.repoId, repo.id),
+        ne(githubRepoConnection.repoFullName, repo.fullName)
+      )
+    )
   await tx
     .update(taskGithubIssue)
     .set({ repoFullName: repo.fullName, updatedAt: now })
-    .where(and(eq(taskGithubIssue.repoId, repo.id), ne(taskGithubIssue.repoFullName, repo.fullName)))
+    .where(
+      and(
+        eq(taskGithubIssue.installationRowId, installationRowId),
+        eq(taskGithubIssue.repoId, repo.id),
+        ne(taskGithubIssue.repoFullName, repo.fullName)
+      )
+    )
 }
 
 /** The link of an issue, by node id or by repository and number, locked for the delivery. */
@@ -231,7 +244,7 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   const issue = parseIssue(ctx.payload.issue)
   const repo = parseRepository(ctx.payload.repository)
   if (!issue || !repo || issue.pull_request || ctx.installation.suspendedAt) return
-  await refreshRepositoryName(tx, repo)
+  await refreshRepositoryName(tx, ctx.installation.id, repo)
 
   const changes = (ctx.payload.changes ?? {}) as { new_issue?: unknown; new_repository?: unknown }
   const moved =
@@ -323,7 +336,7 @@ async function transferLink(
     .limit(1)
   const taken = await findLink(tx, moved.issue.node_id, moved.repo.id, moved.issue.number)
   if (!target || (taken && taken.id !== link.id)) return breakLink(tx, ctx, link, access, sender, 'transferred', to)
-  await refreshRepositoryName(tx, moved.repo)
+  await refreshRepositoryName(tx, target.installationRowId, moved.repo)
   const now = new Date()
   await tx
     .update(taskGithubIssue)
@@ -486,7 +499,9 @@ async function applyIssueState(
       githubAssignees: githubUsers(issue),
       remoteUpdatedAt: new Date(issue.updated_at),
       syncedAt: now,
-      repoFullName: input.repo.fullName,
+      ...(link.installationRowId === ctx.installation.id || !link.installationRowId
+        ? { repoFullName: input.repo.fullName }
+        : {}),
       ...(link.installationRowId ? {} : { installationRowId: ctx.installation.id }),
       updatedAt: now,
     })
@@ -660,7 +675,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   const repo = parseRepository(ctx.payload.repository)
   const comment = parseComment(ctx.payload.comment)
   if (!issue || !repo || !comment || issue.pull_request || ctx.installation.suspendedAt) return
-  await refreshRepositoryName(tx, repo)
+  await refreshRepositoryName(tx, ctx.installation.id, repo)
   await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
   const link = await findLink(tx, issue.node_id, repo.id, issue.number)
   if (!link || link.state !== 'linked') return
