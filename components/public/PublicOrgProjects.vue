@@ -72,6 +72,10 @@ export default {
       error: null,
     }
   },
+  created() {
+    // Titled after the workspace alone, not "· Veerify" (app.vue); until it loads, the title from the SSR head stays
+    useHead(() => ({ title: this.orgData?.organization?.name || undefined, titleTemplate: null }))
+  },
   async mounted() {
     await this.load()
   },

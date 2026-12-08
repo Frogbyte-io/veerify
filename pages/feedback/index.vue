@@ -1046,6 +1046,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'Feedback' })
+  },
   async mounted() {
     // `?status=` (e.g. the Overview's Triage link) opens the list filtered to that status.
     const status = this.$route.query.status

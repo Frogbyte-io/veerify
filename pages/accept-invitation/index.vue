@@ -114,6 +114,9 @@ export default {
       return `/signup?redirect=${encodeURIComponent(this.redirectPath)}`
     },
   },
+  created() {
+    useHead({ title: 'Accept invitation' })
+  },
   async mounted() {
     this.invitationId = typeof this.$route.query.id === 'string' ? this.$route.query.id : ''
 

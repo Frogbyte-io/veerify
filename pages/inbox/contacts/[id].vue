@@ -291,6 +291,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'Contact · Inbox' })
+  },
   async mounted() {
     await this.loadAll()
   },

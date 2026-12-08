@@ -516,3 +516,12 @@
     </Empty>
   </PageContainer>
 </template>
+
+<script>
+export default {
+  name: 'HelpPage',
+  created() {
+    useHead({ title: 'Help' })
+  },
+}
+</script>

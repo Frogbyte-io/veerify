@@ -396,6 +396,8 @@ export default {
     // Options API friendly: `useHead` accepts a getter, read lazily from this component's computed state
     useHead(() => ({
       title: this.documentTitle,
+      // A customer's board is titled after the project alone, not "· Veerify" (app.vue)
+      titleTemplate: null,
       link: this.rssHref
         ? [
             {

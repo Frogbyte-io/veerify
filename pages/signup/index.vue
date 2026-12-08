@@ -100,6 +100,9 @@ export default {
       isHydrated: false,
     }
   },
+  created() {
+    useHead({ title: 'Sign up' })
+  },
   mounted() {
     this.isHydrated = true
   },
