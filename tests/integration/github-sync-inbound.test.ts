@@ -340,6 +340,47 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect((await taskOf(issue))!.title).toBe('Renamed on GitHub')
     })
 
+    it('orders deliveries with the same updated_at: same content no-op, changes.from in order, otherwise a read', async () => {
+      const activities = async () =>
+        (await db.select().from(taskActivity).where(eq(taskActivity.taskId, taskId))).length
+      // The same issue again under another delivery id: nothing happens.
+      const before = await activities()
+      await deliver('issues', { action: 'labeled', issue, repository: repo.web, sender: member })
+      expect(await activities()).toBe(before)
+
+      // Same second, different title, and the edit says it was made from the title applied: it follows, apply it.
+      const renamed = { ...issue, title: 'Same second rename' }
+      await deliver('issues', {
+        action: 'edited',
+        issue: renamed,
+        changes: { title: { from: issue.title } },
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await taskOf(issue))!.title).toBe('Same second rename')
+      issue = renamed
+
+      // Same second, different content, no order to tell: nothing applied, the issue is queued for a read.
+      await db.delete(githubSyncOp).where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'issue_read')))
+      await deliver('issues', {
+        action: 'edited',
+        issue: { ...issue, title: 'Unordered rename' },
+        changes: { title: { from: 'Something else' } },
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await taskOf(issue))!.title).toBe('Same second rename')
+      const reads = await db
+        .select()
+        .from(githubSyncOp)
+        .where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'issue_read')))
+      expect(reads).toHaveLength(1)
+      // Later states still apply normally (the conflict test below renames it again).
+      issue = next(issue, { title: 'Renamed on GitHub' })
+      await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+      expect((await taskOf(issue))!.title).toBe('Renamed on GitHub')
+    })
+
     it('records a conflict when both sides changed a field, and applies the others', async () => {
       await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Renamed in Veerify' })
       issue = next(issue, { title: 'Renamed again on GitHub', body: 'New body' })
@@ -448,15 +489,13 @@ describe('GitHub inbound sync (real Postgres)', () => {
       issue = next(issue, { state: 'open', state_reason: 'reopened' })
       await deliver('issues', { action: 'reopened', issue, repository: repo.web, sender: member })
       const postId = randomUUID()
-      await db
-        .insert(feedback)
-        .values({
-          id: postId,
-          projectId: fx.proj.id,
-          productId: fx.productIds.proj,
-          title: 'Held post',
-          status: 'open',
-        })
+      await db.insert(feedback).values({
+        id: postId,
+        projectId: fx.proj.id,
+        productId: fx.productIds.proj,
+        title: 'Held post',
+        status: 'open',
+      })
       await db.insert(taskFeedbackLink).values({ taskId, feedbackId: postId })
       issue = next(issue, { state: 'closed', state_reason: 'completed' })
       const deliveryId = randomUUID()

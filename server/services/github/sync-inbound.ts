@@ -9,6 +9,7 @@ import {
   taskGithubComment,
   taskGithubIssue,
   type GithubInstallationRow,
+  type GithubIssueState,
   type GithubUserRef,
   type TaskGithubIssueRow,
 } from '~/server/database/schema/github'
@@ -55,6 +56,7 @@ import {
   issueAssignees,
   issueToFields,
   labelNames,
+  sortedIds,
   taskToIssueFields,
   toGithubMarkdown,
   type GithubIssuePayload,
@@ -276,9 +278,57 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
     await transferLink(tx, ctx, link, access, sender, moved)
     return
   }
-  // An older delivery that came late: the newer state is applied already. Equal timestamps apply (idempotent).
-  if (link.remoteUpdatedAt && new Date(issue.updated_at).getTime() < link.remoteUpdatedAt.getTime()) return
+  if (!(await deliveryIsCurrent(tx, ctx, link, issue))) return
   await applyIssueState(tx, ctx, { link, access, issue, repo, sender })
+}
+
+export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
+  return {
+    title: issue.title,
+    body: issue.body ?? '',
+    state: issue.state,
+    stateReason: issue.state_reason ?? null,
+    labels: labelNames(issue).sort(),
+    assigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
+  }
+}
+
+function sameIssueState(a: GithubIssueState, b: GithubIssueState): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+/**
+ * Whether a delivery is newer than what the link has applied. Older (`updated_at` before the applied one): no. Newer:
+ * yes. The same `updated_at` (GitHub's timestamps have one-second resolution): the same content is a redelivery or a
+ * twin event, nothing to do; different content is applied only when its `changes.*.from` shows it follows the applied
+ * state (an edit of exactly that title / body). Otherwise the order is unknown: the issue is queued to be read from
+ * GitHub (07B's worker) and nothing is applied.
+ */
+async function deliveryIsCurrent(
+  tx: Tx,
+  ctx: DeliveryContext,
+  link: TaskGithubIssueRow,
+  issue: GithubIssuePayload
+): Promise<boolean> {
+  if (!link.remoteUpdatedAt) return true
+  const at = new Date(issue.updated_at).getTime()
+  const applied = link.remoteUpdatedAt.getTime()
+  if (at !== applied) return at > applied
+  const incoming = issueStateOf(issue)
+  if (link.remoteState && sameIssueState(link.remoteState, incoming)) return false
+  const changes = (ctx.payload.changes ?? {}) as Record<string, { from?: unknown } | undefined>
+  const fields = (['title', 'body'] as const).filter((field) => changes[field] && 'from' in changes[field]!)
+  const follows =
+    ctx.action === 'edited' &&
+    link.remoteState !== null &&
+    fields.length > 0 &&
+    fields.every((field) => changes[field]!.from === link.remoteState![field])
+  if (follows) return true
+  await tx
+    .insert(githubSyncOp)
+    .values({ id: randomUUID(), kind: 'issue_read', taskId: link.taskId })
+    .onConflictDoNothing()
+  return false
 }
 
 async function breakLink(
@@ -499,6 +549,7 @@ async function applyIssueState(
       snapPriorityLabel: result.snapshot.priority,
       githubAssignees: githubUsers(issue),
       remoteUpdatedAt: new Date(issue.updated_at),
+      remoteState: issueStateOf(issue),
       syncedAt: now,
       ...(link.installationRowId === ctx.installation.id || !link.installationRowId
         ? { repoFullName: input.repo.fullName }
@@ -626,6 +677,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
     snapPriorityLabel: priority,
     githubAssignees: githubUsers(issue),
     remoteUpdatedAt: new Date(issue.updated_at),
+    remoteState: issueStateOf(issue),
     syncedAt: now,
   })
   // Its existing comments are read by 07B's worker (no GitHub calls while handling a delivery).

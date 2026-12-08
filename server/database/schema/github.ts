@@ -143,6 +143,16 @@ export const githubRepoConnection = pgTable(
 
 export type GithubRepoConnectionRow = typeof githubRepoConnection.$inferSelect
 
+/** An issue's content as a delivery carried it (`task_github_issue.remote_state`). */
+export interface GithubIssueState {
+  title: string
+  body: string
+  state: string
+  stateReason: string | null
+  labels: string[]
+  assigneeIds: number[]
+}
+
 /** A GitHub user as Veerify shows them (assignees who are not Veerify users, comment authors). */
 export interface GithubUserRef {
   id: number
@@ -195,6 +205,11 @@ export const taskGithubIssue = pgTable(
     githubAssignees: jsonb('github_assignees').$type<GithubUserRef[]>().notNull().default([]),
     /** The newest `issue.updated_at` applied; older deliveries are skipped. */
     remoteUpdatedAt: timestamp('remote_updated_at'),
+    /**
+     * The issue as last applied (title, body, state, labels, assignees): a delivery with the same `updated_at` and the
+     * same content is a no-op; one with different content is ordered by its `changes`, or read again from GitHub.
+     */
+    remoteState: jsonb('remote_state').$type<GithubIssueState | null>(),
     syncedAt: timestamp('synced_at'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
