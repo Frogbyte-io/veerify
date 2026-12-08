@@ -101,7 +101,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   `actor_user_id?`, `not_before`, `attempts`, `last_error` (our message, never GitHub's body), `locked_until`,
   timestamps. Partial unique `(kind, task_id, coalesce(task_comment_id, ''))` while pending, so a burst of edits is one
   row: the worker pushes whatever differs **at send time**, never a queued payload.
-- Migrations only via `yarn db:generate` (07A starts at `0091`).
+- Migrations only via `yarn db:generate` (07A starts at `0094`, after 06C's `0093`).
 
 ### Field mapping (`server/services/github/mapping.ts`, pure)
 
