@@ -230,7 +230,7 @@ export function reconcileDraftField(draft: string, sent: string, saved: string):
 
 /** My tasks (`/tasks/mine`): who, where, what and how it is grouped. */
 export type MyTaskFilters = {
-  layout: 'list' | 'timeline'
+  layout: 'board' | 'list' | 'timeline'
   assignee: 'me' | 'anyone' | 'none'
   /** '' (everything), a project id or `personal` */
   project: string
@@ -255,6 +255,8 @@ export function myTaskListParams(filters: MyTaskFilters, offset: number, today?:
   if (filters.status) params.status = filters.status
   if (filters.type) params.type = filters.type
   Object.assign(params, dueParams(filters.due, today))
+  // The board leaves out Done tasks past each project's retention, like a project board.
+  if (filters.layout === 'board') params.board = '1'
   params.limit = String(MY_TASKS_PAGE)
   params.offset = String(offset)
   return params
@@ -372,4 +374,39 @@ export function resolvedTaskLocation(
   if (wanted) query.project = wanted
   else delete query.project
   return { path: `/tasks/${found.key}`, query }
+}
+
+/**
+ * Board columns across projects: every status, each ordered by project (personal tasks first, then `projects` in
+ * order, then any other project) and by position inside a project, so each project's cards stay together.
+ */
+export function crossBoardColumns<
+  T extends { status: TaskStatus; position: number; projectId: string | null; number: number },
+>(tasks: readonly T[], projects: readonly { id: string }[]): Record<TaskStatus, T[]> {
+  const rank = new Map(projects.map((project, index) => [project.id, index + 1]))
+  const order = (task: T) => (task.projectId === null ? 0 : (rank.get(task.projectId) ?? projects.length + 1))
+  const columns = Object.fromEntries(TASK_STATUSES.map((status) => [status, [] as T[]])) as Record<TaskStatus, T[]>
+  for (const task of tasks) columns[task.status]?.push(task)
+  for (const status of TASK_STATUSES) {
+    columns[status].sort((a, b) => order(a) - order(b) || a.position - b.position || a.number - b.number)
+  }
+  return columns
+}
+
+/**
+ * Neighbours for a move on the cross-project board (moved card at `index` of the target column after the drop): the
+ * nearest card above of the same space, else the nearest below. Cards of other projects are skipped, so a drop never
+ * names a task of another space and the card settles among its own project's cards.
+ */
+export function crossMoveAnchors(
+  column: readonly { id: string; projectId: string | null }[],
+  index: number
+): { beforeId: string | null; afterId: string | null } {
+  const moved = column[index]
+  if (!moved) return { beforeId: null, afterId: null }
+  const same = (task: { projectId: string | null }) => task.projectId === moved.projectId
+  for (let i = index - 1; i >= 0; i--) if (same(column[i]!)) return { beforeId: column[i]!.id, afterId: null }
+  for (let i = index + 1; i < column.length; i++)
+    if (same(column[i]!)) return { beforeId: null, afterId: column[i]!.id }
+  return { beforeId: null, afterId: null }
 }

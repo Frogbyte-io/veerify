@@ -1,12 +1,17 @@
 <template>
   <Card
-    class="group cursor-grab select-none transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+    class="group cursor-grab select-none [-webkit-touch-callout:none] transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
     :class="{ 'border-primary bg-primary/5': selected }"
     tabindex="0"
     :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
     :data-testid="`task-card-${task.key}`"
     :data-task-id="task.id"
     @click.capture="blockLinkInSelectMode"
+    @touchstart.passive="onTouchStart"
+    @touchmove.passive="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel="onTouchEnd"
+    @contextmenu="onContextMenu"
     @click="selectMode ? $emit('select', task) : $emit('open', task)"
     @keydown.enter.self="$emit('open', task)"
   >
@@ -34,6 +39,18 @@
             data-testid="task-card-repeat"
           />
           <TaskMeta :type="task.type" :priority="task.priority" />
+          <Button
+            variant="ghost"
+            size="icon"
+            class="-my-1 -mr-2 h-7 w-7 text-muted-foreground"
+            :aria-label="`Actions for ${task.key}`"
+            :data-testid="`task-actions-${task.key}`"
+            @click.stop.prevent="$emit('actions', task)"
+            @pointerdown.stop
+            @mousedown.stop
+          >
+            <Icon name="lucide:ellipsis" class="h-4 w-4" />
+          </Button>
         </span>
       </div>
       <h4 class="line-clamp-3 text-sm font-medium leading-tight">
@@ -63,6 +80,7 @@
 </template>
 
 <script>
+import { LONG_PRESS_MS, longPressMoved } from '~/lib/task-gestures'
 import { describeRecurrence, parseRecurrence } from '~/lib/task-recurrence'
 
 /** A task on the board, in the feedback kanban's card style. */
@@ -78,10 +96,62 @@ export default {
     selectMode: { type: Boolean, default: false },
     selected: { type: Boolean, default: false },
   },
-  emits: ['open', 'toggle-done', 'select'],
+  emits: ['open', 'toggle-done', 'select', 'actions'],
+  data() {
+    return { press: null, swallowClick: false, actionsAt: 0 }
+  },
+  beforeUnmount() {
+    clearTimeout(this.press?.timer)
+  },
   methods: {
+    openActions() {
+      // Android also sends contextmenu for a long press: one sheet per press.
+      if (Date.now() - this.actionsAt < 800) return
+      this.actionsAt = Date.now()
+      this.$emit('actions', this.task)
+    },
+    /** A long press (held still for 500 ms) opens the action sheet; moving first is a drag or a scroll. */
+    onTouchStart(event) {
+      this.swallowClick = false
+      clearTimeout(this.press?.timer)
+      if (this.selectMode || event.touches.length !== 1) return
+      const point = event.touches[0]
+      const press = { x: point.clientX, y: point.clientY, timer: null }
+      press.timer = setTimeout(() => {
+        if (this.press !== press) return
+        this.press = null
+        this.swallowClick = true
+        this.openActions()
+      }, LONG_PRESS_MS)
+      this.press = press
+    },
+    onTouchMove(event) {
+      if (!this.press) return
+      const point = event.touches[0]
+      if (longPressMoved(point.clientX - this.press.x, point.clientY - this.press.y)) {
+        clearTimeout(this.press.timer)
+        this.press = null
+      }
+    },
+    onTouchEnd() {
+      clearTimeout(this.press?.timer)
+      this.press = null
+      if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
+    },
+    onContextMenu(event) {
+      if (this.selectMode) return
+      event.preventDefault()
+      this.openActions()
+    },
     /** In select mode the title selects too, instead of opening the task (runs before the link navigates). */
     blockLinkInSelectMode(event) {
+      // The click that ends a long press must not open the task.
+      if (this.swallowClick) {
+        this.swallowClick = false
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       if (this.selectMode && event.target?.closest?.('a')) event.preventDefault()
     },
   },

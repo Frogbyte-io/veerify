@@ -18393,6 +18393,17 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "board",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ],
+            "description": "Leave out Done tasks past each project's Done retention (14 days for personal tasks), as a board does"
+          }
+        },
+        {
+          "in": "query",
           "name": "type",
           "schema": {
             "type": "string",

@@ -81,6 +81,8 @@ const taskActionsMixin = {
       uncertainTimer: null as ReturnType<typeof setTimeout> | null,
       // The write epoch whose read-back is running, if any (a list left behind never blocks the next one's).
       resolvingUncertain: null as number | null,
+      // The task the action sheet (long press, "…", right-click) is open for.
+      actionsTask: null as Task | null,
     }
   },
 
@@ -464,6 +466,80 @@ const taskActionsMixin = {
       }
     },
 
+    /** Opens the action sheet for `task` (long press on phones, the "…" button or a right-click elsewhere). */
+    openTaskActions(this: Host, task: Task) {
+      this.actionsTask = task
+    },
+
+    closeTaskActions(this: Host) {
+      this.actionsTask = null
+    },
+
+    /** A change from the action sheet: one task, with Undo like the bulk bar. */
+    async taskActionUpdate(this: Host, patch: BulkPatch) {
+      const task = this.actionsTask && this.taskActionsList().find((item: Task) => item.id === this.actionsTask.id)
+      this.closeTaskActions()
+      if (task) await this.runTaskBulk('update', [task], patch)
+    },
+
+    async taskActionDelete(this: Host) {
+      const task = this.actionsTask && this.taskActionsList().find((item: Task) => item.id === this.actionsTask.id)
+      this.closeTaskActions()
+      if (task) await this.runTaskBulk('delete', [task])
+    },
+
+    /**
+     * Moves a task between personal tasks and a project (`to`: a project id or `personal`) through the transfer
+     * endpoint, which decides who may; the list refetches after.
+     */
+    async taskActionTransfer(this: Host, to: string) {
+      const task = this.actionsTask
+      this.closeTaskActions()
+      if (!task) return
+      this.taskActionsBegin()
+      try {
+        const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/transfer`, {
+          method: 'POST',
+          body: { to },
+        })
+        toast.success(
+          `Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response?.data?.key ?? ''}`
+        )
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not move the task'))
+      } finally {
+        this.taskRefreshWanted = true
+        this.taskActionsEnd()
+      }
+    },
+
+    /**
+     * A card dropped into `status` on the cross-project board, between same-space neighbours (`anchors`). Shown at
+     * once, written through the task's own move endpoint (its project's permissions), rolled back on failure.
+     */
+    async moveTaskAcross(
+      this: Host,
+      task: Task,
+      status: QuickTask['status'],
+      anchors: { beforeId: string | null; afterId: string | null }
+    ) {
+      const before = { ...task }
+      this.taskActionsReplace([{ ...task, status }])
+      this.taskActionsBegin()
+      try {
+        const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/move`, {
+          method: 'POST',
+          body: { status, ...anchors },
+        })
+        if (response?.data) this.taskActionsReplace([response.data])
+      } catch (err) {
+        this.taskActionsReplace([before])
+        toast.error(apiErrorMessage(err, 'Could not move the task'))
+      } finally {
+        this.taskActionsEnd()
+      }
+    },
+
     onTaskActionFocus(this: Host) {
       const id = focusedTaskId()
       if (id) this.lastFocusedTaskId = id
@@ -497,7 +573,7 @@ const taskActionsMixin = {
 
     onTaskActionKeydown(this: Host, event: KeyboardEvent) {
       const shortcut = taskShortcut(event)
-      if (!shortcut || !this.taskActionsActive() || overlayOpen()) return
+      if (!shortcut || !this.taskActionsActive() || this.actionsTask || overlayOpen()) return
       let acted = false
       if (shortcut === 'select') acted = this.shortcutSelect()
       else if (shortcut === 'done') acted = this.shortcutDone()
