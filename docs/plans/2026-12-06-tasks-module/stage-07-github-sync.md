@@ -82,12 +82,12 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`task.conflict`** (jsonb, null when clean): `{ fields: { [field]: { veerify, github, detectedAt } } }` for
   `title`, `description`, `assignees`, `type`, `priority`, `open`.
 - **`github_repo_connection.auto_import`** (bool, **nullable, no default**; decided 2026-12-08): `null` means no answer
-  and counts as off. The connect route requires `autoImport` (zod, 400 without it). **Revised 2026-12-08 (user
-  feedback on #160):** the connect dialog no longer asks; Tasks settings connects with `autoImport: false`, and project
-  admins turn it on per repository afterwards (the Yes / No switch on each repository row in Tasks settings →
-  repositories). Existing 06B connections stay `null`, show as off and get no banner. Members see the choice
-  read-only. Per-repository settings (sync direction, new-issue import, Import issues) move into a settings modal in
-  07C.
+  and counts as off. The connect route requires `autoImport` (zod, 400 without it). **Revised 2026-12-08 (user feedback
+  on #160):** the connect dialog no longer asks; Tasks settings connects with `autoImport: false`, and project admins
+  turn it on per repository afterwards (the Yes / No switch on each repository row in Tasks settings → repositories).
+  Existing 06B connections stay `null` and show as off with no auto-import banner; they may still need the separate
+  sharing confirmation. Members see the choice read-only. Per-repository settings (sync direction, new-issue import,
+  Import issues) move into a settings modal in 07C.
 - **Default per installation + repository: not in 07A.** 06B (#146) makes the default unique per
   `(installation_row_id, repo_id)`, and `resolveIssueProject(installationId, repoId, labels)` routes only among the
   delivering installation's connections. 07A builds on both unchanged.
