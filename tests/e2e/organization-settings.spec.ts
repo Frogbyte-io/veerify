@@ -95,15 +95,31 @@ async function getActiveContext(request: APIRequestContext): Promise<ActiveConte
   return { organizationId: data.organization.id, projectId: data.project.id }
 }
 
-/**
- * Best-effort teardown that never throws, so it cannot mask the real failure: deletes the temporary
- * workspace under any slug it may have had and switches the shared seeded user back to the workspace
- * and project it started in, so later specs do not run inside a temporary (or deleted) workspace.
- */
-async function restoreActiveContext(request: APIRequestContext, original: ActiveContext, temporarySlugs: string[]) {
-  for (const slug of temporarySlugs) {
+type TemporaryWorkspace = { id: string; slugs: string[] }
+
+/** Deletes the workspace at `slug` only when it is the one this test created (same id), never another. */
+async function deleteTemporaryWorkspace(request: APIRequestContext, workspace: TemporaryWorkspace) {
+  for (const slug of workspace.slugs) {
+    const response = await request.get(`/api/orgs/${slug}`).catch(() => null)
+    if (!response?.ok()) continue
+    const payload = await response.json().catch(() => null)
+    if (payload?.data?.id !== workspace.id) continue
     await request.delete(`/api/orgs/${slug}`, { data: { confirmSlug: slug } }).catch(() => undefined)
   }
+}
+
+/**
+ * Best-effort teardown that never throws, so it cannot mask the real failure: deletes the temporary
+ * workspace (if the test created one and did not delete it) under any slug it may have had, and
+ * switches the shared seeded user back to the workspace and project it started in, so later specs do
+ * not run inside a temporary (or deleted) workspace.
+ */
+async function restoreActiveContext(
+  request: APIRequestContext,
+  original: ActiveContext,
+  temporary: TemporaryWorkspace | null
+) {
+  if (temporary) await deleteTemporaryWorkspace(request, temporary).catch(() => undefined)
   await request
     .post('/api/auth/organization/set-active', {
       headers: withOriginHeaders('/workspace'),
@@ -135,10 +151,12 @@ test('owner can view, update, and delete the workspace from workspace settings',
   const baseSlug = `org-e2e-${Date.now()}`
   const updatedSlug = `${baseSlug}-updated`
   const originalName = `Org E2E ${Date.now()}`
+  let createdId: string | null = null
   let workspaceDeleted = false
 
   try {
     const created = await createOrganization(page.request, originalName, baseSlug)
+    createdId = created.id as string
     await activateOrganizationWithProject(page.request, created)
 
     await page.goto('/workspace')
@@ -257,7 +275,8 @@ test('owner can view, update, and delete the workspace from workspace settings',
       )
       .toBe(200)
   } finally {
-    await restoreActiveContext(page.request, originalContext, workspaceDeleted ? [] : [baseSlug, updatedSlug])
+    const temporary = createdId && !workspaceDeleted ? { id: createdId, slugs: [baseSlug, updatedSlug] } : null
+    await restoreActiveContext(page.request, originalContext, temporary)
   }
 })
 
