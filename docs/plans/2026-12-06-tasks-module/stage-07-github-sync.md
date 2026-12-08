@@ -459,6 +459,23 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 
 ## Follow-ups (declined in review, 2026-12-08)
 
+To fix in 07B (where the reconcile can also repair what was left behind); 07A ships with them (user decision,
+2026-12-08):
+
+- **Installation identity and repository set read before locking (S20):** `installation_repositories` `added`, relink
+  and unlink find the installation and its repositories before taking the workspace repository locks and do not read
+  them again under the locks, so a connection created concurrently for another repository can be missed.
+- **Unlink / installation delete and issue links (S21):** they lock only the repositories the installation has
+  connections for; a repository that only has issue links left through it (no connection) is not locked while those
+  link rows change (`installation_row_id` set null).
+- **Cross-workspace rename vs `findLink` (S13, final check):** a rename refresh through another workspace's
+  installation and a delivery's `findLink` can take link rows in different orders.
+- **Relink vs connect of a new repository (S17, final check):** relink locks membership and the installation state
+  before the installation row, a picker connect locks the installation row then project membership; the two can
+  wait on each other for a new repository.
+- **Transfer vs repository move test (S23):** the round-5 race test does not exercise the adoption of moved
+  connections (no stranded connection); cover it when 07B touches the move path.
+
 - **GitHub-only assignee display with an equal `updated_at` (S18, round 4):** a login or avatar change of a
   GitHub-only assignee delivered with the same `updated_at` as the state applied is a no-op (same issue state), so the
   task does not show it until the next change. Display only; rare.
