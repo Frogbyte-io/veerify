@@ -157,6 +157,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
     case 'github_issue_deleted':
       return `deleted the GitHub issue ${String(entry.data.issue ?? '')}`.trim()
     case 'github_issue_transferred':
+      // A broken transfer may not know where the issue went.
+      if (!to) return 'moved the GitHub issue to a repository this project is not connected to'
       return entry.data.broken
         ? `moved the GitHub issue to ${String(to)}, a repository this project is not connected to`
         : `moved the GitHub issue to ${String(to)}`
