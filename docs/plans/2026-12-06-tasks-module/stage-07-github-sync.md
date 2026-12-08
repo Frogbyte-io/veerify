@@ -431,6 +431,16 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B review round 5 (Sol, 2026-12-08; last round, fixed after it)
+
+- **Echo before answer (F1):** a push records what it writes (`task_github_issue.push_in_flight`) before sending it;
+  the merge counts a field as agreed when GitHub already shows that value, so our own echo arriving before the answer
+  is never a change on GitHub, and a Veerify edit made meanwhile is pushed next instead of becoming a conflict. The
+  write-back clears it.
+- **Sync errors per kind of op (F2):** `sync_error_source` (`issue` or `comment`) says which kind of op set the error;
+  a later success of that kind clears it, so a comment that goes through on retry clears its own error and never a
+  refused push's.
+
 ## 07B review round 4 (Sol, 2026-12-08)
 
 - **Hidden while posting, echo first (E1):** a comment echo adopts the attempt's mirror whether it is `pending` or

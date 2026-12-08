@@ -1401,6 +1401,58 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(repo.issues.get(issue.number)!.assignees).toHaveLength(0)
     })
   })
+
+  describe('review round 5', () => {
+    it('F1: the echo of our own push arriving before its answer, with a newer edit meanwhile, is not a conflict', async () => {
+      const { taskId, issue } = await linkedTask({ title: 'A' })
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'B' })
+      github.afterApplied(
+        (call) => call.method === 'PATCH',
+        async () => {
+          // While the PATCH for B is answered: a newer edit in Veerify, then GitHub's delivery for B.
+          await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'C' })
+          await deliver('issues', {
+            action: 'edited',
+            issue: repo.issues.get(issue.number),
+            changes: { title: { from: 'A' } },
+          })
+        }
+      )
+      await runWorker()
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, taskId))
+      await runWorker()
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row).toMatchObject({ title: 'C', conflict: null })
+      expect(repo.issues.get(issue.number)!.title).toBe('C')
+      expect(await linkOfTask(taskId)).toMatchObject({ snapTitle: 'C', pushInFlight: null })
+    })
+
+    it('F2: a comment that goes through on retry clears its sync error, but not a push’s', async () => {
+      const { taskId, issue } = await linkedTask()
+      await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Retry me' })
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 502)
+      await runWorker()
+      expect((await linkOfTask(taskId)).syncError).toBe('GitHub had an error')
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, taskId))
+      await runWorker()
+      expect([...repo.comments.values()].filter((item) => item.issueNumber === issue.number)).toHaveLength(1)
+      expect((await linkOfTask(taskId)).syncError).toBeNull()
+
+      // A push's refusal stays while a comment goes through.
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'y'.repeat(260) })
+      await runWorker()
+      expect((await linkOfTask(taskId)).syncError).toContain('256')
+      await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Another' })
+      await runWorker()
+      expect((await linkOfTask(taskId)).syncError).toContain('256')
+    })
+  })
 })
 
 export type { FakeIssue }

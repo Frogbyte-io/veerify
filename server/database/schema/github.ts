@@ -242,6 +242,14 @@ export const taskGithubIssue = pgTable(
      */
     syncError: text('sync_error'),
     syncErrorAt: timestamp('sync_error_at'),
+    /** Which kind of op set `sync_error` (`issue` or `comment`): a later success of that kind clears it. */
+    syncErrorSource: text('sync_error_source'),
+    /**
+     * The values a push is writing right now (GitHub form, by field), until its answer is written back. The echo of that
+     * write may arrive first: a field whose GitHub value equals the value being written counts as agreed, so the echo
+     * never looks like a change on GitHub (and a newer Veerify edit made meanwhile is pushed, not a conflict).
+     */
+    pushInFlight: jsonb('push_in_flight').$type<Record<string, unknown> | null>(),
     /** The reconcile's last cheap read of the issue (state, `updatedAt`, assignees, labels, comment counts). */
     fingerprint: jsonb('fingerprint').$type<GithubIssueFingerprint | null>(),
     /** When the reconcile reads this issue next; `null` = not polled (closed for a day; webhooks still apply). */

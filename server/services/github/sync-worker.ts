@@ -94,11 +94,15 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     await deferOp(op, new Date(Date.now() + 60 * 60_000), 'Not handled yet')
     return { kind: 'defer', at: new Date(), reason: 'Not handled yet' }
   }
+  // Errors are shown per kind of op: a comment's failure is cleared by a comment that goes through, a push's by a push.
+  const source = op.kind.startsWith('comment') ? 'comment' : 'issue'
   try {
     const outcome = await handler(config, op)
     if (outcome.kind === 'defer') await deferOp(op, outcome.at, outcome.reason)
     else {
-      if (outcome.kind === 'refused' && showsOnTask(op)) await setSyncError(op.taskId, outcome.message)
+      if (showsOnTask(op)) {
+        await setSyncError(op.taskId, outcome.kind === 'refused' ? outcome.message : null, source)
+      }
       await finishOp(op)
     }
     return outcome
@@ -108,7 +112,7 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     const { message, status } = failureMessage(error)
     if (error instanceof GithubApiError && error.status === 422) {
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
-      if (showsOnTask(op)) await setSyncError(op.taskId, 'GitHub refused the change it was sent')
+      if (showsOnTask(op)) await setSyncError(op.taskId, 'GitHub refused the change it was sent', source)
       await finishOp(op)
       return 'failed'
     }
@@ -118,7 +122,7 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       status,
       at: retryAt(attempts, error instanceof GithubApiError ? error : {}),
     })
-    if (showsOnTask(op)) await setSyncError(op.taskId, message)
+    if (showsOnTask(op)) await setSyncError(op.taskId, message, source)
     logger.warn('GitHub sync op failed', {
       opId: op.id,
       kind: op.kind,

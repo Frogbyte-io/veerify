@@ -57,6 +57,7 @@ import {
   issueAssignees,
   issueToFields,
   labelNames,
+  normalizeGithubText,
   priorityFromLabels,
   sortedIds,
   typeFromLabels,
@@ -869,6 +870,25 @@ async function transferLink(
   ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
 }
 
+/**
+ * The merge base, with the values a push is writing right now (07B) counted as agreed where GitHub already shows them:
+ * the echo of our own write is then never a change on GitHub, also when a newer Veerify edit was made meanwhile.
+ */
+function baseWithPushInFlight(link: TaskGithubIssueRow, remote: IssueFields): IssueFields {
+  const base = snapshotFields(link)
+  const inFlight = link.pushInFlight ?? {}
+  for (const [field, value] of Object.entries(inFlight) as [keyof IssueFields, unknown][]) {
+    const remoteValue = remote[field]
+    const same =
+      field === 'description'
+        ? normalizeGithubText(String(value ?? '')) === normalizeGithubText(String(remoteValue ?? ''))
+        : JSON.stringify(field === 'assignees' ? sortedIds((value as number[]) ?? []) : value) ===
+          JSON.stringify(remoteValue)
+    if (same) (base as unknown as Record<string, unknown>)[field] = remoteValue
+  }
+  return base
+}
+
 export function snapshotFields(link: TaskGithubIssueRow): IssueFields {
   return {
     title: link.snapTitle,
@@ -920,7 +940,12 @@ async function applyIssueState(
   const local = taskToIssueFields(existing, localIds, (id) => loginOf.get(id) ?? null)
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
   const localSet = new Set(localIds)
-  const result = mergeIssue(local, remote, snapshotFields(link), (id) => mapped.has(id) || localSet.has(id))
+  const result = mergeIssue(
+    local,
+    remote,
+    baseWithPushInFlight(link, remote),
+    (id) => mapped.has(id) || localSet.has(id)
+  )
 
   const fields: Partial<typeof task.$inferInsert> = {}
   const apply = result.applyLocal

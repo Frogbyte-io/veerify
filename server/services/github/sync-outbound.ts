@@ -422,6 +422,8 @@ async function writeBack(
     const set: Partial<typeof taskGithubIssue.$inferInsert> = {
       syncError: error,
       syncErrorAt: error ? new Date() : null,
+      syncErrorSource: error ? 'issue' : null,
+      pushInFlight: null,
       syncedAt: new Date(),
       updatedAt: new Date(),
     }
@@ -485,12 +487,24 @@ function onlyPushedChanged(
 }
 
 /** Records a sync error on the link (a refused push, or a failure the worker retries). */
-export async function setSyncError(taskId: string | null, message: string | null) {
+export async function setSyncError(
+  taskId: string | null,
+  message: string | null,
+  source: 'issue' | 'comment' = 'issue'
+) {
   if (!taskId) return
+  if (message) {
+    await db
+      .update(taskGithubIssue)
+      .set({ syncError: message, syncErrorAt: new Date(), syncErrorSource: source })
+      .where(eq(taskGithubIssue.taskId, taskId))
+    return
+  }
+  // Cleared only by a success of the kind of op that set it: a comment that went through never hides a refused push.
   await db
     .update(taskGithubIssue)
-    .set({ syncError: message, syncErrorAt: message ? new Date() : null })
-    .where(eq(taskGithubIssue.taskId, taskId))
+    .set({ syncError: null, syncErrorAt: null, syncErrorSource: null })
+    .where(and(eq(taskGithubIssue.taskId, taskId), eq(taskGithubIssue.syncErrorSource, source)))
 }
 
 /** Statuses after which the issue may be gone or moved: the read (`issue_read`) decides, not a retry. */
@@ -631,6 +645,24 @@ async function writeIssueFields(
     requestedRemoves = removed.map((item) => item.id)
     pushed.push('assignees')
   }
+
+  // What is being written, recorded first (under the lease): its echo may arrive before the answer.
+  const inFlight: Record<string, unknown> = {}
+  if (patch.title !== undefined) inFlight.title = patch.title
+  if (patch.body !== undefined) inFlight.description = patch.body
+  if (patch.state !== undefined) inFlight.open = patch.state === 'open'
+  if (pushed.includes('type')) inFlight.type = push.type
+  if (pushed.includes('priority')) inFlight.priority = push.priority
+  if (pushed.includes('assignees')) {
+    const removedIds = new Set(requestedRemoves)
+    inFlight.assignees = sortedIds(
+      [...issueAssignees(issue).map((item) => item.id), ...requestedAdds].filter((id) => !removedIds.has(id))
+    )
+  }
+  await db.transaction(async (tx) => {
+    await assertLeaseIn(tx, op)
+    await tx.update(taskGithubIssue).set({ pushInFlight: inFlight }).where(eq(taskGithubIssue.id, link.id))
+  })
 
   const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
     let latest = issue
