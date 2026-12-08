@@ -834,6 +834,19 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(deleted.link.state).toBe('deleted')
     })
 
+    it('a comment deleted before its issue was imported is remembered', async () => {
+      const unlinked = newIssue({ assignees: [member] })
+      const comment = newComment()
+      await commentEvent('deleted', comment, unlinked)
+      const markers = await db.select().from(githubIssueMarker).where(eq(githubIssueMarker.githubCommentId, comment.id))
+      expect(markers).toMatchObject([{ kind: 'comment_deleted', repoId: repo.web.id, issueNumber: unlinked.number }])
+      // Imported now; the late `created` of the deleted comment makes nothing.
+      await issuesEvent('opened', unlinked)
+      expect(await linkOf(unlinked)).not.toBeNull()
+      await commentEvent('created', comment, unlinked)
+      expect(await syncedComment(comment.id)).toBeNull()
+    })
+
     it('a comment deleted before its late created makes nothing', async () => {
       const comment = newComment()
       await commentEvent('deleted', comment)

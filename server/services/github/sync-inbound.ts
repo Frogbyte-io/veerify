@@ -879,7 +879,12 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   await refreshRepositoryName(tx, ctx.installation.id, repo)
   await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
   const link = await findLink(tx, issue.node_id, repo.id, issue.number)
-  if (!link || link.state !== 'linked') return
+  if (!link) {
+    // The issue may become a task later, and the comments then read with it: remember the delete meanwhile.
+    if (ctx.action === 'deleted') await markDeletedComment(tx, issue, repo, comment)
+    return
+  }
+  if (link.state !== 'linked') return
   const access = await linkAccess(tx, link, ctx.installation, repo.id)
   if (!access || access.paused) return
   const { projectId } = access
@@ -903,15 +908,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
   if (ctx.action === 'deleted') {
     if (!synced) {
       // Deleted before its `created` reached Veerify: remember it, so the late `created` makes nothing.
-      await tx.insert(githubIssueMarker).values({
-        id: randomUUID(),
-        kind: 'comment_deleted',
-        repoId: repo.id,
-        issueNumber: issue.number,
-        issueNodeId: issue.node_id,
-        githubCommentId: comment.id,
-        remoteAt: new Date(comment.updated_at),
-      })
+      await markDeletedComment(tx, issue, repo, comment)
       return
     }
     if (synced.link.state === 'deleted') return
@@ -956,6 +953,19 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     return
   }
   await createSyncedComment(tx, ctx, { link, comment, projectId })
+}
+
+/** A comment deleted on GitHub before Veerify saw it (kept as long as deliveries, like the other markers). */
+async function markDeletedComment(tx: Tx, issue: GithubIssuePayload, repo: Repository, comment: GithubCommentPayload) {
+  await tx.insert(githubIssueMarker).values({
+    id: randomUUID(),
+    kind: 'comment_deleted',
+    repoId: repo.id,
+    issueNumber: issue.number,
+    issueNodeId: issue.node_id,
+    githubCommentId: comment.id,
+    remoteAt: new Date(comment.updated_at),
+  })
 }
 
 function commentAuthor(comment: GithubCommentPayload): Sender & { avatarUrl: string | null } {
