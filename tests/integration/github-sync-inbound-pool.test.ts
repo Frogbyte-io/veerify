@@ -2,12 +2,6 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-// One pooled connection: a query on the global `db` while a delivery's transaction holds the only connection would
-// wait forever. Set before the database module creates its pool.
-vi.hoisted(() => {
-  process.env.PG_POOL_MAX = '1'
-})
-
 import { db } from '../../server/database/drizzle'
 import { account } from '../../server/database/schema/auth'
 import { feedback } from '../../server/database/schema/feedback'
@@ -20,6 +14,12 @@ import {
 import { taskFeedbackLink } from '../../server/database/schema/tasks'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { taskFixture } from './task-fixtures'
+
+// One pooled connection: a query on the global `db` while a delivery's transaction holds the only connection would
+// wait forever. Set before the database module creates its pool (vitest hoists this above the imports).
+vi.hoisted(() => {
+  process.env.PG_POOL_MAX = '1'
+})
 
 /** S11: handling a delivery runs every query on its own transaction, so it works with a single pooled connection. */
 describe('GitHub deliveries with one pooled connection (real Postgres)', () => {
