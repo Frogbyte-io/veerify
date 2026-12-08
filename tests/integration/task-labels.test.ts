@@ -24,6 +24,8 @@ import {
   updateTask,
 } from '../../server/services/tasks/tasks'
 import { transferToPersonal } from '../../server/services/tasks/transfer'
+import { createTaskView, getTaskView, updateTaskView } from '../../server/services/tasks/views'
+import { project } from '../../server/database/schema/feedback'
 import { LABELS_PER_PROJECT } from '../../lib/task-labels'
 import { taskFixture } from './task-fixtures'
 
@@ -262,6 +264,39 @@ describe('task labels (real Postgres)', () => {
       expect(result).toEqual({ kept: ['shared name'], dropped: ['Only here'] })
       const labels = await labelsByTask([created.id])
       expect(labels.get(created.id)?.map((l) => l.id)).toEqual([target.id])
+    })
+  })
+
+  describe('saved views', () => {
+    it('keep their label filter canonical and drop a deleted label on the next save', async () => {
+      const [proj] = await db.select().from(project).where(eq(project.id, f.proj.id))
+      const a = await createLabel(f.proj.id, f.memberId, { name: 'view a' })
+      const b = await createLabel(f.proj.id, f.memberId, { name: 'view b' })
+      const foreign = await createLabel(f.other.id, f.memberId, { name: 'view foreign' })
+      const sorted = [a.id, b.id].sort().join(',')
+      const view = await createTaskView(
+        f.memberId,
+        { project: proj! },
+        {
+          name: 'Labelled',
+          visibility: 'private',
+          config: { layout: 'list', grouping: 'label', filters: { labels: `${b.id},${a.id},${foreign.id}` } },
+        }
+      )
+      // A label of another project is not one of this project's: dropped on write.
+      expect(view.config.filters.labels).toBe(sorted)
+      expect(view.config.grouping).toBe('label')
+
+      await deleteLabel(f.proj.id, a.id)
+      // Reads keep the stored ids (the list query ignores the deleted one) until the view is saved again.
+      expect((await getTaskView(f.memberId, view.id))?.config.filters.labels).toBe(sorted)
+      const saved = await updateTaskView(f.memberId, view.id, { config: view.config })
+      expect(saved.config.filters.labels).toBe(b.id)
+      await deleteLabel(f.proj.id, b.id)
+      const emptied = await updateTaskView(f.memberId, view.id, { config: saved.config })
+      expect(emptied.config.filters.labels).toBe('')
+      const none = await updateTaskView(f.memberId, view.id, { config: { filters: { labels: 'none' } } })
+      expect(none.config.filters.labels).toBe('none')
     })
   })
 })

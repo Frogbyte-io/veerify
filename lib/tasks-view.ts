@@ -26,6 +26,10 @@ export type TaskFilters = {
   epic: string
   /** '' (any) or a due bucket (`lib/task-due.ts`) */
   due: DueFilter | ''
+  /** '' (any), 'none' (no labels) or sorted, comma-separated label ids (any of them) */
+  labels: string
+  /** The list layout's grouping; the board and timeline ignore it. */
+  group: 'none' | 'label'
   /** Timeline scale and lanes. */
   scale: 'week' | 'month'
   lanes: 'epic' | 'assignee'
@@ -48,6 +52,7 @@ export function taskListParams(filters: TaskFilters, today?: string): Record<str
   if (filters.priority) params.priority = filters.priority
   if (filters.epic) params.epic = filters.epic
   Object.assign(params, dueParams(filters.due, today))
+  if (filters.labels) params.labels = filters.labels
   if (filters.layout !== 'list') params.board = '1'
   return params
 }

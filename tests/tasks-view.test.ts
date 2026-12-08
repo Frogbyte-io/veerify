@@ -24,6 +24,8 @@ const DEFAULTS = {
   priority: '',
   epic: '',
   due: '',
+  labels: '',
+  group: 'none',
   scale: 'week',
   lanes: 'epic',
 }
@@ -69,6 +71,11 @@ describe('taskListParams', () => {
       today: '2026-12-07',
     })
     expect(taskListParams(parseTaskFilters({ layout: 'list' }), '2026-12-07')).toEqual({})
+  })
+
+  it('sends the label filter as sorted ids or none', () => {
+    expect(taskListParams(parseTaskFilters({ layout: 'list', labels: 'b,a' }))).toEqual({ labels: 'a,b' })
+    expect(taskListParams(parseTaskFilters({ layout: 'list', labels: 'none' }))).toEqual({ labels: 'none' })
   })
 })
 
