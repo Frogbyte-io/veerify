@@ -58,9 +58,9 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   task_mention: 'taskMentions',
   task_activity: 'taskFollowing',
   task_due: 'taskDueReminders',
-  // Both are about tasks assigned to the user, so the assignment toggle covers them.
-  task_imported: 'taskAssigned',
-  task_sync_conflict: 'taskAssigned',
+  // "GitHub sync": issues imported for the user and tasks whose GitHub issue was changed differently.
+  task_imported: 'githubSync',
+  task_sync_conflict: 'githubSync',
 }
 
 /**

@@ -370,8 +370,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   inbound handler already sees the task closed from GitHub (`completeFeedbackForGithubClose`, after commit, never
   throws). 07C adds the `feedback_github_issue` side.
 - **`github_sync_op` is created in 07A** (all planned columns), since 07A queues `comments_read`.
-- **Notifications:** `task_imported` and `task_sync_conflict` are gated by the existing "task assigned" toggle
-  (`taskAssigned`) instead of new preference keys.
+- **Notifications (user decision):** `task_imported` and `task_sync_conflict` have their own preference, "GitHub sync"
+  (`githubSync`, default on, Settings → Notifications → Tasks).
 - **Assignees never conflict:** merged per person against one base, an add and a remove of the same person cannot
   both happen; the set merge applies both sides' changes. `assignees` stays a possible conflict field for 07B's
   resolve dialog only in name.
