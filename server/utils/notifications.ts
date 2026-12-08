@@ -5,6 +5,7 @@ import { notification } from '~/server/database/schema/notifications'
 import { user } from '~/server/database/schema/auth'
 import { listProjectMembers } from '~/server/utils/project-summary'
 import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { publishRealtime, userChannel } from '~/server/services/realtime'
 import { sendPushToUser } from '~/server/services/push'
 
@@ -182,7 +183,7 @@ export async function createNotification(params: CreateNotificationParams) {
     logger.error('Failed to create notification', {
       userId: params.userId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
     return null
   }
@@ -235,7 +236,7 @@ export async function notifyProjectMembers(
     logger.error('Failed to notify project members', {
       projectId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
     return []
   }
@@ -265,7 +266,7 @@ export async function notifyUser(
     logger.error('Failed to notify user', {
       userId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
     return null
   }
@@ -312,7 +313,7 @@ export async function notifyFeedbackSubscribers(
     logger.error('Failed to notify feedback subscribers', {
       feedbackId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
   }
 }

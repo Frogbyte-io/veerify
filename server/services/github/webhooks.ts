@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { account } from '~/server/database/schema/auth'
@@ -37,19 +38,8 @@ export function verifyWebhookSignature(rawBody: Buffer, header: string | undefin
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-/**
- * What may be logged about a delivery that failed: the error's name and a Postgres error code, never a message.
- * Database errors carry the query's bound parameters in their message, which hold issue and comment content.
- */
-export function describeDeliveryError(error: unknown): { errorName: string; code?: string } {
-  const errorName = error instanceof Error ? error.name : typeof error
-  for (let current: unknown = error, depth = 0; current && depth < 5; depth++) {
-    const code = (current as { code?: unknown }).code
-    if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return { errorName, code }
-    current = (current as { cause?: unknown }).cause
-  }
-  return { errorName }
-}
+/** What may be logged about a delivery that failed: the error's name and a Postgres code, never its message. */
+export const describeDeliveryError = safeErrorFields
 
 export const HANDLED_EVENTS = new Set([
   'ping',
