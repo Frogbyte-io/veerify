@@ -56,6 +56,19 @@ describe('GitHub inbound sync (real Postgres)', () => {
   let issueNumber = 1
   let clock = Date.UTC(2026, 11, 8, 9)
 
+  /** Waits until `count` sessions of this database wait for an advisory lock (a race test's ordering point). */
+  async function advisoryWaiters(count: number, what: string) {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const waiting = await db.execute<{ n: number }>(
+        sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and wait_event = 'advisory'`
+      )
+      if ((waiting.rows[0]?.n ?? 0) >= count) return
+      if (Date.now() > deadline) throw new Error(`${what} never waited for its lock`)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   function deliver(event: string, payload: Record<string, any>, installationId = inst.mine, deliveryId = randomUUID()) {
     deliveries.push(deliveryId)
     return handleWebhookDelivery({ deliveryId, event, payload: { installation: { id: installationId }, ...payload } })
@@ -1260,7 +1273,7 @@ describe('GitHub inbound sync (real Postgres)', () => {
         inst.second
       )
       // Whatever it scanned so far, the delivery decides only after this commits.
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      await advisoryWaiters(1, 'the delivery')
       release()
       await connecting
       await expect(adding).resolves.toBe('processed')
@@ -1300,9 +1313,10 @@ describe('GitHub inbound sync (real Postgres)', () => {
         repository: repo.web,
         sender: member,
       })
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      await advisoryWaiters(1, 'the delivery')
       const disconnecting = disconnectRepository({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherId)
-      await new Promise((resolve) => setTimeout(resolve, 200))
+      // The disconnect waits for the delivery's repository lock.
+      await advisoryWaiters(2, 'the disconnect')
       release()
       await holder
       await expect(delivering).resolves.toBe('processed')
