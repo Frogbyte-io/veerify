@@ -31,7 +31,7 @@ integration moves onto the App and is then removed.
   - the `tasks:github-reconcile` job (fingerprints, aliased GraphQL batches, pacing, ETags) and the "since" sweep
     that catches missed `opened` / `assigned` deliveries;
   - the 07A follow-ups S20, S21, S13, S17, S23 and S9 (installation lifecycle under the repository locks).
-- **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B):
+- **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B2):
   - the pick-and-import page;
   - feedback → GitHub on the App: a per-project choice of **task + GitHub issue** or **GitHub issue only**
     (`feedback_github_issue` for the latter), the manual action and auto-create; an issue closed on GitHub always
@@ -397,10 +397,14 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 
 - **Split:** 07B (worker, pushes, create, conflicts) reached the ~3000-line budget, so the reconcile and the
   installation-lifecycle follow-ups ship as **07B2** on a stacked branch.
-- **One migration** (`0095`) adds the push and reconcile columns of `task_github_issue` (`sync_error`,
-  `sync_error_at`, `fingerprint`, `next_read_at`, `read_failures`, `comments_full_read_at`) and `github_sync_op.revision`
-  / `last_status`. **No `pending_nonce`:** a comment echo adopts its `pending` row by text (07A), the worker's write-back
-  links by GitHub's comment id, and a twin row an echo adopted with that id goes back to `pending` for its own answer.
+- **One migration** (`0095`, as finally generated after the review rounds) adds to `task_github_issue` the push state
+  (`sync_error`, `sync_error_at`, `comment_sync_error`, `comment_sync_error_at`, `push_in_flight`), the create attempt
+  (`create_attempt_at` / `_by` / `_id`) and the reconcile columns 07B2 uses (`fingerprint`, `next_read_at`,
+  `read_failures`, `comments_full_read_at`; added here so the two stacked branches share one migration); to
+  `task_github_comment` the post attempt (`post_attempt_at` / `_by` / `_id`) and the `deleting` state; to
+  `github_sync_op` `revision`, `last_status` and `lease_token`; to `github_repo_connection` `visibility_revision`.
+  **No `pending_nonce`:** a comment echo is adopted by its attempt marker and login (review rounds 2 and later), the
+  worker's write-back links by GitHub's comment id.
 - **Ops are deleted when done.** Coalescing bumps `revision`; the worker deletes an op only at the revision it claimed,
   so a change made while it was being sent runs it again. Ops of paused links wait 15 minutes without counting an
   attempt (never dropped); a broken link's ops end.
@@ -821,7 +825,7 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
       new remote value while open updates the dialog's GitHub side; resolving needs task edit rights.
 - [ ] Playwright: the badge on the card, the dialog, choosing GitHub's title updates the task and the fake issue.
 
-### Task 4: Reconcile
+### Task 4: Reconcile (ships in 07B2, `agent/TASKS-07B2-reconcile`; see "Decisions made while building 07B2")
 
 **Files:** `server/services/github/reconcile.ts` (`fingerprintBatch`, `reconcileSweep`, `sinceSweep`),
 `server/services/scheduler/tasks/github-reconcile.ts`, a read-on-open hook in the task GET route; tests
@@ -833,7 +837,7 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
       full read merges both sides; a stuck `pending_create` is adopted, not created twice.
 - [ ] Gates as in 07A, plus `tests/e2e/tasks-github-conflict.spec.ts`.
 
-# Part 07C — import picker and feedback on the App (`agent/TASKS-07C-import-feedback`, stacked on 07B)
+# Part 07C — import picker and feedback on the App (`agent/TASKS-07C-import-feedback`, stacked on 07B2)
 
 ### Task 1: Pick-and-import
 
