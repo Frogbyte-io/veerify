@@ -242,7 +242,7 @@
     </CardContent>
 
     <Dialog :open="pickerOpen" @update:open="setPickerOpen">
-      <DialogContent class="flex max-h-[90dvh] flex-col sm:max-w-[520px]">
+      <DialogContent class="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-[520px]">
         <DialogHeader>
           <DialogTitle>Connect repositories</DialogTitle>
           <DialogDescription>
@@ -256,7 +256,7 @@
           data-testid="task-github-picker-auto"
         >
           <legend class="px-1 text-sm font-medium">Import issues assigned to project members automatically?</legend>
-          <p class="text-xs text-muted-foreground">
+          <p v-if="!sharing" class="text-xs text-muted-foreground">
             Applies to every repository you connect now. Open issues that come to this project and are assigned to
             someone who can open it become tasks by themselves. You can change this later per repository.
           </p>
@@ -275,7 +275,7 @@
         </fieldset>
         <div
           v-if="sharing"
-          class="space-y-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
+          class="flex shrink-0 flex-col gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
           data-testid="task-github-picker-share"
         >
           <p class="text-sm font-medium">
@@ -284,8 +284,9 @@
           <ul class="max-h-[30dvh] space-y-1 overflow-y-auto text-sm" data-testid="task-github-picker-share-list">
             <li v-for="repo in sharing" :key="repo.repoId" class="flex min-w-0 items-start gap-2">
               <Icon name="lucide:lock" class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span class="min-w-0 break-all">
-                {{ repo.fullName }} <span class="text-xs text-muted-foreground">({{ visibilityText(repo) }})</span>
+              <span class="min-w-0 [overflow-wrap:anywhere]">
+                {{ repo.fullName }}
+                <span class="whitespace-nowrap text-xs text-muted-foreground">({{ visibilityText(repo) }})</span>
               </span>
             </li>
           </ul>
@@ -372,6 +373,13 @@
                     >
                       Not connected: {{ failures[repo.repoId] }}
                     </span>
+                    <span
+                      v-else-if="notes[repo.repoId]"
+                      class="text-xs text-muted-foreground"
+                      data-testid="task-github-picker-note"
+                    >
+                      {{ notes[repo.repoId] }}
+                    </span>
                   </span>
                   <Icon
                     v-if="connecting === repo.repoId"
@@ -386,16 +394,26 @@
           </div>
           <DialogFooter class="items-center gap-2 sm:justify-between">
             <p class="text-sm text-muted-foreground" aria-live="polite" data-testid="task-github-picker-count">
-              {{ selected.length }} selected
+              {{ progress ? `Connecting ${progress.current} of ${progress.total}…` : `${selected.length} selected` }}
             </p>
             <Button
+              v-if="progress"
+              variant="outline"
+              class="w-full sm:w-auto"
+              :disabled="stopRequested"
+              data-testid="task-github-picker-stop"
+              @click="stopRequested = true"
+            >
+              {{ stopRequested ? 'Stopping…' : 'Stop after this repository' }}
+            </Button>
+            <Button
+              v-if="!progress"
               class="w-full sm:w-auto"
               :disabled="busy !== null || selected.length === 0 || pickerAutoImport === null"
               :title="pickerAutoImport === null ? 'Choose Yes or No for automatic import first' : undefined"
               data-testid="task-github-picker-connect"
               @click="connectSelected(false)"
             >
-              <Icon v-if="busy === 'connect'" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               {{ connectLabel }}
             </Button>
           </DialogFooter>
@@ -464,6 +482,12 @@ export default {
       selected: [],
       /** Why the last attempt to connect a picked repository failed, by repository id. */
       failures: {},
+      /** Picked repositories someone else connected meanwhile (their POST was refused), by repository id. */
+      notes: {},
+      /** `{ current, total }` while a batch runs. */
+      progress: null,
+      /** The admin asked to stop the running batch after its current repository. */
+      stopRequested: false,
       /** Picked private or internal repositories waiting for the admin's one sharing confirmation. */
       sharing: null,
       /** Counts connect batches; a project switch or unmount bumps it, which stops the running batch. */
@@ -508,9 +532,11 @@ export default {
       this.batch++
       this.busy = null
       this.connecting = null
+      this.progress = null
       this.pickerOpen = false
       this.selected = []
       this.failures = {}
+      this.notes = {}
       this.sharing = null
       this.disconnecting = null
       this.repositories = []
@@ -567,6 +593,7 @@ export default {
       this.pickerAutoImport = null
       this.selected = []
       this.failures = {}
+      this.notes = {}
       this.sharing = null
       this.loadRepositories()
     },
@@ -616,6 +643,10 @@ export default {
       const api = this.api
       const autoImport = this.pickerAutoImport
       this.busy = 'connect'
+      // Back to the list, which shows each repository's progress.
+      this.sharing = null
+      this.stopRequested = false
+      this.progress = { current: 0, total: repos.length }
       try {
         const results = await connectReposInSequence(
           repos,
@@ -630,41 +661,54 @@ export default {
             }),
           (err) => apiErrorMessage(err, 'Could not connect the repository'),
           {
-            onStart: (repo) => (this.connecting = repo.repoId),
-            // A project switch or leaving the page ends the batch before its next repository.
-            shouldStop: () => batch !== this.batch,
+            onStart: (repo) => {
+              this.connecting = repo.repoId
+              this.progress = { current: this.progress.current + 1, total: repos.length }
+            },
+            // A project switch or leaving the page ends the batch before its next repository, and so does Stop.
+            shouldStop: () => batch !== this.batch || this.stopRequested,
           }
         )
         if (batch !== this.batch) return
-        this.sharing = null
-        // One reload, also when everything failed: it shows repositories connected meanwhile (409) as connected.
+        // One reload, also when everything failed: it shows repositories connected meanwhile as connected.
         await this.load({ keepDrafts: true })
         if (batch !== this.batch) return
-        this.markConnected(results.filter((result) => result.ok).map((result) => result.repoId))
+        const ok = results.filter((result) => result.ok)
+        this.markConnected(ok.map((result) => result.repoId))
         const connectedNow = new Set(this.connections.map((connection) => connection.repoId))
-        const failures = Object.fromEntries(
-          results
-            .filter((result) => !result.ok && !connectedNow.has(result.repoId))
-            .map((result) => [result.repoId, result.error])
+        const refused = results.filter((result) => !result.ok)
+        // Refused, but connected by someone else meanwhile: not ours, so its settings may differ from this batch's.
+        const notes = Object.fromEntries(
+          refused
+            .filter((result) => connectedNow.has(result.repoId))
+            .map((result) => [result.repoId, 'Already connected by someone else; its settings were not changed.'])
         )
+        const failures = Object.fromEntries(
+          refused.filter((result) => !connectedNow.has(result.repoId)).map((result) => [result.repoId, result.error])
+        )
+        const attempted = new Set(results.map((result) => result.repoId))
         this.failures = failures
-        this.selected = this.selected.filter((repoId) => repoId in failures)
-        const connected = results.length - Object.keys(failures).length
-        if (connected) {
-          const [only] = results.filter((result) => !(result.repoId in failures))
-          toast.success(connected === 1 ? `Connected ${only.fullName}` : `Connected ${connected} repositories`)
+        this.notes = notes
+        // Failed and never attempted (stopped) picks stay picked for a retry.
+        this.selected = this.selected.filter((repoId) => repoId in failures || !attempted.has(repoId))
+        if (ok.length) {
+          toast.success(ok.length === 1 ? `Connected ${ok[0].fullName}` : `Connected ${ok.length} repositories`)
         }
         const failed = Object.keys(failures).length
         if (failed) {
-          // The search could hide a failed row; show them all.
-          this.search = ''
           toast.error(failed === 1 ? 'One repository was not connected' : `${failed} repositories were not connected`)
+        }
+        if (failed || Object.keys(notes).length || this.selected.length) {
+          // The search could hide a row with a result; show them all.
+          this.search = ''
         } else {
           this.pickerOpen = false
         }
       } finally {
         if (batch === this.batch) {
           this.connecting = null
+          this.progress = null
+          this.stopRequested = false
           this.busy = null
         }
       }
