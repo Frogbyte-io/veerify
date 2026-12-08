@@ -444,6 +444,33 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   refresh on `tasks.changed`; the GitHub specs reload, and the task page re-checks while its issue is being created.
   Find out why the test server's realtime does not reach pages (outside Stage 07).
 
+## Decisions made while building 07B2 (2026-12-08)
+
+- **Pacing** (the sweep runs every 10 minutes, so "every 5 minutes" for quiet open issues cannot happen): open or
+  recently active (updated in the last 30 minutes) issues are looked at every sweep; closed ones every 30 minutes;
+  closed for more than a day not at all (webhooks still apply); a batch that could not be read waits 15 minutes.
+- **Fingerprints** compare with what the link applied last (`remote_state` and `remote_updated_at`) until a fingerprint
+  is stored, so the first sweep reads nothing that did not change. A different status fingerprint queues `issue_read`,
+  a different comment fingerprint (or an issue active in the last 30 minutes whose comments were last read fully more
+  than 30 minutes ago) `comments_read`; the worker does the reads with everything 07B checks (visibility, markers,
+  locks). An unknown node queues `issue_read`, which tells deleted, moved and renamed apart.
+- **"Since" sweep** per auto-import repository: open issues updated since the last sweep minus 5 minutes (a day back the
+  first time), each applied like an `opened` delivery (routing, the import rule, adoption of pending creates by their
+  marker, the visibility GitHub reports now); `since_swept_at` (migration `0096`) moves only after a complete listing.
+- **The installation's listing** (`GET /installation/repositories`, ETag) applies renames, access restored or (with a
+  complete listing) lost, and moves connections stranded under another installation of the workspace (S9), under the
+  workspace repository locks and then the installation rows of the move.
+- **Access restored** (a repository added back or moved here, an unsuspended installation, the listing): the links are
+  read again at once (`issue_read` and `comments_read`).
+- **Read on open:** opening a task queues an `issue_read` unless the link synced in the last minute; several viewers
+  fold into one op.
+- **Lifecycle hardening:** deliveries other than issues and comments, unlink and relink lock every workspace repository
+  of the installation (connections and links, S21), read the set again under the locks, lock repositories that appeared
+  meanwhile when they sort after every one held, and otherwise run the whole transaction again (S20). `findLink` never
+  locks another workspace's link (it only reads that one exists, S13). Relink locks the lifecycle row and the
+  installation row before the membership (S17). The transfer-vs-move test strands the destination connection so the
+  move adopts it (S23).
+
 ## 07B review round 5 (Sol, 2026-12-08; last round, fixed after it)
 
 - **Echo before answer (F1):** a push records what it writes (`task_github_issue.push_in_flight`) before sending it;
@@ -779,7 +806,7 @@ tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-rep
       GitHub and tasks integration tests, `tests/e2e/tasks-github*.spec.ts` and `tests/e2e/tasks.spec.ts` with
       `--workers=2`.
 
-# Part 07B — outbound sync and conflicts (`agent/TASKS-07B-push`, stacked on 07A; Task 4 → 07B2)
+# Part 07B — outbound sync and conflicts (`agent/TASKS-07B-push`, stacked on 07A; Task 4 is 07B2, `agent/TASKS-07B2-reconcile`)
 
 ### Task 1: Outbox, worker, tokens and limits
 
