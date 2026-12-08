@@ -408,6 +408,29 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Repository moves (S9)** lock every involved installation row, in id order, before touching connections.
 - **Mentions (S10)** compare with `@login` case-folded.
 
+## Review round 2 (Sol, 2026-12-08)
+
+- **Consent races (S1):** a delivery that says private or internal needs the confirmation whatever the connection
+  stored; the sharing check reads the connections `for share`, so it waits for a concurrent visibility change.
+- **One pool connection per delivery (S11):** every query while handling a delivery runs on its transaction (routing,
+  task settings, task keys, feedback statuses take an `executor`); tested with `PG_POOL_MAX=1`.
+- **Old addresses (S12):** a delivery for an issue whose link is at another repository / number (it moved and kept its
+  node id) is ignored.
+- **Lock order (S13):** repository metadata rows, then issue locks, then the task space, transfers included.
+- **Realtime (S14):** `tasks.changed` also when only the GitHub side shown on a task changes (GitHub-only assignees,
+  repository name, visibility pausing links).
+- **Reservations (S4)** of transferred issues last as long as the task's broken link (`source_link_id`, cascade); a
+  comment deleted before its issue is imported leaves a marker (S5); issue states compare field by field (S6);
+  notification failures log name, code and type only (S3).
+
+## Follow-ups (declined in review, 2026-12-08)
+
+- **Repository move ordering (S9, round 2):** when the source installation's `removed` commits after the destination's
+  `added`, the connection stays with the old installation and "Access lost". Rare; 07B's reconcile (which lists
+  `GET /installation/repositories` per installation) should move it.
+- **Mentions in double-backtick / tilde code (S10, round 2):** case-folding for comparison skips only single-backtick
+  spans and triple-backtick fences; a `@login` inside ` `` ` or `~~~` code is still case-folded. Rare.
+
 ## Decisions on the open questions (2026-12-08)
 
 1. **Auto-sent feedback — decided: selectable per project**, "task + GitHub issue" or "GitHub issue only"
