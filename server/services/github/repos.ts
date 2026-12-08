@@ -420,8 +420,9 @@ export async function updateConnection(
         ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
         ...(changes.isDefault ? { isDefault: true } : {}),
         ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
-        // Confirming again keeps the first confirmation.
-        ...(changes.confirmPrivate && !connection.contentSharedAt
+        // Confirming again keeps the first confirmation. A public repository needs none, and none is stored for it: a
+        // repository made private later still needs an admin to confirm.
+        ...(changes.confirmPrivate && !connection.contentSharedAt && connection.repoVisibility !== 'public'
           ? { contentSharedAt: now, contentSharedByUserId: userId }
           : {}),
         updatedAt: now,
