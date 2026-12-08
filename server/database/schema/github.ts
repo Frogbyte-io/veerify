@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   index,
+  type AnyPgColumn,
   integer,
   jsonb,
   pgTable,
@@ -342,6 +343,11 @@ export const githubIssueMarker = pgTable(
     issueNumber: integer('issue_number').notNull(),
     issueNodeId: text('issue_node_id'),
     githubCommentId: bigint('github_comment_id', { mode: 'number' }),
+    /**
+     * For `issue_transferred`: the broken link of the task the issue still has. The reservation lasts as long as that
+     * link (it goes with it), not the delivery retention.
+     */
+    sourceLinkId: text('source_link_id').references((): AnyPgColumn => taskGithubIssue.id, { onDelete: 'cascade' }),
     /** The `updated_at` of the issue or comment in the delivery that left the marker. */
     remoteAt: timestamp('remote_at').notNull(),
     createdAt: timestamp('created_at')
@@ -353,6 +359,7 @@ export const githubIssueMarker = pgTable(
     nodeIdx: index('github_issue_marker_node_idx').on(table.issueNodeId),
     commentIdx: index('github_issue_marker_comment_idx').on(table.githubCommentId),
     createdIdx: index('github_issue_marker_created_idx').on(table.createdAt),
+    sourceLinkIdx: index('github_issue_marker_source_link_idx').on(table.sourceLinkId),
     kindCheck: check(
       'github_issue_marker_kind_check',
       sql`${table.kind} in ('issue_closed','issue_deleted','comment_deleted','issue_transferred')`

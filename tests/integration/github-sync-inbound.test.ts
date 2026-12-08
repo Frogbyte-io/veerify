@@ -24,6 +24,7 @@ import {
   taskFollower,
 } from '../../server/database/schema/tasks'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
+import { pruneGithubDeliveries } from '../../server/services/scheduler/tasks/github-deliveries-prune'
 import { updateTask } from '../../server/services/tasks/tasks'
 import { transferToPersonal } from '../../server/services/tasks/transfer'
 import { taskFixture } from './task-fixtures'
@@ -621,6 +622,23 @@ describe('GitHub inbound sync (real Postgres)', () => {
         const before = (await tasksInProjects()).length
         await issuesEvent('opened', { ...moved, node_id: `${moved.node_id}_dest` }, destination)
         expect((await tasksInProjects()).length).toBe(before)
+        // The reservation outlives the delivery retention while the task's link exists: an edit weeks later
+        // (after the prune) still imports nothing.
+        const reservation = await db
+          .select()
+          .from(githubIssueMarker)
+          .where(and(eq(githubIssueMarker.kind, 'issue_transferred'), eq(githubIssueMarker.issueNodeId, moved.node_id)))
+        expect(reservation).toHaveLength(1)
+        await db
+          .update(githubIssueMarker)
+          .set({ createdAt: new Date('2000-01-01T00:00:00Z') })
+          .where(eq(githubIssueMarker.id, reservation[0].id))
+        await pruneGithubDeliveries(new Date('2000-01-20T00:00:00Z'))
+        await issuesEvent('edited', next({ ...moved, node_id: `${moved.node_id}_dest` }), destination)
+        expect((await tasksInProjects()).length).toBe(before)
+        expect(
+          await db.select().from(githubIssueMarker).where(eq(githubIssueMarker.id, reservation[0].id))
+        ).toHaveLength(1)
       }
     })
 

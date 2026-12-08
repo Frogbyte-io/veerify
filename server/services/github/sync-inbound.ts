@@ -443,10 +443,16 @@ async function mayCreateFromDelivery(tx: Tx, issue: GithubIssuePayload, repo: Re
  * The issue moved somewhere its task cannot follow. It still has that task (one task per issue), so its new address
  * is reserved: the destination's `opened` (whose node id may differ) never imports it as a second task.
  */
-async function reserveTransferredIssue(tx: Tx, issue: GithubIssuePayload, repo: Repository) {
+async function reserveTransferredIssue(
+  tx: Tx,
+  sourceLinkId: string,
+  issue: GithubIssuePayload,
+  repo: Pick<Repository, 'id'>
+) {
   await tx.insert(githubIssueMarker).values({
     id: randomUUID(),
     kind: 'issue_transferred',
+    sourceLinkId,
     repoId: repo.id,
     issueNumber: issue.number,
     issueNodeId: issue.node_id,
@@ -510,7 +516,7 @@ async function transferLink(
     .limit(1)
   const taken = await findLink(tx, moved.issue.node_id, moved.repo.id, moved.issue.number)
   if (!target || (taken && taken.id !== link.id)) {
-    await reserveTransferredIssue(tx, moved.issue, moved.repo)
+    await reserveTransferredIssue(tx, link.id, moved.issue, moved.repo)
     return breakLink(tx, ctx, link, access, sender, 'transferred', to)
   }
   await refreshRepositoryName(tx, target.installationRowId, moved.repo)
