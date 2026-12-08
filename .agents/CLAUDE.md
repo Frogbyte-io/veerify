@@ -276,6 +276,8 @@ creation from feedback onto the App.
   (`task_github_issue` unique constraints). Per issue, `lockGithubIssues` (`issue-lock.ts`) before the task space
   lock; changes merge against the link's snapshot (`merge.ts`, mapping in `mapping.ts`); notifications and realtime
   run after commit. A task's GitHub state on the task DTO: `task-state.ts`.
+- Any code that reads and then writes a repository's connections, visibility or issue links takes
+  `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 
 ### Status monitors
 

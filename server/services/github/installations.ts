@@ -23,6 +23,7 @@ import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { flowIdMatches, newInstallState, nonceMatches, randomToken, type InstallState } from './install-state'
 import { applyRepositorySelection } from './repo-access'
+import { lockWorkspaceRepositories, repoIdsOfInstallation } from './repo-lock'
 import { forgetInstallationTokens } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -343,6 +344,18 @@ async function linkInstallation(
 ): Promise<InstallOutcome> {
   const { checkedAt } = checked
   return db.transaction(async (tx) => {
+    // A relink may restore lost connections (`applyRepositorySelection`): the workspace repository locks come first.
+    const [linkedBefore] = await tx
+      .select({ id: githubInstallation.id })
+      .from(githubInstallation)
+      .where(
+        and(
+          eq(githubInstallation.installationId, installation.id),
+          eq(githubInstallation.organizationId, organizationId)
+        )
+      )
+    if (linkedBefore)
+      await lockWorkspaceRepositories(tx, organizationId, await repoIdsOfInstallation(tx, linkedBefore.id))
     const [membership] = await tx
       .select({ role: member.role })
       .from(member)
@@ -463,10 +476,14 @@ export async function listInstallations(
 
 /** Forgets an installation in Veerify (the App stays installed on GitHub). 404 when it is not this workspace's. */
 export async function unlinkInstallation(organizationId: string, id: string) {
-  const [removed] = await db
-    .delete(githubInstallation)
-    .where(and(eq(githubInstallation.id, id), eq(githubInstallation.organizationId, organizationId)))
-    .returning({ id: githubInstallation.id })
+  // Its connections go with it: under the locks of their workspace repositories, taken first.
+  const [removed] = await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, organizationId, await repoIdsOfInstallation(tx, id))
+    return tx
+      .delete(githubInstallation)
+      .where(and(eq(githubInstallation.id, id), eq(githubInstallation.organizationId, organizationId)))
+      .returning({ id: githubInstallation.id })
+  })
   if (!removed) {
     throw createError({
       statusCode: 404,

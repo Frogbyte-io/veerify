@@ -16,6 +16,7 @@ import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
 import { connectionSharesContent, visibilityOf, type RepoVisibility } from './sharing'
+import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
 import { installationToken } from './tokens'
 
 /**
@@ -296,6 +297,8 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
+    // The workspace repository's lock first (`repo-lock.ts`), then the installation row, as every sync path.
+    await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
     if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
     await lockProjectAdmin(tx, input.project.id, input.userId)
@@ -313,6 +316,10 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
           eq(githubRepoConnection.isDefault, true)
         )
       )
+    // GitHub's listing may be older than a webhook that recorded the repository private or internal meanwhile (under
+    // this lock now): the most restrictive known visibility wins, so sharing it still needs the confirmation.
+    const visibility =
+      (await recordedRestrictedVisibility(tx, input.project.organizationId, repo.repoId)) ?? repo.visibility
     const [row] = await tx
       .insert(githubRepoConnection)
       .values({
@@ -323,8 +330,8 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
         repoFullName: repo.fullName,
         isDefault: !currentDefault,
         autoImport: input.autoImport,
-        repoVisibility: repo.visibility,
-        ...(repo.visibility !== 'public' && input.confirmPrivate
+        repoVisibility: visibility,
+        ...(visibility !== 'public' && input.confirmPrivate
           ? { contentSharedAt: new Date(), contentSharedByUserId: input.userId }
           : {}),
         createdByUserId: input.userId,
@@ -355,13 +362,15 @@ async function withLockedConnection<T>(
   write: (tx: Tx, connection: GithubRepoConnectionRow) => Promise<T>
 ): Promise<T> {
   const [found] = await db
-    .select({ installationRowId: githubRepoConnection.installationRowId })
+    .select({ installationRowId: githubRepoConnection.installationRowId, repoId: githubRepoConnection.repoId })
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
   if (!found) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
   return db.transaction(async (tx) => {
-    // The installation row lock comes first, like every connection write, with the workspace and suspension checked
-    // under it. (A removed installation took its connections with it: 409, and a reload shows them gone.)
+    // The workspace repository's lock first (a connection's repository never changes), then the installation row,
+    // with the workspace and suspension checked under it. (A removed installation took its connections with it: 409,
+    // and a reload shows them gone.)
+    await lockWorkspaceRepositories(tx, proj.organizationId, [found.repoId])
     await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
     await lockProjectAdmin(tx, proj.id, userId)
     const [connection] = await tx
@@ -369,6 +378,10 @@ async function withLockedConnection<T>(
       .from(githubRepoConnection)
       .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
     if (!connection) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
+    if (connection.installationRowId !== found.installationRowId) {
+      // Moved to another installation (its repository moved to another GitHub account) since it was read.
+      fail(409, ErrorCode.CONFLICT, 'The repository moved to another GitHub account. Please try again.')
+    }
     return write(tx, connection)
   })
 }

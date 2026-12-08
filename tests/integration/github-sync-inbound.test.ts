@@ -23,6 +23,8 @@ import {
   taskFeedbackLink,
   taskFollower,
 } from '../../server/database/schema/tasks'
+import { lockWorkspaceRepositories } from '../../server/services/github/repo-lock'
+import { disconnectRepository, updateConnection } from '../../server/services/github/repos'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { projectChannel, subscribeRealtime, unsubscribeRealtime } from '../../server/services/realtime'
 import { pruneGithubDeliveries } from '../../server/services/scheduler/tasks/github-deliveries-prune'
@@ -1134,6 +1136,124 @@ describe('GitHub inbound sync (real Postgres)', () => {
         .set({ repoVisibility: 'public' })
         .where(eq(githubRepoConnection.id, connection.id))
       await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connection.id))
+    })
+
+    it('a connection created while a private added waits for the repository lock is still tightened', async () => {
+      const lateRepo = base + 22
+      const lateId = randomUUID()
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let holding!: () => void
+      const held = new Promise<void>((resolve) => (holding = resolve))
+      // A connect in flight under the workspace repository's lock: its new public connection commits after the
+      // delivery started.
+      const connecting = db.transaction(async (tx) => {
+        await lockWorkspaceRepositories(tx, fx.orgId, [lateRepo])
+        holding()
+        await released
+        await tx.insert(githubRepoConnection).values({
+          id: lateId,
+          projectId: fx.other.id,
+          installationRowId: rows.mine,
+          repoId: lateRepo,
+          repoFullName: 'acme/late',
+          autoImport: true,
+          repoVisibility: 'public',
+        })
+      })
+      await held
+      const adding = deliver(
+        'installation_repositories',
+        {
+          action: 'added',
+          installation: { id: inst.second, repository_selection: 'selected' },
+          repositories_added: [{ id: lateRepo, full_name: 'acme/late', private: true }],
+        },
+        inst.second
+      )
+      // Whatever it scanned so far, the delivery decides only after this commits.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      release()
+      await connecting
+      await expect(adding).resolves.toBe('processed')
+      const [late] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, lateId))
+      expect(late.repoVisibility).toBe('private')
+    })
+
+    it('a disconnect during a delivery waits for it instead of deadlocking', async () => {
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const otherId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: otherId,
+        projectId: fx.other.id,
+        installationRowId: rows.mine,
+        repoId: repo.web.id,
+        repoFullName: repo.web.full_name,
+        autoImport: false,
+        repoVisibility: 'public',
+      })
+      // Hold the issue lock, so the delivery stops after its repository and connection locks.
+      let release!: () => void
+      const released = new Promise<void>((resolve) => (release = resolve))
+      let holding!: () => void
+      const held = new Promise<void>((resolve) => (holding = resolve))
+      const holder = db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`github-issue:${repo.web.id}:${issue.number}`}, 0))`
+        )
+        holding()
+        await released
+      })
+      await held
+      const delivering = deliver('issues', {
+        action: 'edited',
+        issue: next(issue, { title: 'During a disconnect' }),
+        repository: repo.web,
+        sender: member,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const disconnecting = disconnectRepository({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherId)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      release()
+      await holder
+      await expect(delivering).resolves.toBe('processed')
+      await expect(disconnecting).resolves.toBeUndefined()
+      expect((await taskOf(issue))!.title).toBe('During a disconnect')
+    })
+
+    it('a transfer racing a repository move and a settings write completes all three', async () => {
+      const destinationRepo = { id: base + 23, full_name: 'acme/dest-race', visibility: 'public' }
+      const destinationId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: destinationId,
+        projectId: fx.proj.id,
+        installationRowId: rows.second,
+        repoId: destinationRepo.id,
+        repoFullName: destinationRepo.full_name,
+        autoImport: true,
+        repoVisibility: 'public',
+      })
+      const issue = newIssue({ assignees: [member] })
+      await issuesEvent('opened', issue)
+      const moved = newIssue({ assignees: [member], title: issue.title })
+      const results = await Promise.allSettled([
+        issuesEvent('transferred', issue, repo.web, { changes: { new_issue: moved, new_repository: destinationRepo } }),
+        deliver(
+          'installation_repositories',
+          {
+            action: 'added',
+            installation: { id: inst.mine, repository_selection: 'selected' },
+            repositories_added: [{ id: destinationRepo.id, full_name: destinationRepo.full_name }],
+          },
+          inst.mine
+        ),
+        updateConnection({ id: fx.proj.id, organizationId: fx.orgId }, fx.ownerId, destinationId, {
+          labelFilter: 'race',
+        }),
+      ])
+      expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
+      expect(await linkOf(moved)).toMatchObject({ repoId: destinationRepo.id })
     })
 
     it('a transfer to another installation’s repository does not deadlock with a settings change there', async () => {

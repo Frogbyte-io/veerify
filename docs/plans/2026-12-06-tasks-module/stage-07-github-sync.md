@@ -445,6 +445,18 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   installation of the workspace connected to the repositories involved, `for share` in row id order, before any
   connection row (connection writes lock installation, then connection).
 
+## Review round 5 (Sol, 2026-12-08; user decision: one structural lock)
+
+- **One lock per workspace repository** (`server/services/github/repo-lock.ts`): `pg_advisory_xact_lock` on
+  `github-repo:<organization id>:<repository id>`, taken first (before installation, connection and issue locks), in
+  ascending repository id order, by every path that reads and then writes a repository's connections, visibility or
+  links: issue and comment deliveries (a transfer's source and destination), `installation` and
+  `installation_repositories` deliveries (every repository of the installation and of the payload), the picker's
+  connect / edit / disconnect / sharing confirmation, and linking or unlinking an installation. Decisions use only what
+  is read under it; the per-row locks stay after it.
+- **Connect re-checks visibility under that lock (S19):** the most restrictive visibility any workspace connection
+  recorded wins over GitHub's listing, so a repository a webhook recorded private needs the sharing confirmation.
+
 ## Follow-ups (declined in review, 2026-12-08)
 
 - **GitHub-only assignee display with an equal `updated_at` (S18, round 4):** a login or avatar change of a

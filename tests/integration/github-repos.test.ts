@@ -335,6 +335,54 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: false })
   })
 
+  it('connects a repository GitHub listed as public as private when a webhook recorded it private meanwhile', async () => {
+    const pub = base + 30
+    repos[inst.mine].push({ id: pub, full_name: 'acme/pub', private: false })
+    try {
+      // Another project already has it, recorded public.
+      await db.insert(githubRepoConnection).values({
+        id: randomUUID(),
+        projectId: fx.other.id,
+        installationRowId: rows.mine,
+        repoId: pub,
+        repoFullName: 'acme/pub',
+        isDefault: true,
+        autoImport: false,
+        repoVisibility: 'public',
+      })
+      let delivered = false
+      fakeGithub({
+        // While GitHub's (now stale) listing is read, a webhook says the repository went private.
+        duringListing: async () => {
+          if (delivered) return
+          delivered = true
+          const deliveryId = randomUUID()
+          deliveries.push(deliveryId)
+          await handleWebhookDelivery({
+            deliveryId,
+            event: 'installation_repositories',
+            payload: {
+              action: 'added',
+              installation: { id: inst.mine, repository_selection: 'selected' },
+              repositories_added: [{ id: pub, full_name: 'acme/pub', private: true }],
+            },
+          })
+        },
+      })
+      const connection = await connectRepository(config, {
+        project: proj(),
+        userId: fx.ownerId,
+        repoId: pub,
+        autoImport: false,
+      })
+      // Not public: sharing it with the project still needs the admin's confirmation.
+      expect(connection).toMatchObject({ visibility: 'private', contentShared: false })
+    } finally {
+      repos[inst.mine] = repos[inst.mine].filter((item) => item.id !== pub)
+      await db.delete(githubRepoConnection).where(eq(githubRepoConnection.repoId, pub))
+    }
+  })
+
   it('shares a private repository’s issues only after a project admin confirms', async () => {
     fakeGithub()
     const listed = await listAvailableRepositories(config, proj())
