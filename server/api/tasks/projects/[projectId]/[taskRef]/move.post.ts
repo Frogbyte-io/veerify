@@ -43,15 +43,16 @@
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
-import { getTask, moveTask } from '~/server/services/tasks/tasks'
+import { TASK_STATUS_LABELS } from '~/lib/tasks'
+import { getTask, moveTaskDetailed } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTaskSpace } from '~/server/utils/task-access'
 import { moveTaskSchema } from '~/server/utils/task-input'
-import { publishTasksChanged } from '~/server/utils/task-realtime'
+import { notifyTaskFollowers, publishTasksChanged } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, space } = await requireTaskSpace(event)
+  const { session, project, space } = await requireTaskSpace(event)
   const body = await validateBody(event, moveTaskSchema)
   const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
   if (!existing) {
@@ -61,7 +62,15 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const task = await moveTask(space, existing.id, body, session.user.id)
+  const { task, statusChanged } = await moveTaskDetailed(space, existing.id, body, session.user.id)
   await publishTasksChanged(space)
+  if (project && statusChanged) {
+    await notifyTaskFollowers({
+      task,
+      projectId: project.id,
+      actor: { id: session.user.id, name: session.user.name },
+      event: { kind: 'status', statusLabel: TASK_STATUS_LABELS[task.status] },
+    })
+  }
   return createSuccessResponse(task)
 })

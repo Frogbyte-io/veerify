@@ -7,6 +7,7 @@ import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } fr
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
+import { addTaskFollowers, keepOnlyFollower } from './followers'
 import { restoreTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import { lockTaskSpaces, personalSpace, projectSpace, spaceColumns } from './space'
@@ -52,7 +53,9 @@ export async function transferToProject(
       .where(eq(task.id, taskId))
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
-    await restoreTaskMentions(tx, taskId)
+    await restoreTaskMentions(tx, taskId, target.id)
+    // The owner keeps following it in the project (tasks made before following existed have no row yet).
+    await addTaskFollowers(tx, taskId, [ownerUserId])
     await recordTaskActivity(tx, taskId, ownerUserId, [
       {
         kind: 'moved_to_project',
@@ -93,6 +96,7 @@ export async function transferToPersonal(
     await tx.delete(taskAssignee).where(eq(taskAssignee.taskId, taskId))
     await tx.delete(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
     await tx.delete(taskMention).where(eq(taskMention.taskId, taskId))
+    await keepOnlyFollower(tx, taskId, actor.id)
     const [updated] = await tx
       .update(task)
       .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: new Date() })

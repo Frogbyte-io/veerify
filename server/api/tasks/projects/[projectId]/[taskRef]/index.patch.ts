@@ -8,11 +8,12 @@
  *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
  *       added assignees are notified), the epic (`epicId`) and the start and due dates (`startDate`, `dueDate`; a
  *       patch with one of them is checked against the stored other). People newly mentioned in the description as
- *       `@[Name](user:<id>)` are notified once. Moving into Done sets `completedAt`, moving out clears it. To reorder
- *       on the board use the move endpoint. Project tasks: any project member, with the Tasks tool on. With
- *       `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the
- *       Tasks setting; assignees, epic, feedback link and new mentions are refused with 400 and nobody is notified.
- *       Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       `@[Name](user:<id>)` are notified once. Followers of the task are notified of status and assignee changes.
+ *       Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint.
+ *       Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own
+ *       personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, feedback link
+ *       and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a
+ *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTask
  *     security:
  *       - cookieAuth: []
@@ -54,7 +55,13 @@ import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTaskSpace } from '~/server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '~/server/utils/task-input'
-import { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
+import { TASK_STATUS_LABELS } from '~/lib/tasks'
+import {
+  notifyTaskAssigned,
+  notifyTaskFollowers,
+  notifyTaskMentioned,
+  publishTasksChanged,
+} from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
@@ -68,7 +75,12 @@ export default defineEventHandler(async (event) => {
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
   }
-  const { task, addedAssigneeIds, mentionedUserIds } = await updateTask(space, existing.id, session.user.id, body)
+  const { task, addedAssigneeIds, mentionedUserIds, changed } = await updateTask(
+    space,
+    existing.id,
+    session.user.id,
+    body
+  )
   await publishTasksChanged(space)
   const actor = { id: session.user.id, name: session.user.name }
   if (project && addedAssigneeIds.length) {
@@ -82,6 +94,14 @@ export default defineEventHandler(async (event) => {
       actor,
       excerpt: task.description,
     })
+  }
+  if (project) {
+    // Followers hear about it, except people just told more specifically.
+    const follow = { task, projectId: project.id, actor, exclude: [...addedAssigneeIds, ...mentionedUserIds] }
+    if (changed.status) {
+      await notifyTaskFollowers({ ...follow, event: { kind: 'status', statusLabel: TASK_STATUS_LABELS[task.status] } })
+    }
+    if (changed.assignees) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
   }
   return createSuccessResponse(task)
 })

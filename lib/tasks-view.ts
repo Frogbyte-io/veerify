@@ -12,6 +12,8 @@ import {
   type TaskStatus,
   type TaskType,
 } from '~/lib/tasks'
+import { sortByDue, type DueFilter } from '~/lib/task-due'
+import { todayInZone } from '~/lib/task-timeline'
 import { applyViewQuery, defaultViewState } from '~/lib/task-views'
 
 export type TaskFilters = {
@@ -22,6 +24,8 @@ export type TaskFilters = {
   priority: TaskPriority | ''
   /** '' (any), 'none' (no epic) or an epic id */
   epic: string
+  /** '' (any) or a due bucket (`lib/task-due.ts`) */
+  due: DueFilter | ''
   /** Timeline scale and lanes. */
   scale: 'week' | 'month'
   lanes: 'epic' | 'assignee'
@@ -31,13 +35,19 @@ export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
   return applyViewQuery('project', defaultViewState('project'), query) as TaskFilters
 }
 
+/** `due` with the viewer's calendar date (`today`), which the server needs to tell overdue from today. */
+export function dueParams(due: string, today: string = todayInZone()): Record<string, string> {
+  return due ? { due, today } : {}
+}
+
 /** Query for `GET /api/tasks/projects/:projectId`; the board and timeline leave out Done tasks past retention. */
-export function taskListParams(filters: TaskFilters): Record<string, string> {
+export function taskListParams(filters: TaskFilters, today?: string): Record<string, string> {
   const params: Record<string, string> = {}
   if (filters.assignee) params.assignee = filters.assignee
   if (filters.type) params.type = filters.type
   if (filters.priority) params.priority = filters.priority
   if (filters.epic) params.epic = filters.epic
+  Object.assign(params, dueParams(filters.due, today))
   if (filters.layout !== 'list') params.board = '1'
   return params
 }
@@ -65,7 +75,7 @@ export function moveAnchors(
   return { beforeId: null, afterId: below ? below.id : null }
 }
 
-export type TaskSortKey = 'key' | 'title' | 'type' | 'status' | 'priority' | 'updatedAt'
+export type TaskSortKey = 'key' | 'title' | 'type' | 'status' | 'priority' | 'updatedAt' | 'dueDate'
 
 type SortableTask = {
   number: number
@@ -74,6 +84,7 @@ type SortableTask = {
   status: string
   priority: string
   updatedAt: string
+  dueDate?: string | null
 }
 
 function sortValue(task: SortableTask, key: TaskSortKey): number | string {
@@ -98,6 +109,8 @@ export function sortTasks<T extends SortableTask>(
   key: TaskSortKey,
   direction: 'asc' | 'desc'
 ): T[] {
+  // Due dates: tasks without one stay last in both directions.
+  if (key === 'dueDate') return sortByDue(tasks, direction)
   const sign = direction === 'desc' ? -1 : 1
   return [...tasks].sort((a, b) => {
     const left = sortValue(a, key)
@@ -189,7 +202,8 @@ export type MyTaskFilters = {
   project: string
   status: TaskStatus | ''
   type: TaskType | ''
-  group: 'project' | 'status'
+  due: DueFilter | ''
+  group: 'project' | 'status' | 'due'
   scale: 'week' | 'month'
   lanes: 'project' | 'assignee'
 }
@@ -201,11 +215,12 @@ export function parseMyTaskFilters(query: Record<string, unknown>): MyTaskFilter
 }
 
 /** Query for `GET /api/tasks/mine`, one page of 100 from `offset`. */
-export function myTaskListParams(filters: MyTaskFilters, offset: number): Record<string, string> {
+export function myTaskListParams(filters: MyTaskFilters, offset: number, today?: string): Record<string, string> {
   const params: Record<string, string> = { assignee: filters.assignee }
   if (filters.project) params.project = filters.project
   if (filters.status) params.status = filters.status
   if (filters.type) params.type = filters.type
+  Object.assign(params, dueParams(filters.due, today))
   params.limit = String(MY_TASKS_PAGE)
   params.offset = String(offset)
   return params

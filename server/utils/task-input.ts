@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DUE_FILTERS } from '~/lib/task-due'
 import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
 import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -82,6 +83,12 @@ export const transferTaskSchema = z.object({
   to: z.string().trim().min(1, 'Choose where to move the task'),
 })
 
+/** A due bucket and the viewer's calendar date it is measured from (the UTC date when missing). */
+const dueQuery = {
+  due: z.enum(DUE_FILTERS).optional(),
+  today: calendarDate.optional(),
+}
+
 export const listTasksQuerySchema = z.object({
   status: z
     .string()
@@ -97,6 +104,7 @@ export const listTasksQuerySchema = z.object({
   epic: z.string().min(1).optional(),
   // Tasks linked to this feedback post
   feedback: z.string().min(1).optional(),
+  ...dueQuery,
 })
 
 const paging = {
@@ -110,6 +118,7 @@ export const myTasksQuerySchema = z.object({
   project: z.string().min(1).optional(),
   status: listTasksQuerySchema.shape.status,
   type: listTasksQuerySchema.shape.type,
+  ...dueQuery,
   ...paging,
 })
 

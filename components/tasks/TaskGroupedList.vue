@@ -25,6 +25,7 @@
               </td>
               <td v-else class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
               <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
+              <td class="w-24 px-4 py-2"><TaskDueDate :date="task.dueDate" :status="task.status" /></td>
               <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
             </tr>
           </tbody>

@@ -78,6 +78,7 @@
 <script>
 import { authClient } from '~/lib/auth-client'
 import { forgetPushDevice } from '~/lib/push-client'
+import { forgetReminderTimeZone } from '~/lib/task-time-zone'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { toast } from 'vue-sonner'
 
@@ -208,6 +209,7 @@ export default {
         this.isSwitching = true
         await forgetPushDevice()
         await authClient.signOut()
+        forgetReminderTimeZone()
         await navigateTo(this.loginLink)
       } catch {
         this.isSwitching = false

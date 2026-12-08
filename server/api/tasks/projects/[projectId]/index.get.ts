@@ -7,11 +7,11 @@
  *     description: >
  *       The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and
  *       position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`,
- *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post). `board=1` also hides Done
- *       tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on.
- *       With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the
- *       Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization:
- *       Bearer vfy_usr_...`).
+ *       `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post), `due` (a due bucket,
+ *       measured from `today`, the viewer's calendar date). `board=1` also hides Done tasks completed more than
+ *       `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on. With `projectId` =
+ *       `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the Tasks setting do not
+ *       apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listTasks
  *     security:
  *       - cookieAuth: []
@@ -42,6 +42,12 @@
  *       - in: query
  *         name: board
  *         schema: { type: string, enum: ['1'] }
+ *       - in: query
+ *         name: due
+ *         schema: { type: string, enum: [overdue, today, next7, later, none], description: "Due bucket: overdue (before today, not Done), today, next7 (tomorrow to today + 7), later, none (no due date)" }
+ *       - in: query
+ *         name: today
+ *         schema: { type: string, format: date, description: "The viewer's calendar date (YYYY-MM-DD) the due bucket is measured from; the UTC date when missing" }
  *     responses:
  *       200: { description: "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt" }
  *       400: { description: Invalid query parameters }

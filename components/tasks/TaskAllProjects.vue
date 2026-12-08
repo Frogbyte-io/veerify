@@ -60,6 +60,16 @@
           {{ priority.label }}
         </option>
       </select>
+      <select
+        :value="filters.due"
+        :class="selectClass"
+        aria-label="Due"
+        data-testid="tasks-all-filter-due"
+        @change="setFilter('due', $event.target.value)"
+      >
+        <option value="">Any due date</option>
+        <option v-for="option in dueOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+      </select>
       <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
     </div>
 
@@ -106,7 +116,8 @@ import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_TYPES, TASK_TYPE_LABELS } f
 import { applyViewQuery, defaultViewState } from '~/lib/task-views'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
-import { appendTasks, groupTasksByProject, rereadTaskPages, taskHref } from '~/lib/tasks-view'
+import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
+import { appendTasks, dueParams, groupTasksByProject, rereadTaskPages, taskHref } from '~/lib/tasks-view'
 
 const PAGE = 200
 
@@ -143,6 +154,7 @@ export default {
       // Set once the first load starts: URL changes before that are read by it.
       started: false,
       selectClass: SELECT_CLASS,
+      dueOptions: DUE_FILTER_OPTIONS,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
       layouts: [
@@ -160,7 +172,7 @@ export default {
       return groupTasksByProject(this.tasks, this.projects)
     },
     hasFilters() {
-      return Boolean(this.filters.assignee || this.filters.type || this.filters.priority)
+      return Boolean(this.filters.assignee || this.filters.type || this.filters.priority || this.filters.due)
     },
   },
   watch: {
@@ -230,7 +242,7 @@ export default {
       // A list of every task, Done included (board retention is for the board).
       const params = { limit: String(limit), offset: String(offset) }
       for (const name of ['assignee', 'type', 'priority']) if (this.filters[name]) params[name] = this.filters[name]
-      return params
+      return { ...params, ...dueParams(this.filters.due) }
     },
 
     /** First page for the current filters; anything older still in flight is dropped. */

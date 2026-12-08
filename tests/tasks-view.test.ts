@@ -17,7 +17,16 @@ import { defaultViewState, viewQuery } from '~/lib/task-views'
 const taskQuery = (filters: Record<string, string>) => viewQuery('project', filters, defaultViewState('project'), null)
 const myTaskQuery = (filters: Record<string, string>) => viewQuery('mine', filters, defaultViewState('mine'), null)
 
-const DEFAULTS = { layout: 'board', assignee: '', type: '', priority: '', epic: '', scale: 'week', lanes: 'epic' }
+const DEFAULTS = {
+  layout: 'board',
+  assignee: '',
+  type: '',
+  priority: '',
+  epic: '',
+  due: '',
+  scale: 'week',
+  lanes: 'epic',
+}
 
 describe('parseTaskFilters', () => {
   it('falls back to the defaults', () => {
@@ -52,6 +61,27 @@ describe('taskListParams', () => {
     expect(taskListParams(parseTaskFilters({ priority: 'low' }))).toEqual({ priority: 'low', board: '1' })
     expect(taskListParams(parseTaskFilters({ layout: 'timeline' }))).toEqual({ board: '1' })
     expect(taskListParams(parseTaskFilters({ layout: 'list', assignee: 'none' }))).toEqual({ assignee: 'none' })
+  })
+
+  it('sends the viewer calendar date with a due filter, and only then', () => {
+    expect(taskListParams(parseTaskFilters({ layout: 'list', due: 'overdue' }), '2026-12-07')).toEqual({
+      due: 'overdue',
+      today: '2026-12-07',
+    })
+    expect(taskListParams(parseTaskFilters({ layout: 'list' }), '2026-12-07')).toEqual({})
+  })
+})
+
+describe('sortTasks by due date', () => {
+  it('keeps tasks without a due date last both ways', () => {
+    const base = { title: 'x', type: 'task', status: 'todo', priority: 'none', updatedAt: '' }
+    const tasks = [
+      { ...base, number: 1, dueDate: null },
+      { ...base, number: 2, dueDate: '2026-12-09' },
+      { ...base, number: 3, dueDate: '2026-12-01' },
+    ]
+    expect(sortTasks(tasks, 'dueDate', 'asc').map((task) => task.number)).toEqual([3, 2, 1])
+    expect(sortTasks(tasks, 'dueDate', 'desc').map((task) => task.number)).toEqual([2, 3, 1])
   })
 })
 
@@ -200,15 +230,17 @@ describe('My tasks filters', () => {
       project: '',
       status: '',
       type: '',
+      due: '',
       group: 'project',
       scale: 'week',
       lanes: 'project',
     })
     const parsed = parseMyTaskFilters({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
     expect(parsed).toMatchObject({ assignee: 'none', project: 'p1', status: 'todo', type: 'bug', group: 'status' })
-    expect(parseMyTaskFilters({ assignee: 'u1', status: 'nope', group: 'due' })).toMatchObject({
+    expect(parseMyTaskFilters({ assignee: 'u1', status: 'nope', group: 'week', due: 'past' })).toMatchObject({
       assignee: 'me',
       status: '',
+      due: '',
       group: 'project',
     })
     expect(myTaskQuery(parseMyTaskFilters({}))).toEqual({})
@@ -231,6 +263,10 @@ describe('My tasks filters', () => {
       type: 'task',
       limit: '100',
       offset: '100',
+    })
+    expect(myTaskListParams(parseMyTaskFilters({ due: 'today' }), 0, '2026-12-07')).toMatchObject({
+      due: 'today',
+      today: '2026-12-07',
     })
   })
 })

@@ -227,6 +227,62 @@ export const taskMention = pgTable(
   })
 )
 
+/**
+ * People following a task: they get `task_activity` notifications for its status changes, comments and assignee
+ * changes. The creator, added assignees and newly mentioned people follow automatically.
+ */
+export const taskFollower = pgTable(
+  'task_follower',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.userId] }),
+    userIdx: index('task_follower_user_idx').on(table.userId),
+  })
+)
+
+/**
+ * Task reminders. `due`: the reminder on a task's due date, inserted by the `tasks:due-reminders` job when it sends
+ * it, so it is sent once per person and due date. `custom` (Stage 05B): a time a user picked, sent once.
+ */
+export const taskReminder = pgTable(
+  'task_reminder',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    // 'due' | 'custom'
+    kind: text('kind').notNull(),
+    // The due date a `due` reminder was for.
+    dueDate: date('due_date', { mode: 'string' }),
+    remindAt: timestamp('remind_at').notNull(),
+    sentAt: timestamp('sent_at'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    dueUnique: uniqueIndex('task_reminder_due_idx')
+      .on(table.taskId, table.userId, table.dueDate)
+      .where(sql`${table.kind} = 'due'`),
+    kindCheck: check('task_reminder_kind_check', sql`${table.kind} in ('due','custom')`),
+    dueCheck: check('task_reminder_due_check', sql`(${table.kind} = 'due') = (${table.dueDate} is not null)`),
+  })
+)
+
 export const taskFeedbackLink = pgTable(
   'task_feedback_link',
   {

@@ -1,4 +1,4 @@
-import { eq, and, inArray, isNotNull } from 'drizzle-orm'
+import { eq, and, inArray, isNotNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedbackSubscription, project } from '~/server/database/schema/feedback'
 import { notification } from '~/server/database/schema/notifications'
@@ -25,6 +25,10 @@ export type NotificationType =
   | 'task_assigned'
   /** Mentioned in a task description or comment (`notifyTaskMentioned`). */
   | 'task_mention'
+  /** Status, comment or assignee change on a task the user follows (`notifyTaskFollowers`). */
+  | 'task_activity'
+  /** A task of theirs is due today (`server/services/tasks/reminders.ts`). */
+  | 'task_due'
 
 /**
  * Which user preference key gates each notification type.
@@ -46,15 +50,42 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   conversation_mention: 'conversationMentions',
   task_assigned: 'taskAssigned',
   task_mention: 'taskMentions',
+  task_activity: 'taskFollowing',
+  task_due: 'taskDueReminders',
+}
+
+/**
+ * Merges `patch` into the user's stored notification preferences in one UPDATE, so two saves of different keys at
+ * the same time (a toggle and the automatic reminder timezone) both persist; other `settings` keys are kept too.
+ * Returns the stored preferences after the merge.
+ */
+export async function mergeNotificationPreferences(
+  userId: string,
+  patch: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const stored = sql`${user.settings} -> 'notificationPreferences'`
+  const [row] = await db
+    .update(user)
+    .set({
+      settings: sql`coalesce(${user.settings}, '{}'::jsonb) || jsonb_build_object('notificationPreferences',
+        (case when jsonb_typeof(${stored}) = 'object' then ${stored} else '{}'::jsonb end) || ${JSON.stringify(patch)}::jsonb)`,
+      updatedAt: new Date(),
+    })
+    .where(eq(user.id, userId))
+    .returning({ settings: user.settings })
+  return (row?.settings?.notificationPreferences as Record<string, unknown> | undefined) ?? {}
 }
 
 /** The slice of `user.settings` this module reads. */
 interface NotificationSettings {
-  notificationPreferences?: Record<string, boolean | undefined> | null
+  notificationPreferences?: Record<string, unknown> | null
 }
 
 /** Does this user's settings blob permit an in-app notification of this type? */
-function prefersNotification(settings: NotificationSettings | null | undefined, type: NotificationType): boolean {
+export function prefersNotification(
+  settings: NotificationSettings | null | undefined,
+  type: NotificationType
+): boolean {
   const prefs = settings?.notificationPreferences
   // No preferences saved yet - default to enabled, matching the API defaults.
   if (!prefs) return true
@@ -66,7 +97,7 @@ function prefersNotification(settings: NotificationSettings | null | undefined, 
   return true
 }
 
-interface CreateNotificationParams {
+export interface CreateNotificationParams {
   userId: string
   type: NotificationType
   title: string
@@ -78,51 +109,65 @@ interface CreateNotificationParams {
   actorName?: string
 }
 
+type NotificationExecutor = Pick<typeof db, 'insert'>
+type NotificationRow = typeof notification.$inferSelect
+
+/**
+ * Inserts a notification row, on `executor` (a transaction) when given, so it commits or rolls back with the
+ * caller's write. Throws on failure. Call `announceNotification` once it has committed.
+ */
+export async function insertNotification(
+  params: CreateNotificationParams,
+  executor: NotificationExecutor = db
+): Promise<NotificationRow | undefined> {
+  const [created] = await executor
+    .insert(notification)
+    .values({
+      id: crypto.randomUUID(),
+      userId: params.userId,
+      type: params.type,
+      title: params.title,
+      body: params.body || null,
+      link: params.link || null,
+      feedbackId: params.feedbackId || null,
+      projectId: params.projectId || null,
+      actorUserId: params.actorUserId || null,
+      actorName: params.actorName || null,
+      isRead: false,
+      createdAt: new Date(),
+    })
+    .returning()
+  return created
+}
+
+/**
+ * Tells the user's connected clients and subscribed devices about a committed notification.
+ *
+ * Only the id travels on realtime: the client refetches through the normal authorized endpoint, so a
+ * subscription bug can leak the existence of a notification, never its contents. Push is fire and forget: a slow
+ * push service must never hold up the request that caused the notification.
+ */
+export function announceNotification(created: NotificationRow, params: CreateNotificationParams): void {
+  void publishRealtime(userChannel(params.userId), {
+    type: 'notification.created',
+    userId: params.userId,
+  })
+  void sendPushToUser(params.userId, {
+    title: params.title,
+    body: params.body,
+    link: params.link,
+    tag: created.id,
+    type: params.type,
+  })
+}
+
 /**
  * Creates an in-app notification for a single user.
  */
 export async function createNotification(params: CreateNotificationParams) {
   try {
-    const [created] = await db
-      .insert(notification)
-      .values({
-        id: crypto.randomUUID(),
-        userId: params.userId,
-        type: params.type,
-        title: params.title,
-        body: params.body || null,
-        link: params.link || null,
-        feedbackId: params.feedbackId || null,
-        projectId: params.projectId || null,
-        actorUserId: params.actorUserId || null,
-        actorName: params.actorName || null,
-        isRead: false,
-        createdAt: new Date(),
-      })
-      .returning()
-
-    // Announce to the user's connected clients across every instance.
-    //
-    // Only the id travels — the client refetches through the normal authorized
-    // endpoint. That is what makes this safe to broadcast: a subscription bug
-    // can leak the existence of a notification, never its contents.
-    if (created) {
-      void publishRealtime(userChannel(params.userId), {
-        type: 'notification.created',
-        userId: params.userId,
-      })
-
-      // Mirror to the user's subscribed devices (installed PWA / browser push). Fire and forget:
-      // a slow push service must never hold up the request that caused the notification.
-      void sendPushToUser(params.userId, {
-        title: params.title,
-        body: params.body,
-        link: params.link,
-        tag: created.id,
-        type: params.type,
-      })
-    }
-
+    const created = await insertNotification(params)
+    if (created) announceNotification(created, params)
     return created
   } catch (err) {
     logger.error('Failed to create notification', {

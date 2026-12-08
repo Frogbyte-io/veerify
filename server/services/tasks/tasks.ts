@@ -9,6 +9,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lte,
   max,
   ne,
   notExists,
@@ -29,6 +30,8 @@ import {
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
+import { dueRange, type DueFilter } from '~/lib/task-due'
+import { todayInZone } from '~/lib/task-timeline'
 import {
   formatEpicKey,
   formatTaskKey,
@@ -53,6 +56,7 @@ import {
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
+import { addTaskFollowers } from './followers'
 import { linkTaskFeedback } from './feedback-links'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
@@ -112,6 +116,18 @@ function notFound(): never {
     statusMessage: 'Not Found',
     data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
   })
+}
+
+/** Conditions for a `due` filter measured from `today` (the viewer's calendar date; the UTC date by default). */
+function dueConditions(filter: DueFilter | undefined, today: string | undefined): SQL[] {
+  if (!filter) return []
+  const range = dueRange(filter, today ?? todayInZone('UTC'))
+  if (range.none) return [isNull(task.dueDate)]
+  const conditions: SQL[] = [isNotNull(task.dueDate)]
+  if (range.from) conditions.push(gte(task.dueDate, range.from))
+  if (range.to) conditions.push(lte(task.dueDate, range.to))
+  if (range.open) conditions.push(ne(task.status, 'done'))
+  return conditions
 }
 
 async function getSettings(projectId: string) {
@@ -294,6 +310,8 @@ export async function createTaskDetailed(
     if (input.assigneeIds?.length) {
       await tx.insert(taskAssignee).values(input.assigneeIds.map((userId) => ({ taskId: inserted!.id, userId })))
     }
+    // The creator and the assignees follow the task.
+    await addTaskFollowers(tx, inserted!.id, [actorUserId, ...(input.assigneeIds ?? [])])
     await recordTaskActivity(tx, inserted!.id, actorUserId, [{ kind: 'created', data: {} }])
     if (input.feedbackId) await linkTaskFeedback(project.id, inserted!.id, input.feedbackId, actorUserId, tx)
     if (inserted!.description) {
@@ -340,6 +358,8 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
       })
       .returning()
     await recordTaskActivity(tx, inserted!.id, userId, [{ kind: 'created', data: {} }])
+    // The owner follows, so the task keeps them informed once it moves into a project.
+    await addTaskFollowers(tx, inserted!.id, [userId])
     return inserted!
   })
   return taskToDto(space, row)
@@ -354,6 +374,7 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
   if (query.status?.length) conditions.push(inArray(task.status, query.status))
   if (query.type) conditions.push(eq(task.type, query.type))
   if (query.priority) conditions.push(eq(task.priority, query.priority))
+  conditions.push(...dueConditions(query.due, query.today))
   if (query.epic === 'none') conditions.push(isNull(task.epicId))
   else if (query.epic) conditions.push(eq(task.epicId, query.epic))
   if (query.feedback) {
@@ -415,7 +436,13 @@ export async function updateTask(
   taskId: string,
   actorUserId: string,
   patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string }
-): Promise<{ task: TaskDto; addedAssigneeIds: string[]; mentionedUserIds: string[] }> {
+): Promise<{
+  task: TaskDto
+  addedAssigneeIds: string[]
+  mentionedUserIds: string[]
+  /** What this write changed, as seen under the lock (for follower notifications). */
+  changed: { status: boolean; assignees: boolean }
+}> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null
   if (projectId) await assertAssignable(projectId, patch.assigneeIds)
@@ -424,6 +451,7 @@ export async function updateTask(
   const { assigneeIds, feedbackId: _feedbackId, ...fields } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
+  const changed = { status: false, assignees: false }
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -447,9 +475,11 @@ export async function updateTask(
       })
       .where(eq(task.id, taskId))
       .returning()
+    changed.status = updated!.status !== existing.status
     if (assigneeIds) {
       addedAssigneeIds = assigneeIds.filter((id) => !current.includes(id))
       const removed = current.filter((id) => !assigneeIds.includes(id))
+      changed.assignees = addedAssigneeIds.length > 0 || removed.length > 0
       if (removed.length) {
         await tx.delete(taskAssignee).where(and(eq(taskAssignee.taskId, taskId), inArray(taskAssignee.userId, removed)))
       }
@@ -458,6 +488,7 @@ export async function updateTask(
           .insert(taskAssignee)
           .values(addedAssigneeIds.map((userId) => ({ taskId, userId })))
           .onConflictDoNothing()
+        await addTaskFollowers(tx, taskId, addedAssigneeIds)
       }
     }
     await recordTaskActivity(
@@ -478,7 +509,7 @@ export async function updateTask(
     return updated!
   })
 
-  return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds }
+  return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds, changed }
 }
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */
@@ -488,7 +519,18 @@ export async function moveTask(
   input: MoveTaskInput,
   actorUserId: string | null = null
 ): Promise<TaskDto> {
+  return (await moveTaskDetailed(spaceRef, taskId, input, actorUserId)).task
+}
+
+/** `moveTask`, also telling whether the status changed (seen under the lock). */
+export async function moveTaskDetailed(
+  spaceRef: SpaceRef,
+  taskId: string,
+  input: MoveTaskInput,
+  actorUserId: string | null = null
+): Promise<{ task: TaskDto; statusChanged: boolean }> {
   const space = toSpace(spaceRef)
+  let statusChanged = false
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -530,7 +572,8 @@ export async function moveTask(
       })
       .where(eq(task.id, taskId))
       .returning()
-    if (existing.status !== input.status) {
+    statusChanged = existing.status !== input.status
+    if (statusChanged) {
       await recordTaskActivity(tx, taskId, actorUserId, [
         { kind: 'status_changed', data: { from: existing.status, to: input.status } },
       ])
@@ -538,7 +581,7 @@ export async function moveTask(
     return updated!
   })
 
-  return taskToDto(space, row)
+  return { task: await taskToDto(space, row), statusChanged }
 }
 
 export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {
@@ -563,6 +606,9 @@ export type AcrossFilters = {
   assignee?: string
   /** Hide Done tasks older than each project's own Done retention (14 days for personal tasks). */
   board?: boolean
+  /** A due bucket, measured from `today` (the viewer's calendar date). */
+  due?: DueFilter
+  today?: string
 }
 
 /**
@@ -595,6 +641,7 @@ export async function listTasksAcross(params: {
   if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))
+  conditions.push(...dueConditions(filters.due, filters.today))
   if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
   else if (filters.assignee === 'none') {
     conditions.push(

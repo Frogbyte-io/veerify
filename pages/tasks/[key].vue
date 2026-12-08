@@ -2,6 +2,7 @@
   <PageContainer width="narrow" data-testid="task-page">
     <PageHeader :title="task ? task.key : routeKey" :back-to="backTo" back-label="Back to tasks">
       <template #actions>
+        <TaskFollowButton v-if="task && !isPersonal" ref="follow" :api="taskApi" />
         <Button
           v-if="task && isPersonal"
           variant="outline"
@@ -730,6 +731,8 @@ export default {
 
     refreshActivity() {
       this.$refs.activity?.load()
+      // An assignment or a mention may have made someone (the viewer too) follow the task.
+      this.$refs.follow?.load()
     },
 
     async saveEpic(epicId) {

@@ -7,6 +7,7 @@
  * a URL that differs from the view, and `''` in the URL clears a value the view set. Shared by the server (which
  * canonicalises configs on write) and the pages.
  */
+import { DUE_FILTERS } from '~/lib/task-due'
 import { TIMELINE_SCALES } from '~/lib/task-timeline'
 import { TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -19,7 +20,7 @@ export type TaskViewVisibility = (typeof TASK_VIEW_VISIBILITIES)[number]
 export const TASK_VIEW_LAYOUTS = ['board', 'list', 'timeline'] as const
 export type TaskViewLayout = (typeof TASK_VIEW_LAYOUTS)[number]
 
-export const TASK_VIEW_GROUPINGS = ['none', 'project', 'status'] as const
+export const TASK_VIEW_GROUPINGS = ['none', 'project', 'status', 'due'] as const
 export type TaskViewGrouping = (typeof TASK_VIEW_GROUPINGS)[number]
 
 /** Properties a view may list as shown. Stored for later layouts; no picker yet. */
@@ -64,6 +65,7 @@ type ScopeSpec = { layout: TaskViewLayout; grouping: TaskViewGrouping; fields: F
 
 const typeField: Field = { key: 'type', kind: 'filter', default: '', values: TASK_TYPES, empty: true }
 const freeAssignee: Field = { key: 'assignee', kind: 'filter', default: '', empty: true }
+const dueField: Field = { key: 'due', kind: 'filter', default: '', values: DUE_FILTERS, empty: true }
 const scaleField: Field = { key: 'scale', kind: 'timeline', default: 'week', values: TIMELINE_SCALES }
 const crossLayout: Field = { key: 'layout', kind: 'layout', default: 'list', values: ['list', 'timeline'] }
 const crossLanes: Field = { key: 'lanes', kind: 'timeline', default: 'project', values: ['project', 'assignee'] }
@@ -78,6 +80,7 @@ const SCOPES: Record<TaskViewScope, ScopeSpec> = {
       typeField,
       { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
       { key: 'epic', kind: 'filter', default: '', empty: true },
+      dueField,
       scaleField,
       { key: 'lanes', kind: 'timeline', default: 'epic', values: ['epic', 'assignee'] },
     ],
@@ -90,6 +93,7 @@ const SCOPES: Record<TaskViewScope, ScopeSpec> = {
       freeAssignee,
       typeField,
       { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
+      dueField,
       scaleField,
       crossLanes,
     ],
@@ -103,7 +107,8 @@ const SCOPES: Record<TaskViewScope, ScopeSpec> = {
       { key: 'project', kind: 'filter', default: '', empty: true },
       { key: 'status', kind: 'filter', default: '', values: TASK_STATUSES, empty: true },
       typeField,
-      { key: 'group', kind: 'grouping', default: 'project', values: ['project', 'status'] },
+      dueField,
+      { key: 'group', kind: 'grouping', default: 'project', values: ['project', 'status', 'due'] },
       scaleField,
       crossLanes,
     ],

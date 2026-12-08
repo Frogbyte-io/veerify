@@ -7,6 +7,7 @@ import { parseMentions } from '~/lib/task-mentions'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
+import { addTaskFollowers } from './followers'
 
 const MAX_MENTIONS = 50
 
@@ -58,6 +59,12 @@ export async function syncTaskMentions(
     .values(added.map((userId) => ({ id: randomUUID(), taskId, commentId, kind: 'user', mentionedUserId: userId })))
     .onConflictDoNothing()
     .returning({ userId: taskMention.mentionedUserId })
+  // People mentioned for the first time follow the task from now on.
+  await addTaskFollowers(
+    tx,
+    taskId,
+    inserted.map((row) => row.userId)
+  )
   return inserted.map((row) => row.userId)
 }
 
@@ -75,9 +82,10 @@ export function assertNoNewMentions(previous: string, next: string): void {
 /**
  * Stores mention rows for the mentions already in a task's description and live comments, without access checks
  * or notifications. Used when a personal task moves into a project: its texts may still carry mentions from an
- * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them.
+ * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them. The people
+ * mentioned follow the task again when they can open `projectId`.
  */
-export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void> {
+export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: string): Promise<void> {
   const [row] = await tx.select({ description: task.description }).from(task).where(eq(task.id, taskId))
   const comments = await tx
     .select({ id: taskComment.id, body: taskComment.body })
@@ -107,5 +115,9 @@ export async function restoreTaskMentions(tx: Tx, taskId: string): Promise<void>
     ).map((row) => row.id)
   )
   const kept = values.filter((value) => existing.has(value.mentionedUserId))
-  if (kept.length) await tx.insert(taskMention).values(kept).onConflictDoNothing()
+  if (!kept.length) return
+  await tx.insert(taskMention).values(kept).onConflictDoNothing()
+  // Mentioned people who can open the project follow the task again (moving it to personal had removed them).
+  const followers = await filterProjectAccess(projectId, [...new Set(kept.map((value) => value.mentionedUserId))], tx)
+  await addTaskFollowers(tx, taskId, followers)
 }

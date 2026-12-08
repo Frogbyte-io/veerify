@@ -4,17 +4,24 @@ const mocks = vi.hoisted(() => ({
   notifyUser: vi.fn(async () => null as unknown),
   publishRealtime: vi.fn(async () => {}),
   filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
+  followersToNotify: vi.fn(async () => [] as string[]),
+  mayNotifyAboutTask: vi.fn<typeof import('~/server/services/tasks/followers').mayNotifyAboutTask>(async () => true),
 }))
 
 vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))
+vi.mock('~/server/services/tasks/followers', () => ({
+  followersToNotify: mocks.followersToNotify,
+  mayNotifyAboutTask: mocks.mayNotifyAboutTask,
+}))
 vi.mock('~/server/services/realtime', () => ({
   publishRealtime: mocks.publishRealtime,
   projectChannel: (projectId: string) => `project:${projectId}`,
 }))
 
-const { notifyTaskAssigned, notifyTaskMentioned, publishTasksChanged } = await import('~/server/utils/task-realtime')
+const { notifyTaskAssigned, notifyTaskFollowers, notifyTaskMentioned, publishTasksChanged } =
+  await import('~/server/utils/task-realtime')
 
 const task = { id: 't3', key: 'VEER-3', title: 'Fix the login page' } as never
 const actor = { id: 'u-actor', name: 'Mara' }
@@ -25,6 +32,10 @@ beforeEach(() => {
   mocks.publishRealtime.mockReset()
   mocks.filterProjectAccess.mockReset()
   mocks.filterProjectAccess.mockImplementation(async (_projectId: string, userIds: string[]) => userIds)
+  mocks.followersToNotify.mockReset()
+  mocks.followersToNotify.mockResolvedValue([])
+  mocks.mayNotifyAboutTask.mockReset()
+  mocks.mayNotifyAboutTask.mockResolvedValue(true)
 })
 
 describe('notifyTaskAssigned', () => {
@@ -111,6 +122,68 @@ describe('notifyTaskMentioned', () => {
     mocks.notifyUser.mockRejectedValue(new Error('db down'))
     await expect(
       notifyTaskMentioned({ task, projectId: 'p1', userIds: ['u1'], actor, excerpt: 'hi' })
+    ).resolves.toBeUndefined()
+  })
+})
+
+describe('notifyTaskFollowers', () => {
+  it('asks for followers without the actor and the excluded people, and tells each of them', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1', 'u2'])
+    await notifyTaskFollowers({
+      task,
+      projectId: 'p1',
+      actor,
+      event: { kind: 'status', statusLabel: 'Done' },
+      exclude: ['u3'],
+    })
+    expect(mocks.followersToNotify).toHaveBeenCalledWith({ taskId: 't3', exclude: ['u-actor', 'u3'] })
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(2)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u1', {
+      type: 'task_activity',
+      title: 'Mara moved VEER-3 to Done',
+      body: 'Fix the login page',
+      link: '/tasks/VEER-3?project=p1',
+      projectId: 'p1',
+      actorUserId: 'u-actor',
+      actorName: 'Mara',
+    })
+  })
+
+  it('skips a follower who may no longer hear about the task, checked right before each notification', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1', 'u2'])
+    mocks.mayNotifyAboutTask.mockImplementation(
+      async (_taskId: string, _projectId: string, userId: string) => userId === 'u2'
+    )
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
+    expect(mocks.mayNotifyAboutTask).toHaveBeenCalledWith('t3', 'p1', 'u1')
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ type: 'task_activity' }))
+  })
+
+  it('words comments and assignee changes', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1'])
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'comment', body: '@[Ann](user:u9) hi' } })
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
+    const calls = mocks.notifyUser.mock.calls as unknown as [string, { title: string; body: string }][]
+    expect(calls[0]![1]).toMatchObject({ title: 'Mara commented on VEER-3', body: '@Ann hi' })
+    expect(calls[1]![1]).toMatchObject({ title: 'Mara changed the assignees of VEER-3', body: 'Fix the login page' })
+  })
+
+  it('still tells the next followers when telling one of them fails', async () => {
+    mocks.followersToNotify.mockResolvedValue(['u1', 'u2'])
+    mocks.mayNotifyAboutTask.mockImplementation(async (_taskId: string, _projectId: string, userId: string) => {
+      if (userId === 'u1') throw new Error('db down')
+      return true
+    })
+    await notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ type: 'task_activity' }))
+  })
+
+  it('does not reject when looking up followers fails', async () => {
+    mocks.followersToNotify.mockRejectedValue(new Error('db down'))
+    await expect(
+      notifyTaskFollowers({ task, projectId: 'p1', actor, event: { kind: 'assignees' } })
     ).resolves.toBeUndefined()
   })
 })

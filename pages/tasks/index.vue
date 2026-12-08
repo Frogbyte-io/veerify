@@ -142,6 +142,16 @@
           </option>
           <option v-for="epic in epics" :key="epic.id" :value="epic.id">{{ epic.key }} {{ epic.title }}</option>
         </select>
+        <select
+          :value="filters.due"
+          :class="selectClass"
+          aria-label="Due"
+          data-testid="tasks-filter-due"
+          @change="setFilter('due', $event.target.value)"
+        >
+          <option value="">Any due date</option>
+          <option v-for="option in dueOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
         <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
           Clear filters
         </Button>
@@ -250,7 +260,7 @@
             </thead>
             <tbody>
               <tr v-if="!sortedTasks.length">
-                <td :colspan="isPersonal ? 6 : 8" class="px-4 py-10 text-center text-muted-foreground">
+                <td :colspan="isPersonal ? 7 : 9" class="px-4 py-10 text-center text-muted-foreground">
                   {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                 </td>
               </tr>
@@ -274,6 +284,7 @@
                 <td class="px-4 py-2"><TaskMeta :type="task.type" only="type" labels /></td>
                 <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
                 <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
+                <td class="px-4 py-2"><TaskDueDate :date="task.dueDate" :status="task.status" /></td>
                 <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
                 <template v-if="!isPersonal">
                   <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
@@ -308,6 +319,7 @@ import { apiErrorMessage } from '~/lib/api-error'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
+import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
 import {
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -358,6 +370,7 @@ export default {
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
+      dueOptions: DUE_FILTER_OPTIONS,
       timelineLaneOptions: [
         { value: 'epic', label: 'Rows by epic' },
         { value: 'assignee', label: 'Rows by assignee' },
@@ -368,6 +381,7 @@ export default {
         { key: 'type', label: 'Type' },
         { key: 'status', label: 'Status' },
         { key: 'priority', label: 'Priority' },
+        { key: 'dueDate', label: 'Due' },
         { key: 'updatedAt', label: 'Updated' },
       ],
     }
@@ -388,8 +402,10 @@ export default {
     },
     hasFilters() {
       // Personal tasks have no assignee or epic filter (a URL may still carry one).
-      if (this.personalPage) return Boolean(this.filters.type || this.filters.priority)
-      return Boolean(this.filters.assignee || this.filters.type || this.filters.priority || this.filters.epic)
+      if (this.personalPage) return Boolean(this.filters.type || this.filters.priority || this.filters.due)
+      return Boolean(
+        this.filters.assignee || this.filters.type || this.filters.priority || this.filters.epic || this.filters.due
+      )
     },
     epicChoice() {
       return this.epics.find((epic) => epic.id === this.filters.epic) || null

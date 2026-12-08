@@ -1,0 +1,232 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { loginViaProgrammaticPage } from './helpers/auth'
+import { deleteProjectViaApi } from './helpers/projects'
+import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
+
+/**
+ * Stage 05A: due dates on cards, in the list and in quick-create; the due filter and My tasks grouped by due date;
+ * following a task; the follow and reminder notification settings. One project; the tests run serially.
+ */
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+
+const RUN = Date.now()
+const SLUG = `e2e-tasks-due-${RUN}`
+
+let projectId = ''
+let userId = ''
+let member: WorkspaceMemberFixture | null = null
+const keys = { overdue: '', today: '', later: '', undated: '' }
+
+test.describe.configure({ mode: 'serial' })
+
+/** A calendar date `days` from today in this machine's timezone (the browser's too). */
+function day(days: number): string {
+  const date = new Date()
+  date.setDate(date.getDate() + days)
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
+}
+
+async function login(page: Page, credentials = { email: TEST_EMAIL, password: TEST_PASSWORD }) {
+  await loginViaProgrammaticPage(page, credentials)
+  if (projectId) {
+    const response = await page.request.post('/api/projects/active', { data: { projectId } })
+    expect(response.ok(), await response.text()).toBeTruthy()
+  }
+}
+
+async function createTask(request: APIRequestContext, data: Record<string, unknown>) {
+  const response = await request.post(`/api/tasks/projects/${projectId}`, { data })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()).data as { id: string; key: string }
+}
+
+test.afterAll(async ({ browser }) => {
+  const page = await browser.newPage()
+  try {
+    await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+    if (projectId) await deleteProjectViaApi(page.request, SLUG)
+    // Leave the shared test user's settings as they were.
+    await page.request.put('/api/notifications/preferences', {
+      data: { taskFollowing: true, taskDueReminders: true, taskReminderHour: 9 },
+    })
+  } finally {
+    await page.close()
+    if (member) await cleanupWorkspaceMember(member)
+  }
+})
+
+test('due dates on cards and in the list, the due filter and quick-create with a due date', async ({ page }) => {
+  // Often the first test on a cold dev server: it compiles the board on first visit.
+  test.slow()
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const created = await page.request.post('/api/projects', { data: { name: `E2E Tasks Due ${RUN}`, slug: SLUG } })
+  expect(created.status(), await created.text()).toBe(201)
+  projectId = (await created.json()).data.project.id as string
+  const on = await page.request.put(`/api/projects/${SLUG}`, { data: { settings: { tasksEnabled: true } } })
+  expect(on.ok(), await on.text()).toBeTruthy()
+  await login(page)
+  userId = (await (await page.request.get('/api/auth/session')).json())?.data?.user?.id ?? ''
+  expect(userId).toBeTruthy()
+  const mine = { assigneeIds: [userId] }
+  keys.overdue = (await createTask(page.request, { title: `Overdue ${RUN}`, dueDate: day(-3), ...mine })).key
+  keys.today = (await createTask(page.request, { title: `Today ${RUN}`, dueDate: day(0), ...mine })).key
+  keys.later = (await createTask(page.request, { title: `Later ${RUN}`, dueDate: day(30), ...mine })).key
+  keys.undated = (await createTask(page.request, { title: `Undated ${RUN}`, ...mine })).key
+
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  const overdueDue = page.getByTestId(`task-card-${keys.overdue}`).getByTestId('task-due')
+  await expect(overdueDue).toHaveAttribute('data-tone', 'overdue', { timeout: 90_000 })
+  await expect(overdueDue).toHaveClass(/text-red-600/)
+  await expect(page.getByTestId(`task-card-${keys.today}`).getByTestId('task-due')).toHaveAttribute(
+    'data-tone',
+    'today'
+  )
+  await expect(page.getByTestId(`task-card-${keys.later}`).getByTestId('task-due')).toHaveAttribute('data-tone', 'none')
+  await expect(page.getByTestId(`task-card-${keys.undated}`).getByTestId('task-due')).toHaveCount(0)
+
+  // Quick-create with a due date.
+  await page.getByTestId('tasks-new').click()
+  await page.getByTestId('task-create-title').fill(`Quick ${RUN}`)
+  await page.getByTestId('task-create-due').fill(day(-1))
+  const posted = page.waitForResponse(
+    (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST'
+  )
+  await page.getByTestId('task-create-submit').click()
+  const quick = (await (await posted).json()).data as { key: string; dueDate: string }
+  expect(quick.dueDate).toBe(day(-1))
+  await expect(page.getByTestId(`task-card-${quick.key}`).getByTestId('task-due')).toHaveAttribute(
+    'data-tone',
+    'overdue'
+  )
+
+  // The due filter, kept in the URL.
+  await page.getByTestId('tasks-filter-due').selectOption('overdue')
+  await expect(page).toHaveURL(/due=overdue/)
+  await expect(page.getByTestId(`task-card-${keys.overdue}`)).toBeVisible()
+  await expect(page.getByTestId(`task-card-${quick.key}`)).toBeVisible()
+  await expect(page.getByTestId(`task-card-${keys.today}`)).toHaveCount(0)
+  await expect(page.getByTestId(`task-card-${keys.undated}`)).toHaveCount(0)
+  await page.getByTestId('tasks-filter-due').selectOption('none')
+  await expect(page.getByTestId(`task-card-${keys.undated}`)).toBeVisible()
+  await expect(page.getByTestId(`task-card-${keys.overdue}`)).toHaveCount(0)
+  await page.getByTestId('tasks-filter-clear').click()
+  await expect(page).not.toHaveURL(/due=/)
+
+  // The list has a Due column that sorts, undated tasks last.
+  await page.getByTestId('tasks-view-list').click()
+  await expect(page.getByTestId(`tasks-list-row-${keys.overdue}`)).toBeVisible()
+  await page.getByTestId('tasks-sort-dueDate').click()
+  const rows = page.locator('[data-testid^="tasks-list-row-"]')
+  await expect(rows).toHaveCount(5)
+  const order = async () =>
+    (await rows.evaluateAll((elements) => elements.map((el) => el.getAttribute('data-testid')))).map((id) =>
+      (id || '').replace('tasks-list-row-', '')
+    )
+  await expect.poll(order).toEqual([keys.overdue, quick.key, keys.today, keys.later, keys.undated])
+  await page.getByTestId('tasks-sort-dueDate').click()
+  await expect.poll(order).toEqual([keys.later, keys.today, quick.key, keys.overdue, keys.undated])
+})
+
+test('My tasks filters by due date and groups by it', async ({ page }) => {
+  await login(page)
+  await page.goto(`/tasks/mine?project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-row-${keys.overdue}`)).toBeVisible({ timeout: 60_000 })
+  await page.getByTestId('my-tasks-group').selectOption('due')
+  await expect(page).toHaveURL(/group=due/)
+  await expect(page.getByTestId('task-group-overdue').getByTestId(`task-row-${keys.overdue}`)).toBeVisible()
+  await expect(page.getByTestId('task-group-today').getByTestId(`task-row-${keys.today}`)).toBeVisible()
+  await expect(page.getByTestId('task-group-later').getByTestId(`task-row-${keys.later}`)).toBeVisible()
+  await expect(page.getByTestId('task-group-none').getByTestId(`task-row-${keys.undated}`)).toBeVisible()
+  const groups = await page
+    .locator('[data-testid^="task-group-"]')
+    .evaluateAll((elements) => elements.map((el) => el.getAttribute('data-testid')))
+  expect(groups.filter((id) => id !== 'task-groups')).toEqual([
+    'task-group-overdue',
+    'task-group-today',
+    'task-group-later',
+    'task-group-none',
+  ])
+
+  await page.getByTestId('my-tasks-filter-due').selectOption('today')
+  await expect(page).toHaveURL(/due=today/)
+  await expect(page.getByTestId(`task-row-${keys.today}`)).toBeVisible()
+  await expect(page.getByTestId(`task-row-${keys.overdue}`)).toHaveCount(0)
+})
+
+test('follow and unfollow a task; followers hear about comments from others', async ({ page, browser }) => {
+  await login(page)
+  const task = await createTask(page.request, { title: `Followed ${RUN}` })
+  await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
+  const follow = page.getByTestId('task-follow')
+  // The creator follows automatically.
+  await expect(follow).toHaveAttribute('data-following', 'true', { timeout: 60_000 })
+  await expect(follow).toContainText('Following')
+  await follow.click()
+  await expect(follow).toHaveAttribute('data-following', 'false')
+  await expect(follow).toContainText('Follow')
+  await follow.click()
+  await expect(follow).toHaveAttribute('data-following', 'true')
+
+  const memberContext = await browser.newContext()
+  const memberPage = await memberContext.newPage()
+  const commentsAbout = async () => {
+    const response = await page.request.get('/api/notifications?limit=50')
+    const list = (await response.json()).data.notifications as { type: string; title: string }[]
+    return list.filter((item) => item.type === 'task_activity' && item.title.endsWith(`commented on ${task.key}`))
+      .length
+  }
+  try {
+    member = await createWorkspaceMember(memberPage.request)
+    await login(memberPage, { email: member.email, password: member.password })
+    const comment = async (body: string) => {
+      const response = await memberPage.request.post(`/api/tasks/projects/${projectId}/${task.key}/comments`, {
+        data: { body },
+      })
+      expect(response.status(), await response.text()).toBe(201)
+    }
+    await comment('First from the member')
+    await expect.poll(commentsAbout).toBe(1)
+
+    await follow.click()
+    await expect(follow).toHaveAttribute('data-following', 'false')
+    await comment('Second from the member')
+    // Give a stray notification time to land before checking that none did.
+    await page.waitForTimeout(500)
+    expect(await commentsAbout()).toBe(1)
+  } finally {
+    await memberContext.close()
+  }
+})
+
+test('notification settings: tasks you follow and due-date reminders', async ({ page }) => {
+  await login(page)
+  await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
+  const following = page.getByTestId('pref-task-following')
+  await expect(following).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('pref-task-reminder-zone')).toContainText('Time zone:')
+  const saved = (key: string) =>
+    page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/notifications/preferences') &&
+        r.request().method() === 'PUT' &&
+        (r.request().postData() || '').includes(key)
+    )
+
+  const followingSaved = saved('taskFollowing')
+  await following.click()
+  expect((await followingSaved).ok()).toBeTruthy()
+
+  const hourSaved = saved('taskReminderHour')
+  await page.getByTestId('pref-task-reminder-hour').selectOption('7')
+  expect((await hourSaved).ok()).toBeTruthy()
+
+  const remindersSaved = saved('taskDueReminders')
+  await page.getByTestId('pref-task-due-reminders').click()
+  expect((await remindersSaved).ok()).toBeTruthy()
+  await expect(page.getByTestId('pref-task-reminder-hour')).toBeDisabled()
+
+  const prefs = (await (await page.request.get('/api/notifications/preferences')).json()).data
+  expect(prefs).toMatchObject({ taskFollowing: false, taskReminderHour: 7, taskDueReminders: false })
+  expect(typeof prefs.taskReminderTimeZone).toBe('string')
+})

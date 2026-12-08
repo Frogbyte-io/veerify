@@ -83,6 +83,16 @@
           <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
         </select>
         <select
+          :value="filters.due"
+          :class="selectClass"
+          aria-label="Due"
+          data-testid="my-tasks-filter-due"
+          @change="setFilter('due', $event.target.value)"
+        >
+          <option value="">Any due date</option>
+          <option v-for="option in dueOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+        <select
           v-if="filters.layout !== 'timeline'"
           :value="filters.group"
           :class="selectClass"
@@ -92,6 +102,7 @@
         >
           <option value="project">Group by project</option>
           <option value="status">Group by status</option>
+          <option value="due">Group by due date</option>
         </select>
         <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
       </div>
@@ -143,6 +154,9 @@ import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 import taskViewsMixin from '~/lib/task-views-mixin'
+import { DUE_FILTER_OPTIONS, groupTasksByDue } from '~/lib/task-due'
+import { todayInZone } from '~/lib/task-timeline'
+import { rememberReminderTimeZone } from '~/lib/task-time-zone'
 import { subscribeTaskChannels } from '~/lib/tasks-realtime'
 import {
   appendTasks,
@@ -194,6 +208,7 @@ export default {
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
+      dueOptions: DUE_FILTER_OPTIONS,
       layouts: [
         { value: 'list', label: 'List', icon: 'lucide:list' },
         { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
@@ -206,6 +221,7 @@ export default {
   },
   computed: {
     groups() {
+      if (this.filters.group === 'due') return groupTasksByDue(this.tasks, todayInZone())
       return this.filters.group === 'status'
         ? groupTasksByStatus(this.tasks)
         : groupTasksByProject(this.tasks, this.projects)
@@ -214,7 +230,11 @@ export default {
       return this.projects.find((option) => option.id === this.filters.project) || null
     },
     emptyText() {
-      return this.filters.assignee === 'me' && !this.filters.project && !this.filters.status && !this.filters.type
+      return this.filters.assignee === 'me' &&
+        !this.filters.project &&
+        !this.filters.status &&
+        !this.filters.type &&
+        !this.filters.due
         ? 'Nothing assigned to you, and no personal tasks yet. Press N to add one.'
         : 'No tasks match these filters.'
     },
@@ -228,6 +248,7 @@ export default {
     useHead({ title: 'My tasks' })
   },
   async mounted() {
+    rememberReminderTimeZone()
     document.addEventListener('keydown', this.onKeydown)
     // The palette's New personal task opens this page's quick-create, like N.
     setPageCommands(this, {
