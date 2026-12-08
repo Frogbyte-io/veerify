@@ -884,6 +884,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-github-deliveries-prune": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Forget GitHub webhook deliveries older than 7 days",
+      "operationId": "cronTasksGithubDeliveriesPrune",
+      "responses": {
+        "200": {
+          "description": "Prune pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/dashboard/bootstrap": {
     "get": {
       "tags": [
@@ -3113,7 +3130,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App webhook receiver",
-      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories` and `github_app_authorization`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
+      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories`, `github_app_authorization`, `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub); other events answer 202 and are not stored. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
       "operationId": "githubAppWebhook",
       "parameters": [
         {
@@ -3158,7 +3175,7 @@ export const openapiPaths = {
           "description": "{ result: processed | duplicate }"
         },
         "202": {
-          "description": "{ result: ignored }: an event Veerify does not handle yet"
+          "description": "{ result: ignored }: an event Veerify does not handle"
         },
         "400": {
           "description": "Missing delivery or event header, or a body that is not JSON"
@@ -20561,7 +20578,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Connect a GitHub repository to the project",
-      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this project and assigned to someone who can open it become tasks by themselves. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "connectTaskGithubRepository",
       "security": [
         {
@@ -20588,11 +20605,16 @@ export const openapiPaths = {
             "schema": {
               "type": "object",
               "required": [
-                "repoId"
+                "repoId",
+                "autoImport"
               ],
               "properties": {
                 "repoId": {
                   "type": "integer"
+                },
+                "autoImport": {
+                  "type": "boolean",
+                  "description": "Import routed issues assigned to project members automatically"
                 }
               }
             }
@@ -20687,7 +20709,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a GitHub repository connection",
-      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskGithubConnection",
       "security": [
         {
@@ -20732,6 +20754,9 @@ export const openapiPaths = {
                   "enum": [
                     true
                   ]
+                },
+                "autoImport": {
+                  "type": "boolean"
                 }
               }
             }

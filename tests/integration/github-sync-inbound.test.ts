@@ -91,12 +91,12 @@ describe('GitHub inbound sync (real Postgres)', () => {
     return deliver('issues', { action, issue, repository, sender: owner, ...extra }, extra.installationId ?? inst.mine)
   }
 
-  async function linkOf(issue: { node_id: string }) {
+  async function linkOf(issue: Record<string, any>) {
     const [row] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
     return row ?? null
   }
 
-  async function taskOf(issue: { node_id: string }) {
+  async function taskOf(issue: Record<string, any>) {
     const link = await linkOf(issue)
     if (!link) return null
     const [row] = await db.select().from(task).where(eq(task.id, link.taskId))

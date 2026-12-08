@@ -7,7 +7,8 @@
  *     description: >
  *       Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it)
  *       and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it
- *       cannot be set to false). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
+ *       cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`).
+ *       Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
  *       key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTaskGithubConnection
  *     security:
@@ -31,6 +32,7 @@
  *             properties:
  *               labelFilter: { type: string, nullable: true, maxLength: 50 }
  *               isDefault: { type: boolean, enum: [true] }
+ *               autoImport: { type: boolean }
  *     responses:
  *       200: { description: The connection }
  *       400: { description: Validation failed }
@@ -48,8 +50,15 @@ import { requireTasksAccess } from '~/server/utils/task-access'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z
-  .object({ labelFilter: z.string().max(200).nullable().optional(), isDefault: z.boolean().optional() })
-  .refine((body) => body.labelFilter !== undefined || body.isDefault !== undefined, 'Nothing to change')
+  .object({
+    labelFilter: z.string().max(200).nullable().optional(),
+    isDefault: z.boolean().optional(),
+    autoImport: z.boolean().optional(),
+  })
+  .refine(
+    (body) => body.labelFilter !== undefined || body.isDefault !== undefined || body.autoImport !== undefined,
+    'Nothing to change'
+  )
 
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireTasksAccess(event, { admin: true })
@@ -58,6 +67,7 @@ export default defineEventHandler(async (event) => {
   const connection = await updateConnection(project, session.user.id, getRouterParam(event, 'connectionId') ?? '', {
     ...(body.labelFilter !== undefined ? { labelFilter: parseLabelFilter(body.labelFilter) } : {}),
     ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
+    ...(body.autoImport !== undefined ? { autoImport: body.autoImport } : {}),
   })
   return createSuccessResponse(connection)
 })

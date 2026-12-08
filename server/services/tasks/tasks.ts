@@ -30,6 +30,7 @@ import {
   taskProjectSettings,
   type TaskRow,
 } from '~/server/database/schema/tasks'
+import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
@@ -104,6 +105,8 @@ export type TaskDto = {
   createdAt: string
   updatedAt: string
   completedAt: string | null
+  /** The linked GitHub issue and its sync state (Stage 07); null without one. */
+  github: TaskGithubDto | null
 }
 
 const POSITION_STEP = 1024
@@ -227,6 +230,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .where(inArray(taskAssignee.taskId, ids))
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
     : []
+  const github = await githubStateOfTasks(rows)
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -263,6 +267,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
+    github: github.get(row.id) ?? null,
   }))
 }
 

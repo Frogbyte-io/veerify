@@ -110,9 +110,19 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
 
   it('connects a listed repository; its first connection becomes the default', async () => {
     fakeGithub()
-    const first = await connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.web })
+    const first = await connectRepository(config, {
+      autoImport: false,
+      project: proj(),
+      userId: fx.ownerId,
+      repoId: repo.web,
+    })
     expect(first).toMatchObject({ repoFullName: 'acme/web', isDefault: true, defaultElsewhere: false })
-    const second = await connectRepository(config, { project: other(), userId: fx.ownerId, repoId: repo.web })
+    const second = await connectRepository(config, {
+      autoImport: false,
+      project: other(),
+      userId: fx.ownerId,
+      repoId: repo.web,
+    })
     expect(second).toMatchObject({ isDefault: false })
     expect((await listConnections(fx.other.id))[0]).toMatchObject({ isDefault: false, defaultElsewhere: true })
     expect((await connectionsOf(repo.web)).map((row) => row.installationRowId)).toEqual([rows.mine, rows.mine])
@@ -124,20 +134,22 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
   it('refuses repositories the workspace cannot reach, and duplicates, without writing', async () => {
     fakeGithub()
     for (const repoId of [repo.foreign, repo.hidden, 424242]) {
-      await expect(connectRepository(config, { project: proj(), userId: fx.ownerId, repoId })).rejects.toMatchObject({
+      await expect(
+        connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId })
+      ).rejects.toMatchObject({
         statusCode: 404,
       })
       expect(await connectionsOf(repoId)).toHaveLength(0)
     }
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.web })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: repo.web })
     ).rejects.toMatchObject({ statusCode: 409 })
   })
 
   it('refuses a project member who is not an admin, also when demoted while GitHub is listing', async () => {
     fakeGithub()
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.memberId, repoId: repo.api })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.memberId, repoId: repo.api })
     ).rejects.toMatchObject({ statusCode: 403 })
 
     const adminRow = { id: randomUUID(), projectId: fx.proj.id, userId: fx.memberId, role: 'admin' as const }
@@ -150,7 +162,7 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
           .then(() => {}),
     })
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.memberId, repoId: repo.api })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.memberId, repoId: repo.api })
     ).rejects.toMatchObject({ statusCode: 403 })
     expect(await connectionsOf(repo.api)).toHaveLength(0)
   })
@@ -184,7 +196,7 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
       },
     })
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: base + 15 })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: base + 15 })
     ).rejects.toMatchObject({ statusCode: 409 })
     expect(await connectionsOf(base + 15)).toHaveLength(0)
     forgetInstallationTokens(tempRow)
@@ -238,7 +250,7 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
       await accessWebhook('removed', lateRepo.id)
     })
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: lateRepo.id })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: lateRepo.id })
     ).rejects.toMatchObject({ statusCode: 404 })
     expect(await connectionsOf(lateRepo.id)).toHaveLength(0)
   })
@@ -246,14 +258,14 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
   it('gives up with a retryable 409 when repository access keeps changing during the connect', async () => {
     listingRacesWebhook(() => accessWebhook('added', base + 21), { everyListing: true })
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.extra })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: repo.extra })
     ).rejects.toMatchObject({ statusCode: 409 })
     expect(await connectionsOf(repo.extra)).toHaveLength(0)
 
     // Once access settles, the same connect goes through on the first try.
     fakeGithub()
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.extra })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: repo.extra })
     ).resolves.toMatchObject({ repoId: repo.extra })
     await disconnectRepository(proj(), fx.ownerId, (await connectionsOf(repo.extra))[0].id)
   })
@@ -261,7 +273,7 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
   it('answers 502 and writes nothing when GitHub is down', async () => {
     fakeGithub({ down: true })
     await expect(
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.api })
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: repo.api })
     ).rejects.toMatchObject({ statusCode: 502, data: { error: { code: 'GITHUB_UNAVAILABLE' } } })
     await expect(listAvailableRepositories(config, proj())).rejects.toMatchObject({ statusCode: 502 })
   })
@@ -269,8 +281,8 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
   it('keeps exactly one default when two projects connect the same repository at once', async () => {
     fakeGithub()
     const [a, b] = await Promise.all([
-      connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.api }),
-      connectRepository(config, { project: other(), userId: fx.ownerId, repoId: repo.api }),
+      connectRepository(config, { autoImport: false, project: proj(), userId: fx.ownerId, repoId: repo.api }),
+      connectRepository(config, { autoImport: false, project: other(), userId: fx.ownerId, repoId: repo.api }),
     ])
     expect([a.isDefault, b.isDefault].sort()).toEqual([false, true])
     expect((await connectionsOf(repo.api)).filter((row) => row.isDefault)).toHaveLength(1)
@@ -306,6 +318,21 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     expect(parseLabelFilter(null)).toBeNull()
     expect(() => parseLabelFilter('x'.repeat(51))).toThrow()
     expect(() => parseLabelFilter(5)).toThrow()
+  })
+
+  it('stores the auto-import choice; only project admins change it; unanswered connections list as null', async () => {
+    const [mine] = await listConnections(fx.proj.id)
+    expect(mine.autoImport).toBe(false)
+    await expect(updateConnection(proj(), fx.memberId, mine.id, { autoImport: true })).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    await expect(updateConnection(proj(), fx.ownerId, mine.id, { autoImport: true })).resolves.toMatchObject({
+      autoImport: true,
+    })
+    // A connection made before Stage 07 has no answer yet.
+    await db.update(githubRepoConnection).set({ autoImport: null }).where(eq(githubRepoConnection.id, mine.id))
+    expect((await listConnections(fx.proj.id))[0].autoImport).toBeNull()
+    await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: false })
   })
 
   it('routes issues by label filter, then the default, skipping lost access and Tasks off', async () => {
@@ -361,14 +388,19 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
 
   it('refuses label and default changes while the installation is suspended, but allows disconnecting', async () => {
     fakeGithub()
-    const created = await connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: repo.extra })
+    const created = await connectRepository(config, {
+      autoImport: false,
+      project: proj(),
+      userId: fx.ownerId,
+      repoId: repo.extra,
+    })
     await db.update(githubInstallation).set({ suspendedAt: new Date() }).where(eq(githubInstallation.id, rows.mine))
     try {
       await expect(updateConnection(proj(), fx.ownerId, created.id, { labelFilter: 'x' })).rejects.toMatchObject({
         statusCode: 409,
       })
       await expect(
-        connectRepository(config, { project: other(), userId: fx.ownerId, repoId: repo.extra })
+        connectRepository(config, { autoImport: false, project: other(), userId: fx.ownerId, repoId: repo.extra })
       ).rejects.toMatchObject({ statusCode: 404 })
       await disconnectRepository(proj(), fx.ownerId, created.id)
       expect(await connectionsOf(repo.extra)).toHaveLength(0)
@@ -440,16 +472,36 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
       // Connected through `mine` first: proj is the default, other is not.
       repos[inst.mine].push({ id: moved, full_name: 'acme/moved' })
       fakeGithub()
-      const oldDefault = await connectRepository(config, { project: proj(), userId: fx.ownerId, repoId: moved })
-      const oldOther = await connectRepository(config, { project: other(), userId: fx.ownerId, repoId: moved })
+      const oldDefault = await connectRepository(config, {
+        autoImport: false,
+        project: proj(),
+        userId: fx.ownerId,
+        repoId: moved,
+      })
+      const oldOther = await connectRepository(config, {
+        autoImport: false,
+        project: other(),
+        userId: fx.ownerId,
+        repoId: moved,
+      })
       expect([oldDefault.isDefault, oldOther.isDefault]).toEqual([true, false])
 
       // Transferred to the account of `theirs`: the same repository id now comes through that installation.
       repos[inst.mine] = repos[inst.mine].filter((item) => item.id !== moved)
       repos[inst.theirs].push({ id: moved, full_name: 'other/moved' })
-      const a = await connectRepository(config, { project: theirsA, userId: fx.outsiderId, repoId: moved })
+      const a = await connectRepository(config, {
+        autoImport: false,
+        project: theirsA,
+        userId: fx.outsiderId,
+        repoId: moved,
+      })
       expect(a).toMatchObject({ isDefault: true, defaultElsewhere: false })
-      const b = await connectRepository(config, { project: theirsB, userId: fx.outsiderId, repoId: moved })
+      const b = await connectRepository(config, {
+        autoImport: false,
+        project: theirsB,
+        userId: fx.outsiderId,
+        repoId: moved,
+      })
       expect(b).toMatchObject({ isDefault: false, defaultElsewhere: true })
 
       // Making B the default moves the flag only among the new installation's connections.

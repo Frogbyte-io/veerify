@@ -181,6 +181,8 @@ export interface ConnectionDto {
   /** Not the default, and another project of the workspace is (not named: it may be restricted). */
   defaultElsewhere: boolean
   accessLost: boolean
+  /** Whether routed, assigned issues become tasks by themselves; `null` until an admin chooses (Stage 07). */
+  autoImport: boolean | null
   createdAt: string
 }
 
@@ -228,6 +230,7 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
     isDefault: row.isDefault,
     defaultElsewhere: !row.isDefault && repoHasDefault,
     accessLost: Boolean(row.accessLostAt),
+    autoImport: row.autoImport ?? null,
     createdAt: row.createdAt.toISOString(),
   }
 }
@@ -240,7 +243,7 @@ class AccessChanged extends Error {}
 
 export async function connectRepository(
   config: GithubAppConfig,
-  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
+  input: { project: { id: string; organizationId: string }; userId: string; repoId: number; autoImport: boolean }
 ): Promise<ConnectionDto> {
   // GitHub's answer is only as current as the installation's repository access revision read before it (the rows
   // listWorkspaceRepositories loads first). A webhook changing access since then (a removal committing between the
@@ -259,7 +262,7 @@ export async function connectRepository(
 
 async function connectListedRepository(
   config: GithubAppConfig,
-  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
+  input: { project: { id: string; organizationId: string }; userId: string; repoId: number; autoImport: boolean }
 ): Promise<ConnectionDto> {
   const listed = await fromGithub(() => listWorkspaceRepositories(config, input.project.organizationId))
   const repo = listed.find((item) => item.repoId === input.repoId)
@@ -292,6 +295,7 @@ async function connectListedRepository(
         repoId: repo.repoId,
         repoFullName: repo.fullName,
         isDefault: !currentDefault,
+        autoImport: input.autoImport,
         createdByUserId: input.userId,
       })
       .returning()
@@ -338,12 +342,15 @@ async function withLockedConnection<T>(
   })
 }
 
-/** Changes the label filter and/or makes the connection its repository's default (moving the flag). */
+/**
+ * Changes the label filter and/or automatic import, and/or makes the connection its repository's default (moving the
+ * flag).
+ */
 export async function updateConnection(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
-  changes: { labelFilter?: string | null; isDefault?: boolean }
+  changes: { labelFilter?: string | null; isDefault?: boolean; autoImport?: boolean }
 ): Promise<ConnectionDto> {
   if (changes.isDefault === false) {
     fail(400, ErrorCode.VALIDATION_ERROR, 'Make another connection the default instead')
@@ -366,6 +373,7 @@ export async function updateConnection(
       .set({
         ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
         ...(changes.isDefault ? { isDefault: true } : {}),
+        ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
         updatedAt: now,
       })
       .where(eq(githubRepoConnection.id, connection.id))
