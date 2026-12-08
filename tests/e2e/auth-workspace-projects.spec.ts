@@ -28,6 +28,7 @@ test('unauthenticated user is redirected from protected route to login', async (
   await expectRedirectToLogin(page, '/settings')
   await expectRedirectToLogin(page, '/workspace')
   await expectRedirectToLogin(page, '/project/settings')
+  await expectRedirectToLogin(page, '/reports')
 })
 
 test('root loading splash describes feedback collection before redirecting to login', async ({ page }) => {
