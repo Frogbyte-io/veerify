@@ -1662,6 +1662,8 @@ export default {
       this.isLoadingSendingStatus = false
       this.isLoadingChannel = false
       this.isLoadingCannedResponses = false
+      // A save still in flight belongs to the old context and will skip its own reset.
+      this.isSavingGeneral = false
     },
 
     async replaceInboxQuery(inboxId) {
@@ -2276,6 +2278,8 @@ export default {
 
     async handleInboxSwitch() {
       this.requestToken += 1
+      // The old inbox's save is now stale and will skip its own reset in `finally`.
+      this.isSavingGeneral = false
       this.isRecoveringInbox = false
       this.recoveryOwnerToken = null
       await this.replaceInboxQuery(this.selectedInboxId)
