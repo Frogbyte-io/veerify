@@ -1,33 +1,43 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, eq, isNull, ne } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
+import { feedback } from '~/server/database/schema/feedback'
 import {
+  epic,
   task,
   taskAssignee,
+  taskFollower,
   taskFeedbackLink,
   taskKeyRedirect,
   taskMention,
   taskReminder,
+  type TaskRow,
 } from '~/server/database/schema/tasks'
+import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } from '~/lib/tasks'
+import { filterProjectAccess, getProjectById, resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { requireConversationAccess } from '~/server/utils/support-access'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
 import { addTaskFollowers, keepOnlyFollower } from './followers'
-import { relabelForMove } from './labels'
+import { previewRelabelForMove, relabelForMove } from './labels'
 import { restoreTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import { lockTaskSpaces, personalSpace, projectSpace, spaceColumns } from './space'
 import { lastPosition, lockedTaskRow, spaceInfo, taskToDto, type TaskDto } from './tasks'
 
-function fail(statusCode: 403 | 409, message: string): never {
-  throw createError({
-    statusCode,
-    statusMessage: statusCode === 403 ? 'Forbidden' : 'Conflict',
-    data: createErrorResponse(statusCode === 403 ? ErrorCode.FORBIDDEN : ErrorCode.CONFLICT, message),
-  })
+const FAILURES = {
+  400: ['Bad Request', ErrorCode.VALIDATION_ERROR],
+  403: ['Forbidden', ErrorCode.FORBIDDEN],
+  409: ['Conflict', ErrorCode.CONFLICT],
+} as const
+
+function fail(statusCode: 400 | 403 | 409, message: string): never {
+  const [statusMessage, code] = FAILURES[statusCode]
+  throw createError({ statusCode, statusMessage, data: createErrorResponse(code, message) })
 }
 
 /**
@@ -39,7 +49,7 @@ export async function taskHasGithubLink(_tx: Tx, _taskId: string): Promise<boole
 }
 
 /** Whether `userId` can open the conversation and it belongs to `projectId`. */
-async function mayLinkConversation(tx: Tx, conversationId: string, userId: string, projectId: string) {
+async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, userId: string, projectId: string) {
   try {
     const linked = await requireConversationAccess(conversationId, userId, tx)
     return linked.projectId === projectId && !linked.deletedAt
@@ -159,4 +169,272 @@ export async function transferToPersonal(
     return updated!
   })
   return taskToDto(to, row)
+}
+
+/** A project a task moves into: the route has loaded it (and checked it) before the move. */
+export type MoveTarget = { id: string; organizationId: string; name: string }
+
+type Person = { id: string; name: string }
+
+/** What a move between two projects keeps and drops. `previewProjectMove` returns it; the move applies it. */
+export type ProjectMovePlan = {
+  /** The task's current key, e.g. VEER-4. */
+  taskKey: string
+  from: { id: string; name: string }
+  /** `key`: the target's task key prefix; the task gets its next number. */
+  to: { id: string; name: string; key: string }
+  epic: { id: string; title: string } | null
+  droppedAssignees: Person[]
+  droppedFollowers: Person[]
+  keptLabels: string[]
+  droppedLabels: string[]
+  droppedFeedback: { id: string; title: string }[]
+  inboxUnlinked: boolean
+}
+
+async function peopleByName(executor: Tx | typeof db, ids: string[]): Promise<Person[]> {
+  if (!ids.length) return []
+  return executor
+    .select({ id: user.id, name: user.name })
+    .from(user)
+    .where(inArray(user.id, ids))
+    .orderBy(asc(user.name), asc(user.id))
+}
+
+/**
+ * Checks that `actorUserId` may move `existing` from `fromProjectId` into `target`, reading roles and settings through
+ * `executor` (the move's transaction, so a change that committed after the route's check still counts): the task's
+ * creator or an admin of the source project, who can open the target; Tasks on in both; one workspace; not linked to
+ * GitHub.
+ */
+async function assertMayMoveBetweenProjects(
+  executor: Tx,
+  existing: TaskRow,
+  fromProjectId: string,
+  target: MoveTarget,
+  actorUserId: string
+) {
+  if (target.id === fromProjectId) fail(400, 'The task is already in this project')
+  const [source, destination] = await Promise.all([
+    getProjectById(fromProjectId, executor),
+    getProjectById(target.id, executor),
+  ])
+  if (!source || !destination) fail(403, 'You do not have access to this project')
+  if (source.organizationId !== destination.organizationId) {
+    fail(400, 'Tasks can only be moved between projects of the same workspace')
+  }
+  const sourceRole = await resolveProjectRole(source, actorUserId, executor)
+  if (!sourceRole || (existing.createdByUserId !== actorUserId && sourceRole !== 'admin')) {
+    fail(403, 'Only the creator of the task or a project admin can move it to another project')
+  }
+  if (!(await resolveProjectRole(destination, actorUserId, executor))) {
+    fail(403, 'You do not have access to this project')
+  }
+  for (const proj of [source, destination]) {
+    if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+      fail(403, 'Tasks is not enabled for this project')
+    }
+  }
+  if (await taskHasGithubLink(executor, existing.id)) {
+    fail(409, 'Moves of tasks linked to GitHub are not supported yet')
+  }
+  return { source, destination }
+}
+
+/**
+ * Works out what moving `existing` into `target` keeps and drops, reading through `executor`. The move runs it under
+ * both space locks and applies the result; the preview runs it without locks and writes nothing.
+ */
+async function planProjectMove(
+  executor: Tx,
+  existing: TaskRow,
+  names: { from: string; to: string },
+  keys: { from: string; to: string },
+  target: MoveTarget,
+  actorUserId: string
+): Promise<ProjectMovePlan & { keptAssigneeIds: string[]; droppedFollowerIds: string[]; feedbackIds: string[] }> {
+  const fromProjectId = existing.projectId!
+  const [assignees, followers, links, epicRow] = await Promise.all([
+    executor.select({ id: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, existing.id)),
+    executor.select({ id: taskFollower.userId }).from(taskFollower).where(eq(taskFollower.taskId, existing.id)),
+    executor
+      .select({ id: feedback.id, title: feedback.title, projectId: feedback.projectId })
+      .from(taskFeedbackLink)
+      .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+      .where(eq(taskFeedbackLink.taskId, existing.id))
+      .orderBy(asc(taskFeedbackLink.createdAt), asc(feedback.id)),
+    existing.epicId
+      ? executor.select({ id: epic.id, title: epic.title }).from(epic).where(eq(epic.id, existing.epicId))
+      : Promise.resolve([]),
+  ])
+  const assigneeIds = assignees.map((row) => row.id)
+  const followerIds = followers.map((row) => row.id)
+  const allowed = new Set(
+    await filterProjectAccess(target.id, [...new Set([...assigneeIds, ...followerIds])], executor)
+  )
+  const droppedAssigneeIds = assigneeIds.filter((id) => !allowed.has(id))
+  const droppedFollowerIds = followerIds.filter((id) => !allowed.has(id))
+  const labels = await previewRelabelForMove(executor, existing.id, target.id)
+  const inboxUnlinked = Boolean(
+    existing.inboxConversationId &&
+      !(await mayLinkConversation(executor, existing.inboxConversationId, actorUserId, target.id))
+  )
+  return {
+    taskKey: keys.from,
+    from: { id: fromProjectId, name: names.from },
+    to: { id: target.id, name: names.to, key: keys.to },
+    epic: epicRow[0] ?? null,
+    droppedAssignees: await peopleByName(executor, droppedAssigneeIds),
+    droppedFollowers: await peopleByName(executor, droppedFollowerIds),
+    keptLabels: labels.kept,
+    droppedLabels: labels.dropped,
+    droppedFeedback: links.filter((link) => link.projectId !== target.id).map(({ id, title }) => ({ id, title })),
+    inboxUnlinked,
+    keptAssigneeIds: assigneeIds.filter((id) => allowed.has(id)),
+    droppedFollowerIds,
+    feedbackIds: links.filter((link) => link.projectId !== target.id).map((link) => link.id),
+  }
+}
+
+/**
+ * What moving the project task into `target` would keep and drop, with the move's own checks (403 / 400 / 409 as the
+ * move would answer). Writes nothing; the move re-plans under its locks, so a change in between is still honoured.
+ */
+export async function previewProjectMove(
+  fromProjectId: string,
+  taskId: string,
+  target: MoveTarget,
+  actorUserId: string
+): Promise<ProjectMovePlan> {
+  const from = projectSpace(fromProjectId)
+  // Settings are created on first use anyway (opening the board does it); the preview needs the key.
+  const [fromInfo, settings] = await Promise.all([spaceInfo(from), ensureTaskSettings(target)])
+  return db.transaction(async (tx) => {
+    const existing = await lockedTaskRow(tx, from, taskId)
+    const { source } = await assertMayMoveBetweenProjects(tx, existing, fromProjectId, target, actorUserId)
+    const plan = await planProjectMove(
+      tx,
+      existing,
+      { from: source.name, to: target.name },
+      { from: formatTaskKey(fromInfo?.key ?? '', existing.number), to: settings.key },
+      target,
+      actorUserId
+    )
+    const { keptAssigneeIds: _a, droppedFollowerIds: _f, feedbackIds: _l, ...visible } = plan
+    return visible
+  })
+}
+
+/**
+ * Moves a project task into another project of the same workspace. Only its creator or a source project admin who can
+ * open the target may, with Tasks on in both and no GitHub link. It takes the target's next key and the end of its
+ * status column; the old key redirects. Assignees, followers, mention rows and reminders of people who cannot open
+ * the target are removed; labels follow by name; the epic, feedback links of other projects and an Inbox link the
+ * target may not hold are cleared. Comments, links, activity and every other field stay. Nobody is notified.
+ */
+export async function transferBetweenProjects(
+  fromProjectId: string,
+  taskId: string,
+  target: MoveTarget,
+  actorUserId: string
+): Promise<TaskDto> {
+  const from = projectSpace(fromProjectId)
+  const to = projectSpace(target.id)
+  const settings = await ensureTaskSettings(target)
+  const fromKey = (await spaceInfo(from))?.key ?? ''
+  const row = await db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [from, to])
+    const existing = await lockedTaskRow(tx, from, taskId)
+    const { source } = await assertMayMoveBetweenProjects(tx, existing, fromProjectId, target, actorUserId)
+    const number = await allocateTaskNumber(tx, target.id)
+    const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
+    const oldKey = formatTaskKey(fromKey, existing.number)
+    const newKey = formatTaskKey(settings.key, number)
+    const plan = await planProjectMove(
+      tx,
+      existing,
+      { from: source.name, to: target.name },
+      { from: oldKey, to: settings.key },
+      target,
+      actorUserId
+    )
+    const droppedAssigneeIds = plan.droppedAssignees.map((person) => person.id)
+    const lostAccess = [...new Set([...droppedAssigneeIds, ...plan.droppedFollowerIds])]
+
+    if (droppedAssigneeIds.length) {
+      await tx
+        .delete(taskAssignee)
+        .where(and(eq(taskAssignee.taskId, taskId), inArray(taskAssignee.userId, droppedAssigneeIds)))
+    }
+    if (plan.droppedFollowerIds.length) {
+      await tx
+        .delete(taskFollower)
+        .where(and(eq(taskFollower.taskId, taskId), inArray(taskFollower.userId, plan.droppedFollowerIds)))
+    }
+    if (plan.feedbackIds.length) {
+      await tx
+        .delete(taskFeedbackLink)
+        .where(and(eq(taskFeedbackLink.taskId, taskId), inArray(taskFeedbackLink.feedbackId, plan.feedbackIds)))
+    }
+    await dropRowsOfPeopleWithoutAccess(tx, taskId, target.id, lostAccess)
+    const labels = await relabelForMove(tx, taskId, target.id)
+
+    const [updated] = await tx
+      .update(task)
+      .set({
+        ...spaceColumns(to),
+        number,
+        position,
+        epicId: null,
+        ...(plan.inboxUnlinked ? { inboxConversationId: null } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(task.id, taskId))
+      .returning()
+    await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, projectId: fromProjectId, number: existing.number })
+    if (plan.inboxUnlinked) await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'inbox_unlinked', data: {} }])
+    await recordTaskActivity(tx, taskId, actorUserId, [
+      {
+        kind: 'moved_to_project',
+        data: {
+          from: oldKey,
+          to: newKey,
+          projectId: target.id,
+          fromProjectId,
+          fromProject: source.name,
+          toProject: target.name,
+          ...(droppedAssigneeIds.length ? { droppedAssignees: droppedAssigneeIds } : {}),
+          ...(labels.dropped.length ? { droppedLabels: labels.dropped } : {}),
+          ...(plan.epic ? { epicCleared: true } : {}),
+          ...(plan.droppedFeedback.length ? { droppedFeedback: plan.droppedFeedback.length } : {}),
+        },
+      },
+    ])
+    return updated!
+  })
+  return taskToDto(to, row)
+}
+
+/**
+ * Mention rows and unsent reminders of people who cannot open the target project: the texts keep the mention, but the
+ * person gets no row (so nothing lists or reminds them of a task they cannot open). `candidates` are the people known
+ * to lose access (assignees, followers); mentioned people and reminder owners are checked here too.
+ */
+async function dropRowsOfPeopleWithoutAccess(tx: Tx, taskId: string, targetProjectId: string, candidates: string[]) {
+  const [mentioned, reminded] = await Promise.all([
+    tx.select({ id: taskMention.mentionedUserId }).from(taskMention).where(eq(taskMention.taskId, taskId)),
+    tx
+      .select({ id: taskReminder.userId })
+      .from(taskReminder)
+      .where(and(eq(taskReminder.taskId, taskId), isNull(taskReminder.sentAt))),
+  ])
+  const ids = [...new Set([...candidates, ...mentioned.map((row) => row.id), ...reminded.map((row) => row.id)])]
+  if (!ids.length) return
+  const allowed = new Set(await filterProjectAccess(targetProjectId, ids, tx))
+  const gone = ids.filter((id) => !allowed.has(id))
+  if (!gone.length) return
+  await tx.delete(taskMention).where(and(eq(taskMention.taskId, taskId), inArray(taskMention.mentionedUserId, gone)))
+  await tx
+    .delete(taskReminder)
+    .where(and(eq(taskReminder.taskId, taskId), inArray(taskReminder.userId, gone), isNull(taskReminder.sentAt)))
 }

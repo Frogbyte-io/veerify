@@ -6,6 +6,7 @@ import { member, organization, user } from '../../server/database/schema/auth'
 import { product, project } from '../../server/database/schema/feedback'
 import { resolvePoolMax } from '../../server/database/connection-config'
 import type { Tx } from '../../server/services/tasks/counter'
+import { lockTaskSpaces, projectSpace, spaceLockKey } from '../../server/services/tasks/space'
 
 /**
  * Runs `hold` in a transaction that stays open, starts `contender`, waits until Postgres shows the
@@ -102,4 +103,72 @@ export function taskFixture(name: string) {
   }
 
   return { ...ids, proj, other, productIds, setup, teardown }
+}
+
+/**
+ * Requests queued (not granted) on this project's task lock. The key is built like the app's
+ * (`spaceLockKey`, `pg_advisory_xact_lock(hashtextextended(key, 0))`); Postgres shows a bigint advisory key as
+ * its high and low 32 bits in `classid` / `objid`, with `objsubid` 1.
+ */
+async function projectLockWaiters(projectId: string): Promise<number> {
+  const key = spaceLockKey(projectSpace(projectId))
+  const result = await db.execute(sql`
+    select count(*)::int as n
+    from pg_locks
+    where locktype = 'advisory'
+      and database = (select oid from pg_database where datname = current_database())
+      and not granted
+      and objsubid = 1
+      and classid = ((hashtextextended(${key}, 0) >> 32) & 4294967295)::oid
+      and objid = (hashtextextended(${key}, 0) & 4294967295)::oid
+  `)
+  return Number((result.rows[0] as { n: number }).n)
+}
+
+const QUEUE_TIMEOUT_MS = 5000
+
+/**
+ * Holds the project's task lock, starts each job only once the previous one is queued behind it, then releases
+ * it. Postgres grants queued advisory locks in arrival order, so the jobs run in the order given. Fails if a job
+ * settles before it queues or does not queue within 5 s; the lock is always released. The holder, every queued job
+ * and the waiter check each hold a pool connection at once, so a smaller pool fails up front instead of hanging.
+ */
+export async function raceBehindLock(
+  projectId: string,
+  jobs: (() => Promise<unknown>)[]
+): Promise<PromiseSettledResult<unknown>[]> {
+  const needed = jobs.length + 2
+  if (resolvePoolMax() < needed) throw new Error(`raceBehindLock needs PG_POOL_MAX >= ${needed}`)
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let locked!: () => void
+  const isLocked = new Promise<void>((resolve) => (locked = resolve))
+  const holder = db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [projectSpace(projectId)])
+    locked()
+    await released
+  })
+  const running: Promise<unknown>[] = []
+  try {
+    await Promise.race([isLocked, holder.then(() => Promise.reject(new Error('lock holder ended early')))])
+    for (const [index, job] of jobs.entries()) {
+      let settled = false
+      const promise = job()
+      promise.then(
+        () => (settled = true),
+        () => (settled = true)
+      )
+      running.push(promise)
+      const deadline = Date.now() + QUEUE_TIMEOUT_MS
+      while ((await projectLockWaiters(projectId)) < index + 1) {
+        if (settled) throw new Error(`job ${index} settled before it queued on the project lock`)
+        if (Date.now() > deadline) throw new Error(`job ${index} did not queue on the project lock within 5 s`)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+  } finally {
+    release()
+    await holder
+  }
+  return Promise.allSettled(running)
 }

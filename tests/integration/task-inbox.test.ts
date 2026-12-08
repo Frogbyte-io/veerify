@@ -6,7 +6,7 @@ import { db } from '../../server/database/drizzle'
 import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
 import { createPersonalTask, createTask, getTask, listTasksAcross, updateTask } from '../../server/services/tasks/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
-import { transferToProject } from '../../server/services/tasks/transfer'
+import { previewProjectMove, transferBetweenProjects, transferToProject } from '../../server/services/tasks/transfer'
 import { requireLinkableConversation } from '../../server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '../../server/utils/task-input'
 import { taskFixture } from './task-fixtures'
@@ -154,6 +154,14 @@ describe('tasks from Inbox conversations (real Postgres)', () => {
     const kept = await transferToProject(f.ownerId, toOwn.id, f.proj)
     expect(kept.inboxConversationId).toBe(conversationId)
     expect((await listTaskActivity(f.proj.id, toOwn.id)).map((entry) => entry.kind)).not.toContain('inbox_unlinked')
+  })
+
+  it('a project task moved to another project loses its Inbox link (the conversation stays in its project)', async () => {
+    const linked = await createTask(f.proj, f.ownerId, { title: 'Linked', inboxConversationId: conversationId })
+    expect(await previewProjectMove(f.proj.id, linked.id, f.other, f.ownerId)).toMatchObject({ inboxUnlinked: true })
+    const moved = await transferBetweenProjects(f.proj.id, linked.id, f.other, f.ownerId)
+    expect(moved.inboxConversationId).toBeNull()
+    expect((await listTaskActivity(f.other.id, linked.id)).map((entry) => entry.kind)).toContain('inbox_unlinked')
   })
 
   it('a failing access check fails the move instead of clearing the Inbox link', async () => {

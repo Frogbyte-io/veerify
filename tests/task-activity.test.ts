@@ -125,6 +125,35 @@ describe('describeTaskActivity moves', () => {
       'moved it to personal tasks as ME-3'
     )
   })
+
+  it('describes a move between projects with what it dropped', async () => {
+    const { describeTaskActivity } = await import('~/lib/task-activity')
+    const names = (id: string) => ({ u1: 'Ann', u2: 'Bo' })[id] ?? id
+    const base = { from: 'VEER-4', to: 'OPS-12', fromProjectId: 'p1', fromProject: 'Veerify', toProject: 'Ops' }
+    expect(describeTaskActivity({ kind: 'moved_to_project', data: base }, names)).toBe(
+      'moved it from Veerify (VEER-4) to Ops (OPS-12)'
+    )
+    expect(
+      describeTaskActivity(
+        {
+          kind: 'moved_to_project',
+          data: {
+            ...base,
+            droppedAssignees: ['u1', 'u2'],
+            epicCleared: true,
+            droppedFeedback: 2,
+            droppedLabels: ['ui', 'Backend'],
+          },
+        },
+        names
+      )
+    ).toBe(
+      'moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Ann and Bo, removing the epic, unlinking 2 feedback posts and dropping the labels "ui" and "Backend"'
+    )
+    expect(describeTaskActivity({ kind: 'moved_to_project', data: { ...base, epicCleared: true } }, names)).toBe(
+      'moved it from Veerify (VEER-4) to Ops (OPS-12), removing the epic'
+    )
+  })
 })
 
 describe('repeat rules in the activity log', () => {

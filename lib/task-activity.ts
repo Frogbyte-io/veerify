@@ -153,7 +153,20 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return 'deleted a comment'
     case 'moved_to_project': {
       const dropped = names(entry.data.droppedLabels)
-      return `moved it to ${String(to)}${dropped ? `, dropping the labels ${dropped}` : ''}`
+      const labels = dropped ? `dropping the labels ${dropped}` : ''
+      if (!entry.data.fromProjectId) return `moved it to ${String(to)}${labels ? `, ${labels}` : ''}`
+      // Between two projects: say where from and what did not come along.
+      const unassigned = people(entry.data.droppedAssignees, name)
+      const feedback = Number(entry.data.droppedFeedback) || 0
+      const losses = [
+        unassigned && `unassigning ${unassigned}`,
+        entry.data.epicCleared && 'removing the epic',
+        feedback && `unlinking ${feedback === 1 ? '1 feedback post' : `${feedback} feedback posts`}`,
+        labels,
+      ].filter(Boolean)
+      const lossText = losses.length > 1 ? `${losses.slice(0, -1).join(', ')} and ${losses.at(-1)}` : losses[0]
+      const where = (project: unknown, key: unknown) => (project ? `${String(project)} (${String(key)})` : String(key))
+      return `moved it from ${where(entry.data.fromProject, from)} to ${where(entry.data.toProject, to)}${lossText ? `, ${lossText}` : ''}`
     }
     case 'moved_to_personal': {
       const dropped = names(entry.data.droppedLabels)

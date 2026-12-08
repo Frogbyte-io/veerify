@@ -1,0 +1,268 @@
+import { randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { member, organization, user } from '../../server/database/schema/auth'
+import { feedback, project, projectMember } from '../../server/database/schema/feedback'
+import {
+  task,
+  taskAssignee,
+  taskComment,
+  taskFeedbackLink,
+  taskFollower,
+  taskKeyRedirect,
+  taskLabelAssignment,
+  taskMention,
+  taskReminder,
+} from '../../server/database/schema/tasks'
+import { listTaskActivity } from '../../server/services/tasks/activity'
+import { createTaskComment, listTaskComments } from '../../server/services/tasks/comments'
+import { createEpic } from '../../server/services/tasks/epics'
+import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
+import { createLabel } from '../../server/services/tasks/labels'
+import { resolveTaskKey } from '../../server/services/tasks/resolve'
+import { createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
+import { previewProjectMove, transferBetweenProjects } from '../../server/services/tasks/transfer'
+import { formatMention } from '../../lib/task-mentions'
+import { raceBehindLock, taskFixture } from './task-fixtures'
+
+const f = taskFixture('task_move_proj')
+/** An org member who can open `proj` (workspace access) but not `other` (restricted, no project_member row). */
+const annId = `task_move_proj_ann_${randomUUID()}`
+/** A third project in another workspace, where the owner is also an owner. */
+const foreign = { id: `task_move_proj_foreign_${randomUUID()}`, organizationId: f.otherOrgId, name: 'Foreign' }
+
+const mention = (id: string) => formatMention({ kind: 'user', id, name: id })
+const refused = (statusCode: number) => ({ statusCode })
+
+async function taskRow(id: string) {
+  const [row] = await db.select().from(task).where(eq(task.id, id))
+  return row!
+}
+
+describe('moving tasks between projects (real Postgres)', () => {
+  beforeAll(async () => {
+    await f.setup()
+    await db.insert(user).values({ id: annId, name: 'Ann', email: `${annId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: annId, role: 'member' })
+    // `other` is restricted: the member has a project_member row, Ann has none.
+    await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.other.id))
+    await db.insert(projectMember).values({ id: randomUUID(), projectId: f.other.id, userId: f.memberId, role: 'member' })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.otherOrgId, userId: f.ownerId, role: 'owner' })
+    await db.insert(project).values({ ...foreign, slug: `foreign-${randomUUID()}`, settings: { tasksEnabled: true } })
+  })
+  afterAll(async () => {
+    await db.delete(organization).where(inArray(organization.id, [f.orgId, f.otherOrgId]))
+    await db.delete(user).where(eq(user.id, annId))
+    await f.teardown()
+  })
+
+  it('takes the target key and leaves a redirect that only target members can follow, also with ?project=', async () => {
+    await createTask(f.other, f.ownerId, { title: 'Takes OTHER-1' })
+    const t = await createTask(f.proj, f.memberId, { title: 'Ship it', priority: 'high', status: 'in_progress' })
+    const sibling = await createTask(f.other, f.ownerId, { title: 'Already there', status: 'in_progress' })
+    const moved = await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+
+    expect(moved).toMatchObject({ id: t.id, projectId: f.other.id, title: 'Ship it', priority: 'high' })
+    expect(moved.key).toMatch(/^[A-Z0-9]+-\d+$/)
+    expect(moved.key).not.toBe(t.key)
+    expect(moved.status).toBe('in_progress')
+    // End of its column in the target.
+    expect(moved.position).toBeGreaterThan((await getTask(f.other.id, sibling.id))!.position)
+    expect(await getTask(f.proj.id, t.id)).toBeNull()
+
+    const redirect = await db.select().from(taskKeyRedirect).where(eq(taskKeyRedirect.taskId, t.id))
+    expect(redirect).toMatchObject([{ projectId: f.proj.id, number: t.number, ownerUserId: null }])
+    expect(await resolveTaskKey(f.memberId, f.orgId, t.key)).toEqual({
+      projectId: f.other.id,
+      taskId: t.id,
+      key: moved.key,
+    })
+    expect(await resolveTaskKey(f.memberId, null, t.key, { projectId: f.proj.id })).toMatchObject({ key: moved.key })
+    // Ann can open the source but not the target: the old key tells her nothing.
+    expect(await resolveTaskKey(annId, f.orgId, t.key)).toBeNull()
+    expect(await resolveTaskKey(annId, null, t.key, { projectId: f.proj.id })).toBeNull()
+
+    const activity = await listTaskActivity(f.other.id, t.id)
+    expect(activity.at(-1)).toMatchObject({
+      kind: 'moved_to_project',
+      data: { from: t.key, to: moved.key, fromProjectId: f.proj.id, fromProject: 'Veerify', toProject: 'Other' },
+    })
+  })
+
+  it('keeps what the target can hold and drops the rest; the preview says exactly that', async () => {
+    const epicRow = await createEpic(f.proj, f.ownerId, { title: 'Q1' })
+    const [ui, zeta] = [
+      await createLabel(f.proj.id, f.ownerId, { name: 'UI' }),
+      await createLabel(f.proj.id, f.ownerId, { name: 'Zeta' }),
+    ]
+    const targetUi = await createLabel(f.other.id, f.ownerId, { name: 'ui' })
+    const feedbackId = randomUUID()
+    await db
+      .insert(feedback)
+      .values({ id: feedbackId, projectId: f.proj.id, productId: f.productIds.proj, title: 'Post', status: 'open' })
+    const t = await createTask(f.proj, f.memberId, {
+      title: 'Full task',
+      type: 'bug',
+      startDate: '2026-12-01',
+      dueDate: '2026-12-20',
+      recurrence: { freq: 'weekly', interval: 1, weekdays: [1], fromCompletion: false, monthDay: null },
+      assigneeIds: [f.memberId, annId],
+      epicId: epicRow.id,
+      feedbackId,
+      labelIds: [ui.id, zeta.id],
+      description: `${mention(annId)} and ${mention(f.memberId)}`,
+    })
+    await createTaskComment(f.proj.id, t.id, annId, { body: `from Ann to ${mention(f.ownerId)}` })
+    await addTaskLink(f.proj.id, t.id, f.memberId, { url: 'https://example.com/spec' })
+    await db.insert(taskReminder).values([
+      { id: randomUUID(), taskId: t.id, userId: annId, kind: 'custom', remindAt: new Date(Date.now() + 86_400_000) },
+      {
+        id: randomUUID(),
+        taskId: t.id,
+        userId: f.memberId,
+        kind: 'custom',
+        remindAt: new Date(Date.now() + 86_400_000),
+      },
+    ])
+
+    const preview = await previewProjectMove(f.proj.id, t.id, f.other, f.memberId)
+    expect(preview).toMatchObject({
+      taskKey: t.key,
+      from: { id: f.proj.id, name: 'Veerify' },
+      to: { id: f.other.id, name: 'Other' },
+      epic: { id: epicRow.id, title: 'Q1' },
+      droppedAssignees: [{ id: annId, name: 'Ann' }],
+      droppedFollowers: [{ id: annId, name: 'Ann' }],
+      keptLabels: ['ui'],
+      droppedLabels: ['Zeta'],
+      droppedFeedback: [{ id: feedbackId, title: 'Post' }],
+      inboxUnlinked: false,
+    })
+    // The preview wrote nothing.
+    expect((await taskRow(t.id)).projectId).toBe(f.proj.id)
+
+    const moved = await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+    expect(moved).toMatchObject({
+      type: 'bug',
+      startDate: '2026-12-01',
+      dueDate: '2026-12-20',
+      epicId: null,
+      recurrence: { freq: 'weekly' },
+      description: `${mention(annId)} and ${mention(f.memberId)}`,
+    })
+    expect(moved.assignees.map((a: { id: string }) => a.id)).toEqual([f.memberId])
+    const labels = await db.select().from(taskLabelAssignment).where(eq(taskLabelAssignment.taskId, t.id))
+    expect(labels.map((row) => row.labelId)).toEqual([targetUi.id])
+    expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, t.id))).toEqual([])
+    const followers = await db.select().from(taskFollower).where(eq(taskFollower.taskId, t.id))
+    expect(followers.map((row) => row.userId).sort()).toEqual([f.memberId, f.ownerId].sort())
+    const mentions = await db.select().from(taskMention).where(eq(taskMention.taskId, t.id))
+    expect(mentions.map((row) => row.mentionedUserId).sort()).toEqual([f.memberId, f.ownerId].sort())
+    const reminders = await db.select().from(taskReminder).where(eq(taskReminder.taskId, t.id))
+    expect(reminders.map((row) => row.userId)).toEqual([f.memberId])
+    // Ann's comment stays (it is the task's history); so do links.
+    expect((await listTaskComments(f.other.id, t.id)).map((c) => c.body)).toEqual([`from Ann to ${mention(f.ownerId)}`])
+    expect((await listTaskLinks(f.other.id, t.id)).map((l) => l.url)).toEqual(['https://example.com/spec'])
+    // Nothing was created in the target.
+    expect(await db.select().from(taskComment).where(eq(taskComment.taskId, t.id))).toHaveLength(1)
+
+    const entry = (await listTaskActivity(f.other.id, t.id)).at(-1)
+    expect(entry).toMatchObject({
+      kind: 'moved_to_project',
+      data: { droppedAssignees: [annId], droppedLabels: ['Zeta'], epicCleared: true, droppedFeedback: 1 },
+    })
+  })
+
+  it('only the creator or a source project admin may move, into a project they can open', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Owner made this' })
+    // The member can open both projects but neither created the task nor administers the source.
+    await expect(transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)).rejects.toMatchObject(refused(403))
+    await expect(previewProjectMove(f.proj.id, t.id, f.other, f.memberId)).rejects.toMatchObject(refused(403))
+    // Ann created it but cannot open the target.
+    const ann = await createTask(f.proj, annId, { title: 'Ann made this' })
+    await expect(transferBetweenProjects(f.proj.id, ann.id, f.other, annId)).rejects.toMatchObject(refused(403))
+    // A project admin of the source who did not create it may.
+    await db.insert(projectMember).values({ id: randomUUID(), projectId: f.proj.id, userId: f.memberId, role: 'admin' })
+    try {
+      await expect(transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)).resolves.toMatchObject({
+        projectId: f.other.id,
+      })
+    } finally {
+      await db
+        .delete(projectMember)
+        .where(and(eq(projectMember.projectId, f.proj.id), eq(projectMember.userId, f.memberId)))
+    }
+    expect((await taskRow(ann.id)).projectId).toBe(f.proj.id)
+  })
+
+  it('refuses another workspace, the same project and a target with Tasks off, changing nothing', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Stays put' })
+    await expect(transferBetweenProjects(f.proj.id, t.id, foreign, f.ownerId)).rejects.toMatchObject(refused(400))
+    await expect(transferBetweenProjects(f.proj.id, t.id, f.proj, f.ownerId)).rejects.toMatchObject(refused(400))
+    await db.update(project).set({ settings: { tasksEnabled: false } }).where(eq(project.id, f.other.id))
+    try {
+      // The route checked the target before; the move reads it again in its transaction.
+      await expect(transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)).rejects.toMatchObject(refused(403))
+    } finally {
+      await db.update(project).set({ settings: { tasksEnabled: true } }).where(eq(project.id, f.other.id))
+    }
+    const row = await taskRow(t.id)
+    expect(row).toMatchObject({ projectId: f.proj.id, number: t.number })
+    expect(await db.select().from(taskKeyRedirect).where(eq(taskKeyRedirect.taskId, t.id))).toEqual([])
+  })
+
+  it('a comment or an edit queued behind the move lands nowhere (404)', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Racing' })
+    const [move, comment, edit] = await raceBehindLock(f.proj.id, [
+      () => transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId),
+      () => createTaskComment(f.proj.id, t.id, annId, { body: 'too late' }),
+      () => updateTask(f.proj.id, t.id, annId, { title: 'renamed too late' }),
+    ])
+    expect(move.status).toBe('fulfilled')
+    expect(comment).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
+    expect(edit).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
+    expect(await db.select().from(taskComment).where(eq(taskComment.taskId, t.id))).toEqual([])
+    expect((await taskRow(t.id)).title).toBe('Racing')
+  })
+
+  it('an assignment queued before the move is applied first, then dropped by the move', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Assign first' })
+    const [assign, move] = await raceBehindLock(f.proj.id, [
+      () => updateTask(f.proj.id, t.id, f.memberId, { assigneeIds: [annId] }),
+      () => transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId),
+    ])
+    expect(assign.status).toBe('fulfilled')
+    expect(move.status).toBe('fulfilled')
+    expect(await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, t.id))).toEqual([])
+  })
+
+  it('opposite moves at the same time both finish, with unique numbers and no deadlock', async () => {
+    const pairs = await Promise.all(
+      [1, 2, 3].map(async (n) => ({
+        a: await createTask(f.proj, f.ownerId, { title: `A${n}` }),
+        b: await createTask(f.other, f.ownerId, { title: `B${n}` }),
+      }))
+    )
+    const results = await Promise.all(
+      pairs.flatMap(({ a, b }) => [
+        transferBetweenProjects(f.proj.id, a.id, f.other, f.ownerId),
+        transferBetweenProjects(f.other.id, b.id, f.proj, f.ownerId),
+      ])
+    )
+    const into = (projectId: string) => results.filter((r) => r.projectId === projectId).map((r) => r.number)
+    expect(new Set(into(f.other.id)).size).toBe(3)
+    expect(new Set(into(f.proj.id)).size).toBe(3)
+  })
+
+  it('a task moved back gets a new number, and both old keys lead to it', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Round trip' })
+    const there = await transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)
+    const back = await transferBetweenProjects(f.other.id, t.id, f.proj, f.ownerId)
+    expect(back.number).not.toBe(t.number)
+    for (const key of [t.key, there.key]) {
+      expect(await resolveTaskKey(f.ownerId, f.orgId, key)).toMatchObject({ projectId: f.proj.id, key: back.key })
+    }
+  })
+})
