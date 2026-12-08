@@ -100,15 +100,19 @@ async function getActiveContext(request: APIRequestContext): Promise<ActiveConte
   }
 }
 
-type TemporaryWorkspace = { id: string; slugs: string[] }
+// `id` is null when the create call failed after the server may have made it: the slugs are this run's own.
+type TemporaryWorkspace = { id: string | null; slugs: string[] }
 
-/** Deletes the workspace at `slug` only when it is the one this test created (same id), never another. */
+/**
+ * Deletes the workspace at `slug` only when it is the one this test created (same id), never another. Without an
+ * id (the create response was lost), deletes what holds the run's unique slug.
+ */
 async function deleteTemporaryWorkspace(request: APIRequestContext, workspace: TemporaryWorkspace) {
   for (const slug of workspace.slugs) {
     const response = await request.get(`/api/orgs/${slug}`).catch(() => null)
     if (!response?.ok()) continue
     const payload = await response.json().catch(() => null)
-    if (payload?.data?.id !== workspace.id) continue
+    if (!payload?.data?.id || (workspace.id && payload.data.id !== workspace.id)) continue
     await request.delete(`/api/orgs/${slug}`, { data: { confirmSlug: slug } }).catch(() => undefined)
   }
 }
@@ -284,7 +288,7 @@ test('owner can view, update, and delete the workspace from workspace settings',
       )
       .toBe(200)
   } finally {
-    const temporary = createdId && !workspaceDeleted ? { id: createdId, slugs: [baseSlug, updatedSlug] } : null
+    const temporary = workspaceDeleted ? null : { id: createdId, slugs: [baseSlug, updatedSlug] }
     await restoreActiveContext(page.request, originalContext, temporary)
   }
 })
@@ -347,6 +351,6 @@ test('owner can add billing contact emails for receipt copy', async ({ page }) =
         .toEqual(expect.arrayContaining([normalizedEmail]))
     }
   } finally {
-    await restoreActiveContext(page.request, originalContext, createdId ? { id: createdId, slugs: [orgSlug] } : null)
+    await restoreActiveContext(page.request, originalContext, { id: createdId, slugs: [orgSlug] })
   }
 })
