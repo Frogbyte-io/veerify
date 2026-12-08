@@ -24,8 +24,8 @@ import { deleteProjectViaApi } from './helpers/projects'
 import { cleanupWorkspaceMember, createWorkspaceMember, type WorkspaceMemberFixture } from './helpers/workspace-members'
 
 /**
- * Stage 07A: GitHub issues become tasks. The auto-import question when connecting, the one-time banner for
- * connections made before it, issues (signed, fake webhooks) appearing on the board, closing and deleting them on
+ * Stage 07A: GitHub issues become tasks. Connecting without an auto-import question (it starts off and is turned on
+ * per repository), connections made before it counting as off, issues (signed, fake webhooks) appearing on the board, closing and deleting them on
  * GitHub, the issue link on the task page and a paused link. GitHub is a local fake API
  * (tests/e2e/helpers/github-app.ts); the installation is seeded in the database.
  */
@@ -127,7 +127,9 @@ test.afterAll(async ({ browser }) => {
   }
 })
 
-test('connecting asks about auto-import; assigned issues appear, close and break with GitHub', async ({ page }) => {
+test('connected repositories start without auto-import; turned on, assigned issues appear, close and break', async ({
+  page,
+}) => {
   test.slow()
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   const created = await page.request.post('/api/projects', { data: { name: `E2E GitHub Sync ${RUN}`, slug: SLUG } })
@@ -321,7 +323,34 @@ test('connections made before auto-import count as off until the per-repository 
     .getByTestId(`task-github-share-banner-${repo.no.full_name}`)
     .getByTestId('task-github-share-banner-confirm')
     .click()
+  // The card hides its banners while it reloads: check what was stored, then wait for the reloaded row.
+  await expect
+    .poll(async () => {
+      const rows = await db
+        .select({ contentSharedAt: githubRepoConnection.contentSharedAt })
+        .from(githubRepoConnection)
+        .where(
+          and(
+            eq(githubRepoConnection.projectId, projectId),
+            inArray(githubRepoConnection.repoId, [repo.yes.id, repo.no.id])
+          )
+        )
+      return rows.filter((item) => item.contentSharedAt !== null).length
+    })
+    .toBe(2)
+  const noRow = card.getByTestId(`task-github-repo-${repo.no.full_name}`)
+  await expect(noRow.getByTestId('task-github-repo-not-shared')).toHaveCount(0)
+  await expect(noRow).toBeVisible()
   await expect(share).toHaveCount(0)
+  // No on a connection without an answer is already the state shown: nothing is sent.
+  const patches: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.url().includes('/github/connections/')) patches.push(request.url())
+  })
+  await expect(noRow.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true')
+  await noRow.getByTestId('task-github-repo-auto-no').click()
+  await page.waitForTimeout(500)
+  expect(patches).toEqual([])
   const answers = await db
     .select({ repoId: githubRepoConnection.repoId, autoImport: githubRepoConnection.autoImport })
     .from(githubRepoConnection)
