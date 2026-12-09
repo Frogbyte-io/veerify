@@ -122,7 +122,7 @@ export default defineNuxtConfig({
       '20 * * * *': ['marketing:search-sync'],
       '0 7-11 * * *': ['marketing:mentions-digest'],
       '30 3 * * *': ['marketing:retention'],
-      '40 3 * * *': ['newsletter:retention'],
+      '40 3 * * *': ['newsletter:retention', 'tasks:github-deliveries-prune'],
     },
   },
   devServer: {

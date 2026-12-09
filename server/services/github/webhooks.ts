@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { account } from '~/server/database/schema/auth'
@@ -8,14 +9,31 @@ import {
   githubRepoConnection,
   githubWebhookDelivery,
 } from '~/server/database/schema/github'
-import { applyRepositorySelection, bumpRepositoryAccess } from './repo-access'
+import {
+  adoptMovedRepositories,
+  applyRepositorySelection,
+  bumpRepositoryAccess,
+  lockInstallationsForMove,
+} from './repo-access'
+import { visibilityOf } from './sharing'
+import {
+  applyCommentEvent,
+  applyDeliveredVisibility,
+  applyIssueEvent,
+  lockDeliveryInstallations,
+  lockRepositoryConnections,
+  publishProjectsAfter,
+  refreshRepositoryName,
+  type AfterCommit,
+} from './sync-inbound'
+import { lockWorkspaceRepositories, repoIdsOfInstallation } from './repo-lock'
 import { forgetInstallationTokens } from './tokens'
 
 /**
  * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
- * module applies a delivery once (by `X-GitHub-Delivery`). Stage 06 handles the installation lifecycle, repository
- * access and revoked user authorizations; issue and
- * comment events are acknowledged without being stored until Stage 07 processes them.
+ * module applies a delivery once (by `X-GitHub-Delivery`): the installation lifecycle, repository access and revoked
+ * user authorizations (Stage 06), and issues and issue comments, which sync into tasks (Stage 07,
+ * `sync-inbound.ts`). Handling a delivery never calls GitHub.
  */
 
 const SIGNATURE_PATTERN = /^sha256=([0-9a-f]{64})$/i
@@ -30,7 +48,17 @@ export function verifyWebhookSignature(rawBody: Buffer, header: string | undefin
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-export const HANDLED_EVENTS = new Set(['ping', 'installation', 'installation_repositories', 'github_app_authorization'])
+/** What may be logged about a delivery that failed: the error's name and a Postgres code, never its message. */
+export const describeDeliveryError = safeErrorFields
+
+export const HANDLED_EVENTS = new Set([
+  'ping',
+  'installation',
+  'installation_repositories',
+  'github_app_authorization',
+  'issues',
+  'issue_comment',
+])
 
 export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
 
@@ -102,6 +130,15 @@ async function markRepositoryAccess(
   }
 }
 
+function repositoriesOf(value: unknown) {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((repo) => {
+    const id = safeId((repo as { id?: unknown })?.id)
+    const fullName = (repo as { full_name?: unknown })?.full_name
+    return id && typeof fullName === 'string' && fullName ? [{ id, fullName, visibility: visibilityOf(repo) }] : []
+  })
+}
+
 function suspendedAtOf(installation: InstallationPayload, fallback: Date): Date {
   const at = typeof installation.suspended_at === 'string' ? new Date(installation.suspended_at) : fallback
   return Number.isNaN(at.getTime()) ? fallback : at
@@ -122,6 +159,7 @@ export async function handleWebhookDelivery(input: {
   const action = typeof input.payload.action === 'string' ? input.payload.action : null
   const installation = (input.payload.installation ?? {}) as InstallationPayload
   const installationId = safeId(installation.id)
+  const after: AfterCommit[] = []
 
   // `null`: a duplicate; otherwise the row whose cached tokens must go (or `false`).
   const forget = await db.transaction(async (tx): Promise<string | false | null> => {
@@ -152,6 +190,42 @@ export async function handleWebhookDelivery(input: {
     }
     if (input.event === 'ping' || !installationId) return false
 
+    // The workspace repository locks first (`repo-lock.ts`), before any installation, connection or issue lock: every
+    // repository this delivery may touch, read again under them.
+    const [known] = await tx
+      .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
+      .from(githubInstallation)
+      .where(eq(githubInstallation.installationId, installationId))
+    if (known) {
+      const changes = (input.payload.changes ?? {}) as { new_repository?: { id?: unknown } }
+      const repoIds =
+        input.event === 'issues' || input.event === 'issue_comment'
+          ? [
+              safeId((input.payload.repository as { id?: unknown } | undefined)?.id),
+              safeId(changes.new_repository?.id),
+            ].filter((id): id is number => id !== null)
+          : [
+              ...(await repoIdsOfInstallation(tx, known.id)),
+              ...repositoryIds(input.payload.repositories_added),
+              ...repositoryIds(input.payload.repositories_removed),
+            ]
+      await lockWorkspaceRepositories(tx, known.organizationId, repoIds)
+    }
+
+    if (input.event === 'issues' || input.event === 'issue_comment') {
+      // Shared, and in row id order with every other installation of the workspace whose connections this delivery
+      // may touch (a transfer's destination under another one): a concurrent unlink, suspension or connection
+      // change waits for this delivery, deliveries do not wait for each other, and installation rows are always
+      // locked before connection rows, as connection writes do.
+      const linked = await lockDeliveryInstallations(tx, installationId, input.payload)
+      // Linked to another workspace since the repository locks were taken: they do not cover it, so do nothing.
+      if (!linked || linked.organizationId !== known?.organizationId) return false
+      const context = { installation: linked, action, payload: input.payload, after }
+      if (input.event === 'issues') await applyIssueEvent(tx, context)
+      else await applyCommentEvent(tx, context)
+      return false
+    }
+
     // Remember the lifecycle state also for installations no workspace has linked yet: an install flow that is
     // checking this installation right now locks and reads this row before it links (`installations.ts`).
     if (input.event === 'installation' && LIFECYCLE_ACTIONS.has(action ?? '')) {
@@ -166,6 +240,11 @@ export async function handleWebhookDelivery(input: {
         .onConflictDoUpdate({ target: githubInstallationState.installationId, set: { ...lifecycle, updatedAt: now } })
     }
 
+    // A repository move touches several installations: all of them are locked first, in order.
+    const moveLocks =
+      input.event === 'installation_repositories' && action === 'added'
+        ? await lockInstallationsForMove(tx, installationId, repositoryIds(input.payload.repositories_added))
+        : new Set<string>()
     const [row] = await tx
       .select()
       .from(githubInstallation)
@@ -193,11 +272,31 @@ export async function handleWebhookDelivery(input: {
     // own added/removed repositories (which bump the revision too).
     await applyRepositorySelection(tx, row, installation.repository_selection)
     await markRepositoryAccess(tx, row.id, input.event, action, input.payload)
-    if (input.event === 'installation_repositories') await bumpRepositoryAccess(tx, row.id)
+    if (input.event === 'installation_repositories') {
+      await bumpRepositoryAccess(tx, row.id)
+      if (action === 'added') {
+        const added = repositoriesOf(input.payload.repositories_added)
+        await adoptMovedRepositories(
+          tx,
+          row,
+          added.map((repo) => repo.id),
+          moveLocks
+        )
+        // After the adoption, so moved connections take the name they have under this installation.
+        for (const repo of added) {
+          publishProjectsAfter({ after }, await refreshRepositoryName(tx, row.id, repo))
+          // Only ever tightened from a webhook, on every connection of the repository in the workspace, as for issue
+          // deliveries (an older installation's connection may still be active). Their installations are locked above.
+          const connections = await lockRepositoryConnections(tx, row, [repo.id])
+          publishProjectsAfter({ after }, await applyDeliveredVisibility(tx, connections, repo.visibility))
+        }
+      }
+    }
     return action === 'suspend' ? row.id : false
   })
 
   if (forget === null) return 'duplicate'
   if (forget) forgetInstallationTokens(forget)
+  for (const effect of after) await effect()
   return 'processed'
 }

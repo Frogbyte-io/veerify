@@ -113,16 +113,40 @@ export async function startFakeGithubApi(repositories: Record<number, FakeReposi
     if (req.method === 'GET' && url.pathname === '/installation/repositories') {
       const installationId = tokens.get((req.headers.authorization ?? '').replace(/^Bearer /, ''))
       if (!installationId) return send(401, { message: 'Bad credentials' })
-      const all = repositories[installationId] ?? []
+      // GitHub always says whether a repository is private; a fake one without `private` is public.
+      const all = (repositories[installationId] ?? []).map((repo) => ({
+        ...repo,
+        private: Boolean(repo.private),
+        visibility: repo.private ? 'private' : 'public',
+      }))
       const page = Number(url.searchParams.get('page') || 1)
       const perPage = Number(url.searchParams.get('per_page') || 30)
       return send(200, { total_count: all.length, repositories: all.slice((page - 1) * perPage, page * perPage) })
     }
     send(404, { message: 'Not Found' })
   })
-  await new Promise<void>((resolve) => server.listen(E2E_GITHUB.apiPort, '127.0.0.1', resolve))
-  return server
+  // The server under test has one GitHub API address, so specs that need the fake take turns: while another worker's
+  // spec holds the port, wait for it (call this from a hook with `FAKE_GITHUB_WAIT_MS` of timeout to spare).
+  const deadline = Date.now() + FAKE_GITHUB_WAIT_MS
+  for (;;) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(E2E_GITHUB.apiPort, '127.0.0.1', () => {
+          server.off('error', reject)
+          resolve()
+        })
+      })
+      return server
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() > deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
 }
+
+/** How long `startFakeGithubApi` waits for another spec to release the fake API's port. */
+export const FAKE_GITHUB_WAIT_MS = 5 * 60_000
 
 export function stopFakeGithubApi(server: Server | null) {
   return new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))

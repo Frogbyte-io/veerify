@@ -30,6 +30,7 @@ import {
   taskProjectSettings,
   type TaskRow,
 } from '~/server/database/schema/tasks'
+import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
@@ -104,6 +105,8 @@ export type TaskDto = {
   createdAt: string
   updatedAt: string
   completedAt: string | null
+  /** The linked GitHub issue and its sync state (Stage 07); null without one. */
+  github: TaskGithubDto | null
 }
 
 const POSITION_STEP = 1024
@@ -139,15 +142,18 @@ function dueConditions(filter: DueFilter | undefined, today: string | undefined)
   return conditions
 }
 
-async function getSettings(projectId: string) {
-  const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
+async function getSettings(projectId: string, executor: Pick<typeof db, 'select'> = db) {
+  const [row] = await executor.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
   return row ?? null
 }
 
 /** The key prefix and Done retention of a space; null for a project whose Tasks settings do not exist yet. */
-export async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRetentionDays: number } | null> {
+export async function spaceInfo(
+  space: TaskSpace,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<{ key: string; doneRetentionDays: number } | null> {
   if (space.kind === 'personal') return { key: PERSONAL_TASK_KEY, doneRetentionDays: PERSONAL_DONE_RETENTION_DAYS }
-  return getSettings(space.projectId)
+  return getSettings(space.projectId, executor)
 }
 
 /** Personal tasks have no assignees, epics or feedback links. */
@@ -189,7 +195,7 @@ async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | nul
   if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
 }
 
-function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
+export function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
   return {
     status: row.status,
     type: row.type,
@@ -203,7 +209,7 @@ function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
   }
 }
 
-async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
+export async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
   const rows = await tx
     .select({ userId: taskAssignee.userId })
     .from(taskAssignee)
@@ -211,7 +217,7 @@ async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
   return rows.map((row) => row.userId)
 }
 
-function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
+export function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
   if (status !== 'done') return null
   return previous?.status === 'done' ? previous.completedAt : new Date()
 }
@@ -227,6 +233,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .where(inArray(taskAssignee.taskId, ids))
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
     : []
+  const github = await githubStateOfTasks(rows)
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -263,6 +270,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
+    github: github.get(row.id) ?? null,
   }))
 }
 
@@ -661,7 +669,7 @@ function recurrenceUpdate(
 }
 
 /** A recurring task just moved into Done: its next occurrence goes to the end of Todo in the same space. */
-async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
+export async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
   if (!completed.recurrence) return
   const position = positionBetween(await lastPosition(tx, space, 'todo'), null)
   await createNextOccurrence(tx, completed, { actorUserId, position })

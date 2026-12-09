@@ -1,0 +1,59 @@
+<template>
+  <section class="space-y-1.5 border-t pt-4" data-testid="task-github-issue">
+    <span class="text-xs text-muted-foreground">GitHub issue</span>
+    <div class="flex items-center gap-1.5">
+      <Icon name="lucide:github" class="h-4 w-4 shrink-0" />
+      <a
+        v-if="github.url"
+        :href="github.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="truncate font-medium hover:underline"
+        data-testid="task-github-issue-link"
+        >{{ github.repoFullName }}#{{ github.number }}</a
+      >
+      <span v-else class="truncate font-medium">{{ github.repoFullName }}</span>
+    </div>
+    <TaskGithubBadges v-if="github.badges.length" :github="github" :show-number="false" />
+    <p
+      :class="[
+        'text-xs',
+        (github.syncState === 'syncing' || github.syncState === 'pending') && !github.conflictFields.length
+          ? 'text-muted-foreground'
+          : 'text-destructive',
+      ]"
+      data-testid="task-github-sync"
+    >
+      {{ sentence }}
+    </p>
+    <div v-if="github.githubOnlyAssignees.length" class="space-y-1" data-testid="task-github-only-assignees">
+      <span class="text-xs text-muted-foreground">Also assigned on GitHub</span>
+      <div class="flex flex-wrap gap-1.5">
+        <span
+          v-for="person in github.githubOnlyAssignees"
+          :key="person.id"
+          class="rounded-full border px-2.5 py-1 text-xs text-muted-foreground"
+          >@{{ person.login }}</span
+        >
+      </div>
+    </div>
+  </section>
+</template>
+
+<script>
+import { githubSyncSentence } from '~/lib/task-github'
+
+/** The task page's GitHub section: the linked issue, its sync state, and GitHub assignees who are not in Veerify. */
+export default {
+  name: 'TaskGithubIssue',
+  props: {
+    /** `TaskDto.github`. */
+    github: { type: Object, required: true },
+  },
+  computed: {
+    sentence() {
+      return githubSyncSentence(this.github)
+    },
+  },
+}
+</script>

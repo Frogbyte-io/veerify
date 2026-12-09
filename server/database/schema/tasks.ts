@@ -72,6 +72,14 @@ export const taskPersonalCounter = pgTable('task_personal_counter', {
   nextNumber: integer('next_number').notNull().default(1),
 })
 
+/** A task field synced with GitHub (`server/services/github/merge.ts`). */
+export type TaskSyncField = 'title' | 'description' | 'assignees' | 'type' | 'priority' | 'open'
+
+/** `task.conflict`: per field, both sides' values (in GitHub form) and when the conflict was seen. */
+export type TaskConflict = {
+  fields: Partial<Record<TaskSyncField, { veerify: unknown; github: unknown; detectedAt: string }>>
+}
+
 /**
  * A task lives in a project (`projectId`) or in its owner's personal space (`ownerUserId`), never both.
  * Personal tasks are private to their owner, including from workspace owners and admins.
@@ -103,6 +111,8 @@ export const task = pgTable(
     previousTaskId: text('previous_task_id').references((): AnyPgColumn => task.id, { onDelete: 'set null' }),
     // The Inbox conversation the task was created from.
     inboxConversationId: text('inbox_conversation_id').references(() => conversation.id, { onDelete: 'set null' }),
+    // Fields where the task and its GitHub issue changed differently since the last sync (Stage 07); null when clean.
+    conflict: jsonb('conflict').$type<TaskConflict | null>(),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

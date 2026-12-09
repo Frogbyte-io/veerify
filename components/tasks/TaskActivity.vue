@@ -7,7 +7,7 @@
     </p>
     <ol v-else class="space-y-1 text-xs text-muted-foreground">
       <li v-for="entry in entries" :key="entry.id" :data-testid="`task-activity-${entry.kind}`">
-        <span class="font-medium text-foreground">{{ entry.actor?.name || 'Someone' }}</span>
+        <span class="font-medium text-foreground">{{ actorName(entry) }}</span>
         {{ describe(entry) }} · {{ formatDate(entry.createdAt) }}
       </li>
     </ol>
@@ -57,6 +57,12 @@ export default {
     describe(entry) {
       const name = (userId) => this.members.find((person) => person.userId === userId)?.name || 'someone'
       return describeTaskActivity(entry, name)
+    },
+    /** Who did it: the Veerify user, else the GitHub login of a change that came from GitHub. */
+    actorName(entry) {
+      if (entry.actor?.name) return entry.actor.name
+      if (entry.data?.source === 'github' && entry.data.login) return `${entry.data.login} (GitHub)`
+      return 'Someone'
     },
     formatDate(value) {
       return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
