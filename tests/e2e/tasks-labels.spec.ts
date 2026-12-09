@@ -256,6 +256,12 @@ test('group by label lists a task with two labels under each', async ({ page }) 
   await expect(server.getByTestId(`task-row-${betaKey}`)).toBeVisible()
   await expect(page.getByTestId('task-group-none').getByTestId(`task-row-${plainKey}`)).toBeVisible()
   await expect(page.locator(`[data-testid="task-row-${betaKey}"]`)).toHaveCount(2)
+  // Each copy of the row shows both of its labels.
+  for (const group of [frontend, server]) {
+    const row = group.getByTestId(`task-row-${betaKey}`)
+    await expect(row.getByTestId('task-label-chip-Frontend')).toBeVisible()
+    await expect(row.getByTestId('task-label-chip-Server')).toBeVisible()
+  }
 })
 
 test('deleting a label takes it off the cards', async ({ page }) => {
