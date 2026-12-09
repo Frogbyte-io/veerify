@@ -19,7 +19,7 @@
           :quick-done="quickDone"
           :select-mode="selectMode"
           :selected="selectedIds.includes(task.id)"
-          :secondary="showProject ? projectLabel(task) : ''"
+          :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
           :show-labels="showLabels"
           @toggle-done="$emit('toggle-done', $event)"
           @done="$emit('done', $event)"
