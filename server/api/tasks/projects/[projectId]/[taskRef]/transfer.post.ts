@@ -18,7 +18,9 @@
  *       people who cannot open the target (removed), labels the target has no label of the same name for (dropped;
  *       the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold
  *       (cleared). `GET` on this path previews exactly that. Nobody is notified. Every move is recorded in the
- *       activity log. Requires authentication: a session cookie or a personal API key
+ *       activity log. Access: with `projectId` = `personal` the task must be the caller's own personal task (project
+ *       membership and the Tasks setting do not apply to it); a project task needs access to its project with Tasks on
+ *       there. Requires authentication: a session cookie or a personal API key
  *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: transferTask
  *     security:
