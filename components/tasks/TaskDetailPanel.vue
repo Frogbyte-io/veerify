@@ -20,7 +20,7 @@
             v-if="task"
             size="sm"
             :variant="isDone ? 'outline' : 'default'"
-            :disabled="saving"
+            :disabled="saving || loading"
             data-testid="task-detail-done"
             @click="toggleDone"
           >
@@ -44,7 +44,11 @@
                   <Icon name="lucide:github" class="mr-2 h-4 w-4" />Open on GitHub
                 </a>
               </DropdownMenuItem>
-              <DropdownMenuItem v-if="task" data-testid="task-detail-move" @select="$emit('move', moveTask)">
+              <DropdownMenuItem
+                v-if="task && !loading"
+                data-testid="task-detail-move"
+                @select="$emit('move', moveTask)"
+              >
                 <Icon name="lucide:arrow-right-left" class="mr-2 h-4 w-4" />Move…
               </DropdownMenuItem>
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
@@ -81,6 +85,7 @@
             :labels="labels"
             :epics="epics"
             :api="spaceApi"
+            :disabled="loading"
             @save="saveFields"
             @label-created="onLabelCreated"
           />
@@ -121,7 +126,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PERSONAL_SPACE } from '~/lib/tasks'
@@ -240,8 +245,9 @@ export default {
       if (!key) return
       const request = ++this.request
       const current = () => request === this.request && this.open && this.taskKey === key && this.taskProject === wanted
-      // Another task: nothing of the previous one stays shown or actionable while this one loads.
-      if (this.task && this.task.key !== key) {
+      // Another task (another key, or the same key in another space): nothing of the previous one stays shown or
+      // actionable while this one loads.
+      if (this.task && (this.task.key !== key || (wanted && this.space !== wanted))) {
         this.task = null
         this.space = ''
       }
@@ -268,25 +274,51 @@ export default {
         // People, labels and epics feed the editable fields; the task shows without them.
         const optional = (path) => (project ? $fetch(`${base}/${path}`).catch(() => null) : Promise.resolve(null))
         const [response, people, labels, epics] = await Promise.all([
-          $fetch(`${base}/${encodeURIComponent(id || key)}`),
+          this.readTask(base, id || key, key, space),
           optional('assignees'),
           optional('labels'),
           optional('epics'),
         ])
         if (!current()) return
-        this.space = space
+        this.space = response.space || space
         this.task = response.data
         this.members = people?.data || []
         this.labels = labels?.data || []
         this.epics = (epics?.data || []).filter((epic) => epic.status !== 'closed' || epic.id === response.data.epicId)
       } catch (err) {
-        if (current()) this.error = apiErrorMessage(err, 'Could not open the task')
+        if (current()) {
+          // Nothing of another task stays actionable behind the error.
+          this.task = null
+          this.space = ''
+          this.error = apiErrorMessage(err, 'Could not open the task')
+        }
       } finally {
         if (current()) this.loading = false
       }
     },
+    /**
+     * Reads the task in `space`. A link that names the space of a task that has moved since (404 there) follows the
+     * move through the resolver, which only answers for someone who can open the task where it is now; the URL then
+     * names its current key and space.
+     */
+    async readTask(base, ref, key, space) {
+      try {
+        return await $fetch(`${base}/${encodeURIComponent(ref)}`)
+      } catch (err) {
+        if (apiErrorStatus(err) !== 404 || space === PERSONAL_SPACE) throw err
+        const resolved = await $fetch(`/api/tasks/resolve/${encodeURIComponent(key)}`, { query: { project: space } })
+        const moved = resolved.data
+        const response = await $fetch(
+          `/api/tasks/projects/${encodeURIComponent(moved.projectId)}/${encodeURIComponent(moved.taskId || moved.id)}`
+        )
+        this.$router.replace({
+          query: { ...this.$route.query, task: response.data.key, taskProject: moved.projectId },
+        })
+        return { ...response, space: moved.projectId }
+      }
+    },
     async toggleDone() {
-      if (!this.task || this.saving) return
+      if (!this.task || this.saving || this.loading) return
       const task = this.task
       const status = task.status === 'done' ? 'todo' : 'done'
       this.saving = true
@@ -308,7 +340,7 @@ export default {
      * deadline), the answer shown when it is still the same task. Assignees and labels go as deltas.
      */
     async saveFields(patch) {
-      if (!this.task) return
+      if (!this.task || this.loading) return
       const task = this.task
       const url = this.taskApi
       this.fieldSaves++
@@ -327,7 +359,14 @@ export default {
     },
     async copyLink() {
       try {
-        await navigator.clipboard.writeText(window.location.href)
+        // The loaded task's own key and space: a key alone can name another task in another workspace.
+        const query = { ...this.$route.query }
+        if (this.task) {
+          query.task = this.task.key
+          query.taskProject = this.space || PERSONAL_SPACE
+        }
+        const href = this.$router.resolve({ path: this.$route.path, query }).href
+        await navigator.clipboard.writeText(new URL(href, window.location.origin).toString())
         toast.success('Link copied')
       } catch {
         toast.error('Could not copy the link')

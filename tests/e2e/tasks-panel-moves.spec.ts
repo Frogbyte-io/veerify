@@ -200,6 +200,23 @@ test('Move from the bulk bar moves several tasks after one combined preview', as
   expect((await stored(page.request, projectB, two.id))?.projectId).toBe(projectB)
 })
 
+test("a panel link naming the task's old project follows the task after a move", async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, projectA, { title: `Followed ${RUN}` })
+  const moved = await page.request.post(`/api/tasks/projects/${projectA}/${task.id}/transfer`, {
+    data: { to: projectB },
+  })
+  expect(moved.ok(), await moved.text()).toBeTruthy()
+  const newKey = (await moved.json()).data.key as string
+  await page.goto(`/tasks?view=all&layout=list&task=${task.key}&taskProject=${projectA}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await expect(page.getByTestId('task-detail-title')).toContainText(`Followed ${RUN}`, { timeout: PAGE_LOAD })
+  await expect.poll(() => new URL(page.url()).searchParams.get('task')).toBe(newKey)
+  expect(new URL(page.url()).searchParams.get('taskProject')).toBe(projectB)
+  await expect(page.getByTestId('task-detail-done')).toBeEnabled()
+})
+
 test('filter chips switch between popover and sheet when the window crosses the phone width', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks?view=all&project=${projectA}&layout=list`, { waitUntil: 'domcontentloaded' })
