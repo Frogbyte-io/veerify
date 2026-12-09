@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { member, organization } from '~/server/database/schema/auth'
+import { member, organization, user } from '~/server/database/schema/auth'
 import { taskLabel, taskViewBuiltin } from '~/server/database/schema/tasks'
 import {
   BUILTIN_VIEW_KEYS,
@@ -108,7 +108,9 @@ async function requireTargetRights(userId: string, organizationId: string, targe
  * before it is seen here, and one that comes later waits until the write has committed.
  */
 async function requireLockedTargetRights(tx: Tx, userId: string, organizationId: string, target: BuiltinViewTarget) {
-  // Workspace before membership, the order a demotion or removal locks them in (`organization-membership.ts`).
+  // The user row first (key share; a personal row points at it, and an account deletion locks it before its
+  // memberships), then workspace before membership, the order a demotion or removal locks them in.
+  await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for('key share')
   await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, organizationId)).for('share')
   const [row] = await tx
     .select({ role: member.role })

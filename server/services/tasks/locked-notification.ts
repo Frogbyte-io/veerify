@@ -4,7 +4,7 @@
  * pattern). A revocation that commits first is seen; one that comes later waits until the notification is stored,
  * and from then on the inbox no longer matters (the task itself stays closed to them).
  */
-import { eq } from 'drizzle-orm'
+import { inArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import {
@@ -22,9 +22,12 @@ export async function notifyProjectMemberLocked(projectId: string, params: Creat
     const people = params.actorUserId ? [params.userId, params.actorUserId] : [params.userId]
     const access = await lockAccessSnapshot(tx, [projectId], people)
     if (!roleIn(access, projectId, params.userId)) return null
-    const [recipient] = await tx.select({ settings: user.settings }).from(user).where(eq(user.id, params.userId))
+    const rows = await tx.select({ id: user.id, settings: user.settings }).from(user).where(inArray(user.id, people))
+    const recipient = rows.find((row) => row.id === params.userId)
     if (!recipient || !prefersNotification(recipient.settings, params.type)) return null
-    return (await insertNotification(params, tx)) ?? null
+    // An actor whose account was deleted meanwhile keeps their name on it, not the reference.
+    const actorGone = Boolean(params.actorUserId) && !rows.some((row) => row.id === params.actorUserId)
+    return (await insertNotification(actorGone ? { ...params, actorUserId: undefined } : params, tx)) ?? null
   })
   if (!created) return false
   announceNotification(created, params)

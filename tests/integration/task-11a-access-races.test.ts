@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
 import { project, projectMember } from '../../server/database/schema/feedback'
-import { task } from '../../server/database/schema/tasks'
+import { task, taskFollower } from '../../server/database/schema/tasks'
 import { createLabel } from '../../server/services/tasks/labels'
 import { listBuiltinViews, saveBuiltinView } from '../../server/services/tasks/builtin-views'
 import { runTaskBulk } from '../../server/services/tasks/bulk'
@@ -24,7 +24,12 @@ import { lockTaskSpaces, personalSpace, projectSpace } from '../../server/servic
 import { transferBetweenProjects, transferToProject } from '../../server/services/tasks/transfer'
 import { ensureWorkspaceProject, workspaceProjectsWithTasks } from '../../server/services/tasks/workspace-project'
 import { bulkTasksSchema, taskListQuerySchema } from '../../server/utils/task-input'
-import { requireProjectAdmin, requireProjectRole, resolvePublicProject } from '../../server/utils/project-access'
+import {
+  requireProjectAccess,
+  requireProjectAdmin,
+  requireProjectRole,
+  resolvePublicProject,
+} from '../../server/utils/project-access'
 import { resolveTaskListScope } from '../../server/utils/task-list-scope'
 import { settleBlockedBehind, taskFixture } from './task-fixtures'
 
@@ -421,5 +426,77 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
       }
     )
     expect(settled).toEqual({ status: 'fulfilled', value: false })
+  })
+
+  it("move-and-assign and the assignee's account deletion never deadlock", async () => {
+    const bobId = `task_11a_races_bob_${randomUUID()}`
+    await db.insert(user).values({ id: bobId, name: 'Bob', email: `${bobId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: bobId, role: 'member' })
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
+    // Bob created the task (the deletion must clear createdByUserId on the task row) and no longer follows it.
+    const t = await createTask(f.proj, bobId, { title: 'Bob made this' })
+    await db.delete(taskFollower).where(eq(taskFollower.taskId, t.id))
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, bobId)).for('update')
+      },
+      () => transferBetweenProjects(f.proj.id, t.id, ws, f.ownerId, { assigneeIds: [bobId] }),
+      async (tx) => {
+        await tx.delete(user).where(eq(user.id, bobId))
+      }
+    )
+    expect(statusOfError(settled)).toBe(400)
+    expect((settled as PromiseRejectedResult).reason?.code).not.toBe('40P01')
+  })
+
+  it('a personal built-in save and the account deletion never deadlock', async () => {
+    const zoeId = `task_11a_races_zoe_${randomUUID()}`
+    await db.insert(user).values({ id: zoeId, name: 'Zoe', email: `${zoeId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: zoeId, role: 'member' })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, zoeId)).for('update')
+      },
+      () => saveBuiltinView(zoeId, f.orgId, 'my', { layout: 'board' }, 'me'),
+      async (tx) => {
+        await tx.delete(user).where(eq(user.id, zoeId))
+      }
+    )
+    expect(statusOfError(settled)).toBe(403)
+  })
+
+  it("an assignment notification survives its actor's account deletion, keeping the name", async () => {
+    const actorId = `task_11a_races_actor_${randomUUID()}`
+    await db.insert(user).values({ id: actorId, name: 'Leaving', email: `${actorId}@example.com` })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, actorId)).for('update')
+      },
+      () =>
+        notifyProjectMemberLocked(f.proj.id, {
+          userId: f.memberId,
+          type: 'task_assigned',
+          title: 'Leaving assigned you X-3',
+          projectId: f.proj.id,
+          actorUserId: actorId,
+          actorName: 'Leaving',
+        }),
+      async (tx) => {
+        await tx.delete(user).where(eq(user.id, actorId))
+      }
+    )
+    expect(settled).toEqual({ status: 'fulfilled', value: true })
+    const [stored] = await db
+      .select()
+      .from(notification)
+      .where(and(eq(notification.userId, f.memberId), eq(notification.title, 'Leaving assigned you X-3')))
+    expect(stored?.actorUserId).toBeNull()
+    expect(stored?.actorName).toBe('Leaving')
+  })
+
+  it('Feedback and Inbox project checks refuse No project by id', async () => {
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
+    expect(await statusOf(requireProjectAccess(ws.id, f.memberId))).toBe(404)
+    expect(await statusOf(requireProjectAccess(ws.id, f.ownerId))).toBe(404)
   })
 })

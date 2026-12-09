@@ -141,7 +141,8 @@ export async function transferToProject(
     if (options.assigneeIds?.length) {
       // The route checked the mover's access and the target's Tasks setting before the transaction; a move that also
       // assigns people decides again on locked rows, so the assignment never outlives a revocation it raced with.
-      const access = await lockAccessSnapshot(tx, [target.id], [ownerUserId])
+      // Assignees too, before the task row is written: an account deletion holds the user row and then needs task rows.
+      const access = await lockAccessSnapshot(tx, [target.id], [ownerUserId, ...options.assigneeIds])
       const locked = access.projects.get(target.id)
       if (
         !locked ||
@@ -334,7 +335,9 @@ async function planProjectMove(
   existing: TaskRow,
   target: MoveTarget,
   actorUserId: string,
-  fromKey: string
+  fromKey: string,
+  /** People the move will also assign: locked with the rest up front (user rows before any task row is written). */
+  extraUserIds: string[] = []
 ): Promise<PlannedMove> {
   const fromProjectId = existing.projectId!
   if (target.id === fromProjectId) fail(400, 'The task is already in this project')
@@ -361,7 +364,7 @@ async function planProjectMove(
   const people = [
     ...new Set([...assigneeIds, ...followerIds, ...mentioned.map((r) => r.id), ...reminded.map((r) => r.id)]),
   ]
-  const access = await lockAccessSnapshot(tx, [fromProjectId, target.id], [actorUserId, ...people])
+  const access = await lockAccessSnapshot(tx, [fromProjectId, target.id], [actorUserId, ...people, ...extraUserIds])
 
   const source = access.projects.get(fromProjectId)
   const destination = access.projects.get(target.id)
@@ -476,7 +479,8 @@ export async function transferBetweenProjects(
       existing,
       target,
       actorUserId,
-      oldKey
+      oldKey,
+      options.assigneeIds ?? []
     )
     if (options.expectedPlan !== undefined && options.expectedPlan !== plan.planToken) {
       throw createError({
