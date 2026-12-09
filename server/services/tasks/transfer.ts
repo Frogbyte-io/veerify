@@ -13,6 +13,7 @@ import {
   taskFeedbackLink,
   taskKeyRedirect,
   taskMention,
+  taskProjectSettings,
   taskReminder,
   type TaskRow,
 } from '~/server/database/schema/tasks'
@@ -187,8 +188,11 @@ export type ProjectMovePlan = {
   /** The task's current key, e.g. VEER-4. */
   taskKey: string
   from: { id: string; name: string }
-  /** `key`: the target's task key prefix; the task gets its next number. */
-  to: { id: string; name: string; key: string }
+  /**
+   * `key`: the target's task key prefix (the task gets its next number); null in a preview when the target has never
+   * used Tasks (the move picks it then).
+   */
+  to: { id: string; name: string; key: string | null }
   epic: { id: string; title: string } | null
   droppedAssignees: Person[]
   droppedFollowers: Person[]
@@ -327,10 +331,18 @@ async function planProjectMove(
   existing: TaskRow,
   target: MoveTarget,
   actorUserId: string,
-  fromKey: string
+  mode: 'preview' | 'move'
 ): Promise<PlannedMove> {
   const fromProjectId = existing.projectId!
   if (target.id === fromProjectId) fail(400, 'The task is already in this project')
+  // The source key, read under the space lock; the move also share-locks the row, so a key rename waits for the move
+  // and the old key it records is the one the task had.
+  const sourceKeyQuery = tx
+    .select({ key: taskProjectSettings.key })
+    .from(taskProjectSettings)
+    .where(eq(taskProjectSettings.projectId, fromProjectId))
+  const [sourceSettings] = mode === 'move' ? await sourceKeyQuery.for('share') : await sourceKeyQuery
+  const fromKey = formatTaskKey(sourceSettings?.key ?? '', existing.number)
   const [assignees, followers, mentioned, reminded, links, epicRow] = await Promise.all([
     tx.select({ id: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, existing.id)),
     tx.select({ id: taskFollower.userId }).from(taskFollower).where(eq(taskFollower.taskId, existing.id)),
@@ -373,9 +385,18 @@ async function planProjectMove(
     }
   }
   if (await taskHasGithubLink(tx, existing.id)) fail(409, 'Moves of tasks linked to GitHub are not supported yet')
-  // Only now, allowed and with both projects locked: the target's task settings (its key), created on first use. A
-  // refused move creates nothing, and a workspace deletion in flight is seen above instead of failing this insert.
-  const targetSettings = await ensureTaskSettings(destination, tx)
+  // Only now, allowed and with both projects locked: the target's task settings (its key), created on first use by the
+  // move. A refused move creates nothing, and a workspace deletion in flight is seen above instead of failing this
+  // insert. The preview writes nothing: a target that never used Tasks has no key yet (null).
+  const targetKey =
+    mode === 'move'
+      ? (await ensureTaskSettings(destination, tx)).key
+      : ((
+          await tx
+            .select({ key: taskProjectSettings.key })
+            .from(taskProjectSettings)
+            .where(eq(taskProjectSettings.projectId, target.id))
+        )[0]?.key ?? null)
 
   const canOpenTarget = (userId: string) => roleIn(access, target.id, userId) !== null
   const droppedAssigneeIds = assigneeIds.filter((id) => !canOpenTarget(id))
@@ -391,7 +412,7 @@ async function planProjectMove(
   const losses: Omit<ProjectMovePlan, 'planToken'> = {
     taskKey: fromKey,
     from: { id: fromProjectId, name: source.name },
-    to: { id: target.id, name: destination.name, key: targetSettings.key },
+    to: { id: target.id, name: destination.name, key: targetKey },
     epic: epicRow[0] ?? null,
     droppedAssignees: await peopleByName(tx, droppedAssigneeIds),
     droppedFollowers: await peopleByName(tx, droppedFollowerIds),
@@ -425,19 +446,12 @@ export async function previewProjectMove(
   actorUserId: string
 ): Promise<ProjectMovePlan> {
   const from = projectSpace(fromProjectId)
-  const fromInfo = await spaceInfo(from)
   return db.transaction(async (tx) => {
     // The space locks every task write takes: the task and its rows cannot change (or leave the project) while the
     // preview reads them, so it never shows a mix of two states.
     await lockTaskSpaces(tx, [from, projectSpace(target.id)])
     const existing = await lockedTaskRow(tx, from, taskId)
-    const { plan } = await planProjectMove(
-      tx,
-      existing,
-      target,
-      actorUserId,
-      formatTaskKey(fromInfo?.key ?? '', existing.number)
-    )
+    const { plan } = await planProjectMove(tx, existing, target, actorUserId, 'preview')
     return plan
   })
 }
@@ -458,18 +472,17 @@ export async function transferBetweenProjects(
 ): Promise<TaskDto> {
   const from = projectSpace(fromProjectId)
   const to = projectSpace(target.id)
-  const fromKey = (await spaceInfo(from))?.key ?? ''
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [from, to])
     const existing = await lockedTaskRow(tx, from, taskId)
-    const oldKey = formatTaskKey(fromKey, existing.number)
     const { plan, source, droppedFollowerIds, feedbackIds, lostAccess } = await planProjectMove(
       tx,
       existing,
       target,
       actorUserId,
-      oldKey
+      'move'
     )
+    const oldKey = plan.taskKey
     if (options.expectedPlan !== undefined && options.expectedPlan !== plan.planToken) {
       throw createError({
         statusCode: 409,
@@ -483,8 +496,9 @@ export async function transferBetweenProjects(
     }
     const number = await allocateTaskNumber(tx, target.id)
     const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
-    const newKey = formatTaskKey(plan.to.key, number)
+    const newKey = formatTaskKey(plan.to.key ?? '', number)
     const droppedAssigneeIds = plan.droppedAssignees.map((person) => person.id)
+    const followersOnly = plan.droppedFollowers.filter((person) => !droppedAssigneeIds.includes(person.id))
 
     if (droppedAssigneeIds.length) {
       await tx
@@ -545,6 +559,13 @@ export async function transferBetweenProjects(
             ? {
                 droppedAssignees: droppedAssigneeIds,
                 droppedAssigneeNames: plan.droppedAssignees.map((person) => person.name),
+              }
+            : {}),
+          // Followers who were not also assignees (those are named above), so nobody disappears silently.
+          ...(followersOnly.length
+            ? {
+                droppedFollowers: followersOnly.map((person) => person.id),
+                droppedFollowerNames: followersOnly.map((person) => person.name),
               }
             : {}),
           ...(labels.dropped.length ? { droppedLabels: labels.dropped } : {}),

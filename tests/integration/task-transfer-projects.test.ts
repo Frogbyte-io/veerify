@@ -582,4 +582,22 @@ describe('moving tasks between projects (real Postgres)', () => {
     await expect(transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)).rejects.toMatchObject(refused(409))
     expect(await taskRow(t.id)).toMatchObject({ projectId: f.proj.id, number: t.number })
   })
+
+  it('the preview writes nothing in a target that never used Tasks (its key is null until the move)', async () => {
+    const fresh = { id: `task_move_proj_fresh2_${randomUUID()}`, organizationId: f.orgId, name: 'Fresh Two' }
+    await db.insert(project).values({ ...fresh, slug: `fresh2-${randomUUID()}`, settings: { tasksEnabled: true } })
+    const t = await createTask(f.proj, f.ownerId, { title: 'Preview a fresh target' })
+    const preview = await previewProjectMove(f.proj.id, t.id, fresh, f.ownerId)
+    expect(preview.to).toEqual({ id: fresh.id, name: 'Fresh Two', key: null })
+    expect(await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, fresh.id))).toEqual([])
+  })
+
+  it('the move entry names followers it removed who were not assignees', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Ann follows', assigneeIds: [] })
+    await db.insert(taskFollower).values({ taskId: t.id, userId: annId }).onConflictDoNothing()
+    await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+    expect((await listTaskActivity(f.other.id, t.id)).at(-1)).toMatchObject({
+      data: { droppedFollowers: [annId], droppedFollowerNames: ['Ann'] },
+    })
+  })
 })
