@@ -68,9 +68,10 @@
           :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
           >{{ task.title }}</NuxtLink
         >
-        <div class="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span class="font-mono">{{ task.key }}</span>
-          <span v-if="secondary" class="max-w-[12rem] truncate">{{ secondary }}</span>
+        <!-- One line: the project name gives way (truncates) before the key, due date and priority. -->
+        <div class="mt-0.5 flex min-w-0 items-center gap-x-2 overflow-hidden text-xs text-muted-foreground">
+          <span class="shrink-0 font-mono">{{ task.key }}</span>
+          <span v-if="secondary" class="min-w-0 max-w-[12rem] truncate">{{ secondary }}</span>
           <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
           <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />
