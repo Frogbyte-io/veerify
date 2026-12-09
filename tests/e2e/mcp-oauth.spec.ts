@@ -122,6 +122,9 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   }
   // All projects is ticked by default, so Allow is ready at once.
   await expect(allow).toBeEnabled()
+  // Opt in to reading the inbox and suggesting replies (Suggest needs Read first); sending stays off.
+  await page.getByTestId('oauth-scope-inbox:read').getByRole('checkbox').click()
+  await page.getByTestId('oauth-scope-inbox:draft').getByRole('checkbox').click()
   await page.getByTestId('oauth-scope-agents:handoff').getByRole('checkbox').click()
   await page.getByTestId('oauth-personal').getByRole('checkbox').click()
   // Projects are picked in a dropdown of checkboxes (it stays open while ticking). All projects is the default.
