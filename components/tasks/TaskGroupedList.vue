@@ -23,6 +23,7 @@
             :selected="selectedIds.includes(task.id)"
             :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
             @toggle-done="$emit('toggle-done', $event)"
+            @done="$emit('done', $event)"
             @select="$emit('select', $event)"
             @actions="$emit('actions', $event)"
             @delete="$emit('delete', $event)"
@@ -53,7 +54,7 @@ export default {
     selectMode: { type: Boolean, default: false },
     selectedIds: { type: Array, default: () => [] },
   },
-  emits: ['toggle-done', 'select', 'actions', 'delete'],
+  emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
   methods: {
     link(task) {
       return taskHref(task, this.$route.fullPath)

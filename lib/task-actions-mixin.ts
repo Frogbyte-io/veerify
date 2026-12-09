@@ -81,12 +81,17 @@ const taskActionsMixin = {
       uncertainTimer: null as ReturnType<typeof setTimeout> | null,
       // The write epoch whose read-back is running, if any (a list left behind never blocks the next one's).
       resolvingUncertain: null as number | null,
-      // The task the action sheet (long press, "…", right-click) is open for.
-      actionsTask: null as Task | null,
+      // The task the action sheet (long press, "…", right-click) is open for; the sheet shows it as listed now.
+      actionsTaskId: null as string | null,
     }
   },
 
   computed: {
+    /** The task the action sheet is for, as the list shows it now (null once it leaves the list). */
+    actionsTask(this: Host): Task | null {
+      if (!this.actionsTaskId) return null
+      return this.taskActionsList().find((task: Task) => task.id === this.actionsTaskId) || null
+    },
     selectedTasks(this: Host): Task[] {
       const byId = new Map<string, Task>(this.taskActionsList().map((task: Task) => [task.id, task]))
       return this.selectedTaskIds.map((id: string) => byId.get(id)).filter(Boolean)
@@ -333,7 +338,7 @@ const taskActionsMixin = {
       action: BulkAction,
       tasks: Task[],
       patch: BulkPatch = {},
-      options: { undo?: boolean } = {}
+      options: { undo?: boolean; expectCurrent?: boolean } = {}
     ) {
       const claimed: Task[] = this.claimTasks(tasks)
       if (!claimed.length) return
@@ -349,7 +354,10 @@ const taskActionsMixin = {
       try {
         const results = await this.postTaskBulk(
           action,
-          before.map((task) => bulkItem(task)),
+          before.map((task) => ({
+            ...bulkItem(task),
+            ...(options.expectCurrent && task.updatedAt ? { expectUpdatedAt: String(task.updatedAt) } : {}),
+          })),
           action === 'update' ? patch : undefined
         )
         // The page moved on (another project): this answer belongs to a list that is gone.
@@ -468,22 +476,25 @@ const taskActionsMixin = {
 
     /** Opens the action sheet for `task` (long press on phones, the "…" button or a right-click elsewhere). */
     openTaskActions(this: Host, task: Task) {
-      this.actionsTask = task
+      this.actionsTaskId = task.id
     },
 
     closeTaskActions(this: Host) {
-      this.actionsTask = null
+      this.actionsTaskId = null
     },
 
-    /** A change from the action sheet: one task, with Undo like the bulk bar. */
+    /**
+     * A change from the action sheet: one task, with Undo like the bulk bar. An assignee change replaces the whole
+     * set, so it only applies while the task is as the sheet showed it (`expectUpdatedAt`; 409 otherwise).
+     */
     async taskActionUpdate(this: Host, patch: BulkPatch) {
-      const task = this.actionsTask && this.taskActionsList().find((item: Task) => item.id === this.actionsTask.id)
+      const task = this.actionsTask
       this.closeTaskActions()
-      if (task) await this.runTaskBulk('update', [task], patch)
+      if (task) await this.runTaskBulk('update', [task], patch, { expectCurrent: Boolean(patch.assigneeIds) })
     },
 
     async taskActionDelete(this: Host) {
-      const task = this.actionsTask && this.taskActionsList().find((item: Task) => item.id === this.actionsTask.id)
+      const task = this.actionsTask
       this.closeTaskActions()
       if (task) await this.runTaskBulk('delete', [task])
     },
@@ -496,26 +507,35 @@ const taskActionsMixin = {
       const task = this.actionsTask
       this.closeTaskActions()
       if (!task) return
+      const claimed: Task[] = this.claimTasks([task])
+      if (!claimed.length) return
+      const epoch = this.taskWriteEpoch
       this.taskActionsBegin()
       try {
         const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/transfer`, {
           method: 'POST',
           body: { to },
         })
-        toast.success(
-          `Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response?.data?.key ?? ''}`
-        )
+        if (epoch === this.taskWriteEpoch) {
+          toast.success(
+            `Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response?.data?.key ?? ''}`
+          )
+        }
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not move the task'))
+        if (epoch === this.taskWriteEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
       } finally {
-        this.taskRefreshWanted = true
-        this.taskActionsEnd()
+        this.releaseTasks(claimed, epoch)
+        if (epoch === this.taskWriteEpoch) {
+          this.taskRefreshWanted = true
+          this.taskActionsEnd()
+        }
       }
     },
 
     /**
      * A card dropped into `status` on the cross-project board, between same-space neighbours (`anchors`). Shown at
-     * once, written through the task's own move endpoint (its project's permissions), rolled back on failure.
+     * once, written through the task's own move endpoint (its project's permissions), rolled back on failure. A
+     * task with a write still in flight is not moved again (the board lays it out where it is).
      */
     async moveTaskAcross(
       this: Host,
@@ -523,6 +543,12 @@ const taskActionsMixin = {
       status: QuickTask['status'],
       anchors: { beforeId: string | null; afterId: string | null }
     ) {
+      const claimed: Task[] = this.claimTasks([task])
+      if (!claimed.length) {
+        this.taskActionsReplace([{ ...task }])
+        return
+      }
+      const epoch = this.taskWriteEpoch
       const before = { ...task }
       this.taskActionsReplace([{ ...task, status }])
       this.taskActionsBegin()
@@ -531,12 +557,14 @@ const taskActionsMixin = {
           method: 'POST',
           body: { status, ...anchors },
         })
-        if (response?.data) this.taskActionsReplace([response.data])
+        if (epoch === this.taskWriteEpoch && response?.data) this.taskActionsReplace([response.data])
       } catch (err) {
+        if (epoch !== this.taskWriteEpoch) return
         this.taskActionsReplace([before])
         toast.error(apiErrorMessage(err, 'Could not move the task'))
       } finally {
-        this.taskActionsEnd()
+        this.releaseTasks(claimed, epoch)
+        if (epoch === this.taskWriteEpoch) this.taskActionsEnd()
       }
     },
 
@@ -573,7 +601,7 @@ const taskActionsMixin = {
 
     onTaskActionKeydown(this: Host, event: KeyboardEvent) {
       const shortcut = taskShortcut(event)
-      if (!shortcut || !this.taskActionsActive() || this.actionsTask || overlayOpen()) return
+      if (!shortcut || !this.taskActionsActive() || this.actionsTaskId || overlayOpen()) return
       let acted = false
       if (shortcut === 'select') acted = this.shortcutSelect()
       else if (shortcut === 'done') acted = this.shortcutDone()

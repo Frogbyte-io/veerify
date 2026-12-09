@@ -180,6 +180,7 @@
             @select="toggleTaskSelected"
             @actions="openTaskActions"
             @delete="deleteTasks([$event])"
+            @done="markTasksDone([$event])"
           />
           <div v-if="hasMore" class="flex justify-center">
             <Button variant="outline" :disabled="loadingMore" data-testid="my-tasks-more" @click="loadMore">

@@ -98,10 +98,10 @@ export default {
   },
   emits: ['open', 'toggle-done', 'select', 'actions'],
   data() {
-    return { press: null, swallowClick: false, actionsAt: 0 }
+    return { press: null, pressTimer: null, pressToken: 0, swallowClick: false, actionsAt: 0 }
   },
   beforeUnmount() {
-    clearTimeout(this.press?.timer)
+    clearTimeout(this.pressTimer)
   },
   methods: {
     openActions() {
@@ -110,33 +110,45 @@ export default {
       this.actionsAt = Date.now()
       this.$emit('actions', this.task)
     },
-    /** A long press (held still for 500 ms) opens the action sheet; moving first is a drag or a scroll. */
+    /**
+     * A long press (held still for 500 ms with one finger) opens the action sheet; moving first is a drag or a
+     * scroll, and a second finger cancels it. Each press gets a token: a timer of an earlier press does nothing.
+     */
     onTouchStart(event) {
       this.swallowClick = false
-      clearTimeout(this.press?.timer)
+      clearTimeout(this.pressTimer)
+      this.pressToken++
+      this.press = null
       if (this.selectMode || event.touches.length !== 1) return
       const point = event.touches[0]
-      const press = { x: point.clientX, y: point.clientY, timer: null }
-      press.timer = setTimeout(() => {
-        if (this.press !== press) return
+      const token = this.pressToken
+      this.press = { x: point.clientX, y: point.clientY }
+      this.pressTimer = setTimeout(() => {
+        if (token !== this.pressToken || !this.press) return
         this.press = null
         this.swallowClick = true
+        // A held card is "chosen" by the board's drag (touch delay): end that, so a move after the sheet opens
+        // does not drag the card behind it.
+        document.dispatchEvent(new Event('touchcancel'))
         this.openActions()
       }, LONG_PRESS_MS)
-      this.press = press
     },
     onTouchMove(event) {
       if (!this.press) return
       const point = event.touches[0]
-      if (longPressMoved(point.clientX - this.press.x, point.clientY - this.press.y)) {
-        clearTimeout(this.press.timer)
-        this.press = null
+      if (event.touches.length !== 1 || longPressMoved(point.clientX - this.press.x, point.clientY - this.press.y)) {
+        this.cancelPress()
       }
     },
     onTouchEnd() {
-      clearTimeout(this.press?.timer)
-      this.press = null
+      this.cancelPress()
       if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
+    },
+    cancelPress() {
+      clearTimeout(this.pressTimer)
+      this.pressTimer = null
+      this.pressToken++
+      this.press = null
     },
     onContextMenu(event) {
       if (this.selectMode) return

@@ -135,8 +135,15 @@ export default {
       }
       const task = this.tasks.find((item) => item.id === movedId)
       const anchors = crossMoveAnchors(column, index)
+      // The list changed during the drag (someone else moved the card, or a neighbour left): this drop was made on a
+      // board that no longer exists, so it is dropped instead of undoing their change.
+      const live = (id) => this.tasks.find((item) => item.id === id)
+      const stale =
+        !task ||
+        task.status !== fromStatus ||
+        [anchors.beforeId, anchors.afterId].some((id) => id && live(id)?.status !== toStatus)
       this.layout()
-      if (task) this.$emit('move', task, toStatus, anchors)
+      if (!stale) this.$emit('move', task, toStatus, anchors)
     },
   },
 }

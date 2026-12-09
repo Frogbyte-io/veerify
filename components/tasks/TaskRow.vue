@@ -11,8 +11,8 @@
         class="flex items-center gap-2 bg-success px-4 text-sm font-medium text-success-foreground"
         :style="{ width: `${offset}px` }"
       >
-        <Icon :name="task.status === 'done' ? 'lucide:rotate-ccw' : 'lucide:check'" class="h-4 w-4 shrink-0" />
-        <span class="truncate">{{ task.status === 'done' ? 'Reopen' : 'Done' }}</span>
+        <Icon name="lucide:check" class="h-4 w-4 shrink-0" />
+        <span class="truncate">Done</span>
       </div>
       <div v-else class="ml-auto flex items-center justify-end bg-destructive" :style="{ width: `${-offset}px` }">
         <button
@@ -42,7 +42,7 @@
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
       @touchend="onTouchEnd"
-      @touchcancel="reset"
+      @touchcancel="cancelGesture"
       @contextmenu="onContextMenu"
       @click.capture="onClickCapture"
       @click="selectMode && $emit('select', task)"
@@ -120,7 +120,7 @@ import {
 import { shortAge } from '~/lib/tasks-view'
 
 /**
- * One task row of a list. Touch only: swipe right ticks it done (or reopens it), swipe left past 60 % deletes it and
+ * One task row of a list. Touch only: swipe right marks it done (a Done task stays Done), swipe left past 60 % deletes it and
  * a shorter swipe leaves its Delete button showing; a long press (or "…", or a right-click) asks for the action
  * sheet. A swipe locks to one axis after 10 px, so vertical scrolling is never taken over. The checkbox and the "…"
  * menu do the same things for pointers and keyboards.
@@ -138,7 +138,7 @@ export default {
     testid: { type: String, default: '' },
     linkTestid: { type: String, default: '' },
   },
-  emits: ['toggle-done', 'select', 'actions', 'delete'],
+  emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
   data() {
     return {
       offset: 0,
@@ -178,9 +178,13 @@ export default {
     },
     onTouchStart(event) {
       this.swallowClick = false
-      if (event.touches.length !== 1) return
+      // A second finger cancels the gesture: nothing a two-finger touch ends in is committed.
+      if (event.touches.length !== 1) {
+        if (this.touch) this.cancelGesture()
+        return
+      }
       const point = event.touches[0]
-      this.touch = { x: point.clientX, y: point.clientY, axis: null, start: this.offset }
+      this.touch = { id: point.identifier, x: point.clientX, y: point.clientY, axis: null, start: this.offset }
       this.sliding = false
       clearTimeout(this.pressTimer)
       if (this.selectMode) return
@@ -194,7 +198,11 @@ export default {
     },
     onTouchMove(event) {
       if (!this.touch) return
-      const point = event.touches[0]
+      const point = [...event.touches].find((item) => item.identifier === this.touch.id)
+      if (!point || event.touches.length !== 1) {
+        this.cancelGesture()
+        return
+      }
       const dx = point.clientX - this.touch.x
       const dy = point.clientY - this.touch.y
       if (this.pressTimer && longPressMoved(dx, dy)) {
@@ -206,7 +214,14 @@ export default {
       if (this.touch.axis !== 'x' || this.selectMode) return
       this.offset = swipeOffset(this.touch.start + dx, this.width())
     },
-    onTouchEnd() {
+    onTouchEnd(event) {
+      // Only the finger that started the gesture ends it.
+      if (
+        this.touch &&
+        !(event?.changedTouches ? [...event.changedTouches] : []).some((item) => item.identifier === this.touch.id)
+      ) {
+        return
+      }
       if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
       clearTimeout(this.pressTimer)
       this.pressTimer = null
@@ -224,7 +239,8 @@ export default {
       this.animate()
       if (outcome === 'done') {
         this.offset = 0
-        this.$emit('toggle-done', this.task)
+        // Always Done (a Done task stays Done); reopening is the checkbox's job.
+        this.$emit('done', this.task)
       } else if (outcome === 'delete') {
         this.commitDelete()
       } else if (outcome === 'reveal') {
@@ -239,6 +255,13 @@ export default {
       this.$emit('delete', this.task)
       // The row leaves the list; if the delete is refused it comes back closed.
       setTimeout(() => this.reset(), 250)
+    },
+    /** Drops the gesture in progress without doing anything; the row slides back. */
+    cancelGesture() {
+      clearTimeout(this.pressTimer)
+      this.pressTimer = null
+      this.touch = null
+      this.close()
     },
     close() {
       this.animate()

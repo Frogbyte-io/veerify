@@ -318,11 +318,12 @@
                     <th class="px-4 py-2 font-medium">Epic</th>
                     <th class="px-4 py-2 font-medium">Assignees</th>
                   </template>
+                  <th class="w-10 px-2 py-2"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="!sortedTasks.length">
-                  <td :colspan="isPersonal ? 8 : 10" class="px-4 py-10 text-center text-muted-foreground">
+                  <td :colspan="isPersonal ? 9 : 11" class="px-4 py-10 text-center text-muted-foreground">
                     {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                   </td>
                 </tr>
@@ -338,6 +339,7 @@
                   @click.capture="selectMode && $event.target?.closest?.('a') && $event.preventDefault()"
                   @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
                   @keydown.enter.self="openTask(task)"
+                  @contextmenu.prevent="!selectMode && openTaskActions(task)"
                 >
                   <td class="px-4 py-2">
                     <span class="inline-flex items-center gap-3">
@@ -371,6 +373,18 @@
                     <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
                     <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
                   </template>
+                  <td class="w-10 px-2 py-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="h-7 w-7 text-muted-foreground"
+                      :aria-label="`Actions for ${task.key}`"
+                      :data-testid="`tasks-list-actions-${task.key}`"
+                      @click.stop="openTaskActions(task)"
+                    >
+                      <Icon name="lucide:ellipsis" class="h-4 w-4" />
+                    </Button>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -393,6 +407,7 @@
                 @select="toggleTaskSelected"
                 @actions="openTaskActions"
                 @delete="deleteTasks([$event])"
+                @done="markTasksDone([$event])"
               />
             </ul>
           </CardContent>

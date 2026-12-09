@@ -140,6 +140,7 @@
           @select="toggleTaskSelected"
           @actions="openTaskActions"
           @delete="deleteTasks([$event])"
+          @done="markTasksDone([$event])"
         />
         <div v-if="hasMore" class="flex justify-center">
           <Button variant="outline" :disabled="loadingMore" data-testid="tasks-all-more" @click="loadMore">
@@ -302,6 +303,8 @@ export default {
       // A list of every task, Done included (board retention is for the board).
       const params = { limit: String(limit), offset: String(offset) }
       for (const name of ['assignee', 'type', 'priority']) if (this.filters[name]) params[name] = this.filters[name]
+      // The board leaves out Done tasks past each project's retention, like a project board.
+      if (this.filters.layout === 'board') params.board = '1'
       return { ...params, ...dueParams(this.filters.due) }
     },
 
