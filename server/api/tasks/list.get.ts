@@ -67,7 +67,7 @@
  *         name: offset
  *         schema: { type: integer, minimum: 0, default: 0 }
  *     responses:
- *       200: { description: "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
+ *       200: { description: "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       403: { description: "`project` is not a project the caller can open with Tasks on" }
@@ -126,5 +126,5 @@ export default defineEventHandler(async (event) => {
     // The caller's personal tasks, as the project filter and the task rows name them.
     { id: PERSONAL_SPACE, name: 'Personal', key: PERSONAL_TASK_KEY, isWorkspace: false, isPersonal: true },
   ]
-  return createSuccessResponse({ tasks, projects, ...(people ? { people } : {}), hasMore })
+  return createSuccessResponse({ organizationId, tasks, projects, ...(people ? { people } : {}), hasMore })
 })

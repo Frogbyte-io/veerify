@@ -6,7 +6,7 @@ import { db } from '../../server/database/drizzle'
 import { member, user } from '../../server/database/schema/auth'
 import { product, project } from '../../server/database/schema/feedback'
 import { taskProjectSettings } from '../../server/database/schema/tasks'
-import { createPersonalTask, createTask, updateTask } from '../../server/services/tasks/tasks'
+import { createPersonalTask, createTask, listTaskProjectRefs, updateTask } from '../../server/services/tasks/tasks'
 import { createTaskComment } from '../../server/services/tasks/comments'
 import { transferBetweenProjects, transferToProject } from '../../server/services/tasks/transfer'
 import {
@@ -166,5 +166,15 @@ describe('No project, the hidden workspace project (real Postgres)', () => {
     ).toBe(404)
     expect(await statusOf(() => requireGithubConnectableProject(ws))).toBe(400)
     expect(await statusOf(() => requireGithubConnectableProject({ ...f.proj, kind: 'standard' }))).toBe(200)
+  })
+
+  it('project refs (the Move dialog list) mark it and call it No project', async () => {
+    const ws = (await getWorkspaceProject(f.orgId))!
+    const refs = await listTaskProjectRefs([f.proj.id, ws.id])
+    expect(refs.map((ref) => [ref.id, ref.isWorkspace])).toEqual([
+      [f.proj.id, false],
+      [ws.id, true],
+    ])
+    expect(refs[1]!.name).toBe('No project')
   })
 })

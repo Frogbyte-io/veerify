@@ -8,6 +8,8 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  chooseTaskChip,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -83,7 +85,7 @@ test('due dates on cards and in the list, the due filter and quick-create with a
   keys.later = (await createTask(page.request, { title: `Later ${RUN}`, dueDate: day(30), ...mine })).key
   keys.undated = (await createTask(page.request, { title: `Undated ${RUN}`, ...mine })).key
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   const overdueDue = page.getByTestId(`task-card-${keys.overdue}`).getByTestId('task-due')
   await expect(overdueDue).toHaveAttribute('data-tone', 'overdue', { timeout: PAGE_LOAD })
   await expect(overdueDue).toHaveClass(/text-red-600/)
@@ -110,38 +112,37 @@ test('due dates on cards and in the list, the due filter and quick-create with a
   )
 
   // The due filter, kept in the URL.
-  await page.getByTestId('tasks-filter-due').selectOption('overdue')
+  await chooseTaskChip(page, 'due', 'Overdue')
   await expect(page).toHaveURL(/due=overdue/)
   await expect(page.getByTestId(`task-card-${keys.overdue}`)).toBeVisible()
   await expect(page.getByTestId(`task-card-${quick.key}`)).toBeVisible()
   await expect(page.getByTestId(`task-card-${keys.today}`)).toHaveCount(0)
   await expect(page.getByTestId(`task-card-${keys.undated}`)).toHaveCount(0)
-  await page.getByTestId('tasks-filter-due').selectOption('none')
+  await chooseTaskChip(page, 'due', 'No due date')
   await expect(page.getByTestId(`task-card-${keys.undated}`)).toBeVisible()
   await expect(page.getByTestId(`task-card-${keys.overdue}`)).toHaveCount(0)
-  await page.getByTestId('tasks-filter-clear').click()
+  await chooseTaskChip(page, 'due', 'Any due date')
   await expect(page).not.toHaveURL(/due=/)
 
-  // The list has a Due column that sorts, undated tasks last.
-  await page.getByTestId('tasks-view-list').click()
-  await expect(page.getByTestId(`tasks-list-row-${keys.overdue}`)).toBeVisible()
-  await page.getByTestId('tasks-sort-dueDate').click()
-  const rows = page.locator('[data-testid^="tasks-list-row-"]')
+  // The list sorts by due date, undated tasks last.
+  await page.getByTestId('tasks-layout-list').click()
+  await expect(page.getByTestId(`task-row-${keys.overdue}`)).toBeVisible()
+  await chooseTaskChip(page, 'sort', 'Due date')
+  await expect(page).toHaveURL(/sort=due/)
+  const rows = page.locator('li[data-testid^="task-row-"]')
   await expect(rows).toHaveCount(5)
   const order = async () =>
     (await rows.evaluateAll((elements) => elements.map((el) => el.getAttribute('data-testid')))).map((id) =>
-      (id || '').replace('tasks-list-row-', '')
+      (id || '').replace('task-row-', '')
     )
   await expect.poll(order).toEqual([keys.overdue, quick.key, keys.today, keys.later, keys.undated])
-  await page.getByTestId('tasks-sort-dueDate').click()
-  await expect.poll(order).toEqual([keys.later, keys.today, quick.key, keys.overdue, keys.undated])
 })
 
 test('My tasks filters by due date and groups by it', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks/mine?project=${projectId}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${keys.overdue}`)).toBeVisible({ timeout: PAGE_LOAD })
-  await page.getByTestId('my-tasks-group').selectOption('due')
+  await chooseTaskChip(page, 'group', 'Due date')
   await expect(page).toHaveURL(/group=due/)
   await expect(page.getByTestId('task-group-overdue').getByTestId(`task-row-${keys.overdue}`)).toBeVisible()
   await expect(page.getByTestId('task-group-today').getByTestId(`task-row-${keys.today}`)).toBeVisible()
@@ -157,7 +158,7 @@ test('My tasks filters by due date and groups by it', async ({ page }) => {
     'task-group-none',
   ])
 
-  await page.getByTestId('my-tasks-filter-due').selectOption('today')
+  await chooseTaskChip(page, 'due', 'Due today')
   await expect(page).toHaveURL(/due=today/)
   await expect(page.getByTestId(`task-row-${keys.today}`)).toBeVisible()
   await expect(page.getByTestId(`task-row-${keys.overdue}`)).toHaveCount(0)

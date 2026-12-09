@@ -1,6 +1,6 @@
 {
-  "id": "40a2dce8-c176-43f7-bf43-1f7f3effdb02",
-  "prevId": "2301ac41-e669-4724-8a98-87e6bb33f13d",
+  "id": "373d38e3-f7e7-480d-944e-f4cc52a699a2",
+  "prevId": "4dee77ba-876d-4d5c-bc14-d8eebabced4c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -18525,12 +18525,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "scope": {
-          "name": "scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "owner_user_id": {
           "name": "owner_user_id",
           "type": "text",
@@ -18576,8 +18570,8 @@
         }
       },
       "indexes": {
-        "task_view_tabs_idx": {
-          "name": "task_view_tabs_idx",
+        "task_view_list_idx": {
+          "name": "task_view_list_idx",
           "columns": [
             {
               "expression": "organization_id",
@@ -18586,13 +18580,7 @@
               "nulls": "last"
             },
             {
-              "expression": "scope",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "project_id",
+              "expression": "position",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -18649,17 +18637,9 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "task_view_scope_check": {
-          "name": "task_view_scope_check",
-          "value": "\"task_view\".\"scope\" in ('project','all','mine')"
-        },
         "task_view_visibility_check": {
           "name": "task_view_visibility_check",
           "value": "\"task_view\".\"visibility\" in ('private','workspace')"
-        },
-        "task_view_project_check": {
-          "name": "task_view_project_check",
-          "value": "(\"task_view\".\"scope\" = 'project') = (\"task_view\".\"project_id\" is not null)"
         }
       },
       "isRLSEnabled": false
@@ -19181,32 +19161,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "sync_direction": {
-          "name": "sync_direction",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'both'"
-        },
-        "direction_revision": {
-          "name": "direction_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "default_type": {
-          "name": "default_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "default_priority": {
-          "name": "default_priority",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "content_shared_by_user_id": {
           "name": "content_shared_by_user_id",
           "type": "text",
@@ -19364,12 +19318,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "github_repo_connection_direction_check": {
-          "name": "github_repo_connection_direction_check",
-          "value": "\"github_repo_connection\".\"sync_direction\" in ('both','from_github')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.github_sync_op": {
@@ -19443,12 +19392,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "direction_revision": {
-          "name": "direction_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         },
         "last_error": {
           "name": "last_error",
@@ -19724,12 +19667,6 @@
         "post_attempt_id": {
           "name": "post_attempt_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "one_way_changed_at": {
-          "name": "one_way_changed_at",
-          "type": "timestamp",
           "primaryKey": false,
           "notNull": false
         },

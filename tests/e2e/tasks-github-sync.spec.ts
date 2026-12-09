@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
+import { openProjectTasks } from './helpers/tasks-user'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { and, eq, inArray } from 'drizzle-orm'
 import { account } from '../../server/database/schema/auth'
@@ -205,8 +206,8 @@ test('connected repositories start without auto-import; turned on, assigned issu
   await deliver(page.request, 'issues', { action: 'opened', issue: opened, repository: repo.web, sender })
   const key = await taskKeyOf(opened.node_id)
   expect(key).not.toBeNull()
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  const backlogCard = page.getByTestId('tasks-column-backlog').getByTestId(`task-card-${key}`)
+  await openProjectTasks(page, projectId)
+  const backlogCard = page.getByTestId('task-cross-column-backlog').getByTestId(`task-card-${key}`)
   await expect(backlogCard).toBeVisible({ timeout: 90_000 })
   await expect(backlogCard.getByTestId('task-github-number')).toContainText(`#${opened.number}`)
 
@@ -223,7 +224,7 @@ test('connected repositories start without auto-import; turned on, assigned issu
     sender,
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-column-done').getByTestId(`task-card-${key}`)).toBeVisible({
+  await expect(page.getByTestId('task-cross-column-done').getByTestId(`task-card-${key}`)).toBeVisible({
     timeout: 90_000,
   })
 
@@ -243,7 +244,7 @@ test('connected repositories start without auto-import; turned on, assigned issu
   await deliver(page.request, 'issues', { action: 'opened', issue: doomed, repository: repo.web, sender })
   await deliver(page.request, 'issues', { action: 'deleted', issue: doomed, repository: repo.web, sender })
   const doomedKey = await taskKeyOf(doomed.node_id)
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(page.getByTestId(`task-card-${doomedKey}`).getByTestId('task-github-badge-broken')).toHaveText(
     'Issue deleted',
     { timeout: 90_000 }

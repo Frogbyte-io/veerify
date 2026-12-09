@@ -433,7 +433,7 @@ decides that the sections above left open:
   stopped there ends and undoes what it marked (push marker; a first-attempt comment delete's mirror). One-way merges
   use the stored snapshot. Residual accepted: a write already sent when one-way is saved can land.
 - **Comment ops carry the connection's `direction_revision`** (bumped by every direction change; coalescing keeps a
-  stamped value; ops from before `0101` get 0 in `0102`) and end unsent when it changed. One direction decision marks a
+  stamped value; ops from before `0105` get 0 in `0106`) and end unsent when it changed. One direction decision marks a
   mirror `deleting` and queues its delete; in one-way nothing is marked.
 - **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0101`): set by a real change of text or
   visibility in one-way, cleared by one in two-way. Switching back queues a sync for mirrors left `pending` or

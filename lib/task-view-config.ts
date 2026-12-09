@@ -12,6 +12,16 @@ import { DUE_FILTERS } from '~/lib/task-due'
 import { TIMELINE_SCALES } from '~/lib/task-timeline'
 import { PERSONAL_SPACE, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
+export const TASK_VIEW_VISIBILITIES = ['private', 'workspace'] as const
+export type TaskViewVisibility = (typeof TASK_VIEW_VISIBILITIES)[number]
+
+export const TASK_VIEW_VISIBILITY_LABELS: Record<TaskViewVisibility, string> = {
+  private: 'Only me',
+  workspace: 'Everyone in the workspace',
+}
+
+export const TASK_VIEW_NAME_MAX = 60
+
 export const VIEW_LAYOUTS = ['list', 'board', 'people', 'timeline'] as const
 export type ViewLayout = (typeof VIEW_LAYOUTS)[number]
 

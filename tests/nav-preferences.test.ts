@@ -19,6 +19,8 @@ function groupsFor(modules: Partial<ModuleSettings> = {}) {
     modules: { ...DEFAULT_PROJECT_MODULES, ...modules },
     productCount: 1,
     isProjectAdmin: true,
+    // Tasks is one item under You (Stage 11), shown when Tasks is on somewhere.
+    tasksAnywhere: Boolean(modules.tasksEnabled),
   })
 }
 
@@ -102,7 +104,7 @@ describe('chosen mobile tabs', () => {
     const groups = groupsFor({ tasksEnabled: true })
     const more = moreNavGroups(groups, pickMobileTabs(groups, ['/tasks']))
     expect(urls(more.find((g) => g.id === 'project')!.items)).toContain('/dashboard')
-    expect(urls(more.find((g) => g.id === 'project')!.items)).not.toContain('/tasks')
+    expect(urls(more.find((g) => g.id === 'you')!.items)).not.toContain('/tasks')
   })
 })
 

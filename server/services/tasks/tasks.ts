@@ -67,6 +67,7 @@ import {
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
 import { isProjectEpic } from './epics'
+import { WORKSPACE_PROJECT_NAME } from './workspace-project'
 import { addTaskFollowers } from './followers'
 import { createNextOccurrence } from './recurrence'
 import { linkTaskFeedback } from './feedback-links'
@@ -1095,6 +1096,8 @@ export type TaskProjectRef = {
   key: string | null
   organizationId: string
   organizationName: string
+  /** The workspace's No project (Stage 11). */
+  isWorkspace: boolean
 }
 
 /** Refs for the given projects, in the given order, in one query. */
@@ -1107,11 +1110,17 @@ export async function listTaskProjectRefs(projectIds: string[]): Promise<TaskPro
       key: taskProjectSettings.key,
       organizationId: project.organizationId,
       organizationName: organization.name,
+      kind: project.kind,
     })
     .from(project)
     .innerJoin(organization, eq(organization.id, project.organizationId))
     .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, project.id))
     .where(inArray(project.id, projectIds))
-  const byId = new Map(rows.map((row) => [row.id, row]))
+  const byId = new Map(
+    rows.map(({ kind, ...row }) => [
+      row.id,
+      { ...row, name: kind === 'workspace' ? WORKSPACE_PROJECT_NAME : row.name, isWorkspace: kind === 'workspace' },
+    ])
+  )
   return projectIds.map((id) => byId.get(id)).filter((row): row is TaskProjectRef => Boolean(row))
 }
