@@ -18983,6 +18983,47 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/images/{imageId}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "An image of a task's description",
+      "description": "The image's bytes, for whoever can open its task now (project access with Tasks on, or the owner of a personal task); its access follows the task when it moves. 404 for anyone else, and once the task is deleted. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "imageId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The image (PNG",
+          "JPEG": null,
+          "WebP or GIF)": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Image not found"
+        }
+      }
+    }
+  },
   "/api/tasks/list": {
     "get": {
       "tags": [
@@ -19164,7 +19205,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
+          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
         },
         "400": {
           "description": "Invalid query parameters"
@@ -19774,6 +19815,14 @@ export const openapiPaths = {
         },
         {
           "in": "header",
+          "name": "X-Veerify-Save-Deadline",
+          "schema": {
+            "type": "integer",
+            "description": "The latest moment (ms since epoch, server clock) the client still waits for this save; with X-Veerify-Save-Timeout the earlier one applies"
+          }
+        },
+        {
+          "in": "header",
           "name": "X-Veerify-Save-Timeout",
           "schema": {
             "type": "integer",
@@ -19854,6 +19903,15 @@ export const openapiPaths = {
                   "maxItems": 20,
                   "uniqueItems": true,
                   "description": "Unassigns these people from the current set (not with assigneeIds)"
+                },
+                "appendToDescription": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "A line added at the end of the description as it is when the write runs (not with description)"
+                },
+                "expectAssigned": {
+                  "type": "string",
+                  "description": "Applies only if this user is assigned now (`none`: only if nobody is); else 409 ASSIGNEES_CHANGED. For moves between assignees decided on what was shown"
                 },
                 "labelIds": {
                   "type": "array",
@@ -19959,7 +20017,7 @@ export const openapiPaths = {
           "description": "Project or task not found"
         },
         "409": {
-          "description": "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied"
+          "description": "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied; `ASSIGNEES_CHANGED`: `expectAssigned` no longer holds"
         }
       }
     }
@@ -20858,6 +20916,106 @@ export const openapiPaths = {
         },
         "503": {
           "description": "The GitHub App is not configured"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/images": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Upload an image for a task's description",
+      "description": "Stores an image for the task and returns its URL and the markdown to put in the description (`![name](/api/tasks/images/<id>)`). Send the image bytes as the request body with its `Content-Type` (PNG, JPEG, WebP or GIF, at most 10 MB) and its file name in `name`. The bytes must match the type; metadata is removed. Anyone who can open the task may upload (project access with Tasks on, or the owner of a personal task: `projectId` = `personal`). Rate limited to 30 uploads per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "uploadTaskImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "query",
+          "name": "name",
+          "schema": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "The image's file name (default: image)"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "image/png": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/jpeg": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/webp": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/gif": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ id, url, markdown, fileName, contentType, sizeBytes, width, height }`"
+        },
+        "400": {
+          "description": "Not an image of an allowed type, or the bytes do not match it"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Task not found"
+        },
+        "413": {
+          "description": "Larger than 10 MB"
+        },
+        "429": {
+          "description": "Too many uploads"
         }
       }
     }
@@ -22900,6 +23058,72 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Task not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/title-suggestion": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggest a task title from a description",
+      "description": "Writes a short title for a new task from its description with the workspace's own AI key and monthly budget (Workspace settings → AI keys). When the workspace has no usable key, its budget is reached, the provider fails or does not answer within 3 seconds, the title is the description's first sentence instead (`source: description`), so there is always an answer. The description is sent to the provider and is not stored or logged. `projectId` is the project the task is being made in (the caller must open it with Tasks on; its workspace's key is used); without it, or for `personal` / `none`, the active workspace (or `organizationId`, a workspace the caller is a member of). Rate limited to 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "suggestTaskTitle",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "description"
+              ],
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000
+                },
+                "projectId": {
+                  "type": "string",
+                  "description": "The project the task is made in, or personal / none"
+                },
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ title, source }`; `source` is `ai` or `description` (the first sentence)"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project or workspace",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many suggestions"
         }
       }
     }

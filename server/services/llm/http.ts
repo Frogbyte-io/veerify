@@ -78,6 +78,8 @@ export async function requestJson(req: JsonRequest): Promise<unknown> {
       headers: req.body === undefined ? req.headers : { ...req.headers, 'content-type': 'application/json' },
       body: req.body === undefined ? undefined : JSON.stringify(req.body),
       signal,
+      // Requests carry the workspace's key: never follow a redirect with it.
+      redirect: 'error',
     })
   } catch (err) {
     if (signal.aborted) {

@@ -158,6 +158,10 @@ export const updateTaskSchema = createTaskObject
     feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
     ...labelDelta,
     ...assigneeDelta,
+    // A move between People board columns: the person it moves from (or `none`) must still be assigned (or nobody).
+    expectAssigned: z.string().trim().min(1).max(200).optional(),
+    // A line added at the end of the description as it is when the write runs (an image uploaded after leaving).
+    appendToDescription: z.string().trim().min(1).max(2_000).optional(),
   })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
@@ -171,7 +175,11 @@ export const updateTaskSchema = createTaskObject
 export const updatePersonalTaskSchema = createTaskObject
   .omit({ inboxConversationId: true })
   .partial()
-  .extend({ ...labelDelta, ...assigneeDelta })
+  .extend({
+    ...labelDelta,
+    ...assigneeDelta,
+    appendToDescription: z.string().trim().min(1).max(2_000).optional(),
+  })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
   .superRefine(labelsOneWay)
@@ -548,3 +556,13 @@ export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
 export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
 export type CreateTaskViewInput = z.infer<typeof createTaskViewSchema>
 export type UpdateTaskViewInput = z.infer<typeof updateTaskViewSchema>
+
+/**
+ * `POST /api/tasks/title-suggestion`: the description to title, and where the task is being made (a project id, or
+ * none / `personal` / `none` for the page's workspace, `organizationId` naming it when the page shows another).
+ */
+export const taskTitleSuggestionSchema = z.object({
+  description: z.string().trim().min(1).max(50_000),
+  projectId: z.string().trim().min(1).max(200).optional(),
+  organizationId: pageWorkspace,
+})

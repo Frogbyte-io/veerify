@@ -1,1 +1,0 @@
-ALTER TABLE "conversation_message" ADD COLUMN "ingested_backfill" boolean DEFAULT true NOT NULL;

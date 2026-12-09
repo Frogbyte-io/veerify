@@ -129,3 +129,48 @@ export function rememberGithubConnection(projectId: string, usable: TaskGithubCo
   }
   return picked ?? usable[0]?.id ?? ''
 }
+
+/** The import route's limit: issues imported at once. */
+export const GITHUB_IMPORT_MAX = 50
+
+/**
+ * Select-all of the issue picker, over the issues listed now (the current filter and search): `all` when every
+ * importable listed issue that fits under `max` is picked, `some` when only part, `none` otherwise.
+ */
+export function importSelectionState(
+  issues: readonly { number: number; status: string }[],
+  selected: readonly number[],
+  max = GITHUB_IMPORT_MAX
+): 'all' | 'some' | 'none' {
+  const importable = issues.filter((issue) => issue.status === 'importable').map((issue) => issue.number)
+  const picked = importable.filter((number) => selected.includes(number))
+  if (!picked.length) return 'none'
+  return picked.length >= Math.min(importable.length, max) ? 'all' : 'some'
+}
+
+/**
+ * The selection after select-all is toggled: picks the listed importable issues in order (keeping earlier picks) up
+ * to `max`, or, when they are all picked already, clears the listed ones.
+ */
+export function toggleImportSelection(
+  issues: readonly { number: number; status: string }[],
+  selected: readonly number[],
+  max = GITHUB_IMPORT_MAX
+): number[] {
+  const importable = issues.filter((issue) => issue.status === 'importable').map((issue) => issue.number)
+  if (allImportablePicked(issues, selected, max)) return selected.filter((number) => !importable.includes(number))
+  const next = [...selected]
+  for (const number of importable) {
+    if (next.length >= max) break
+    if (!next.includes(number)) next.push(number)
+  }
+  return next
+}
+
+function allImportablePicked(
+  issues: readonly { number: number; status: string }[],
+  selected: readonly number[],
+  max: number
+) {
+  return importSelectionState(issues, selected, max) === 'all'
+}

@@ -48,7 +48,8 @@ services:
         sleep 1;
       done;
       mc mb --ignore-existing local/veerify-assets;
-      mc anonymous set download local/veerify-assets;
+      mc anonymous set none local/veerify-assets;
+      mc anonymous set download local/veerify-assets/projects;
       "
 
 volumes:

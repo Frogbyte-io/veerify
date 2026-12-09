@@ -140,6 +140,7 @@ CREATE TABLE "oauth_token" (
 );
 --> statement-breakpoint
 ALTER TABLE "conversation_message" ADD COLUMN "ingested_at" timestamp (3) DEFAULT now() NOT NULL;--> statement-breakpoint
+ALTER TABLE "conversation_message" ADD COLUMN "ingested_backfill" boolean DEFAULT true NOT NULL;--> statement-breakpoint
 ALTER TABLE "agent_handoff" ADD CONSTRAINT "agent_handoff_task_id_task_id_fk" FOREIGN KEY ("task_id") REFERENCES "public"."task"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_handoff" ADD CONSTRAINT "agent_handoff_project_id_project_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."project"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_handoff" ADD CONSTRAINT "agent_handoff_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint

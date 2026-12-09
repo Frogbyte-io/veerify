@@ -77,6 +77,8 @@ describe('checkOwnershipTxt', () => {
   it('fake mode is ignored in production', async () => {
     vi.stubEnv('SUPPORT_SENDING_DOMAIN_PROVIDER', 'fake')
     vi.stubEnv('NODE_ENV', 'production')
+    // A deployed server's own URL (a local build on localhost may use the fake on purpose).
+    vi.stubEnv('BETTER_AUTH_URL', 'https://app.example.com')
     const resolveTxt = vi.fn(async () => {
       throw dnsError('ENOTFOUND')
     })

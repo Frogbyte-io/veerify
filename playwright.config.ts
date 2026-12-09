@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 import { E2E_GITHUB } from './tests/e2e/helpers/github-app'
+import { FAKE_LLM } from './tests/e2e/helpers/fake-llm'
 
 const PORT = Number(process.env.PLAYWRIGHT_PORT || 4173)
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${PORT}`
@@ -93,6 +94,8 @@ export default defineConfig({
           // Compiles the bypass into the server `yarn build` / `yarn dev` makes here (nuxt.config.ts nitro.replace).
           E2E_AUTH_RATE_LIMIT_BYPASS_BUILD: '1',
           ...e2eGithubApp,
+          // Workspace AI keys talk to a local fake (tests/e2e/helpers/fake-llm.ts), never a real provider.
+          ANTHROPIC_API_BASE_URL: FAKE_LLM.url,
         },
       },
   projects: [

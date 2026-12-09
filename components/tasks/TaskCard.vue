@@ -85,6 +85,8 @@
         >
           <Icon name="lucide:ellipsis" class="h-4 w-4" />
         </Button>
+        <!-- More buttons from the board that shows the card (the People board's Assign). -->
+        <slot name="actions" />
         <TaskAssignees v-if="task.assignees.length" :assignees="task.assignees" />
       </div>
     </div>

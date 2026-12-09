@@ -131,6 +131,8 @@ export default {
     changed: { type: Boolean, default: false },
     /** The workspace the page shows: views are written there even if another tab switched workspace. */
     organizationId: { type: String, default: '' },
+    /** Bumped by the page when it starts switching workspace: answers of earlier writes are dropped. */
+    workspaceGeneration: { type: Number, default: 0 },
   },
   emits: ['update:open', 'builtin-saved', 'saved', 'deleted'],
   data() {
@@ -187,11 +189,24 @@ export default {
     config() {
       return viewConfigFromState(this.state)
     },
+    /**
+     * Whether the page still shows the workspace a write was made in, and has not started switching since (the
+     * generation moves first, before the new workspace's views or list arrive): else its answer must not touch it.
+     */
+    stillShows(request) {
+      if (request.generation !== this.workspaceGeneration) return false
+      return !request.workspace || !this.organizationId || this.organizationId === request.workspace
+    },
+    /** Emits a write's answer only to a page still showing the workspace it was made in. */
+    emitFor(request, ...args) {
+      if (this.stillShows(request)) this.$emit(...args)
+    },
     async run(action, fallback) {
       this.busy = true
       this.error = ''
+      const request = { workspace: this.openedFor || this.organizationId, generation: this.workspaceGeneration }
       try {
-        await action()
+        await action(request)
         this.$emit('update:open', false)
       } catch (err) {
         this.error = apiErrorMessage(err, fallback)
@@ -205,52 +220,52 @@ export default {
       return organizationId ? { organizationId } : {}
     },
     saveBuiltin(target) {
-      return this.run(async () => {
+      return this.run(async (request) => {
         const response = await $fetch(`/api/tasks/views/builtin/${this.builtin.key}`, {
           method: 'PUT',
           body: { config: this.config(), target, ...this.workspaceField() },
         })
-        this.$emit('builtin-saved', response.data)
+        this.emitFor(request, 'builtin-saved', response.data)
         toast.success(target === 'workspace' ? 'Saved as the workspace default' : 'Saved for you')
       }, 'Could not save the view')
     },
     resetBuiltin(target) {
-      return this.run(async () => {
+      return this.run(async (request) => {
         const response = await $fetch(`/api/tasks/views/builtin/${this.builtin.key}`, {
           method: 'DELETE',
           query: { target, ...this.workspaceField() },
         })
-        this.$emit('builtin-saved', response.data)
+        this.emitFor(request, 'builtin-saved', response.data)
       }, 'Could not reset the view')
     },
     saveChanges() {
-      return this.run(async () => {
+      return this.run(async (request) => {
         const response = await $fetch(`/api/tasks/views/${this.view.id}`, {
           method: 'PATCH',
           body: { config: this.config() },
         })
-        this.$emit('saved', response.data)
+        this.emitFor(request, 'saved', response.data)
         toast.success('View saved')
       }, 'Could not save the view')
     },
     saveDetails() {
-      return this.run(async () => {
+      return this.run(async (request) => {
         const response = await $fetch(`/api/tasks/views/${this.view.id}`, {
           method: 'PATCH',
           body: { name: this.rename.trim(), visibility: this.renameShared ? 'workspace' : 'private' },
         })
-        this.$emit('saved', response.data, { open: false })
+        this.emitFor(request, 'saved', response.data, { open: false })
       }, 'Could not rename the view')
     },
     remove() {
-      return this.run(async () => {
+      return this.run(async (request) => {
         await $fetch(`/api/tasks/views/${this.view.id}`, { method: 'DELETE' })
-        this.$emit('deleted', this.view.id)
+        this.emitFor(request, 'deleted', this.view.id)
       }, 'Could not delete the view')
     },
     create() {
       if (!this.name.trim()) return
-      return this.run(async () => {
+      return this.run(async (request) => {
         const response = await $fetch('/api/tasks/views', {
           method: 'POST',
           body: {
@@ -260,7 +275,7 @@ export default {
             ...this.workspaceField(),
           },
         })
-        this.$emit('saved', response.data)
+        this.emitFor(request, 'saved', response.data)
         toast.success('View saved')
       }, 'Could not save the view')
     },

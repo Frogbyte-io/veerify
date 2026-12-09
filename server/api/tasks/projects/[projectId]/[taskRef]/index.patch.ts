@@ -28,6 +28,9 @@
  *         required: true
  *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
  *       - in: header
+ *         name: X-Veerify-Save-Deadline
+ *         schema: { type: integer, description: "The latest moment (ms since epoch, server clock) the client still waits for this save; with X-Veerify-Save-Timeout the earlier one applies" }
+ *       - in: header
  *         name: X-Veerify-Save-Timeout
  *         schema: { type: integer, minimum: 1000, maximum: 120000, description: "How long (ms) the client waits for this save. A save that only gets the task's lock after that (minus 2 s) is refused with 409 SAVE_EXPIRED, so a save the client gave up never lands after a newer one" }
  *     requestBody:
@@ -46,6 +49,8 @@
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays" }
  *               removeAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Unassigns these people from the current set (not with assigneeIds)" }
+ *               appendToDescription: { type: string, maxLength: 2000, description: "A line added at the end of the description as it is when the write runs (not with description)" }
+ *               expectAssigned: { type: string, description: "Applies only if this user is assigned now (`none`: only if nobody is); else 409 ASSIGNEES_CHANGED. For moves between assignees decided on what was shown" }
  *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400" }
  *               addLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay" }
  *               removeLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Removes these labels from the task's current set (not with labelIds)" }
@@ -68,9 +73,10 @@
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
- *       409: { description: "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied" }
+ *       409: { description: "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied; `ASSIGNEES_CHANGED`: `expectAssigned` no longer holds" }
  */
 import { getTask, updateTask } from '~/server/services/tasks/tasks'
+import { saveDeadline } from '~/server/utils/task-save-deadline'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTaskSpace } from '~/server/utils/task-access'
 import { updatePersonalTaskSchema, updateTaskSchema } from '~/server/utils/task-input'
@@ -83,20 +89,8 @@ import {
 } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
-/**
- * `X-Veerify-Save-Timeout`: how long (ms) the client waits for this save. Measured from when the request arrives, minus
- * a margin; a save that only gets the task lock after that is refused, since the client gave it up already.
- */
-function saveDeadline(event: { node?: { req?: { headers?: Record<string, unknown> } } }): number | undefined {
-  const value = Number(event?.node?.req?.headers?.['x-veerify-save-timeout'])
-  if (!Number.isFinite(value) || value < 1_000) return undefined
-  return Date.now() + Math.min(value, 120_000) - SAVE_DEADLINE_MARGIN_MS
-}
-
-const SAVE_DEADLINE_MARGIN_MS = 2_000
-
 export default defineEventHandler(async (event) => {
-  const notAfter = saveDeadline(event)
+  const notAfter = saveDeadline(event?.node?.req?.headers as Record<string, unknown> | undefined)
   const { session, project, space } = await requireTaskSpace(event)
   const body = await validateBody(event, project ? updateTaskSchema : updatePersonalTaskSchema)
   const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')

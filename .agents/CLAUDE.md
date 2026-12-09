@@ -285,6 +285,13 @@ project is a filter (`lib/task-view-config.ts`).
   with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
   panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
   time with a deadline).
+- New task is description-first (`TaskQuickCreateDialog`): an empty title takes `POST /api/tasks/title-suggestion`
+  (`server/services/tasks/title-suggestion.ts`: the workspace's own AI key via `callOrgLlm`, 3 s, else the first
+  sentence, `lib/task-title.ts`). No separate AI switch: removing the workspace key opts out. Never log descriptions.
+- Description images (`task_image`, `server/services/tasks/images.ts`, `lib/task-images.ts`): pasted, dropped or picked
+  on the task page, checked like feedback attachments (images only, 10 MB), linked as
+  `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
+  now.
 
 ### GitHub App
 
@@ -626,6 +633,8 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |
 | `POST /api/tasks/projects/[projectId]/[taskRef]/restore`                                     | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
 | `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can open the project (in any of the caller's workspaces)                                                                                                                     |
+| `POST /api/tasks/projects/[projectId]/[taskRef]/images`, `GET /api/tasks/images/[imageId]`   | Required | Upload: anyone who can open the task (raw image body, 10 MB, 30/min per user). Read: whoever can open the task now (else 404)                                                                                          |
+| `POST /api/tasks/title-suggestion`                                                           | Required | Project access with Tasks on (`projectId`), else a workspace member; 20/min per user; uses the workspace AI key and budget                                                                                             |
 | `GET /api/tasks/list`, `GET /api/tasks/counts`                                               | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
 | `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves (`target: me`, the default); the workspace default (`target: workspace`) is owners/admins only                                                     |
 | `GET`/`POST /api/tasks/workspace-project`                                                    | Required | Any workspace member: the workspace's No project (POST creates it on first use)                                                                                                                                        |

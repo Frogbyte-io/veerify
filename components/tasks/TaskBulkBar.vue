@@ -98,6 +98,10 @@
       </DropdownMenuContent>
     </DropdownMenu>
 
+    <Button size="sm" variant="outline" :disabled="!tasks.length" data-testid="task-bulk-move" @click="$emit('move')">
+      <Icon name="lucide:arrow-right-left" class="mr-2 h-4 w-4" />Move
+    </Button>
+
     <Button
       size="sm"
       variant="outline"
@@ -123,14 +127,14 @@ import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_STATUSES, TASK_STATUS_LABEL
 
 /**
  * The bar shown while tasks are selected: status, priority, due date, assignee (only when every selected task is in
- * one project) and delete, for all of them at once. It only emits; the page runs the change (with Undo).
+ * one project), move (to one destination, with a combined preview of what it drops) and delete, for all of them at once. It only emits; the page runs the change (with Undo).
  */
 export default {
   name: 'TaskBulkBar',
   props: {
     tasks: { type: Array, required: true },
   },
-  emits: ['update', 'delete', 'clear'],
+  emits: ['update', 'delete', 'clear', 'move'],
   data() {
     return {
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
