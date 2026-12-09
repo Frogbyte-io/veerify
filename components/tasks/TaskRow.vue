@@ -37,7 +37,6 @@
       :class="[{ 'bg-primary/5': selectMode && selected }, sliding ? 'transition-transform duration-200' : '']"
       :style="offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined"
       tabindex="0"
-      :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
       :data-task-id="task.id"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
@@ -46,6 +45,7 @@
       @contextmenu="onContextMenu"
       @click.capture="onClickCapture"
       @click="selectMode && $emit('select', task)"
+      @keydown.enter.self="selectMode ? $emit('select', task) : navigateTo(to)"
     >
       <Checkbox
         v-if="selectMode"

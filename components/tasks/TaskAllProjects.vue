@@ -150,7 +150,7 @@
       </template>
     </TaskPullRefresh>
     <TaskBulkBar
-      v-if="selectMode && filters.layout !== 'timeline'"
+      v-if="selectMode && filters.layout !== 'timeline' && !loading && !error"
       :tasks="selectedTasks"
       @update="bulkUpdateSelected"
       @delete="bulkDeleteSelected"

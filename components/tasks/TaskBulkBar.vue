@@ -49,7 +49,7 @@
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuItem
-          v-for="pick in duePicks"
+          v-for="pick in duePicks()"
           :key="pick.label"
           :data-testid="`task-bulk-due-${pick.label.toLowerCase().replace(' ', '-')}`"
           @select="$emit('update', { dueDate: pick.value })"
@@ -137,6 +137,7 @@ export default {
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
       people: [],
       peopleFor: '',
+      peopleRequest: 0,
       peopleLoading: false,
       peopleError: '',
     }
@@ -149,28 +150,32 @@ export default {
     shownPeople() {
       return this.peopleFor === this.projectId ? this.people : []
     },
+  },
+  methods: {
+    /** Read when the menu renders, so a bar left open past midnight still offers the right dates. */
     duePicks() {
       return dueQuickPicks(todayInZone())
     },
-  },
-  methods: {
     pickDate(value) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(value)) this.$emit('update', { dueDate: value })
     },
     async loadPeople(force = false) {
       const projectId = this.projectId
       if (!projectId || (!force && this.peopleFor === projectId && !this.peopleError)) return
+      const request = ++this.peopleRequest
       this.peopleFor = projectId
       this.people = []
       this.peopleLoading = true
       this.peopleError = ''
+      // Only the latest request's answer counts (an older one for the same project may fail after it).
+      const current = () => request === this.peopleRequest && this.peopleFor === projectId
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(projectId)}/assignees`)
-        if (this.peopleFor === projectId) this.people = response?.data || []
+        if (current()) this.people = response?.data || []
       } catch (err) {
-        if (this.peopleFor === projectId) this.peopleError = apiErrorMessage(err, 'Could not load people.')
+        if (current()) this.peopleError = apiErrorMessage(err, 'Could not load people.')
       } finally {
-        if (this.peopleFor === projectId) this.peopleLoading = false
+        if (current()) this.peopleLoading = false
       }
     },
   },

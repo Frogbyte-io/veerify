@@ -21,7 +21,7 @@
  *     responses:
  *       200: { description: The people who can be assigned }
  *       401: { description: Not authenticated }
- *       403: { description: No access to this project, or Tasks is off }
+ *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project not found }
  */
 import { listProjectMembers } from '~/server/utils/project-summary'
