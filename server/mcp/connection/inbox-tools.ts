@@ -15,6 +15,7 @@ import {
   supportInbox,
 } from '~/server/database/schema/support'
 import { resolveConversationSender } from '~/server/utils/conversation-sender'
+import { lockMembership } from '~/server/services/oauth/membership-lock'
 import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
@@ -285,6 +286,7 @@ async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthSc
     throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
   }
   if (!grant.projectIds.includes(conv.projectId)) throw notFound()
+  await lockMembership(tx, ctx.user.id, conv.projectId)
   const [proj] = await tx.select().from(project).where(eq(project.id, conv.projectId)).limit(1)
   if (!proj || !(await resolveProjectRole(proj, ctx.user.id, tx))) throw notFound()
   if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'supportEnabled')) throw notFound()

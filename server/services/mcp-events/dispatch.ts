@@ -36,6 +36,7 @@ import { requireInboxAccess } from '~/server/utils/support-access'
 import { findMcpEvent, type McpEventName } from './catalog'
 import { decodeWebhookSecret, signatureHeader } from './signing'
 import { decryptEventSecret, eventResolver, eventSender } from './subscriptions'
+import { lockMembership } from '~/server/services/oauth/membership-lock'
 import type { ResolvedTarget } from '~/server/services/status/net'
 
 const log = createLogger('mcp-events')
@@ -604,6 +605,22 @@ async function retireSubscriptions(): Promise<void> {
     )
 }
 
+/** The keys a delivery is signed with: the current secret, plus the previous one during its rotation grace. */
+function signingKeys(sub: OAuthEventSubscriptionRow): Buffer[] {
+  const keys: Buffer[] = []
+  try {
+    const current = decodeWebhookSecret(decryptEventSecret(sub.id, sub.encryptedSecret))
+    if (current) keys.push(current)
+    if (sub.encryptedPreviousSecret && sub.previousSecretUntil && sub.previousSecretUntil.getTime() > Date.now()) {
+      const previous = decodeWebhookSecret(decryptEventSecret(sub.id, sub.encryptedPreviousSecret))
+      if (previous) keys.push(previous)
+    }
+  } catch {
+    // Unreadable secret: nothing can be signed.
+  }
+  return keys
+}
+
 export function nextBackoff(attempts: number): number | null {
   if (attempts >= MAX_ATTEMPTS) return null
   return BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)]!
@@ -679,17 +696,7 @@ export async function deliverMcpEvents(): Promise<{
       result.dropped++
       continue
     }
-    const keys: Buffer[] = []
-    try {
-      const current = decodeWebhookSecret(decryptEventSecret(sub.id, sub.encryptedSecret))
-      if (current) keys.push(current)
-      if (sub.encryptedPreviousSecret && sub.previousSecretUntil && sub.previousSecretUntil.getTime() > Date.now()) {
-        const previous = decodeWebhookSecret(decryptEventSecret(sub.id, sub.encryptedPreviousSecret))
-        if (previous) keys.push(previous)
-      }
-    } catch {
-      // Unreadable secret: nothing can be signed.
-    }
+    const keys = signingKeys(sub)
     if (!keys.length) {
       await finish({ status: 'failed', lastError: 'secret unreadable' })
       result.failed++
@@ -765,6 +772,7 @@ export async function deliverMcpEvents(): Promise<{
         const current = liveGrant && liveSub ? { sub: liveSub, grant: liveGrant } : null
         if (!current) return 'stale' as const
         const now = await currentCheck(queued, tx)
+        if (now?.projectId) await lockMembership(tx, current.sub.userId, now.projectId)
         if (
           !now ||
           (now.projectId ?? null) !== (queued.projectId ?? null) ||
@@ -779,6 +787,12 @@ export async function deliverMcpEvents(): Promise<{
           .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
           .where(eq(oauthEventDelivery.id, row.id))
         try {
+          // Signed with the secret(s) of the row locked above: a refresh that changed the secret is honoured.
+          const lockedKeys = signingKeys(current.sub)
+          if (!lockedKeys.length) {
+            error = 'secret unreadable'
+            return 'sent' as const
+          }
           const response = await send(sub.callbackUrl, {
             body,
             target,
@@ -787,7 +801,7 @@ export async function deliverMcpEvents(): Promise<{
               'user-agent': 'Veerify-MCP-Events/1.0',
               'webhook-id': row.id,
               'webhook-timestamp': timestamp,
-              'webhook-signature': signatureHeader(keys, row.id, timestamp, body),
+              'webhook-signature': signatureHeader(lockedKeys, row.id, timestamp, body),
               'x-mcp-subscription-id': sub.id,
             },
           })

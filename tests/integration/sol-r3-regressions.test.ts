@@ -497,4 +497,98 @@ describe('security review round 3 regressions (real Postgres)', () => {
     expect(seen).toContain('Recent at migration')
     expect(seen).not.toContain('Ancient at migration')
   })
+
+  it('r5-a: a refreshed secret signs the next delivery (keys come from the row locked at the final check)', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    let status = 500
+    const got: Array<{ body: string; headers: Record<string, string> }> = []
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      if (url.endsWith('/r5-a')) got.push(init)
+      return { status, body: '' }
+    })
+    await subscribeTo(ctx, 'inbox.message.received', '/r5-a')
+    await runMcpEvents()
+    await incoming('Rotate me')
+    await runMcpEvents()
+    const fresh = `whsec_${randomBytes(32).toString('base64')}`
+    await events.subscribe(ctx, {
+      name: 'inbox.message.received',
+      arguments: {},
+      delivery: { mode: 'webhook', url: 'https://receiver.example.test/r5-a', secret: fresh },
+    })
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
+    status = 200
+    got.length = 0
+    await deliverMcpEvents()
+    expect(got.length).toBeGreaterThan(0)
+    const { verifyWebhookSignature } = await import('../../server/services/mcp-events/signing')
+    const last = got[got.length - 1]!
+    expect(
+      verifyWebhookSignature({
+        secret: fresh,
+        id: last.headers['webhook-id']!,
+        timestamp: last.headers['webhook-timestamp']!,
+        body: last.body,
+        header: last.headers['webhook-signature']!,
+      })
+    ).toBe(true)
+  })
+
+  it('r5-b: removing the person from the workspace while the worker waits stops the POST', async () => {
+    const { member } = await import('../../server/database/schema/auth')
+    const extraUser = `sol_r3_extra_${randomUUID()}`
+    const { user } = await import('../../server/database/schema/auth')
+    await db.insert(user).values({ id: extraUser, name: 'Extra', email: `${extraUser}@example.com` })
+    const memberId = randomUUID()
+    await db.insert(member).values({ id: memberId, organizationId: f.orgId, userId: extraUser, role: 'member' })
+    await db
+      .insert(support.supportInboxMember)
+      .values({ id: randomUUID(), inboxId: ids.inbox, userId: extraUser, role: 'agent' })
+    const { ctx } = await connect(extraUser, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    let status = 500
+    const got: string[] = []
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string; eventId?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      if (url.endsWith('/r5-b')) got.push(parsed.eventId!)
+      return { status, body: '' }
+    })
+    await subscribeTo(ctx, 'inbox.message.received', '/r5-b')
+    await runMcpEvents()
+    await incoming('Before removal')
+    await runMcpEvents()
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
+    status = 200
+    got.length = 0
+    try {
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          await tx.delete(member).where(eq(member.id, memberId))
+        },
+        () => deliverMcpEvents()
+      )
+      expect(outcome.status).toBe('fulfilled')
+      expect(got).toHaveLength(0)
+    } finally {
+      await db.delete(user).where(eq(user.id, extraUser))
+    }
+  })
 })

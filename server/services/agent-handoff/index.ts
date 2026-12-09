@@ -15,6 +15,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey } from '~/lib/tasks'
 import { project } from '~/server/database/schema/feedback'
 import { resolveProjectRole } from '~/server/utils/project-access'
+import { lockMembership } from '~/server/services/oauth/membership-lock'
 import { safeHttpRequest } from '~/server/services/status/net'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
@@ -364,6 +365,7 @@ export async function handOffTask(params: {
       .where(and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt)))
       .limit(1)
     if (!taskRow) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
+    await lockMembership(tx, params.userId, params.task.project.id)
     const [proj] = await tx.select().from(project).where(eq(project.id, params.task.project.id)).limit(1)
     if (
       !proj ||
