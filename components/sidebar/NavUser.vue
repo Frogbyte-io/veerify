@@ -86,6 +86,10 @@
               <Icon name="lucide:bell" />
               Notifications
             </DropdownMenuItem>
+            <DropdownMenuItem data-testid="nav-user-customize-menu" @click="customizeMenu">
+              <Icon name="lucide:panel-left" />
+              Customize menu
+            </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem @click="handleLogout">
@@ -108,6 +112,7 @@ import { mobileShell } from '~/lib/mobile-shell'
 import { authClient } from '~/lib/auth-client'
 import { forgetPushDevice } from '~/lib/push-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
+import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,
@@ -184,6 +189,11 @@ export default {
   },
 
   methods: {
+    /** Eye buttons in the sidebar (desktop) or the More sheet (phones); see lib/nav-preferences.ts. */
+    customizeMenu() {
+      mobileShell.navEditing = true
+      if (mobileShell.isCompact) mobileShell.moreOpen = true
+    },
     applySessionFromCache() {
       this.session = navUserCache.session
       this.isPending = false
@@ -312,6 +322,7 @@ export default {
         clearNavUserSessionCache()
         clearDashboardBootstrapCache()
         forgetReminderTimeZone()
+        forgetNavPreferences()
         this.session = null
         this.isPending = false
         await navigateTo('/login')
