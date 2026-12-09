@@ -310,7 +310,8 @@ export default {
     /** Another project was picked: this epic belongs to the old one. */
     async onTasksProjectChanged() {
       if (this.ignoreProjectEvent) return
-      await navigateTo({ path: '/tasks/epics', query: this.projectQuery })
+      // The project the user just picked: its epics, not the old project's.
+      await navigateTo('/tasks/epics')
     },
   },
 }

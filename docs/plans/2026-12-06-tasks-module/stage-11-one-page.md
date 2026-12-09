@@ -576,7 +576,7 @@ tests `tests/e2e/tasks-new-task.spec.ts`.
    it; the alternative is a sixth project filter value "Any project, not personal" just for migrated views. A user who
    wants the old result sets the assignee or project filter.
 4. **No project's key:** recommended `TEAM` (else derived from the workspace name), editable by workspace admins. **Decided (user, 2026-12-09): yes, as recommended.**
-5. **Does AI need a consent switch?** **Decided (user, 2026-12-09): yes, as recommended.** Recommended: no new switch. AI runs only on the user's own action (Write title, or
+5. **Does AI need a consent switch?** **Decided (user, 2026-12-09): no new switch, as recommended.** Recommended: no new switch. AI runs only on the user's own action (Write title, or
    Create with the title left empty), on the workspace's own key and budget, and the hint says AI wrote it. Workspace
    admins who want no AI calls remove the key (as for Marketing). If the user wants an explicit switch, add a
    workspace-level "AI task titles" toggle in Workspace settings → AI keys.

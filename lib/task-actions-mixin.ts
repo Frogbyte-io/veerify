@@ -552,7 +552,8 @@ const taskActionsMixin = {
       try {
         if (resolve) {
           const resolved = await resolve(to)
-          if (!resolved) return
+          // Nothing moves once the page or its writes moved on while No project was looked up.
+          if (!resolved || epoch !== this.taskWriteEpoch) return
           to = resolved
         }
         const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/transfer`, {

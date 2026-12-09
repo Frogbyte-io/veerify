@@ -713,7 +713,7 @@ export default {
       return `${n}${this.hasMore ? '+' : ''} ${n === 1 && !this.hasMore ? 'task' : 'tasks'}`
     },
     emptyText() {
-      if (this.changedKeys.length || this.state.q) return 'No tasks match these filters.'
+      if (this.changedKeys.length || this.currentSearch()) return 'No tasks match these filters.'
       if (this.activeViewKey === 'my') return 'Nothing assigned to you and no personal tasks. Press N to add one.'
       return 'No tasks here yet. Press N to add one.'
     },

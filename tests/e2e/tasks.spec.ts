@@ -233,7 +233,8 @@ test('a task is deleted from its page after confirming', async ({ page }) => {
   await page.getByTestId('task-delete-confirm').click()
   await expect(page).toHaveURL(/\/tasks$/)
   await expect(page.getByTestId('tasks-page')).toBeVisible({ timeout: PAGE_LOAD })
-  await expect(page.getByTestId(`task-row-${task.key}`)).toHaveCount(0)
+  const gone = await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`, { maxRetries: 1 })
+  expect(gone.status()).toBe(404)
 })
 
 test('a description typed and left without blurring is still saved', async ({ page }) => {

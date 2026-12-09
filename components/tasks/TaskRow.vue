@@ -99,7 +99,7 @@
         />
         <!-- Desktop hover actions (Stage 11), over the avatars; focusable from the keyboard. -->
         <div
-          class="absolute right-0 top-1/2 hidden -translate-y-1/2 items-center gap-1 bg-muted pl-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 sm:flex"
+          class="pointer-events-none absolute right-0 top-1/2 hidden -translate-y-1/2 items-center gap-1 bg-muted pl-2 opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 sm:flex"
         >
           <Button
             v-if="task.status !== 'done'"
@@ -207,11 +207,12 @@ export default {
     age() {
       return shortAge(this.task.updatedAt)
     },
+    // Label-grouped lists show every label; elsewhere two and a count.
     phoneLabels() {
-      return (this.task.labels || []).slice(0, 2)
+      return this.showLabels ? this.task.labels || [] : (this.task.labels || []).slice(0, 2)
     },
     moreLabels() {
-      return Math.max(0, (this.task.labels || []).length - 2)
+      return this.showLabels ? 0 : Math.max(0, (this.task.labels || []).length - 2)
     },
     hasMeta() {
       return Boolean(

@@ -47,7 +47,7 @@
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span class="font-mono">{{ task.key }}</span>
           <slot name="chip" />
-          <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" class="shrink-0" />
+          <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels />
           <Icon
             v-if="task.recurrence"

@@ -12,7 +12,7 @@
             Save {{ builtin.name }} for me
           </Button>
           <Button
-            v-if="builtin.canEditDefault && changed"
+            v-if="builtin.canEditDefault && changed && !isProjectIdFilter(state.project)"
             variant="outline"
             :disabled="busy"
             data-testid="task-view-save-default"
@@ -111,7 +111,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { TASK_VIEW_NAME_MAX, viewConfigFromState } from '~/lib/task-view-config'
+import { isProjectIdFilter, TASK_VIEW_NAME_MAX, viewConfigFromState } from '~/lib/task-view-config'
 
 /**
  * Saving the Tasks page's view. On a built-in view (My tasks, All tasks): save it for oneself, save it as the
@@ -174,6 +174,10 @@ export default {
     },
   },
   methods: {
+    // A workspace default cannot be filtered to one project (the server refuses it).
+    isProjectIdFilter(value) {
+      return isProjectIdFilter(value)
+    },
     config() {
       return viewConfigFromState(this.state)
     },

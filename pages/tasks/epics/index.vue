@@ -94,8 +94,8 @@ export default {
           method: 'POST',
           body: { title: sent.title.trim(), ...(sent.targetDate ? { targetDate: sent.targetDate } : {}) },
         })
-        toast.success(`Created ${response.data.key}`)
         if (run !== this.bootstrapRun) return
+        toast.success(`Created ${response.data.key}`)
         // Keep a next epic typed while this one was being created.
         if (this.title === sent.title) this.title = ''
         if (this.targetDate === sent.targetDate) this.targetDate = ''
