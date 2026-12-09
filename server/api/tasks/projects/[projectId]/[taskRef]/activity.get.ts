@@ -7,7 +7,8 @@
  *     description: >
  *       The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed,
  *       type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked, comment_deleted, moved_to_project and moved_to_personal, each with
- *       its data and actor. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`:
+ *       its data and actor. Feedback entries about a post of another project (a task moved from there) carry only
+ *       `{ otherProject: true }`. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`:
  *       the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listTaskActivity

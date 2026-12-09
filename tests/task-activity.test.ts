@@ -111,6 +111,9 @@ describe('describeTaskActivity', () => {
       'unlinked feedback "Dark mode"'
     )
     expect(describeTaskActivity({ kind: 'comment_deleted', data: {} }, names)).toBe('deleted a comment')
+    expect(describeTaskActivity({ kind: 'feedback_linked', data: { otherProject: true } }, names)).toBe(
+      'linked a feedback post of another project'
+    )
   })
 })
 

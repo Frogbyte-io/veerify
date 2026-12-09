@@ -146,9 +146,13 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return [added && `assigned ${added}`, removed && `unassigned ${removed}`].filter(Boolean).join(' and ')
     }
     case 'feedback_linked':
-      return `linked feedback "${String(title ?? '')}"`
+      return entry.data.otherProject
+        ? 'linked a feedback post of another project'
+        : `linked feedback "${String(title ?? '')}"`
     case 'feedback_unlinked':
-      return `unlinked feedback "${String(title ?? '')}"`
+      return entry.data.otherProject
+        ? 'unlinked a feedback post of another project'
+        : `unlinked feedback "${String(title ?? '')}"`
     case 'comment_deleted':
       return 'deleted a comment'
     case 'moved_to_project': {
