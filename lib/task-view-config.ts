@@ -102,6 +102,11 @@ export function isBuiltinViewKey(value: unknown): value is BuiltinViewKey {
   return typeof value === 'string' && (BUILTIN_VIEW_KEYS as readonly string[]).includes(value)
 }
 
+/** One project: a project id or No project (`none`); epics belong to one project. */
+export function isSingleProjectFilter(value: string | undefined): value is string {
+  return Boolean(value) && value !== PROJECT_FILTER_PERSONAL
+}
+
 /** A real project id (not any, Personal or No project). */
 export function isProjectIdFilter(value: string | undefined): value is string {
   return Boolean(value) && value !== PROJECT_FILTER_PERSONAL && value !== PROJECT_FILTER_NONE
@@ -222,7 +227,7 @@ export function listFiltersFromState(state: ViewState): Record<string, string> {
   for (const field of FIELDS) {
     if (field.kind !== 'filter') continue
     const value = state[field.key] ?? field.default
-    if (field.key === 'epic' && !isProjectIdFilter(state.project)) continue
+    if (field.key === 'epic' && !isSingleProjectFilter(state.project)) continue
     if (value !== '') filters[field.key] = value
   }
   // `''` is a choice for status (any), so it is sent as such.

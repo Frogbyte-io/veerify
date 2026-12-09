@@ -4,7 +4,7 @@
  * the write.
  */
 import { and, asc, inArray } from 'drizzle-orm'
-import { member, organization } from '~/server/database/schema/auth'
+import { member, organization, user } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import { isOrganizationAdminRole } from '~/server/utils/project-access'
 import type { Tx } from './counter'
@@ -27,6 +27,12 @@ export type AccessSnapshot = {
 export async function lockAccessSnapshot(tx: Tx, projectIds: string[], userIds: string[]): Promise<AccessSnapshot> {
   const ids = [...new Set(projectIds)].sort()
   const users = [...new Set(userIds)].sort()
+  // People first (key share): an account deletion locks the user row and then cascades into its memberships, so a
+  // write that share-locks a membership and then inserts a row pointing at that user (an assignee, a notification)
+  // must hold the user row before the membership, or the two deadlock.
+  if (users.length) {
+    await tx.select({ id: user.id }).from(user).where(inArray(user.id, users)).orderBy(asc(user.id)).for('key share')
+  }
   // Parent before children, as a workspace deletion locks them (organization, then its members and projects by
   // cascade): with the workspace row share-locked first, a deletion and a move wait for each other instead of
   // deadlocking.

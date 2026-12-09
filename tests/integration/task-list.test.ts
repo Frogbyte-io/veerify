@@ -88,7 +88,7 @@ describe('the Tasks page list (real Postgres)', () => {
         settings: { tasksEnabled: true },
       },
     ])
-    const ws = await ensureWorkspaceProject(f.orgId)
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
     wsId = ws.id
 
     bugProj = (await createLabel(f.proj.id, f.ownerId, { name: 'Bug', color: '#ef4444' })).id

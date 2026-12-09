@@ -73,7 +73,7 @@
  *       403: { description: "`project` is not a project the caller can open with Tasks on" }
  *       409: { description: No workspace yet }
  */
-import { isProjectIdFilter } from '~/lib/task-view-config'
+import { isSingleProjectFilter } from '~/lib/task-view-config'
 import { PERSONAL_SPACE, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { listTaskProjectRefs, listTasksAcross } from '~/server/services/tasks/tasks'
 import { WORKSPACE_PROJECT_NAME } from '~/server/services/tasks/workspace-project'
@@ -105,7 +105,7 @@ export default defineEventHandler(async (event) => {
         today: query.today,
         labels: query.labels,
         // An epic belongs to one project.
-        epicId: isProjectIdFilter(query.project) ? query.epic : undefined,
+        epicId: isSingleProjectFilter(query.project) ? query.epic : undefined,
         q: query.q,
         board: query.board === '1',
       },

@@ -42,7 +42,7 @@ describe('move and assign in one step (real Postgres)', () => {
   })
 
   it('a personal task moves to No project assigned to a colleague, with the move and the assignment logged', async () => {
-    const ws = await ensureWorkspaceProject(f.orgId)
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
     const mine = await createPersonalTask(f.memberId, { title: 'Plan the team day' })
     const moved = await transferToProject(f.memberId, mine.id, ws, { assigneeIds: [annId] })
     expect(moved.projectId).toBe(ws.id)
@@ -62,7 +62,7 @@ describe('move and assign in one step (real Postgres)', () => {
 
   it('a move between projects assigns on top of who stays', async () => {
     const t = await createTask(f.proj, f.memberId, { title: 'Cross', assigneeIds: [f.memberId] })
-    const ws = await ensureWorkspaceProject(f.orgId)
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
     const moved = await transferBetweenProjects(f.proj.id, t.id, ws, f.memberId, { assigneeIds: [annId] })
     expect(moved.assignees.map((a) => a.id).sort()).toEqual([annId, f.memberId].sort())
     expect(

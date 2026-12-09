@@ -18,7 +18,9 @@ import { lockAccessSnapshot, roleIn } from './access-lock'
 /** Stores and announces the notification if `params.userId` can open `projectId` and wants this type. */
 export async function notifyProjectMemberLocked(projectId: string, params: CreateNotificationParams): Promise<boolean> {
   const created = await db.transaction(async (tx) => {
-    const access = await lockAccessSnapshot(tx, [projectId], [params.userId])
+    // The actor too: the notification points at them, so their user row is held (key share) like the recipient's.
+    const people = params.actorUserId ? [params.userId, params.actorUserId] : [params.userId]
+    const access = await lockAccessSnapshot(tx, [projectId], people)
     if (!roleIn(access, projectId, params.userId)) return null
     const [recipient] = await tx.select({ settings: user.settings }).from(user).where(eq(user.id, params.userId))
     if (!recipient || !prefersNotification(recipient.settings, params.type)) return null

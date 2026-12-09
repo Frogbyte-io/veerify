@@ -106,7 +106,7 @@ describe('URL and view', () => {
 })
 
 describe('list filters', () => {
-  it('sends what is set, any status as any, and an epic only with one project', () => {
+  it('sends what is set, any status as any, and an epic only with one project (No project counts)', () => {
     expect(listFiltersFromState(base)).toEqual({ status: 'open' })
     expect(listFiltersFromState({ ...base, status: '', epic: 'e1', assignee: 'mine' })).toEqual({
       assignee: 'mine',
@@ -117,7 +117,15 @@ describe('list filters', () => {
       status: 'open',
       epic: 'e1',
     })
-    expect(listFiltersFromState({ ...base, project: 'none', epic: 'e1' })).toEqual({ project: 'none', status: 'open' })
+    expect(listFiltersFromState({ ...base, project: 'none', epic: 'none' })).toEqual({
+      project: 'none',
+      status: 'open',
+      epic: 'none',
+    })
+    expect(listFiltersFromState({ ...base, project: 'personal', epic: 'e1' })).toEqual({
+      project: 'personal',
+      status: 'open',
+    })
   })
 })
 

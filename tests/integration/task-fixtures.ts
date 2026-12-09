@@ -16,7 +16,9 @@ import { lockTaskSpaces, projectSpace, spaceLockKey } from '../../server/service
  */
 export async function settleBlockedBehind<T>(
   hold: (tx: Tx) => Promise<void>,
-  contender: () => Promise<T>
+  contender: () => Promise<T>,
+  /** Runs in the holder's transaction once the contender is seen waiting, before it commits (lock-order tests). */
+  thenInHolder?: (tx: Tx) => Promise<void>
 ): Promise<PromiseSettledResult<T>> {
   if (resolvePoolMax() < 3) throw new Error('settleBlockedBehind needs PG_POOL_MAX of at least 3')
   let release!: () => void
@@ -28,6 +30,7 @@ export async function settleBlockedBehind<T>(
     await hold(tx)
     holderPid(Number(result.rows[0]?.pid))
     await released
+    if (thenInHolder) await thenInHolder(tx)
   })
   // A failure before the pid is known must end the wait below instead of hanging it.
   const holderReady = Promise.race([pid, holding.then(() => Promise.reject(new Error('hold ended early')))])

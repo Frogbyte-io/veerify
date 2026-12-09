@@ -22,6 +22,6 @@ import { requireAuthWithOrganization } from '~/server/utils/project-context'
 import { createSuccessResponse } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
-  const { organizationId } = await requireAuthWithOrganization(event)
-  return createSuccessResponse(await workspaceProjectDto(await ensureWorkspaceProject(organizationId)))
+  const { session, organizationId } = await requireAuthWithOrganization(event)
+  return createSuccessResponse(await workspaceProjectDto(await ensureWorkspaceProject(organizationId, session.user.id)))
 })

@@ -121,7 +121,7 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
   })
 
   it('move and assign: a removal while the move waited refuses the whole move', async () => {
-    const ws = await ensureWorkspaceProject(f.orgId)
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
     const mine = await createPersonalTask(f.ownerId, { title: 'Hand over' })
     const settled = await settleBlockedBehind(
       async (tx) => {
@@ -137,7 +137,7 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
   it('no other tool may write into No project; its slug is not public, even once it exists', async () => {
     const [org] = await db.select().from(organization).where(eq(organization.id, f.orgId))
     expect(await statusOf(resolvePublicProject(org!.slug!, '_workspace'))).toBe(404)
-    const ws = await ensureWorkspaceProject(f.orgId)
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
     // Feedback, Inbox and sending domains authorize through these: a 404 for No project.
     expect(await statusOf(requireProjectRole(ws.id, f.memberId))).toBe(404)
     expect(await statusOf(requireProjectAdmin(ws.id, f.ownerId))).toBe(404)
@@ -148,8 +148,9 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
   it('No project counts for Tasks presence only once it holds a task', async () => {
     const otherOrg = `task_11a_races_presence_${randomUUID()}`
     await db.insert(organization).values({ id: otherOrg, name: 'Presence', slug: otherOrg.replace(/_/g, '-') })
+    await db.insert(member).values({ id: randomUUID(), organizationId: otherOrg, userId: f.ownerId, role: 'owner' })
     try {
-      const ws = await ensureWorkspaceProject(otherOrg)
+      const ws = await ensureWorkspaceProject(otherOrg, f.ownerId)
       expect(await workspaceProjectsWithTasks([ws.id])).toEqual(new Set())
       await createTask(ws, f.ownerId, { title: 'First' })
       expect(await workspaceProjectsWithTasks([ws.id])).toEqual(new Set([ws.id]))
@@ -246,18 +247,22 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     await db.insert(user).values({ id: adminId, name: 'Admin', email: `${adminId}@example.com` })
     await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: adminId, role: 'admin' })
     try {
+      // As `organization-membership.ts` demotes: the workspace row first; the save is seen waiting on it; only then the
+      // membership is changed. Membership-first in the save would deadlock here (40P01) instead of answering 403.
       const settled = await settleBlockedBehind(
         async (tx) => {
-          // As `organization-membership.ts` demotes: the workspace row first, then the membership.
           await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, f.orgId)).for('update')
+        },
+        () => saveBuiltinView(adminId, f.orgId, 'my', { layout: 'board' }, 'workspace'),
+        async (tx) => {
           await tx
             .update(member)
             .set({ role: 'member' })
             .where(and(eq(member.organizationId, f.orgId), eq(member.userId, adminId)))
-        },
-        () => saveBuiltinView(adminId, f.orgId, 'my', { layout: 'board' }, 'workspace')
+        }
       )
       expect(statusOfError(settled)).toBe(403)
+      expect(settled.status === 'rejected' && (settled.reason as { code?: string }).code).not.toBe('40P01')
       expect((await listBuiltinViews(f.ownerId, f.orgId)).find((v) => v.key === 'my')!.workspaceCustomized).toBe(false)
     } finally {
       await db.delete(user).where(eq(user.id, adminId))
@@ -271,7 +276,7 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
       .insert(member)
       .values(ids.map((userId) => ({ id: randomUUID(), organizationId: f.orgId, userId, role: 'member' })))
     try {
-      const ws = await ensureWorkspaceProject(f.orgId)
+      const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
       const t = await createTask(f.proj, f.ownerId, { title: 'Crowded', assigneeIds: ids })
       expect(await statusOf(transferBetweenProjects(f.proj.id, t.id, ws, f.ownerId, { assigneeIds: [annId] }))).toBe(
         400
@@ -322,13 +327,18 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     const doomed = { id: doomedId, organizationId: f.orgId, name: 'Doomed' }
     const launch = await createEpic(doomed, f.ownerId, { title: 'Launch' })
     const t = await createTask(doomed, f.ownerId, { title: 'Goes away' })
+    // The deletion holds the project row first, the PATCH is seen waiting, then the deletion cascades into the epic.
+    // An epic-before-project order in the PATCH would deadlock here (40P01) instead of answering 403.
     const settled = await settleBlockedBehind(
       async (tx) => {
-        await tx.delete(project).where(eq(project.id, doomedId))
+        await tx.select({ id: project.id }).from(project).where(eq(project.id, doomedId)).for('update')
       },
-      () => updateTask(doomedId, t.id, f.ownerId, { epicId: launch.id })
+      () => updateTask(doomedId, t.id, f.ownerId, { epicId: launch.id }),
+      async (tx) => {
+        await tx.delete(project).where(eq(project.id, doomedId))
+      }
     )
-    expect(settled.status).toBe('rejected')
+    expect(statusOfError(settled)).toBe(403)
     expect((settled as PromiseRejectedResult).reason?.code).not.toBe('40P01')
   })
 
@@ -365,5 +375,51 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     expect(settled).toEqual({ status: 'fulfilled', value: false })
     const stored = await db.select().from(notification).where(eq(notification.userId, annId))
     expect(stored).toHaveLength(0)
+  })
+
+  it('No project filters by epic like any single project', async () => {
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
+    const launch = await createEpic(ws, f.ownerId, { title: 'Team epic' })
+    const inEpic = await createTask(ws, f.ownerId, { title: 'Team epic task', epicId: launch.id })
+    const loose = await createTask(ws, f.ownerId, { title: 'Team loose task' })
+    const scope = await resolveTaskListScope(f.orgId, f.ownerId, 'none')
+    const ids = async (epicId: string) =>
+      (
+        await listTasksAcross({
+          projectIds: scope.projectIds,
+          personalOwnerId: scope.personalOwnerId,
+          actorUserId: f.ownerId,
+          filters: { epicId },
+          limit: 500,
+          offset: 0,
+        })
+      ).tasks.map((x) => x.id)
+    expect(await ids(launch.id)).toEqual([inEpic.id])
+    expect(await ids('none')).toContain(loose.id)
+    expect(await ids('none')).not.toContain(inEpic.id)
+  })
+
+  it('an assignment notification and an account deletion never deadlock', async () => {
+    const goneId = `task_11a_races_gone_${randomUUID()}`
+    await db.insert(user).values({ id: goneId, name: 'Gone', email: `${goneId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: goneId, role: 'member' })
+    // A deletion holds the user row, the notification is seen waiting, then the deletion cascades into the
+    // membership. Membership-before-user in the notification would deadlock here (40P01).
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, goneId)).for('update')
+      },
+      () =>
+        notifyProjectMemberLocked(f.proj.id, {
+          userId: goneId,
+          type: 'task_assigned',
+          title: 'Owner assigned you X-2',
+          projectId: f.proj.id,
+        }),
+      async (tx) => {
+        await tx.delete(user).where(eq(user.id, goneId))
+      }
+    )
+    expect(settled).toEqual({ status: 'fulfilled', value: false })
   })
 })

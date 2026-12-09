@@ -29,7 +29,7 @@
  *       409: { description: No workspace yet }
  */
 import {
-  isProjectIdFilter,
+  isSingleProjectFilter,
   migrateLegacyViewConfig,
   viewStateFromConfig,
   type TaskViewConfig,
@@ -69,7 +69,7 @@ export default defineEventHandler(async (event) => {
       due: (state.due || undefined) as DueFilter | undefined,
       today: query.today,
       labels: state.labels === 'none' ? 'none' : state.labels ? state.labels.split(',') : undefined,
-      epicId: isProjectIdFilter(state.project) && state.epic ? state.epic : undefined,
+      epicId: isSingleProjectFilter(state.project) && state.epic ? state.epic : undefined,
     }
     return countTasksAcross({
       projectIds: scope.projectIds,

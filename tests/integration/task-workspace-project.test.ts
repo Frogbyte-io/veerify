@@ -66,7 +66,7 @@ describe('No project, the hidden workspace project (real Postgres)', () => {
 
   it('does not exist until first used; concurrent first uses create exactly one, keyed TEAM', async () => {
     expect(await getWorkspaceProject(f.orgId)).toBeNull()
-    const made = await Promise.all([1, 2, 3, 4].map(() => ensureWorkspaceProject(f.orgId)))
+    const made = await Promise.all([1, 2, 3, 4].map(() => ensureWorkspaceProject(f.orgId, f.ownerId)))
     expect(new Set(made.map((p) => p.id)).size).toBe(1)
     const rows = await db
       .select()
@@ -87,6 +87,7 @@ describe('No project, the hidden workspace project (real Postgres)', () => {
   it('takes the next free key when a project already uses TEAM', async () => {
     const { organization } = await import('../../server/database/schema/auth')
     await db.insert(organization).values({ id: teamOrgId, name: 'Team org', slug: `team-org-${suffix}` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: teamOrgId, userId: f.ownerId, role: 'owner' })
     await db.insert(project).values({
       id: teamProjectId,
       organizationId: teamOrgId,
@@ -95,8 +96,20 @@ describe('No project, the hidden workspace project (real Postgres)', () => {
       settings: { tasksEnabled: true },
     })
     await db.insert(taskProjectSettings).values({ projectId: teamProjectId, organizationId: teamOrgId, key: 'TEAM' })
-    const ws = await ensureWorkspaceProject(teamOrgId)
+    const ws = await ensureWorkspaceProject(teamOrgId, f.ownerId)
     expect((await workspaceProjectDto(ws)).key).toBe('TEAM2')
+  })
+
+  it('someone removed from the workspace creates nothing', async () => {
+    const orgId = `task_ws_project_gone_${suffix}`
+    const { organization } = await import('../../server/database/schema/auth')
+    await db.insert(organization).values({ id: orgId, name: 'Gone org', slug: `gone-org-${suffix}` })
+    try {
+      expect(await statusOf(ensureWorkspaceProject(orgId, annId))).toBe(403)
+      expect(await getWorkspaceProject(orgId)).toBeNull()
+    } finally {
+      await db.delete(organization).where(eq(organization.id, orgId))
+    }
   })
 
   it('every workspace member can open it (admins administer it); outsiders cannot', async () => {

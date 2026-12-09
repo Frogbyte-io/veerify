@@ -7,10 +7,13 @@
  */
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
+import { member, organization } from '~/server/database/schema/auth'
 import { product, project } from '~/server/database/schema/feedback'
 import { task } from '~/server/database/schema/tasks'
 import type { ProjectRow } from '~/server/utils/project-access'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { ensureTaskSettings } from './settings'
 
 export { isWorkspaceProject } from '~/server/utils/project-access'
@@ -45,13 +48,28 @@ export async function getWorkspaceProject(organizationId: string): Promise<Proje
 /**
  * The workspace's No project, created with its default product and task settings (key `TEAM`, or the next free one)
  * when it does not exist yet. Concurrent first uses create one row: a per-workspace advisory lock, then the partial
- * unique index as a backstop. The caller has checked that the actor is a member of the workspace.
+ * unique index as a backstop. The actor must be a member of the workspace (checked under locks; 403 otherwise).
  */
-export async function ensureWorkspaceProject(organizationId: string): Promise<ProjectRow> {
+export async function ensureWorkspaceProject(organizationId: string, actorUserId: string): Promise<ProjectRow> {
   const existing = await getWorkspaceProject(organizationId)
   if (existing) return existing
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-project:${organizationId}`}, 0))`)
+    // The creator must still be a member, decided on share-locked rows (workspace, then membership: the order a
+    // removal takes them), so someone removed while waiting for the lock above creates nothing.
+    await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, organizationId)).for('share')
+    const [membership] = await tx
+      .select({ id: member.id })
+      .from(member)
+      .where(and(eq(member.organizationId, organizationId), eq(member.userId, actorUserId)))
+      .for('share')
+    if (!membership) {
+      throw createError({
+        statusCode: 403,
+        statusMessage: 'Forbidden',
+        data: createErrorResponse(ErrorCode.FORBIDDEN, 'You are not a member of this workspace'),
+      })
+    }
     const [found] = await tx
       .select()
       .from(project)
