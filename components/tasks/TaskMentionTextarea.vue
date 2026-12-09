@@ -14,6 +14,9 @@
       @keyup="onKeyup"
       @click="updatePicker"
       @blur="onBlur"
+      @paste="onPaste"
+      @dragover="onDragOver"
+      @drop="onDrop"
     />
     <p
       v-if="picker && mentionNote"
@@ -71,8 +74,10 @@ export default {
     mentionNote: { type: String, default: '' },
     /** Opens the picker above the field (a composer pinned to the bottom of the screen). */
     pickerAbove: { type: Boolean, default: false },
+    /** Pasted or dropped image files are handed to the parent (`images`) instead of being ignored. */
+    acceptImages: { type: Boolean, default: false },
   },
-  emits: ['update:modelValue', 'blur'],
+  emits: ['update:modelValue', 'blur', 'images'],
   data() {
     return { picker: null, active: 0 }
   },
@@ -153,6 +158,32 @@ export default {
         el.focus()
         el.setSelectionRange(result.caret, result.caret)
       })
+    },
+    /** The image files of a paste or drop, with where the caret was (the parent inserts them there). */
+    emitImages(event, files) {
+      const images = [...(files || [])].filter((file) => file.type.startsWith('image/'))
+      if (!this.acceptImages || !images.length) return false
+      event.preventDefault()
+      const el = this.element()
+      const end = el ? (el.selectionEnd ?? el.value.length) : this.modelValue.length
+      const start = el ? (el.selectionStart ?? end) : end
+      this.$emit('images', { files: images, start, end })
+      return true
+    },
+    onPaste(event) {
+      this.emitImages(event, event.clipboardData?.files)
+    },
+    onDragOver(event) {
+      if (this.acceptImages && [...(event.dataTransfer?.types || [])].includes('Files')) event.preventDefault()
+    },
+    onDrop(event) {
+      this.emitImages(event, event.dataTransfer?.files)
+    },
+    /** Where the caret is now (for a picked file). */
+    selection() {
+      const el = this.element()
+      const end = el ? (el.selectionEnd ?? el.value.length) : this.modelValue.length
+      return { start: el ? (el.selectionStart ?? end) : end, end }
     },
     onBlur(event) {
       this.picker = null

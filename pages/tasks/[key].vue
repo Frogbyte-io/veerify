@@ -81,9 +81,11 @@
           <Label for="task-description">Description</Label>
           <TaskMentionTextarea
             id="task-description"
+            ref="descriptionEditor"
             v-model="draft.description"
             :members="isPersonal ? [] : members"
             :mention-note="mentionNote"
+            accept-images
             textarea-class="min-h-[240px]"
             :placeholder="
               isPersonal
@@ -92,7 +94,37 @@
             "
             testid="task-description"
             @blur="saveDescription"
+            @images="onDescriptionImages"
           />
+          <div class="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="h-7 px-2 text-xs text-muted-foreground"
+              :disabled="imageUploads > 0"
+              data-testid="task-description-add-image"
+              @click="$refs.imageInput?.click()"
+            >
+              <Icon
+                :name="imageUploads > 0 ? 'lucide:loader-2' : 'lucide:image-plus'"
+                :class="['mr-1.5 h-3.5 w-3.5', imageUploads > 0 ? 'animate-spin' : '']"
+              />
+              {{ imageUploads > 0 ? 'Uploading…' : 'Add image' }}
+            </Button>
+            <span class="text-xs text-muted-foreground">or paste or drop one into the description</span>
+            <input
+              ref="imageInput"
+              type="file"
+              :accept="imageAccept"
+              multiple
+              class="sr-only"
+              tabindex="-1"
+              aria-hidden="true"
+              data-testid="task-description-image-input"
+              @change="onPickImages"
+            />
+          </div>
           <TaskMentionText
             v-if="descriptionHasMentions"
             class="rounded-md bg-muted/40 p-2 text-muted-foreground"
@@ -452,6 +484,14 @@ import {
   resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
+import {
+  hasTaskImages,
+  imageUploadPlaceholder,
+  insertOnOwnLine,
+  replacePlaceholder,
+  TASK_IMAGE_ACCEPT,
+  taskImageProblem,
+} from '~/lib/task-images'
 import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
@@ -478,6 +518,9 @@ export default {
       fieldSaves: { title: { sending: null, queued: null }, description: { sending: null, queued: null } },
       savesInFlight: 0,
       writeVersion: 0,
+      // Description images being uploaded (paste, drop or Add image).
+      imageUploads: 0,
+      imageAccept: TASK_IMAGE_ACCEPT,
       // Bumped by every task read: only the newest read is shown.
       readRequest: 0,
       refreshPending: false,
@@ -537,8 +580,10 @@ export default {
       const github = this.task?.github
       return github && github.state === 'linked' && github.number ? `${github.repoFullName}#${github.number}` : ''
     },
+    /** The stored description has mentions or images: shown rendered below the editor. */
     descriptionHasMentions() {
-      return parseMentions(this.task?.description || '').length > 0
+      const text = this.task?.description || ''
+      return parseMentions(text).length > 0 || hasTaskImages(text)
     },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
@@ -1013,6 +1058,67 @@ export default {
 
     saveDescription() {
       this.commitField('description', this.draft.description)
+    },
+
+    /**
+     * Pasted, dropped or picked images: each is uploaded for this task and its markdown inserted where the caret was
+     * (`start`..`end`), each on its own line; the description is then saved like a typed change.
+     */
+    async onDescriptionImages({ files, start, end }) {
+      if (!this.task) return
+      const epoch = this.taskEpoch
+      const url = this.tasksApi(`/${this.task.id}/images`)
+      const accepted = files.filter((file) => {
+        const problem = taskImageProblem(file)
+        if (problem) toast.error(`${file.name || 'Image'}: ${problem}`)
+        return !problem
+      })
+      if (!accepted.length) return
+      // A placeholder per image goes in at the caret now, so text typed while uploading is never overwritten: each
+      // upload then replaces its own placeholder (or, when it fails, removes it).
+      const uploads = accepted.map((file) => ({ file, placeholder: imageUploadPlaceholder(file.name) }))
+      const text = this.draft.description || ''
+      const inserted = insertOnOwnLine(
+        text,
+        Math.min(start, text.length),
+        Math.min(end, text.length),
+        uploads.map((upload) => upload.placeholder).join('\n')
+      )
+      this.draft = { ...this.draft, description: inserted.text }
+      this.imageUploads++
+      try {
+        for (const { file, placeholder } of uploads) {
+          let markdown = ''
+          try {
+            const response = await $fetch(url, {
+              method: 'POST',
+              body: file,
+              headers: { 'content-type': file.type },
+              query: { name: file.name || 'image' },
+            })
+            markdown = response.data.markdown
+          } catch (err) {
+            if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not upload the image'))
+          }
+          if (epoch !== this.taskEpoch) return
+          this.draft = {
+            ...this.draft,
+            description: replacePlaceholder(this.draft.description || '', placeholder, markdown),
+          }
+        }
+      } finally {
+        this.imageUploads--
+        if (epoch === this.taskEpoch) this.saveDescription()
+      }
+    },
+
+    onPickImages(event) {
+      const files = [...(event.target.files || [])]
+      event.target.value = ''
+      if (!files.length) return
+      const text = this.draft.description || ''
+      const at = this.$refs.descriptionEditor?.selection?.() || { start: text.length, end: text.length }
+      this.onDescriptionImages({ files, ...at })
     },
 
     isAssigned(userId) {

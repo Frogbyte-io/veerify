@@ -67,7 +67,7 @@
  *         name: offset
  *         schema: { type: integer, minimum: 0, default: 0 }
  *     responses:
- *       200: { description: "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
+ *       200: { description: "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       403: { description: "`project` is not a project the caller can open with Tasks on" }
@@ -117,14 +117,24 @@ export default defineEventHandler(async (event) => {
     query.people === '1' ? listTaskPeople(organizationId, scope, query.project) : Promise.resolve(undefined),
   ])
   const workspaceId = scope.workspaceProject?.id
+  // Whether the caller may change the project's Tasks settings (labels, keys, GitHub): project admins, which
+  // includes workspace owners and admins.
+  const manages = new Set(scope.projects.filter((p) => p.role === 'admin').map((p) => p.id))
   const projects = [
     ...refs.map((ref) =>
       ref.id === workspaceId
-        ? { ...ref, name: WORKSPACE_PROJECT_NAME, isWorkspace: true, isPersonal: false }
-        : { ...ref, isWorkspace: false, isPersonal: false }
+        ? { ...ref, name: WORKSPACE_PROJECT_NAME, isWorkspace: true, isPersonal: false, canManage: manages.has(ref.id) }
+        : { ...ref, isWorkspace: false, isPersonal: false, canManage: manages.has(ref.id) }
     ),
     // The caller's personal tasks, as the project filter and the task rows name them.
-    { id: PERSONAL_SPACE, name: 'Personal', key: PERSONAL_TASK_KEY, isWorkspace: false, isPersonal: true },
+    {
+      id: PERSONAL_SPACE,
+      name: 'Personal',
+      key: PERSONAL_TASK_KEY,
+      isWorkspace: false,
+      isPersonal: true,
+      canManage: false,
+    },
   ]
   return createSuccessResponse({ organizationId, tasks, projects, ...(people ? { people } : {}), hasMore })
 })

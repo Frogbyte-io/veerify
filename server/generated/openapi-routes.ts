@@ -18483,6 +18483,47 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/images/{imageId}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "An image of a task's description",
+      "description": "The image's bytes, for whoever can open its task now (project access with Tasks on, or the owner of a personal task); its access follows the task when it moves. 404 for anyone else, and once the task is deleted. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "imageId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The image (PNG",
+          "JPEG": null,
+          "WebP or GIF)": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Image not found"
+        }
+      }
+    }
+  },
   "/api/tasks/list": {
     "get": {
       "tags": [
@@ -18664,7 +18705,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
+          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
         },
         "400": {
           "description": "Invalid query parameters"
@@ -20358,6 +20399,106 @@ export const openapiPaths = {
         },
         "503": {
           "description": "The GitHub App is not configured"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/images": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Upload an image for a task's description",
+      "description": "Stores an image for the task and returns its URL and the markdown to put in the description (`![name](/api/tasks/images/<id>)`). Send the image bytes as the request body with its `Content-Type` (PNG, JPEG, WebP or GIF, at most 10 MB) and its file name in `name`. The bytes must match the type; metadata is removed. Anyone who can open the task may upload (project access with Tasks on, or the owner of a personal task: `projectId` = `personal`). Rate limited to 30 uploads per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "uploadTaskImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "query",
+          "name": "name",
+          "schema": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "The image's file name (default: image)"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "image/png": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/jpeg": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/webp": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/gif": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ id, url, markdown, fileName, contentType, sizeBytes, width, height }`"
+        },
+        "400": {
+          "description": "Not an image of an allowed type, or the bytes do not match it"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Task not found"
+        },
+        "413": {
+          "description": "Larger than 10 MB"
+        },
+        "429": {
+          "description": "Too many uploads"
         }
       }
     }
