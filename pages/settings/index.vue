@@ -25,6 +25,7 @@
 import SettingsProfile from '~/components/settings/SettingsProfile.vue'
 import SettingsSecurity from '~/components/settings/SettingsSecurity.vue'
 import SettingsApiKeys from '~/components/settings/SettingsApiKeys.vue'
+import SettingsConnectedApps from '~/components/settings/SettingsConnectedApps.vue'
 import SettingsNotifications from '~/components/settings/SettingsNotifications.vue'
 import SettingsAppearance from '~/components/settings/SettingsAppearance.vue'
 
@@ -32,6 +33,7 @@ const tabs = [
   { id: 'profile', label: 'Profile', icon: 'lucide:user' },
   { id: 'security', label: 'Security', icon: 'lucide:shield' },
   { id: 'api-keys', label: 'API keys', icon: 'lucide:key-round' },
+  { id: 'connected-apps', label: 'Connected apps', icon: 'lucide:plug' },
   { id: 'notifications', label: 'Notifications', icon: 'lucide:bell' },
   { id: 'appearance', label: 'Appearance', icon: 'lucide:palette' },
 ]
@@ -40,6 +42,7 @@ const componentMap = {
   profile: 'SettingsProfile',
   security: 'SettingsSecurity',
   'api-keys': 'SettingsApiKeys',
+  'connected-apps': 'SettingsConnectedApps',
   notifications: 'SettingsNotifications',
   appearance: 'SettingsAppearance',
 }
@@ -59,6 +62,7 @@ export default {
     SettingsProfile,
     SettingsSecurity,
     SettingsApiKeys,
+    SettingsConnectedApps,
     SettingsNotifications,
     SettingsAppearance,
   },

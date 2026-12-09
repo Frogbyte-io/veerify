@@ -47,6 +47,7 @@ import WorkspaceGithub from '~/components/workspace/WorkspaceGithub.vue'
 import WorkspaceDataPrivacy from '~/components/workspace/WorkspaceDataPrivacy.vue'
 import WorkspaceBilling from '~/components/workspace/WorkspaceBilling.vue'
 import WorkspaceStatus from '~/components/workspace/WorkspaceStatus.vue'
+import WorkspaceAgentHandoff from '~/components/workspace/WorkspaceAgentHandoff.vue'
 const baseTabs = [
   { id: 'general', label: 'General', icon: 'lucide:building-2' },
   { id: 'members', label: 'Members', icon: 'lucide:users' },
@@ -66,6 +67,7 @@ const TAB_COMPONENTS = {
   privacy: 'WorkspaceDataPrivacy',
   billing: 'WorkspaceBilling',
   status: 'WorkspaceStatus',
+  agents: 'WorkspaceAgentHandoff',
 }
 
 export default {
@@ -82,6 +84,7 @@ export default {
     WorkspaceDataPrivacy,
     WorkspaceBilling,
     WorkspaceStatus,
+    WorkspaceAgentHandoff,
   },
 
   data() {
@@ -120,6 +123,12 @@ export default {
           id: 'github',
           label: 'GitHub',
           icon: 'lucide:github',
+        })
+        // Agent handoff webhook (hand_off_to_agent on OAuth connections such as ChatGPT dots).
+        tabs.splice(tabs.findIndex((tab) => tab.id === 'github') + 1, 0, {
+          id: 'agents',
+          label: 'Agents',
+          icon: 'lucide:bot',
         })
       }
       // Billing is hidden during the beta period; self-hosted installs get the owner-only Status tab instead.
@@ -160,6 +169,8 @@ export default {
           return { canManage: this.canManage }
         case 'github':
           return { organizationId: this.organization.id }
+        case 'agents':
+          return { organizationSlug: this.organization.slug }
         case 'keys':
         case 'billing':
         case 'status':
