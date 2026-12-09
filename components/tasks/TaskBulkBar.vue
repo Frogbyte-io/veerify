@@ -52,7 +52,7 @@
           v-for="pick in duePicks()"
           :key="pick.label"
           :data-testid="`task-bulk-due-${pick.label.toLowerCase().replace(' ', '-')}`"
-          @select="$emit('update', { dueDate: pick.value })"
+          @select="pickQuick(pick.label)"
           >{{ pick.label }}</DropdownMenuItem
         >
         <DropdownMenuItem data-testid="task-bulk-due-clear" @select="$emit('update', { dueDate: null })"
@@ -155,6 +155,11 @@ export default {
     /** Read when the menu renders, so a bar left open past midnight still offers the right dates. */
     duePicks() {
       return dueQuickPicks(todayInZone())
+    },
+    /** A quick pick is resolved against today when it is chosen (a menu left open past midnight still gets it right). */
+    pickQuick(label) {
+      const pick = this.duePicks().find((item) => item.label === label)
+      if (pick) this.$emit('update', { dueDate: pick.value })
     },
     pickDate(value) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(value)) this.$emit('update', { dueDate: value })

@@ -26,6 +26,7 @@
             @click.stop
             @pointerdown.stop
             @mousedown.stop
+            @touchstart.stop
           />
           <TaskDoneCheck v-if="quickDone" :task="task" @toggle="$emit('toggle-done', task)" />
           <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
