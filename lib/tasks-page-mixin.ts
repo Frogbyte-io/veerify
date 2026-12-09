@@ -138,7 +138,9 @@ const tasksPageMixin = {
         // Stage 11: the Tasks page works across the workspace, so a project other than the active one is shown
         // without switching to it (No project can never be the active project).
         const visited =
-          wanted && wanted !== ALL_PROJECTS && wanted !== context?.project?.id ? await this.visitProject(wanted) : null
+          wanted && wanted !== ALL_PROJECTS && (wanted !== context?.project?.id || context?.scope === 'all')
+            ? await this.visitProject(wanted)
+            : null
         if (stale()) return
         if (visited) {
           this.project = visited
