@@ -3,7 +3,7 @@
  * Grants are per user and client, limited to chosen scopes and projects. Plan: docs/plans/2026-12-09-dot-connection.md.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNull, lt, ne } from 'drizzle-orm'
+import { and, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -14,7 +14,7 @@ import {
   oauthToken,
   type OAuthGrantRow,
 } from '~/server/database/schema/oauth'
-import { grantedScopes, OAUTH_SCOPES, parseScopeParam, type OAuthScope } from '~/lib/oauth-scopes'
+import { grantedScopes, OAUTH_SCOPES, OFFLINE_ACCESS, parseScopeParam, type OAuthScope } from '~/lib/oauth-scopes'
 import { isModuleEnabled } from '~/lib/modules'
 import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -31,6 +31,7 @@ import {
   hashOAuthSecret,
   isValidCodeChallenge,
   mcpResourceUrl,
+  redirectUriProblem,
   OAuthError,
   REFRESH_TOKEN_PREFIX,
   REFRESH_TOKEN_TTL_SECONDS,
@@ -73,6 +74,11 @@ export async function startAuthorization(params: Record<string, unknown>): Promi
       error: 'invalid_request',
       description: 'redirect_uri is missing or is not registered for this client',
     }
+  }
+  // The current OAUTH_REDIRECT_HOSTS applies to clients registered before it was tightened too.
+  const redirectProblem = redirectUriProblem(redirectUri)
+  if (redirectProblem) {
+    return { kind: 'error', error: 'invalid_request', description: `redirect_uri ${redirectProblem}` }
   }
   const state = param(params, 'state')
   if (state && state.length > 1000) {
@@ -178,6 +184,8 @@ export async function getConsentRequest(id: string, userId: string) {
   return {
     id: request.id,
     client: describeClient(client),
+    // Exactly where the code will be sent (stored with the request; a client refresh cannot change it).
+    redirectHost: new URL(request.redirectUri).host,
     scopes: request.requestedScopes,
     expiresAt: request.expiresAt.toISOString(),
     projects: await consentProjects(userId),
@@ -202,6 +210,12 @@ export async function approveAuthorization(id: string, userId: string, input: Ap
   const code = generateOAuthSecret(AUTH_CODE_PREFIX)
   return await db.transaction(async (tx) => {
     const request = await loadPendingRequest(id, tx, true)
+    if (redirectUriProblem(request.redirectUri)) requestError(400, 'This app may no longer be connected here.')
+    // The code goes to the callback chosen at /oauth/authorize; it must still be one the client lists now.
+    const client = await resolveOAuthClient(request.clientId).catch(() => null)
+    if (!client || !client.redirectUris.includes(request.redirectUri)) {
+      requestError(400, 'This app changed where it wants to be sent back. Start again from the app.')
+    }
     const grantId = randomUUID()
     await tx.insert(oauthGrant).values({
       id: grantId,
@@ -315,15 +329,7 @@ export async function exchangeAuthorizationCode(params: Record<string, unknown>)
       .limit(1)
       .for('update')
     if (!request || !request.grantId) return { error: new OAuthError('invalid_grant', 'Unknown authorization code') }
-    if (request.status === 'redeemed') {
-      // RFC 6749 §4.1.2: a code used twice revokes what it issued.
-      await revokeGrantsTx(tx, [request.grantId])
-      return { error: new OAuthError('invalid_grant', 'The authorization code was already used') }
-    }
-    if (request.status !== 'approved') return { error: new OAuthError('invalid_grant', 'Unknown authorization code') }
-    if (!request.codeExpiresAt || request.codeExpiresAt.getTime() <= Date.now()) {
-      return { error: new OAuthError('invalid_grant', 'The authorization code has expired') }
-    }
+    // The bindings first: a leaked code without its verifier (or from another client) changes nothing.
     if (request.clientId !== clientId)
       return { error: new OAuthError('invalid_grant', 'The code was issued to another client') }
     if (request.redirectUri !== redirectUri)
@@ -331,12 +337,25 @@ export async function exchangeAuthorizationCode(params: Record<string, unknown>)
     if (!verifyPkce(verifier, request.codeChallenge)) {
       return { error: new OAuthError('invalid_grant', 'PKCE verification failed') }
     }
+    if (request.status === 'redeemed') {
+      // RFC 6749 §4.1.2: a valid code used twice revokes what it issued.
+      await revokeGrantsTx(tx, [request.grantId])
+      return { error: new OAuthError('invalid_grant', 'The authorization code was already used') }
+    }
+    if (request.status !== 'approved') return { error: new OAuthError('invalid_grant', 'Unknown authorization code') }
+    if (!request.codeExpiresAt || request.codeExpiresAt.getTime() <= Date.now()) {
+      return { error: new OAuthError('invalid_grant', 'The authorization code has expired') }
+    }
     checkResource(param(params, 'resource'), request.resource)
 
     await tx
       .update(oauthAuthorizationRequest)
       .set({ status: 'redeemed' })
       .where(eq(oauthAuthorizationRequest.id, request.id))
+    // Reconnects of the same user and app run one at a time; then grants are locked before their tokens.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`oauth-connect:${request.userId}:${request.clientId}`}, 0))`
+    )
     const [grant] = await tx.select().from(oauthGrant).where(eq(oauthGrant.id, request.grantId)).limit(1).for('update')
     if (!grant || grant.revokedAt) return { error: new OAuthError('invalid_grant', 'The grant was revoked') }
 
@@ -370,17 +389,19 @@ export async function refreshAccessToken(params: Record<string, unknown>): Promi
   if (!refresh || !clientId) throw new OAuthError('invalid_request', 'refresh_token and client_id are required')
   const requested = param(params, 'scope')
   const outcome = await db.transaction(async (tx) => {
-    const [token] = await tx
-      .select()
-      .from(oauthToken)
-      .where(and(eq(oauthToken.tokenHash, hashOAuthSecret(refresh)), eq(oauthToken.kind, 'refresh')))
-      .limit(1)
-      .for('update')
+    const tokenWhere = and(eq(oauthToken.tokenHash, hashOAuthSecret(refresh)), eq(oauthToken.kind, 'refresh'))
+    // Lock order everywhere: grant, then its tokens (revocation does the same), so a replay never deadlocks.
+    const [found] = await tx.select({ grantId: oauthToken.grantId }).from(oauthToken).where(tokenWhere).limit(1)
+    if (!found) return { error: new OAuthError('invalid_grant', 'Unknown refresh token') }
+    const [grant] = await tx.select().from(oauthGrant).where(eq(oauthGrant.id, found.grantId)).limit(1).for('update')
+    const [token] = await tx.select().from(oauthToken).where(tokenWhere).limit(1).for('update')
     if (!token) return { error: new OAuthError('invalid_grant', 'Unknown refresh token') }
-    const [grant] = await tx.select().from(oauthGrant).where(eq(oauthGrant.id, token.grantId)).limit(1).for('update')
     if (!grant || grant.revokedAt || token.revokedAt) {
       return { error: new OAuthError('invalid_grant', 'The connection was revoked') }
     }
+    // Only the client the token was issued to can trigger reuse detection.
+    if (grant.clientId !== clientId)
+      return { error: new OAuthError('invalid_grant', 'The token was issued to another client') }
     if (token.usedAt) {
       await revokeGrantsTx(tx, [grant.id])
       return {
@@ -393,9 +414,17 @@ export async function refreshAccessToken(params: Record<string, unknown>): Promi
       return { error: new OAuthError('invalid_grant', 'The token was issued to another client') }
     checkResource(param(params, 'resource'), grant.resource)
     if (requested) {
-      const parsed = parseScopeParam(requested)
-      if ('error' in parsed || parsed.scopes.some((scope) => !grant.scopes.includes(scope))) {
-        return { error: new OAuthError('invalid_scope', 'The requested scope exceeds the grant') }
+      // Tokens always carry the whole grant, so only the grant's own scopes (or none) may be asked for.
+      const asked = requested.split(/\s+/).filter((part) => part && part !== OFFLINE_ACCESS)
+      const same =
+        asked.every((scope) => grant.scopes.includes(scope)) && grant.scopes.every((scope) => asked.includes(scope))
+      if (asked.length && !same) {
+        return {
+          error: new OAuthError(
+            'invalid_scope',
+            'A token with fewer or more scopes than the connection is not supported; omit scope'
+          ),
+        }
       }
     }
     const [owner] = await tx.select({ id: user.id }).from(user).where(eq(user.id, grant.userId)).limit(1)
@@ -559,8 +588,9 @@ export async function getConnectedAppForEdit(userId: string, grantId: string) {
 }
 
 /**
- * Changes a live connection's permissions and projects in place (the user's own choice on the consent screen; the
- * app keeps its tokens and sees the change on its next call). Same rules as approving.
+ * Changes a live connection's permissions and projects in place (the user's own choice on the consent screen). Same
+ * rules as approving. Narrowing applies to the app's current tokens at once. Widening ends every access token issued
+ * before it (the app refreshes to get one), so a copied token never gains what it was not issued with.
  */
 export async function updateConnectedApp(userId: string, grantId: string, input: ApproveInput) {
   const scopes = grantedScopes(OAUTH_SCOPES, input.scopes)
@@ -572,11 +602,26 @@ export async function updateConnectedApp(userId: string, grantId: string, input:
     if (!accessible.has(projectId)) requestError(403, 'You cannot open one of the chosen projects.')
   }
   if (projectIds.length === 0 && !includePersonal) requestError(400, 'Pick at least one project.')
-  const updated = await db
-    .update(oauthGrant)
-    .set({ scopes, projectIds, includePersonal })
-    .where(and(eq(oauthGrant.id, grantId), eq(oauthGrant.userId, userId), isNull(oauthGrant.revokedAt)))
-    .returning({ id: oauthGrant.id })
-  if (!updated.length) requestError(404, 'No such connected app')
-  return { id: grantId, scopes, projectIds, includePersonal }
+  const widened = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(oauthGrant)
+      .where(and(eq(oauthGrant.id, grantId), eq(oauthGrant.userId, userId), isNull(oauthGrant.revokedAt)))
+      .limit(1)
+      .for('update')
+    if (!current) requestError(404, 'No such connected app')
+    const wider =
+      scopes.some((scope) => !current.scopes.includes(scope)) ||
+      projectIds.some((id) => !current.projectIds.includes(id)) ||
+      (includePersonal && !current.includePersonal)
+    await tx.update(oauthGrant).set({ scopes, projectIds, includePersonal }).where(eq(oauthGrant.id, grantId))
+    if (wider) {
+      await tx
+        .update(oauthToken)
+        .set({ revokedAt: new Date() })
+        .where(and(eq(oauthToken.grantId, grantId), eq(oauthToken.kind, 'access'), isNull(oauthToken.revokedAt)))
+    }
+    return wider
+  })
+  return { id: grantId, scopes, projectIds, includePersonal, accessTokensRenewed: widened }
 }

@@ -4,7 +4,7 @@
  * Plan: docs/plans/2026-12-09-dot-connection.md (D7).
  */
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { and, count, eq, gt } from 'drizzle-orm'
+import { and, count, eq, gt, inArray, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { agentHandoff, agentWebhook, type AgentWebhookRow } from '~/server/database/schema/oauth'
@@ -335,28 +335,42 @@ export async function handOffTask(params: {
     )
   }
   const since = (ms: number) => new Date(Date.now() - ms)
-  const [recentForTask] = await db
-    .select({ value: count() })
-    .from(agentHandoff)
-    .where(
-      and(
-        eq(agentHandoff.taskId, params.task.id),
-        eq(agentHandoff.status, 'delivered'),
-        gt(agentHandoff.createdAt, since(HANDOFF_TASK_COOLDOWN_MS))
-      )
-    )
-  if ((recentForTask?.value ?? 0) > 0) {
-    throw new HandoffError('TOO_SOON', 'This task was handed to an agent in the last 5 minutes.')
-  }
-  const [recentForUser] = await db
-    .select({ value: count() })
-    .from(agentHandoff)
-    .where(and(eq(agentHandoff.userId, params.userId), gt(agentHandoff.createdAt, since(3600_000))))
-  if ((recentForUser?.value ?? 0) >= HANDOFF_USER_HOURLY_LIMIT) {
-    throw new HandoffError('RATE_LIMITED', `At most ${HANDOFF_USER_HOURLY_LIMIT} handoffs per hour.`)
-  }
-
   const deliveryId = randomUUID()
+  // Reserve the attempt first (status `sending`), under locks per task and per user, so parallel calls cannot all
+  // pass the cooldown and the hourly limit and start several agent runs.
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:task:${params.task.id}`}, 0))`)
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:user:${params.userId}`}, 0))`)
+    const [recentForTask] = await tx
+      .select({ value: count() })
+      .from(agentHandoff)
+      .where(
+        and(
+          eq(agentHandoff.taskId, params.task.id),
+          inArray(agentHandoff.status, ['delivered', 'sending']),
+          gt(agentHandoff.createdAt, since(HANDOFF_TASK_COOLDOWN_MS))
+        )
+      )
+    if ((recentForTask?.value ?? 0) > 0) {
+      throw new HandoffError('TOO_SOON', 'This task was handed to an agent in the last 5 minutes.')
+    }
+    const [recentForUser] = await tx
+      .select({ value: count() })
+      .from(agentHandoff)
+      .where(and(eq(agentHandoff.userId, params.userId), gt(agentHandoff.createdAt, since(3600_000))))
+    if ((recentForUser?.value ?? 0) >= HANDOFF_USER_HOURLY_LIMIT) {
+      throw new HandoffError('RATE_LIMITED', `At most ${HANDOFF_USER_HOURLY_LIMIT} handoffs per hour.`)
+    }
+    await tx.insert(agentHandoff).values({
+      id: deliveryId,
+      taskId: params.task.id,
+      projectId: params.task.project.id,
+      userId: params.userId,
+      grantId: params.grantId,
+      status: 'sending',
+    })
+  })
+
   const payload = buildHandoffPayload({
     deliveryId,
     task: params.task,
@@ -366,16 +380,10 @@ export async function handOffTask(params: {
   })
   const outcome = await deliverToWebhook(webhook, payload)
   await db.transaction(async (tx) => {
-    await tx.insert(agentHandoff).values({
-      id: deliveryId,
-      taskId: params.task.id,
-      projectId: params.task.project.id,
-      userId: params.userId,
-      grantId: params.grantId,
-      status: outcome.ok ? 'delivered' : 'failed',
-      responseStatus: outcome.status,
-      error: outcome.error,
-    })
+    await tx
+      .update(agentHandoff)
+      .set({ status: outcome.ok ? 'delivered' : 'failed', responseStatus: outcome.status, error: outcome.error })
+      .where(eq(agentHandoff.id, deliveryId))
     if (outcome.ok) {
       // The task may have been deleted meanwhile: then only the log row remains.
       const live = await lockLiveTask(tx, params.task.project.id, params.task.id).catch(() => null)

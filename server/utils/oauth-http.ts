@@ -4,6 +4,7 @@
  */
 import type { H3Event } from 'h3'
 import { OAuthError } from '~/server/services/oauth/protocol'
+import { readRawBodyWithLimit } from './json-body-limit'
 import { checkRateLimit } from './rate-limit'
 
 const MAX_BODY_BYTES = 64 * 1024
@@ -31,14 +32,30 @@ export function oauthErrorBody(event: H3Event, error: unknown) {
   return { error: failure.code, error_description: failure.message }
 }
 
-/** The request parameters: a form or JSON body (POST) or the query (GET). Throws `OAuthError` on bad input. */
+/**
+ * The request parameters: a form or JSON body (POST) or the query (GET). The body is read with a hard cap, chunked
+ * or not, before parsing. Throws `OAuthError` on bad input.
+ */
 export async function readOAuthParams(event: H3Event): Promise<Record<string, unknown>> {
   if (event.method === 'GET') return getQuery(event) as Record<string, unknown>
-  const length = Number(getRequestHeader(event, 'content-length') ?? '0')
-  if (length > MAX_BODY_BYTES) throw new OAuthError('invalid_request', 'Request body too large', 413)
-  const body = await readBody(event).catch(() => {
-    throw new OAuthError('invalid_request', 'The request body could not be parsed')
-  })
+  let raw: Buffer
+  try {
+    raw = await readRawBodyWithLimit(event, MAX_BODY_BYTES)
+  } catch {
+    throw new OAuthError('invalid_request', 'Request body too large', 413)
+  }
+  const text = raw.toString('utf8')
+  const type = (getRequestHeader(event, 'content-type') ?? '').toLowerCase()
+  let body: unknown
+  if (type.includes('application/json')) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      throw new OAuthError('invalid_request', 'The request body could not be parsed')
+    }
+  } else {
+    body = Object.fromEntries(new URLSearchParams(text))
+  }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new OAuthError('invalid_request', 'Expected a form or JSON body')
   }

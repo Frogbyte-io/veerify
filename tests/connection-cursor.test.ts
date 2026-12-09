@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { decodeCursor, encodeCursor, pageAndCursor } from '../server/mcp/connection/changes'
+import { decodeCursor, describeChange, encodeCursor, pageAndCursor } from '../server/mcp/connection/changes'
 
 describe('change feed cursors', () => {
   it('round-trips and refuses junk', () => {
-    const cursor = { t: 1_800_000_000_000, ids: ['a', 'b'] }
+    const cursor = { t: 1_800_000_000_000, id: 'abc' }
     expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor)
     expect(() => decodeCursor('nope')).toThrow(/not valid/)
-    expect(() => decodeCursor(Buffer.from('{"v":2,"t":1,"ids":[]}').toString('base64url'))).toThrow()
+    expect(() => decodeCursor(Buffer.from('{"v":1,"t":1,"ids":[]}').toString('base64url'))).toThrow()
   })
 
-  it('pages oldest first and never repeats rows that share a timestamp', () => {
+  it('pages oldest first by (time, id) and points after the last row', () => {
     const at = (ms: number) => new Date(ms)
     const rows = [
       { id: 'c', at: at(2) },
@@ -17,17 +17,19 @@ describe('change feed cursors', () => {
       { id: 'b', at: at(2) },
       { id: 'd', at: at(3) },
     ]
-    const first = pageAndCursor([...rows], 2, { t: 0, ids: [] })
+    const first = pageAndCursor([...rows], 2, { t: 0, id: '' })
     expect(first.page.map((r) => r.id)).toEqual(['a', 'b'])
     expect(first.hasMore).toBe(true)
-    expect(decodeCursor(first.cursor)).toEqual({ t: 2, ids: ['b'] })
-    // The next query returns rows at or after t=2 minus 'b'.
-    const second = pageAndCursor([rows[0]!, rows[3]!], 2, decodeCursor(first.cursor))
-    expect(second.page.map((r) => r.id)).toEqual(['c', 'd'])
-    // Staying on the same timestamp keeps the ids already seen there.
-    const same = pageAndCursor([{ id: 'e', at: at(2) }], 5, { t: 2, ids: ['b', 'c'] })
-    expect(decodeCursor(same.cursor)).toEqual({ t: 2, ids: ['b', 'c', 'e'] })
-    // An empty page keeps the position.
-    expect(decodeCursor(pageAndCursor([], 5, { t: 9, ids: ['x'] }).cursor)).toEqual({ t: 9, ids: ['x'] })
+    expect(decodeCursor(first.cursor)).toEqual({ t: 2, id: 'b' })
+    expect(decodeCursor(pageAndCursor([], 5, { t: 9, id: 'x' }).cursor)).toEqual({ t: 9, id: 'x' })
+  })
+
+  it('describes only activity that cannot name things outside the grant', () => {
+    expect(describeChange('feedback_linked', { feedbackId: 'f', title: 'Secret customer post' })).toBe(
+      'linked feedback'
+    )
+    expect(describeChange('moved_to_project', { from: 'Confidential project' })).toBe('moved the task')
+    expect(describeChange('github_issue_transferred', { to: 'org/private-repo' })).toBe('changed the GitHub issue')
+    expect(describeChange('status_changed', { from: 'todo', to: 'done' })).toMatch(/Done/i)
   })
 })

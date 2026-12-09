@@ -3,16 +3,17 @@
  * the scope was granted, the project is in the grant, then the user's current access to the project and the tool
  * switch. Plan: docs/plans/2026-12-09-dot-connection.md (D4).
  */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import { isModuleEnabled, type ModuleKey } from '~/lib/modules'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import type { OAuthScope } from '~/lib/oauth-scopes'
-import { isGrantLive, type OAuthPrincipalGrant } from '~/server/services/oauth/flow'
+import type { OAuthPrincipalGrant } from '~/server/services/oauth/flow'
+import { oauthGrant } from '~/server/database/schema/oauth'
 import { mcpWwwAuthenticate } from '~/server/services/oauth/protocol'
 import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
-import { resolveTaskKey } from '~/server/services/tasks/resolve'
+import { resolveTaskKey, type ResolvedTaskKey } from '~/server/services/tasks/resolve'
 import { getTask, type TaskDto } from '~/server/services/tasks/tasks'
 import { getProjectById, resolveProjectRole, type ProjectRole, type ProjectRow } from '~/server/utils/project-access'
 
@@ -50,9 +51,34 @@ export function insufficientScopeMeta(scope: OAuthScope): Record<string, unknown
   }
 }
 
-export async function requireLiveGrant(ctx: ConnectionContext): Promise<void> {
-  if (!(await isGrantLive(ctx.grant.id))) {
-    throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+/** Where a write lands: a project, or the user's personal tasks. */
+export type GrantPlace = { projectId: string } | { personal: true }
+
+/**
+ * Re-reads the grant just before a side effect: still live, still holding `scopes`, still covering `place`. A
+ * Disconnect or a removed permission or project while the request was running stops the write. Updates `ctx.grant`.
+ */
+export async function requireLiveGrant(
+  ctx: ConnectionContext,
+  scopes: OAuthScope[] = [],
+  place?: GrantPlace
+): Promise<void> {
+  const [row] = await db
+    .select()
+    .from(oauthGrant)
+    .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
+    .limit(1)
+  if (!row) throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+  ctx.grant = {
+    ...ctx.grant,
+    scopes: row.scopes.filter((scope): scope is OAuthScope => ctx.grant.scopes.includes(scope as OAuthScope)),
+    projectIds: row.projectIds.filter((id) => ctx.grant.projectIds.includes(id)),
+    includePersonal: row.includePersonal && ctx.grant.includePersonal,
+  }
+  for (const scope of scopes) requireScope(ctx, scope)
+  if (place && 'projectId' in place && !ctx.grant.projectIds.includes(place.projectId)) notAllowed()
+  if (place && 'personal' in place && !ctx.grant.includePersonal) {
+    throw new ConnectionToolError('PERSONAL_NOT_ALLOWED', 'Personal tasks were not shared with this connection.')
   }
 }
 
@@ -133,21 +159,34 @@ export async function requireTaskSpaceRef(
  */
 export async function requireGrantTask(
   ctx: ConnectionContext,
-  key: string
+  key: string,
+  projectRef?: string
 ): Promise<{ task: TaskDto; space: SpaceRef; project: ProjectRow | null }> {
   const notFound = () =>
     new ConnectionToolError('TASK_NOT_FOUND', 'No task with that key is available to this connection.')
   const value = key.trim()
-  let resolved = null
+  let resolved: ResolvedTaskKey | null = null
   if (/^ME-\d+$/i.test(value)) {
     if (!ctx.grant.includePersonal) throw notFound()
     resolved = await resolveTaskKey(ctx.user.id, null, value)
   } else {
-    // Keys are per workspace, so try each granted project's workspace (then the project itself) until one matches.
-    for (const projectId of ctx.grant.projectIds) {
-      resolved = await resolveTaskKey(ctx.user.id, null, value, { projectId })
-      if (resolved) break
+    // Keys are unique per workspace only: look in every granted project (or the one named) and refuse a key that
+    // names different tasks in different workspaces, instead of picking one.
+    const projectIds = projectRef
+      ? [(await requireGrantProject(ctx, projectRef, 'tasksEnabled')).project.id]
+      : ctx.grant.projectIds
+    const found = new Map<string, ResolvedTaskKey>()
+    for (const projectId of projectIds) {
+      const match = await resolveTaskKey(ctx.user.id, null, value, { projectId })
+      if (match) found.set(match.taskId, match)
     }
+    if (found.size > 1) {
+      throw new ConnectionToolError(
+        'AMBIGUOUS_TASK_KEY',
+        `${value} exists in more than one workspace. Pass project (one of: ${[...found.values()].map((m) => m.projectId).join(', ')}).`
+      )
+    }
+    resolved = [...found.values()][0] ?? null
   }
   if (!resolved) throw notFound()
   if (resolved.projectId === PERSONAL_SPACE) {

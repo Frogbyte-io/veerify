@@ -111,7 +111,7 @@ describe('resource and metadata', () => {
   })
 
   it('every authorization response carries iss (RFC 9207) and keeps the redirect query', () => {
-    const url = new URL(buildRedirect('https://chatgpt.com/cb?x=1', { code: 'c', state: 's', missing: null }))
+    const url = new URL(buildRedirect('https://chatgpt.com/cb?x=1&iss=evil', { code: 'c', state: 's', missing: null }))
     expect(url.searchParams.get('iss')).toBe(ISSUER)
     expect(url.searchParams.get('x')).toBe('1')
     expect(url.searchParams.get('code')).toBe('c')

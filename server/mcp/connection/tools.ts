@@ -48,6 +48,7 @@ import {
   requireTaskSpaceRef,
   taskUrl,
   type ConnectionContext,
+  type GrantPlace,
 } from './context'
 import { inboxTools } from './inbox-tools'
 import { changeTools } from './changes'
@@ -109,6 +110,7 @@ function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
 function taskSummary(ctx: ConnectionContext, task: TaskDto, projectNames: Map<string, string>) {
   return {
     key: task.key,
+    projectId: task.projectId,
     title: task.title,
     status: task.status,
     priority: task.priority,
@@ -130,6 +132,13 @@ async function userToday(userId: string): Promise<string> {
 
 const projectRef = z.string().min(1).max(200)
 const taskKey = z.string().min(1).max(40).describe('Task key, e.g. VEER-12 (or ME-3 for a personal task)')
+/** Disambiguates a key that exists in several workspaces (keys are unique per workspace only). */
+const taskProject = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe("The task's project id (as returned with tasks), needed only when the key exists in several workspaces")
 
 const listProjects = defineTool({
   name: 'list_projects',
@@ -321,10 +330,10 @@ const getTaskTool = defineTool({
   title: 'Get task',
   description: 'One task by key: description, status, dates, assignees, the latest 20 comments and your reminders.',
   scopes: ['tasks:read'],
-  inputSchema: { key: taskKey },
+  inputSchema: { key: taskKey, project: taskProject },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   async handler(ctx, input) {
-    const { task, space, project: proj } = await requireGrantTask(ctx, input.key)
+    const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
     const comments = await service(() => listTaskComments(space, task.id))
     const reminders = await listMyTaskReminders(task.id, ctx.user.id)
     return {
@@ -369,6 +378,7 @@ const createTaskTool = defineTool({
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
     const { space, project: proj } = await requireTaskSpaceRef(ctx, input.project)
+    const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
     const body = parseInput(createTaskSchema, {
       title: input.title,
       description: input.description,
@@ -377,12 +387,12 @@ const createTaskTool = defineTool({
       dueDate: input.dueDate,
       ...(proj && input.assignToMe ? { assigneeIds: [ctx.user.id] } : {}),
     })
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['tasks:write'], place)
     const actor = { id: ctx.user.id, name: ctx.user.name }
     if (!proj) {
       const task = await service(() => createPersonalTask(ctx.user.id, body))
       await publishTasksChanged(space)
-      return { key: task.key, title: task.title, status: task.status, url: taskUrl(ctx, task) }
+      return { key: task.key, projectId: null, title: task.title, status: task.status, url: taskUrl(ctx, task) }
     }
     const { task, mentionedUserIds } = await service(() => createTaskDetailed(proj, ctx.user.id, body))
     await publishTasksChanged(proj.id)
@@ -398,7 +408,14 @@ const createTaskTool = defineTool({
         excerpt: task.description,
       })
     }
-    return { key: task.key, title: task.title, status: task.status, project: proj.name, url: taskUrl(ctx, task) }
+    return {
+      key: task.key,
+      projectId: proj.id,
+      title: task.title,
+      status: task.status,
+      project: proj.name,
+      url: taskUrl(ctx, task),
+    }
   },
 })
 
@@ -410,6 +427,7 @@ const updateTaskTool = defineTool({
   scopes: ['tasks:write'],
   inputSchema: {
     key: taskKey,
+    project: taskProject,
     status: z.enum(TASK_STATUSES).optional(),
     priority: z.enum(TASK_PRIORITIES).optional(),
     dueDate: z.string().date().nullable().optional(),
@@ -417,7 +435,7 @@ const updateTaskTool = defineTool({
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   async handler(ctx, input) {
-    const { task: existing, space, project: proj } = await requireGrantTask(ctx, input.key)
+    const { task: existing, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
     const patch = Object.fromEntries(
       Object.entries({
         status: input.status,
@@ -427,7 +445,7 @@ const updateTaskTool = defineTool({
       }).filter(([, value]) => value !== undefined)
     )
     const body = parseInput(proj ? updateTaskSchema : updatePersonalTaskSchema, patch)
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['tasks:write'], proj ? { projectId: proj.id } : { personal: true })
     const { task, changed } = await service(() => updateTask(space, existing.id, ctx.user.id, body))
     await publishTasksChanged(space)
     if (proj && changed.status) {
@@ -455,12 +473,12 @@ const addTaskComment = defineTool({
   title: 'Comment on task',
   description: 'Adds a comment (markdown) to a task, as you. Followers are notified.',
   scopes: ['tasks:write'],
-  inputSchema: { key: taskKey, body: z.string().min(1).max(20_000) },
+  inputSchema: { key: taskKey, project: taskProject, body: z.string().min(1).max(20_000) },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
-    const { task, space, project: proj } = await requireGrantTask(ctx, input.key)
+    const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
     const body = parseInput(createTaskCommentSchema, { body: input.body })
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['tasks:write'], proj ? { projectId: proj.id } : { personal: true })
     const { comment, mentionedUserIds } = await service(() => createTaskComment(space, task.id, ctx.user.id, body))
     await publishTasksChanged(space)
     const actor = { id: ctx.user.id, name: ctx.user.name }
@@ -486,12 +504,12 @@ const setTaskReminder = defineTool({
   description:
     'Veerify reminds you about a task at this time (ISO date-time with offset, e.g. 2026-12-10T09:00:00+01:00), by notification and email according to your settings.',
   scopes: ['tasks:write'],
-  inputSchema: { key: taskKey, remindAt: z.string().min(1).max(40) },
+  inputSchema: { key: taskKey, project: taskProject, remindAt: z.string().min(1).max(40) },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
-    const { task, space } = await requireGrantTask(ctx, input.key)
+    const { task, space } = await requireGrantTask(ctx, input.key, input.project)
     const body = parseInput(createTaskReminderSchema, { remindAt: input.remindAt })
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['tasks:write'], task.projectId ? { projectId: task.projectId } : { personal: true })
     const reminder = await service(() => addTaskReminder(space, task.id, ctx.user.id, body.remindAt))
     return { task: task.key, remindAt: reminder.remindAt, url: taskUrl(ctx, task) }
   },
@@ -564,14 +582,14 @@ const handOffToAgent = defineTool({
   description:
     "Sends a project task to the workspace's agent webhook (for example a T3 Code agent), with an optional note. The agent reports back by commenting on the task. The task's activity shows it was handed to an agent.",
   scopes: ['agents:handoff', 'tasks:read'],
-  inputSchema: { key: taskKey, note: z.string().max(2000).optional() },
+  inputSchema: { key: taskKey, project: taskProject, note: z.string().max(2000).optional() },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async handler(ctx, input) {
-    const { task, project: proj } = await requireGrantTask(ctx, input.key)
+    const { task, project: proj } = await requireGrantTask(ctx, input.key, input.project)
     if (!proj) {
       throw new ConnectionToolError('PERSONAL_TASK', 'Personal tasks cannot be handed to a workspace agent.')
     }
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['agents:handoff', 'tasks:read'], { projectId: proj.id })
     try {
       const result = await handOffTask({
         organizationId: proj.organizationId,

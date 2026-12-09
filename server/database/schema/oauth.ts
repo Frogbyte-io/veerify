@@ -222,12 +222,17 @@ export const oauthEventSubscription = pgTable(
       .references(() => oauthGrant.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     arguments: jsonb('arguments').$type<Record<string, unknown>>().notNull().default({}),
+    // The grant's projects and Personal flag when this subscription was made: a later grant change never widens it.
+    projectIds: jsonb('project_ids').$type<string[]>().notNull().default([]),
+    includePersonal: boolean('include_personal').notNull().default(false),
     callbackUrl: text('callback_url').notNull(),
     // whsec_ secret, encrypted (AAD `mcp-event:<id>`); the previous one signs too until `previousSecretUntil`.
     encryptedSecret: text('encrypted_secret').notNull(),
     encryptedPreviousSecret: text('encrypted_previous_secret'),
     previousSecretUntil: timestamp('previous_secret_until'),
     refreshBefore: timestamp('refresh_before').notNull(),
+    // Only source events from this moment on are delivered (no replay); reset when reactivated or rebound.
+    activeSince: timestamp('active_since').defaultNow().notNull(),
     active: boolean('active').notNull().default(true),
     disabledReason: text('disabled_reason'),
     lastDeliveredAt: timestamp('last_delivered_at'),
@@ -269,6 +274,8 @@ export const oauthEventDelivery = pgTable(
       .notNull(),
     lastStatus: integer('last_status'),
     lastError: text('last_error'),
+    // Set by the worker that claimed the row; only that worker may record the outcome.
+    claimToken: text('claim_token'),
     deliveredAt: timestamp('delivered_at'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

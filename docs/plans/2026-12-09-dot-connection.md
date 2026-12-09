@@ -304,6 +304,28 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   pages, the test cases and video, and deciding whether the Inbox send scope is in the listed version (a reviewer may
   ask for it to be off by default, which it already is).
 
+### Security review, round 1 (behaviour that changed)
+
+- Lock order is grant, then its tokens, everywhere; reconnects of one user and app are serialized. A replayed code or
+  refresh token revokes the grant only after the client, redirect URI and PKCE bindings check out.
+- A refresh asking for a different scope than the grant is refused (`invalid_scope`); tokens always carry the grant.
+- Changing a connection: narrowing applies at once; widening ends the access tokens issued before it (the app
+  refreshes). Event subscriptions keep the projects of the grant when they were made, and start at `activeSince`
+  (no events from before a subscription began, or before it was reactivated or rebound).
+- Every write re-reads the grant (live, scopes, project) right before its side effect; Inbox replies and suggested
+  replies re-check the grant, Inbox access and the send policy inside their commit transaction. `/mcp` resolves the
+  OAuth principal again after reading the request body.
+- `OAUTH_REDIRECT_HOSTS` applies at authorization and approval to every client; approval also requires the pending
+  callback to still be listed by the client; the consent screen shows that exact host. Redirect URIs may not carry
+  response parameters, and `iss` is always this server's.
+- Client metadata documents are never fetched from private addresses. OAuth bodies are read with a hard cap.
+- `task_changes` describes only activity about the task itself; feedback links, moves and other references get a
+  fixed phrase without data. Feeds and event producers page by (createdAt, id); producers re-read two minutes for
+  late commits (deliveries stay unique). Event retries re-resolve the task, conversation or feedback first; sender
+  names never fall back to email addresses. Delivery claims are guarded by a claim token.
+- Task keys that exist in two granted workspaces need `project`; task results carry `projectId`.
+- Agent handoffs reserve the attempt under locks before calling the webhook.
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),

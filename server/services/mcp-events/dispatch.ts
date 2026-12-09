@@ -5,7 +5,7 @@
  * Producers read with a keyset watermark per source, so nothing is delivered twice and history is never replayed.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gte, inArray, isNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { feedback, project } from '~/server/database/schema/feedback'
@@ -39,14 +39,27 @@ import { decryptEventSecret, eventSender } from './subscriptions'
 
 const log = createLogger('mcp-events')
 const PAGE = 500
-const CLAIM = 50
+/** Rows claimed per pass: each takes at most 10 s, so all of them start well inside the lease. */
+const CLAIM = 8
 export const MAX_ATTEMPTS = 5
 /** Wait before attempt n+1 (after n failed attempts). */
 export const BACKOFF_MS = [30_000, 120_000, 300_000, 600_000]
 export const MAX_BODY_BYTES = 256 * 1024
 const LEASE_MS = 120_000
 
-type Check = { scope: string; projectId?: string; inboxId?: string; personalOwnerId?: string }
+/**
+ * What must still hold for an event: the scope, and where the resource is. `taskId` / `conversationId` /
+ * `feedbackId` are resolved again before sending, so a resource that moved out of the grant is not delivered.
+ */
+type Check = {
+  scope: string
+  projectId?: string
+  inboxId?: string
+  personalOwnerId?: string
+  taskId?: string
+  conversationId?: string
+  feedbackId?: string
+}
 type Queued = { sub: OAuthEventSubscriptionRow; sourceKey: string; data: Record<string, unknown>; check: Check }
 type Grant = typeof oauthGrant.$inferSelect
 
@@ -56,11 +69,20 @@ const MODULE_BY_SCOPE: Record<string, ModuleKey> = {
   'feedback:read': 'feedbackEnabled',
 }
 
-/** Whether this subscription's user may still receive an event about this place, through this grant. */
-export async function mayReceive(sub: { userId: string }, grant: Grant | null | undefined, check: Check) {
+type Subscriber = Pick<OAuthEventSubscriptionRow, 'userId' | 'projectIds' | 'includePersonal'>
+
+/**
+ * Whether this subscription's user may still receive an event about this place, through this grant. A project must
+ * be in the grant now and in the subscription's snapshot (a widened grant never widens an existing subscription).
+ */
+export async function mayReceive(sub: Subscriber, grant: Grant | null | undefined, check: Check) {
   if (!grant || grant.revokedAt || !grant.scopes.includes(check.scope)) return false
-  if (check.personalOwnerId) return grant.includePersonal && check.personalOwnerId === sub.userId
-  if (!check.projectId || !grant.projectIds.includes(check.projectId)) return false
+  if (check.personalOwnerId) {
+    return grant.includePersonal && sub.includePersonal && check.personalOwnerId === sub.userId
+  }
+  if (!check.projectId || !grant.projectIds.includes(check.projectId) || !sub.projectIds.includes(check.projectId)) {
+    return false
+  }
   const row = await getProjectById(check.projectId)
   if (!row || !(await resolveProjectRole(row, sub.userId))) return false
   if (!isModuleEnabled(row.settings as Record<string, unknown> | null, MODULE_BY_SCOPE[check.scope]!)) return false
@@ -72,6 +94,31 @@ export async function mayReceive(sub: { userId: string }, grant: Grant | null | 
     if (!canWork) return false
   }
   return true
+}
+
+/**
+ * Where the event's resource is now: a task, conversation or feedback that was deleted, marked spam or moved is
+ * checked at its current place (or not delivered at all). Null: drop the event.
+ */
+export async function currentCheck(check: Check): Promise<Check | null> {
+  if (check.taskId) {
+    const [row] = await db.select().from(task).where(eq(task.id, check.taskId)).limit(1)
+    if (!row || row.deletedAt) return null
+    return row.projectId
+      ? { scope: check.scope, taskId: row.id, projectId: row.projectId }
+      : { scope: check.scope, taskId: row.id, personalOwnerId: row.ownerUserId ?? '' }
+  }
+  if (check.conversationId) {
+    const [row] = await db.select().from(conversation).where(eq(conversation.id, check.conversationId)).limit(1)
+    if (!row || row.deletedAt || row.spamAt) return null
+    return { scope: check.scope, conversationId: row.id, projectId: row.projectId, inboxId: row.inboxId }
+  }
+  if (check.feedbackId) {
+    const [row] = await db.select().from(feedback).where(eq(feedback.id, check.feedbackId)).limit(1)
+    if (!row) return null
+    return { scope: check.scope, feedbackId: row.id, projectId: row.projectId }
+  }
+  return check
 }
 
 /** Active, unexpired subscriptions for an event, with their live grants. */
@@ -98,12 +145,14 @@ async function fanOut(
   sourceKey: string,
   check: Omit<Check, 'scope'>,
   data: Record<string, unknown>,
-  options: { userIds?: string[]; accept?: (sub: OAuthEventSubscriptionRow) => boolean } = {}
+  options: { userIds?: string[]; accept?: (sub: OAuthEventSubscriptionRow) => boolean; at?: Date } = {}
 ): Promise<Queued[]> {
   const definition = findMcpEvent(name)!
   const full: Check = { ...check, scope: definition.scope }
   const out: Queued[] = []
   for (const { sub, grant } of await subscribers(name, { userIds: options.userIds })) {
+    // Events from before the subscription (re)started are never delivered.
+    if (options.at && options.at.getTime() < sub.activeSince.getTime()) continue
     const wanted = (sub.arguments as { project?: string }).project
     if (wanted && wanted !== check.projectId) continue
     if (options.accept && !options.accept(sub)) continue
@@ -137,9 +186,16 @@ const clip = (value: string | null | undefined, length = 300) => {
   return text.length > length ? `${text.slice(0, length)}…` : text
 }
 
-type Position = { t: Date; ids: string[] }
+type Position = { t: Date; id: string }
 
-/** Reads a source after its watermark, oldest first; the first run starts now (no history). */
+/** Rows committed late (a long transaction) can land behind the watermark; this window is read again each pass. */
+const LATE_WINDOW_MS = 2 * 60_000
+
+/**
+ * Reads a source after its watermark, oldest first, plus the last two minutes again for rows that committed late;
+ * deliveries are unique per (subscription, source event), so re-reading never sends twice. The first run starts
+ * now (no history).
+ */
 async function withWatermark<R extends { id: string; at: Date }>(
   source: string,
   read: (after: Position) => Promise<R[]>,
@@ -150,25 +206,28 @@ async function withWatermark<R extends { id: string; at: Date }>(
     await db.insert(oauthEventWatermark).values({ source, position: new Date(), ids: [] }).onConflictDoNothing()
     return 0
   }
-  const rows = await read({ t: mark.position, ids: mark.ids })
-  if (!rows.length) return 0
-  rows.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id))
+  const position: Position = { t: mark.position, id: mark.ids[0] ?? '' }
+  const fresh = await read(position)
+  const late = (await read({ t: new Date(mark.position.getTime() - LATE_WINDOW_MS), id: '' })).filter(
+    (row) =>
+      row.at.getTime() < mark.position.getTime() ||
+      (row.at.getTime() === mark.position.getTime() && row.id <= position.id)
+  )
   let queued = 0
-  for (const row of rows) queued += await enqueue(await handle(row))
-  const last = rows[rows.length - 1]!.at
-  const sameTime = rows.filter((row) => row.at.getTime() === last.getTime()).map((row) => row.id)
-  const ids = last.getTime() === mark.position.getTime() ? [...mark.ids, ...sameTime] : sameTime
+  for (const row of [...late, ...fresh]) queued += await enqueue(await handle(row))
+  if (!fresh.length) return queued
+  fresh.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const last = fresh[fresh.length - 1]!
   await db
     .update(oauthEventWatermark)
-    .set({ position: last, ids: ids.slice(-1000), updatedAt: new Date() })
+    .set({ position: last.at, ids: [last.id], updatedAt: new Date() })
     .where(eq(oauthEventWatermark.source, source))
   return queued
 }
 
-function after(column: Parameters<typeof gte>[0], idColumn: Parameters<typeof notInArray>[0], position: Position) {
-  const conditions: SQL[] = [gte(column, position.t)]
-  if (position.ids.length) conditions.push(notInArray(idColumn, position.ids))
-  return and(...conditions)!
+/** Keyset: (createdAt, id) strictly after the position. */
+function after(column: AnyColumn, idColumn: AnyColumn, position: Position): SQL {
+  return sql`(${column}, ${idColumn}) > (${position.t.toISOString()}::timestamp, ${position.id})`
 }
 
 function conversationLink(conversationId: string, inboxId: string) {
@@ -203,17 +262,19 @@ async function produceInboxMessages(): Promise<number> {
       return fanOut(
         'inbox.message.received',
         `message:${message.id}`,
-        { projectId: conv.projectId, inboxId: conv.inboxId },
+        { projectId: conv.projectId, inboxId: conv.inboxId, conversationId: conv.id },
         {
           conversationId: conv.id,
           messageId: message.id,
           project: { id: conv.projectId, name: projectName },
           subject: clip(conv.subject || '(no subject)'),
-          senderName: clip(sender?.name || sender?.email || 'Customer', 120),
+          // Never the customer's email address: a name or a neutral label.
+          senderName: clip(sender?.name || 'A customer', 120),
           unassigned: conv.assigneeUserId === null,
           url: conversationLink(conv.id, conv.inboxId),
         },
         {
+          at: message.createdAt,
           accept: (sub) => {
             const assigned = (sub.arguments as { assigned?: string }).assigned ?? 'any'
             if (assigned === 'me') return conv.assigneeUserId === sub.userId
@@ -261,14 +322,14 @@ async function produceConversationAssignments(): Promise<number> {
       return fanOut(
         'inbox.conversation.assigned',
         `assigned:${message.id}`,
-        { projectId: conv.projectId, inboxId: conv.inboxId },
+        { projectId: conv.projectId, inboxId: conv.inboxId, conversationId: conv.id },
         {
           conversationId: conv.id,
           project: { id: conv.projectId, name: projectName },
           subject: clip(conv.subject || '(no subject)'),
           url: conversationLink(conv.id, conv.inboxId),
         },
-        { userIds: [to] }
+        { userIds: [to], at: message.createdAt }
       )
     }
   )
@@ -287,7 +348,9 @@ function taskData(info: TaskRowInfo) {
 }
 
 function taskCheck(row: typeof task.$inferSelect): Omit<Check, 'scope'> {
-  return row.projectId ? { projectId: row.projectId } : { personalOwnerId: row.ownerUserId ?? '' }
+  return row.projectId
+    ? { taskId: row.id, projectId: row.projectId }
+    : { taskId: row.id, personalOwnerId: row.ownerUserId ?? '' }
 }
 
 async function produceTaskActivity(): Promise<number> {
@@ -334,6 +397,7 @@ async function produceTaskActivity(): Promise<number> {
             { ...base, createdBy: row.actor ?? null },
             {
               accept: (sub) => sub.userId !== actorId,
+              at: row.entry.createdAt,
             }
           ))
         )
@@ -352,7 +416,7 @@ async function produceTaskActivity(): Promise<number> {
             `assigned:${row.entry.id}`,
             check,
             { ...base, assignedBy: row.actor ?? null },
-            { userIds: assigned }
+            { userIds: assigned, at: row.entry.createdAt }
           ))
         )
       }
@@ -396,7 +460,7 @@ async function produceTaskComments(): Promise<number> {
         `comment:${row.comment.id}`,
         taskCheck(row.task),
         { ...base, commentId: row.comment.id, author: row.author ?? 'Someone' },
-        { userIds: followers }
+        { userIds: followers, at: row.comment.createdAt }
       )
     }
   )
@@ -420,13 +484,14 @@ async function produceFeedback(): Promise<number> {
       return fanOut(
         'feedback.created',
         `feedback:${item.id}`,
-        { projectId: item.projectId },
+        { projectId: item.projectId, feedbackId: item.id },
         {
           feedbackId: item.id,
           project: { id: item.projectId, name: projectName },
           title: fromInbox ? 'Support request' : clip(item.title),
           url: `${oauthIssuer()}/feedback/${encodeURIComponent(item.id)}`,
-        }
+        },
+        { at: item.createdAt }
       )
     }
   )
@@ -440,7 +505,7 @@ async function produceDueSoon(): Promise<number> {
     const today = todayInZone(reminderSettings((owner?.settings as never) ?? null).timeZone)
     const tomorrow = addDays(today, 1)
     const wanted = (sub.arguments as { project?: string }).project
-    const projectIds = grant.projectIds.filter((id) => !wanted || id === wanted)
+    const projectIds = grant.projectIds.filter((id) => sub.projectIds.includes(id) && (!wanted || id === wanted))
     const spaces: SQL[] = []
     if (projectIds.length) {
       spaces.push(
@@ -450,7 +515,8 @@ async function produceDueSoon(): Promise<number> {
         )!
       )
     }
-    if (grant.includePersonal && !wanted) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, sub.userId))!)
+    if (grant.includePersonal && sub.includePersonal && !wanted)
+      spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, sub.userId))!)
     if (!spaces.length) continue
     const rows = await db
       .select({ task, key: taskProjectSettings.key, projectName: project.name })
@@ -515,6 +581,7 @@ export async function deliverMcpEvents(): Promise<{
   failed: number
 }> {
   const result = { delivered: 0, dropped: 0, retried: 0, failed: 0 }
+  const claimToken = randomUUID()
   const claimed = await db.transaction(async (tx) => {
     const rows = await tx
       .select()
@@ -526,7 +593,7 @@ export async function deliverMcpEvents(): Promise<{
     if (rows.length) {
       await tx
         .update(oauthEventDelivery)
-        .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
+        .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS), claimToken })
         .where(
           inArray(
             oauthEventDelivery.id,
@@ -538,8 +605,12 @@ export async function deliverMcpEvents(): Promise<{
   })
   const send = eventSender()
   for (const row of claimed) {
+    // Only this worker's claim may record the outcome (a slow pass never overwrites a later one).
     const finish = (set: Partial<typeof oauthEventDelivery.$inferInsert>) =>
-      db.update(oauthEventDelivery).set(set).where(eq(oauthEventDelivery.id, row.id))
+      db
+        .update(oauthEventDelivery)
+        .set({ ...set, claimToken: null })
+        .where(and(eq(oauthEventDelivery.id, row.id), eq(oauthEventDelivery.claimToken, claimToken)))
     const [found] = await db
       .select({ sub: oauthEventSubscription, grant: oauthGrant })
       .from(oauthEventSubscription)
@@ -552,7 +623,8 @@ export async function deliverMcpEvents(): Promise<{
       result.dropped++
       continue
     }
-    if (!(await mayReceive(sub, found.grant, row.check as Check))) {
+    const check = await currentCheck(row.check as Check)
+    if (!check || !(await mayReceive(sub, found.grant, check))) {
       if (found.grant.revokedAt) {
         await db
           .update(oauthEventSubscription)

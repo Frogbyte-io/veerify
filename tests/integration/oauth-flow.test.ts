@@ -362,8 +362,8 @@ describe('OAuth authorization server (real Postgres)', () => {
       expect((await listConnectedApps(f.memberId)).some((a) => a.id === ctx.grant.id)).toBe(false)
     })
 
-    it('changes a connection in place: same tokens, new permissions and projects, same checks as approving', async () => {
-      const { ctx, tokens } = await connect(f.memberId, {
+    it('changes a connection in place: narrowing keeps tokens, widening renews them, same checks as approving', async () => {
+      const { ctx, tokens, clientId } = await connect(f.memberId, {
         scopes: ['tasks:read', 'tasks:write'],
         projectIds: [f.proj.id],
       })
@@ -376,19 +376,22 @@ describe('OAuth authorization server (real Postgres)', () => {
         projectIds: [f.other.id],
         includePersonal: true,
       })
-      const resolved = await resolveOAuthAccessToken(tokens.access_token)
+      // Widening ends the access tokens issued before it: a copied token never gains what it was not issued with.
+      expect(await resolveOAuthAccessToken(tokens.access_token)).toBeNull()
+      const renewed = await refreshAccessToken({ refresh_token: tokens.refresh_token, client_id: clientId })
+      const resolved = await resolveOAuthAccessToken(renewed.access_token)
       expect(resolved?.grant).toMatchObject({
         scopes: ['tasks:read', 'agents:handoff', 'inbox:read', 'inbox:send'],
         projectIds: [f.other.id],
         includePersonal: true,
       })
-      // Prerequisites are enforced: inbox:send without inbox:read is dropped, and nothing left is refused.
+      // Narrowing applies to the current token at once; inbox:send without inbox:read is dropped.
       await updateConnectedApp(f.memberId, ctx.grant.id, {
         scopes: ['tasks:read', 'inbox:send'],
-        projectIds: [f.proj.id],
+        projectIds: [f.other.id],
         includePersonal: false,
       })
-      expect((await resolveOAuthAccessToken(tokens.access_token))?.grant.scopes).toEqual(['tasks:read'])
+      expect((await resolveOAuthAccessToken(renewed.access_token))?.grant.scopes).toEqual(['tasks:read'])
       expect(
         await httpStatus(
           updateConnectedApp(f.memberId, ctx.grant.id, {

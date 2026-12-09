@@ -301,8 +301,14 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       }
     }
   }
+  // A new, reactivated or rebound subscription only hears about events from now on (no replay).
+  const restart = !existing || !existing.active || existing.grantId !== ctx.grant.id
   const values = {
     grantId: ctx.grant.id,
+    ...(restart ? { activeSince: now } : {}),
+    // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
+    projectIds: ctx.grant.projectIds,
+    includePersonal: ctx.grant.includePersonal,
     encryptedSecret: encryptEventSecret(id, secret),
     ...previous,
     refreshBefore,

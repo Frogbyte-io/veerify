@@ -98,6 +98,8 @@ export function verifyPkce(verifier: string, challenge: string): boolean {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+/** Parameters of an authorization response; a redirect URI that carries them could spoof one. */
+const RESERVED_RESPONSE_PARAMS = ['code', 'state', 'iss', 'error', 'error_description', 'error_uri']
 
 /** `OAUTH_REDIRECT_HOSTS`: comma-separated hosts (each also allows its subdomains). Empty: any host. */
 export function allowedRedirectHosts(raw = process.env.OAUTH_REDIRECT_HOSTS): string[] {
@@ -126,6 +128,9 @@ export function redirectUriProblem(value: unknown, allowlist = allowedRedirectHo
     return 'must be an absolute URL'
   }
   if (url.hash || value.includes('#')) return 'must not contain a fragment'
+  for (const reserved of RESERVED_RESPONSE_PARAMS) {
+    if (url.searchParams.has(reserved)) return `must not contain the ${reserved} parameter`
+  }
   if (url.username || url.password) return 'must not contain credentials'
   const loopback = LOOPBACK_HOSTS.has(url.hostname)
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
@@ -152,7 +157,8 @@ export function buildRedirect(redirectUri: string, params: Record<string, string
   for (const [key, value] of Object.entries(params)) {
     if (value !== null && value !== undefined) url.searchParams.set(key, value)
   }
-  if (!url.searchParams.has('iss')) url.searchParams.set('iss', oauthIssuer())
+  // Always this server's issuer (RFC 9207), whatever the redirect URI or params say.
+  url.searchParams.set('iss', oauthIssuer())
   return url.toString()
 }
 

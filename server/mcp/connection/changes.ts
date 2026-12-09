@@ -3,7 +3,7 @@
  * `task_changes` return what changed since an opaque cursor, oldest first, a bounded page at a time, limited to the
  * grant's scopes and projects and the user's current access.
  */
-import { and, asc, eq, gte, inArray, isNull, notInArray, or, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -17,16 +17,51 @@ import { allowedProjects, ConnectionToolError, taskUrl, type ConnectionContext }
 import { conversationUrl } from './inbox-tools'
 import type { ConnectionTool } from './tools'
 
+/**
+ * Activity kinds whose stored data only names things of the task itself (statuses, dates, people's names, its own
+ * title). Everything else (linked feedback, moves, epics, labels, GitHub, Inbox links) is described without its data:
+ * that data can name feedback or projects outside this connection's grant (or Inbox content), as the dashboard redacts.
+ */
+const DESCRIBED_KINDS = new Set([
+  'created',
+  'status_changed',
+  'assignees_changed',
+  'priority_changed',
+  'type_changed',
+  'title_changed',
+  'dates_changed',
+  'recurrence_changed',
+  'deleted',
+  'restored',
+  'handed_to_agent',
+])
+const GENERIC_DESCRIPTIONS: Record<string, string> = {
+  feedback_linked: 'linked feedback',
+  feedback_unlinked: 'unlinked feedback',
+  moved_to_project: 'moved the task',
+  moved_to_personal: 'moved the task',
+  epic_changed: 'changed the epic',
+  labels_changed: 'changed the labels',
+  inbox_unlinked: 'unlinked an Inbox conversation',
+  comment_deleted: 'deleted a comment',
+}
+
+export function describeChange(kind: string, data: Record<string, unknown>): string {
+  if (DESCRIBED_KINDS.has(kind)) {
+    return describeTaskActivity({ kind, data } as TaskActivityEntry, () => 'someone')
+  }
+  if (kind.startsWith('github_')) return 'changed the GitHub issue'
+  return GENERIC_DESCRIPTIONS[kind] ?? 'changed the task'
+}
+
 const DEFAULT_LOOKBACK_MS = 24 * 3600_000
-const MAX_CURSOR_IDS = 200
 const EXCERPT = 300
 
-export type ChangeCursor = { t: number; ids: string[] }
+/** A position in a feed: after the row (`t`, `id`), in (createdAt, id) order. */
+export type ChangeCursor = { t: number; id: string }
 
 export function encodeCursor(cursor: ChangeCursor): string {
-  return Buffer.from(JSON.stringify({ v: 1, t: cursor.t, ids: cursor.ids.slice(-MAX_CURSOR_IDS) })).toString(
-    'base64url'
-  )
+  return Buffer.from(JSON.stringify({ v: 2, t: cursor.t, id: cursor.id })).toString('base64url')
 }
 
 /** The position in a cursor; a malformed one is a tool error (start again without it). */
@@ -35,42 +70,37 @@ export function decodeCursor(raw: string): ChangeCursor {
     const value = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as {
       v?: number
       t?: unknown
-      ids?: unknown
+      id?: unknown
     }
-    if (value.v !== 1 || typeof value.t !== 'number' || !Number.isFinite(value.t) || !Array.isArray(value.ids)) {
+    if (value.v !== 2 || typeof value.t !== 'number' || !Number.isFinite(value.t) || typeof value.id !== 'string') {
       throw new Error('bad cursor')
     }
-    const ids = value.ids.filter((id): id is string => typeof id === 'string').slice(-MAX_CURSOR_IDS)
-    return { t: value.t, ids }
+    return { t: value.t, id: value.id.slice(0, 200) }
   } catch {
     throw new ConnectionToolError('INVALID_CURSOR', 'The cursor is not valid. Call again without a cursor.')
   }
 }
 
-/** Where to start: the cursor, else `since`, else the last 24 hours. */
+/** Where to start: the cursor, else `since`, else the last 24 hours (rows at exactly that time included). */
 function startOf(input: { cursor?: string; since?: string }): ChangeCursor {
   if (input.cursor) return decodeCursor(input.cursor)
   const since = input.since ? Date.parse(input.since) : Date.now() - DEFAULT_LOOKBACK_MS
-  return { t: since, ids: [] }
+  return { t: since, id: '' }
 }
 
-/** Keyset condition: at or after `t`, minus the ids already returned at exactly that time. */
-function after(column: Parameters<typeof gte>[0], idColumn: Parameters<typeof notInArray>[0], cursor: ChangeCursor) {
-  const conditions: SQL[] = [gte(column, new Date(cursor.t))]
-  if (cursor.ids.length) conditions.push(notInArray(idColumn, cursor.ids))
-  return and(...conditions)!
+/** Keyset condition: (createdAt, id) strictly after the cursor, so pages never repeat or skip rows of one instant. */
+function after(column: AnyColumn, idColumn: AnyColumn, cursor: ChangeCursor): SQL {
+  return sql`(${column}, ${idColumn}) > (${new Date(cursor.t).toISOString()}::timestamp, ${cursor.id})`
 }
 
 /** The page (oldest first) and the cursor after it. */
 export function pageAndCursor<T extends { id: string; at: Date }>(rows: T[], limit: number, start: ChangeCursor) {
-  rows.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id))
+  rows.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const page = rows.slice(0, limit)
   const hasMore = rows.length > limit
   if (!page.length) return { page, hasMore, cursor: encodeCursor(start) }
-  const last = page[page.length - 1]!.at.getTime()
-  const sameTime = page.filter((row) => row.at.getTime() === last).map((row) => row.id)
-  const ids = last === start.t ? [...start.ids, ...sameTime] : sameTime
-  return { page, hasMore, cursor: encodeCursor({ t: last, ids }) }
+  const last = page[page.length - 1]!
+  return { page, hasMore, cursor: encodeCursor({ t: last.at.getTime(), id: last.id }) }
 }
 
 function defineTool<S extends z.ZodRawShape>(tool: ConnectionTool<S>): ConnectionTool<S> {
@@ -208,10 +238,7 @@ const taskChanges = defineTool({
         at: row.entry.createdAt,
         change: {
           type: row.entry.kind,
-          description: describeTaskActivity(
-            { kind: row.entry.kind, data: row.entry.data } as TaskActivityEntry,
-            () => 'someone'
-          ),
+          description: describeChange(row.entry.kind, row.entry.data),
           actor: row.actor ?? null,
         },
         row,

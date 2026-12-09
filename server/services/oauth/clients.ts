@@ -23,6 +23,8 @@ const defaultFetcher: CimdFetcher = async (url) => {
     timeoutMs: 5_000,
     maxBodyBytes: CIMD_MAX_BYTES + 1,
     maxRedirects: 0,
+    // Never private addresses, whatever STATUS_MONITOR_ALLOW_PRIVATE says: anyone can trigger this fetch.
+    allowPrivate: false,
     headers: { accept: 'application/json', 'user-agent': 'Veerify-OAuth/1.0' },
   })
   return { status: response.statusCode, body: response.body }

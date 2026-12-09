@@ -130,9 +130,19 @@ export default defineEventHandler(async (event) => {
   const bearer = readBearer(event)
   const oauth = bearer?.startsWith(ACCESS_TOKEN_PREFIX) ? bearer : null
   // Credentials are checked before the body is read; OAuth tokens never reach `requireAuth` (no `/api/` access).
-  const server = oauth ? await oauthConnectionServer(event, oauth) : await apiKeyServer(event)
-  // Bounded read (413 above MCP_MAX_BODY_BYTES) before any transport exists.
-  const body = await readMcpJsonBody(event)
+  let server: McpServer
+  let body: unknown
+  if (oauth) {
+    // A cheap 401 first, then the bounded body read, then the grant as it is now: permissions removed (or a
+    // Disconnect) while a slow request was still uploading apply to that request.
+    if (!(await resolveOAuthAccessToken(oauth))) server = await oauthConnectionServer(event, oauth)
+    body = await readMcpJsonBody(event)
+    server = await oauthConnectionServer(event, oauth)
+  } else {
+    server = await apiKeyServer(event)
+    // Bounded read (413 above MCP_MAX_BODY_BYTES) before any transport exists.
+    body = await readMcpJsonBody(event)
+  }
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
 
   const res = event.node.res

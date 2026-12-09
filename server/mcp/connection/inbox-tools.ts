@@ -11,7 +11,9 @@ import { contact, conversation, conversationMessage } from '~/server/database/sc
 import { appInboxSendAllowed } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createConversationReply } from '~/server/utils/conversation-reply'
-import { listAccessibleInboxes, requireConversationAccess } from '~/server/utils/support-access'
+import { listAccessibleInboxes, requireConversationAccess, requireInboxAccess } from '~/server/utils/support-access'
+import { oauthGrant } from '~/server/database/schema/oauth'
+import type { OAuthScope } from '~/lib/oauth-scopes'
 import { createTaskSchema } from '~/server/utils/task-input'
 import { notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
 import { isModuleEnabled } from '~/lib/modules'
@@ -221,15 +223,18 @@ const suggestReply = defineTool({
   inputSchema: { id: z.string().min(1).max(100), body: z.string().min(1).max(20_000) },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
-    const { conversation: row } = await requireGrantConversation(ctx, input.id)
-    await requireLiveGrant(ctx)
+    const { conversation: row, project: draftProject } = await requireGrantConversation(ctx, input.id)
+    await requireLiveGrant(ctx, ['inbox:draft'], { projectId: row.projectId })
     const { message } = await createConversationReply({
       existing: row,
       actor: actorOf(ctx),
       body: { kind: 'note', body: input.body },
       sentVia: { grantId: ctx.grant.id, appName: ctx.grant.clientName },
       metadata: { suggestedReply: true },
-      beforeMessage: (tx) => lockAndCountSends(tx, ctx.grant.id, 'note'),
+      beforeMessage: async (tx) => {
+        await lockAndCountSends(tx, ctx.grant.id, 'note')
+        await assertStillAllowed(tx, ctx, 'inbox:draft', row, draftProject.organizationId)
+      },
     })
     return { saved: true, messageId: message.id, sent: false, url: conversationUrl(ctx, row) }
   },
@@ -244,6 +249,44 @@ function actorOf(ctx: ConnectionContext) {
     emailVerified: true,
     createdAt: new Date(0),
     updatedAt: new Date(0),
+  }
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * Re-checked inside the message's commit transaction, after its locks: the connection is still live with `scope` and
+ * the project, the user can still work the inbox, and (for sends) app sending is still allowed. A disconnect, a
+ * removed permission or a switched-off policy while the reply waited therefore stops it.
+ */
+async function assertStillAllowed(
+  tx: Tx,
+  ctx: ConnectionContext,
+  scope: OAuthScope,
+  conv: { projectId: string; inboxId: string },
+  organizationId: string
+) {
+  const [grant] = await tx
+    .select()
+    .from(oauthGrant)
+    .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
+    .limit(1)
+    .for('share')
+  if (!grant) throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+  if (!grant.scopes.includes(scope)) {
+    throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
+  }
+  if (!grant.projectIds.includes(conv.projectId)) throw notFound()
+  const canWork = await requireInboxAccess(conv.inboxId, ctx.user.id, tx).then(
+    (access) => access.capabilities.canWorkConversations,
+    () => false
+  )
+  if (!canWork) throw notFound()
+  if (scope === 'inbox:send' && !(await appInboxSendAllowed(organizationId, conv.projectId))) {
+    throw new ConnectionToolError(
+      'SEND_DISABLED',
+      'Workspace admins have switched off sending by connected apps for this project. Use suggest_reply instead.'
+    )
   }
 }
 
@@ -305,7 +348,7 @@ const sendReply = defineTool({
         'Workspace admins have switched off sending by connected apps for this project. Use suggest_reply instead.'
       )
     }
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['inbox:send'], { projectId: row.projectId })
     const userId = ctx.user.id
     try {
       const { message, resolved } = await createConversationReply({
@@ -332,6 +375,7 @@ const sendReply = defineTool({
               'This conversation was just assigned to a teammate.'
             )
           }
+          await assertStillAllowed(tx, ctx, 'inbox:send', row, project.organizationId)
         },
       })
       return { sent: true, messageId: message.id, resolved, url: conversationUrl(ctx, row) }
@@ -376,7 +420,7 @@ const createTaskFromConversation = defineTool({
     if (!parsed.success) {
       throw new ConnectionToolError('VALIDATION_ERROR', parsed.error.issues.map((i) => i.message).join('; '))
     }
-    await requireLiveGrant(ctx)
+    await requireLiveGrant(ctx, ['inbox:read', 'tasks:write'], { projectId: project.id })
     const { task, mentionedUserIds } = await createTaskDetailed(project, ctx.user.id, parsed.data)
     await publishTasksChanged(project.id)
     if (mentionedUserIds.length) {
@@ -388,7 +432,13 @@ const createTaskFromConversation = defineTool({
         excerpt: task.description,
       })
     }
-    return { key: task.key, title: task.title, url: taskUrl(ctx, task), conversation: conversationUrl(ctx, row) }
+    return {
+      key: task.key,
+      projectId: task.projectId,
+      title: task.title,
+      url: taskUrl(ctx, task),
+      conversation: conversationUrl(ctx, row),
+    }
   },
 })
 

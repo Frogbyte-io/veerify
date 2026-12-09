@@ -37,9 +37,13 @@
               </Badge>
               <Badge v-else variant="warning" data-testid="oauth-client-unverified">Not verified</Badge>
             </div>
-            <p class="text-xs text-muted-foreground" data-testid="oauth-client-redirect">
-              After you answer, you go back to {{ request.client.redirectHosts.join(', ') }}. Only continue if you
-              started connecting this app yourself.
+            <p v-if="!grantId" class="text-xs text-muted-foreground" data-testid="oauth-client-redirect">
+              After you answer, you go back to <strong>{{ request.redirectHost }}</strong
+              >. Only continue if you started connecting this app yourself.
+            </p>
+            <p v-else class="text-xs text-muted-foreground" data-testid="oauth-client-change-note">
+              Removing permissions or projects applies at once. Adding some makes the app sign in again quietly before
+              it can use them.
             </p>
           </div>
 
