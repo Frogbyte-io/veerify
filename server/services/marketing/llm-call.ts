@@ -48,6 +48,8 @@ export interface OrgLlmRequest {
   schemaName: string
   /** Extra usage counters recorded only after a successful call, e.g. `{ 'language:runs': 1 }` */
   extraUsageMetrics?: Record<string, number>
+  /** Aborts the provider call (a caller's deadline); the reserved budget is released. */
+  signal?: AbortSignal
 }
 
 export interface OrgLlmMessages {
@@ -107,6 +109,7 @@ export async function callOrgLlm<T>(
       schema: request.schema,
       schemaName: request.schemaName,
       model: LLM_MODELS[providerId].extract,
+      signal: request.signal,
     })
 
     const costMicros = estimateCostUsdMicros(providerId, LLM_MODELS[providerId].extract, result.model, result.usage)

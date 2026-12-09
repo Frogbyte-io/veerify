@@ -37,7 +37,13 @@ import {
   type LlmStructuredResult,
 } from './types'
 
-const BASE_URL = 'https://api.anthropic.com'
+/**
+ * The API host. `ANTHROPIC_API_BASE_URL` points it elsewhere (a proxy, or the local fake the e2e tests start); unset
+ * in production.
+ */
+function baseUrl(): string {
+  return (process.env.ANTHROPIC_API_BASE_URL || 'https://api.anthropic.com').replace(/\/+$/, '')
+}
 const ANTHROPIC_VERSION = '2023-06-01'
 const ANSWER_MAX_TOKENS = LLM_CALL_LIMITS.anthropic.answerMaxOutputTokens
 const EXTRACT_MAX_TOKENS = LLM_CALL_LIMITS.anthropic.extractMaxOutputTokens
@@ -71,7 +77,7 @@ function headers(apiKey: string) {
 function post(apiKey: string, body: unknown, timeoutMs: number, signal?: AbortSignal) {
   return requestJson({
     provider: 'anthropic',
-    url: `${BASE_URL}/v1/messages`,
+    url: `${baseUrl()}/v1/messages`,
     method: 'POST',
     headers: headers(apiKey),
     body,
@@ -89,7 +95,7 @@ export const anthropicProvider: LlmProvider = {
     try {
       await requestJson({
         provider: 'anthropic',
-        url: `${BASE_URL}/v1/models?limit=1`,
+        url: `${baseUrl()}/v1/models?limit=1`,
         method: 'GET',
         headers: headers(apiKey),
         apiKey,
