@@ -109,12 +109,17 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   await expect(page.getByTestId('oauth-client-name')).toHaveText('Veerify e2e dot')
   await expect(page.getByTestId('oauth-client-unverified')).toBeVisible()
   const allow = page.getByTestId('oauth-allow')
-  // Sending Inbox replies is opt-in: unticked until the user ticks it.
+  // Every Inbox permission is opt-in: unticked until the user ticks it.
   await expect(page.getByTestId('oauth-scope-inbox:send').getByRole('checkbox')).toHaveAttribute(
     'aria-checked',
     'false'
   )
-  await expect(page.getByTestId('oauth-scope-inbox:read').getByRole('checkbox')).toHaveAttribute('aria-checked', 'true')
+  for (const scope of ['inbox:read', 'inbox:draft']) {
+    await expect(page.getByTestId(`oauth-scope-${scope}`).getByRole('checkbox')).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+  }
   // All projects is ticked by default, so Allow is ready at once.
   await expect(allow).toBeEnabled()
   await page.getByTestId('oauth-scope-agents:handoff').getByRole('checkbox').click()

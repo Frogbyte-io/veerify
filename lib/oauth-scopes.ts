@@ -48,8 +48,11 @@ export const OAUTH_SCOPE_INFO: Record<OAuthScope, { label: string; description: 
   },
 }
 
-/** Scopes the consent screen leaves unticked until the user ticks them. */
-export const OAUTH_SCOPES_OFF_BY_DEFAULT: OAuthScope[] = ['inbox:send']
+/**
+ * Scopes the consent screen leaves unticked until the user ticks them. Every Inbox scope is opt-in: Inbox content
+ * comes from outside the company (a prompt-injection path) and with All projects it would cover every workspace.
+ */
+export const OAUTH_SCOPES_OFF_BY_DEFAULT: OAuthScope[] = ['inbox:read', 'inbox:draft', 'inbox:send']
 
 /** Scopes that only make sense together with another one: the second must be granted too. */
 export const OAUTH_SCOPE_REQUIRES: Partial<Record<OAuthScope, OAuthScope>> = {
