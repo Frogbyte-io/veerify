@@ -428,7 +428,8 @@ Try it in your dot with the checklist below; if it is not offered, use the email
 - You sign in to Veerify and see a consent screen: tick the permissions (`feedback:read`, `tasks:read`,
   `tasks:write`, `agents:handoff`, `inbox:read`, `inbox:draft`, `inbox:send`, each separately; `inbox:send` starts
   unticked) and the projects (plus "My personal tasks"). Projects are picked in a dropdown with checkboxes; **All
-  projects** covers every project you can open, including ones you join or create later.
+  projects** (the default) covers every project you can open in every workspace, including projects and workspaces
+  you join or create later. Untick it to choose projects.
 - Access tokens (`vfy_oat_`) last 1 hour; refresh tokens rotate, and reusing an old one disconnects the app. Tokens
   are stored as hashes only. They work only on `/mcp`, never on `/api/`.
 - Settings → Integrations → Connected apps lists each app with its permissions (in plain words) and projects.
@@ -555,7 +556,7 @@ is sent out.
    page). Choose **+** → **Add custom MCP server**. Note whether custom MCP servers are offered at all for dots, and on
    which plan. If not, record that in issue #172 and try the email fallback.
 2. Paste the URL, choose OAuth and create it. ChatGPT should open Veerify's consent screen.
-3. Sign in, allow `Read feedback` and `Read tasks` only, pick one test project. Back in ChatGPT, ask: "Summarize
+3. Sign in, allow `Read feedback` and `Read tasks` only, untick All projects and pick one test project. Back in ChatGPT, ask: "Summarize
    recent feedback in <project> with links". Check the links open the items in Veerify.
 4. Ask for feedback from a project you did not pick: it must say the project is not available. (Later, try
    **Change** → All projects, create a new project in Veerify and ask the dot to list projects: it should appear.)

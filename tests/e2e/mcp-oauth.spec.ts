@@ -115,12 +115,16 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
     'false'
   )
   await expect(page.getByTestId('oauth-scope-inbox:read').getByRole('checkbox')).toHaveAttribute('aria-checked', 'true')
-  await expect(allow).toBeDisabled()
+  // All projects is ticked by default, so Allow is ready at once.
+  await expect(allow).toBeEnabled()
   await page.getByTestId('oauth-scope-agents:handoff').getByRole('checkbox').click()
   await page.getByTestId('oauth-personal').getByRole('checkbox').click()
-  // Projects are picked in a dropdown of checkboxes; it stays open while ticking.
-  await expect(page.getByTestId('oauth-projects')).toHaveText(/Choose projects/)
+  // Projects are picked in a dropdown of checkboxes (it stays open while ticking). All projects is the default.
+  await expect(page.getByTestId('oauth-projects')).toHaveText(/All projects/)
   await page.getByTestId('oauth-projects').click()
+  await expect(page.getByTestId('oauth-all-projects')).toHaveAttribute('aria-checked', 'true')
+  await page.getByTestId('oauth-all-projects').click()
+  await expect(page.getByTestId('oauth-all-projects')).toHaveAttribute('aria-checked', 'false')
   const demoItem = page.locator('[data-testid^="oauth-project-"]', { hasText: 'Demo Project' })
   await demoItem.click()
   await expect(demoItem).toHaveAttribute('aria-checked', 'true')

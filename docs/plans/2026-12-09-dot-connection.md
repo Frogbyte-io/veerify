@@ -428,8 +428,9 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - Switching a grant to All projects is a widening (earlier access tokens end); switching back to a list narrows.
 - Event subscriptions keep their project snapshot: with All projects it is the projects the user could open at the
   (re)subscribe, so a new project joins at the next renewal (which starts a new generation, like any widening).
-- UI: the consent and Change screens pick projects in a dropdown with checkboxes; unticking one project under All
-  projects switches to an explicit list of the others.
+- UI: the consent and Change screens pick projects in a dropdown with checkboxes. A new connection starts with All
+  projects ticked (every workspace, now and later); the Change screen shows the connection's current choice. Unticking
+  one project under All projects switches to an explicit list of the others.
 
 ## Data model (migration via `yarn db:generate`)
 

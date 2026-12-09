@@ -107,7 +107,7 @@
                 >
                   <span class="grid gap-0.5">
                     <span>All projects</span>
-                    <span class="text-xs text-muted-foreground">Includes projects you get access to later</span>
+                    <span class="text-xs text-muted-foreground">Every workspace, including projects you get later</span>
                   </span>
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuSeparator v-if="request.projects.length" />
@@ -132,7 +132,7 @@
               </DropdownMenuContent>
             </DropdownMenu>
             <p v-if="allProjects" class="text-xs text-muted-foreground" data-testid="oauth-all-projects-note">
-              The app can use every project you can open, including ones you join or create later.
+              The app can use every project you can open, in every workspace, including ones you join or create later.
             </p>
             <p v-else-if="request.projects.length === 0" class="text-xs text-muted-foreground">
               You cannot open any project yet. Choose All projects to include the ones you get later.
@@ -279,7 +279,8 @@ export default {
           this.request = response.data
           this.chosenScopes = this.request.scopes.filter((scope) => !OAUTH_SCOPES_OFF_BY_DEFAULT.includes(scope))
           this.includePersonal = false
-          this.allProjects = false
+          // New connections start with every project (all workspaces, including later ones); untick to choose.
+          this.allProjects = true
           this.projectIds = []
         }
       } catch (err) {
