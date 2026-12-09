@@ -6,7 +6,9 @@ function isPageRequest(pathname: string) {
     !pathname.startsWith('/api/') &&
     !pathname.startsWith('/_nuxt/') &&
     pathname !== '/favicon.ico' &&
-    pathname !== '/mcp'
+    pathname !== '/mcp' &&
+    !pathname.startsWith('/oauth/') &&
+    !pathname.startsWith('/.well-known/oauth-')
   )
 }
 

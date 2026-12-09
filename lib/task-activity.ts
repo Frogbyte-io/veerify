@@ -25,6 +25,7 @@ export const TASK_ACTIVITY_KINDS = [
   'github_conflict_resolved',
   'deleted',
   'restored',
+  'handed_to_agent',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -229,6 +230,8 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return 'deleted the task'
     case 'restored':
       return 'restored the task'
+    case 'handed_to_agent':
+      return entry.data.agent ? `handed the task to an agent (${String(entry.data.agent)})` : 'handed the task to an agent'
     default:
       return 'changed the task'
   }

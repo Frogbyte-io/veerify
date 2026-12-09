@@ -1,12 +1,15 @@
 /**
  * MCP endpoint for personal API keys (`claude mcp add --transport http veerify <host>/mcp
- * --header "Authorization: Bearer vfy_usr_…"`).
+ * --header "Authorization: Bearer vfy_usr_…"`) and OAuth connections (`vfy_oat_` access tokens, e.g. ChatGPT
+ * dots; docs/plans/2026-12-09-dot-connection.md). A key gets the full server; an OAuth token gets the small
+ * connection server limited to its grant.
  *
  * Stateless Streamable HTTP: every POST gets a fresh McpServer + transport bound to the
  * request's credentials, with JSON responses and no SSE stream, so GET and DELETE are 405.
- * Only credential principals (bearer keys) are accepted; a cookie session gets 401.
+ * Only credential principals (bearer keys or OAuth tokens) are accepted; a cookie session gets 401.
  */
 import type { H3Event } from 'h3'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { requireAuth, isCredentialPrincipal, type AuthSession } from '~/server/utils/auth-middleware'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -15,8 +18,14 @@ import { createApiCaller } from '~/server/mcp/api-bridge'
 import { readMcpJsonBody } from '~/server/mcp/request-body'
 import { getPublicBaseUrl } from '~/server/utils/device-http'
 import { getClientIp } from '~/server/utils/client-ip'
+import { requireRateLimit } from '~/server/utils/rate-limit'
+import { createConnectionMcpServer } from '~/server/mcp/connection/server'
+import { resolveOAuthAccessToken } from '~/server/services/oauth/flow'
+import { ACCESS_TOKEN_PREFIX, mcpWwwAuthenticate, oauthIssuer } from '~/server/services/oauth/protocol'
 
-const WWW_AUTHENTICATE = 'Bearer realm="veerify"'
+/** Includes `resource_metadata` so OAuth MCP clients (ChatGPT) can discover how to connect (RFC 9728). */
+const wwwAuthenticate = (extra: Record<string, string> = {}) => mcpWwwAuthenticate(extra)
+const OAUTH_RATE_LIMIT = { maxRequests: 600, windowSeconds: 60, identifier: 'oauth-grant' }
 const CONTEXT_HEADERS = ['x-veerify-organization', 'x-veerify-project'] as const
 
 /** Points a client without a key at Settings or device login, using the configured base URL. */
@@ -31,7 +40,7 @@ async function requireCredentialPrincipal(event: H3Event): Promise<AuthSession> 
     principal = await requireAuth(event)
   } catch (error) {
     if ((error as { statusCode?: number })?.statusCode === 401) {
-      setResponseHeader(event, 'WWW-Authenticate', WWW_AUTHENTICATE)
+      setResponseHeader(event, 'WWW-Authenticate', wwwAuthenticate())
       const failure = error as { data?: { error?: { details?: Record<string, unknown> } } }
       if (failure.data?.error) {
         failure.data.error.details = { ...failure.data.error.details, hint: missingKeyHint() }
@@ -41,13 +50,13 @@ async function requireCredentialPrincipal(event: H3Event): Promise<AuthSession> 
   }
 
   if (!isCredentialPrincipal(principal)) {
-    setResponseHeader(event, 'WWW-Authenticate', WWW_AUTHENTICATE)
+    setResponseHeader(event, 'WWW-Authenticate', wwwAuthenticate())
     throw createError({
       statusCode: 401,
       statusMessage: 'Unauthorized',
       data: createErrorResponse(
         ErrorCode.UNAUTHORIZED,
-        'The MCP endpoint requires a personal API key (Bearer vfy_usr_…)',
+        'The MCP endpoint requires a personal API key (Bearer vfy_usr_…) or an OAuth access token',
         { hint: missingKeyHint() }
       ),
     })
@@ -65,6 +74,49 @@ function readContextHeaders(event: H3Event): Record<string, string> {
   return headers
 }
 
+function readBearer(event: H3Event): string | null {
+  const header = getRequestHeader(event, 'authorization')
+  const match = header ? /^bearer\s+(.+)$/i.exec(header.trim()) : null
+  return match?.[1]?.trim() || null
+}
+
+/** The connection server for a live OAuth access token; 401 (`invalid_token`) otherwise. */
+async function oauthConnectionServer(event: H3Event, token: string): Promise<McpServer> {
+  const resolved = await resolveOAuthAccessToken(token)
+  if (!resolved) {
+    setResponseHeader(
+      event,
+      'WWW-Authenticate',
+      wwwAuthenticate({ error: 'invalid_token', error_description: 'The access token is invalid, expired or revoked' })
+    )
+    throw createError({
+      statusCode: 401,
+      statusMessage: 'Unauthorized',
+      data: createErrorResponse(ErrorCode.UNAUTHORIZED, 'Invalid, expired or revoked access token'),
+    })
+  }
+  await requireRateLimit(event, { ...OAUTH_RATE_LIMIT, subject: resolved.grant.id })
+  return createConnectionMcpServer({
+    user: { id: resolved.owner.id, name: resolved.owner.name, email: resolved.owner.email },
+    grant: resolved.grant,
+    baseUrl: oauthIssuer(),
+  })
+}
+
+/** The full server for a personal API key (unchanged behaviour). */
+async function apiKeyServer(event: H3Event): Promise<McpServer> {
+  const principal = await requireCredentialPrincipal(event)
+  const contextHeaders = readContextHeaders(event)
+  const callApi = createApiCaller(getRequestHeader(event, 'authorization') ?? '', contextHeaders, {
+    clientIp: getClientIp(event),
+  })
+  return createVeerifyMcpServer({
+    principal,
+    callApi,
+    contextPinned: Object.keys(contextHeaders).length > 0,
+  })
+}
+
 export default defineEventHandler(async (event) => {
   if (event.method !== 'POST') {
     setResponseHeader(event, 'Allow', 'POST')
@@ -75,19 +127,12 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const principal = await requireCredentialPrincipal(event)
-  // Bounded read (413 above MCP_MAX_BODY_BYTES) before any MCP server or transport exists.
+  const bearer = readBearer(event)
+  const oauth = bearer?.startsWith(ACCESS_TOKEN_PREFIX) ? bearer : null
+  // Credentials are checked before the body is read; OAuth tokens never reach `requireAuth` (no `/api/` access).
+  const server = oauth ? await oauthConnectionServer(event, oauth) : await apiKeyServer(event)
+  // Bounded read (413 above MCP_MAX_BODY_BYTES) before any transport exists.
   const body = await readMcpJsonBody(event)
-  const contextHeaders = readContextHeaders(event)
-  const callApi = createApiCaller(getRequestHeader(event, 'authorization') ?? '', contextHeaders, {
-    clientIp: getClientIp(event),
-  })
-
-  const server = createVeerifyMcpServer({
-    principal,
-    callApi,
-    contextPinned: Object.keys(contextHeaders).length > 0,
-  })
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
 
   const res = event.node.res

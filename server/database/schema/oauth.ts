@@ -1,0 +1,175 @@
+import { pgTable, text, timestamp, boolean, integer, jsonb, index, uniqueIndex } from 'drizzle-orm/pg-core'
+import { organization, user } from './auth'
+import { project } from './feedback'
+import { task } from './tasks'
+
+/**
+ * OAuth clients of the MCP authorization server (docs/plans/2026-12-09-dot-connection.md). Public clients only:
+ * no client secrets. `kind` 'cimd': `id` is the https URL of a Client ID Metadata Document, fetched and cached;
+ * 'dynamic': registered through `POST /oauth/register` (RFC 7591), `id` is random.
+ */
+export const oauthClient = pgTable('oauth_client', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name'),
+  clientUri: text('client_uri'),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull().default([]),
+  // CIMD: when the metadata document was last fetched (refetched after 24 h).
+  fetchedAt: timestamp('fetched_at'),
+  createdAt: timestamp('created_at')
+    .$defaultFn(() => new Date())
+    .notNull(),
+  lastUsedAt: timestamp('last_used_at'),
+})
+
+export type OAuthClientRow = typeof oauthClient.$inferSelect
+
+/**
+ * One connected app for one user: the scopes and projects they consented to. Revoking it revokes every token
+ * issued under it. Approving the same client again revokes the earlier grant.
+ */
+export const oauthGrant = pgTable(
+  'oauth_grant',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClient.id, { onDelete: 'cascade' }),
+    scopes: jsonb('scopes').$type<string[]>().notNull().default([]),
+    projectIds: jsonb('project_ids').$type<string[]>().notNull().default([]),
+    includePersonal: boolean('include_personal').notNull().default(false),
+    // The resource (audience) tokens of this grant are valid for.
+    resource: text('resource').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    lastUsedAt: timestamp('last_used_at'),
+    revokedAt: timestamp('revoked_at'),
+  },
+  (table) => ({
+    userIdx: index('oauth_grant_user_idx').on(table.userId),
+  })
+)
+
+export type OAuthGrantRow = typeof oauthGrant.$inferSelect
+
+/**
+ * A pending authorization request (from `/oauth/authorize`) and, once approved, its code. Only hashes of codes are
+ * stored. status: pending | approved | denied | redeemed.
+ */
+export const oauthAuthorizationRequest = pgTable(
+  'oauth_authorization_request',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClient.id, { onDelete: 'cascade' }),
+    redirectUri: text('redirect_uri').notNull(),
+    state: text('state'),
+    codeChallenge: text('code_challenge').notNull(),
+    requestedScopes: jsonb('requested_scopes').$type<string[]>().notNull().default([]),
+    resource: text('resource').notNull(),
+    status: text('status').notNull().default('pending'),
+    // Set when a signed-in user approves or denies; only that user may redeem the code.
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    grantId: text('grant_id').references(() => oauthGrant.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').unique(),
+    codeExpiresAt: timestamp('code_expires_at'),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    expiresIdx: index('oauth_authorization_request_expires_idx').on(table.expiresAt),
+  })
+)
+
+export type OAuthAuthorizationRequestRow = typeof oauthAuthorizationRequest.$inferSelect
+
+/**
+ * Access (`vfy_oat_`) and refresh (`vfy_ort_`) tokens; only SHA-256 hashes are stored. Refresh tokens rotate:
+ * `usedAt` is set when one is exchanged, and a second use revokes the grant.
+ */
+export const oauthToken = pgTable(
+  'oauth_token',
+  {
+    id: text('id').primaryKey(),
+    grantId: text('grant_id')
+      .notNull()
+      .references(() => oauthGrant.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    usedAt: timestamp('used_at'),
+    revokedAt: timestamp('revoked_at'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    hashIdx: uniqueIndex('oauth_token_hash_idx').on(table.tokenHash),
+    grantIdx: index('oauth_token_grant_idx').on(table.grantId),
+  })
+)
+
+export type OAuthTokenRow = typeof oauthToken.$inferSelect
+
+/**
+ * A workspace's agent handoff webhook: where `hand_off_to_agent` posts a task (e.g. a T3 Code webhook-triggered
+ * task). URL and signing secret are encrypted (AAD `agent-webhook:<id>` / `agent-webhook-secret:<id>`).
+ */
+export const agentWebhook = pgTable('agent_webhook', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id')
+    .notNull()
+    .unique()
+    .references(() => organization.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  encryptedUrl: text('encrypted_url').notNull(),
+  urlHint: text('url_hint').notNull(),
+  encryptedSecret: text('encrypted_secret').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  lastStatus: integer('last_status'),
+  lastError: text('last_error'),
+  lastDeliveredAt: timestamp('last_delivered_at'),
+  createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at')
+    .$defaultFn(() => new Date())
+    .notNull(),
+  updatedAt: timestamp('updated_at')
+    .$defaultFn(() => new Date())
+    .notNull(),
+})
+
+export type AgentWebhookRow = typeof agentWebhook.$inferSelect
+
+/** Every handoff attempt (delivered or failed), for audit and rate limits. */
+export const agentHandoff = pgTable(
+  'agent_handoff',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    grantId: text('grant_id').references(() => oauthGrant.id, { onDelete: 'set null' }),
+    // delivered | failed
+    status: text('status').notNull(),
+    responseStatus: integer('response_status'),
+    error: text('error'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskIdx: index('agent_handoff_task_idx').on(table.taskId, table.createdAt),
+    userIdx: index('agent_handoff_user_idx').on(table.userId, table.createdAt),
+  })
+)

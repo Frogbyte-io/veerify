@@ -46,7 +46,7 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, error?: () => Er
 }
 
 /** DNS lookup plus the private address check. Throws `MonitorTargetError`. */
-export async function resolveTarget(host: string): Promise<ResolvedTarget> {
+export async function resolveTarget(host: string, allowPrivate = privateTargetsAllowed()): Promise<ResolvedTarget> {
   const hostname = stripBrackets(host.trim().toLowerCase())
   const literal = isIP(hostname)
   let address = hostname
@@ -59,7 +59,7 @@ export async function resolveTarget(host: string): Promise<ResolvedTarget> {
       throw new MonitorTargetError(`Could not resolve ${hostname}`, true)
     }
     if (addresses.length === 0) throw new MonitorTargetError(`Could not resolve ${hostname}`, true)
-    if (!privateTargetsAllowed() && addresses.some((entry) => isPrivateWebhookAddress(entry.address))) {
+    if (!allowPrivate && addresses.some((entry) => isPrivateWebhookAddress(entry.address))) {
       throw new MonitorTargetError(
         `${hostname} resolves to a private or local address, which monitors cannot reach`,
         false
@@ -67,7 +67,7 @@ export async function resolveTarget(host: string): Promise<ResolvedTarget> {
     }
     address = addresses[0].address
     family = addresses[0].family === 6 ? 6 : 4
-  } else if (!privateTargetsAllowed() && isPrivateWebhookAddress(hostname)) {
+  } else if (!allowPrivate && isPrivateWebhookAddress(hostname)) {
     throw new MonitorTargetError(`${hostname} is a private or local address, which monitors cannot reach`, false)
   }
   return { hostname, address, family: family === 6 ? 6 : 4 }
@@ -119,7 +119,11 @@ export interface SafeHttpResponse {
 }
 
 export interface SafeHttpOptions {
-  method?: 'GET' | 'HEAD'
+  method?: 'GET' | 'HEAD' | 'POST'
+  /** Request body (POST only). */
+  body?: string
+  /** Overrides `STATUS_MONITOR_ALLOW_PRIVATE` for callers with their own switch (e.g. agent webhooks). */
+  allowPrivate?: boolean
   timeoutMs?: number
   maxBodyBytes?: number
   maxRedirects?: number
@@ -146,9 +150,10 @@ const USER_AGENT = 'VeerifyStatus/1.0 (+https://veerify.com)'
 
 async function requestOnce(
   url: URL,
-  options: Required<Omit<SafeHttpOptions, 'maxRedirects' | 'sockets'>> & Pick<SafeHttpOptions, 'sockets'>
+  options: Required<Omit<SafeHttpOptions, 'maxRedirects' | 'sockets' | 'body' | 'allowPrivate'>> &
+    Pick<SafeHttpOptions, 'sockets' | 'body' | 'allowPrivate'>
 ): Promise<SafeHttpResponse> {
-  const target = await resolveTarget(url.hostname)
+  const target = await resolveTarget(url.hostname, options.allowPrivate ?? privateTargetsAllowed())
   const transport = url.protocol === 'https:' ? https : http
   const started = performance.now()
   return await new Promise<SafeHttpResponse>((resolve, reject) => {
@@ -221,7 +226,7 @@ async function requestOnce(
     )
     request.on('error', fail)
     request.on('close', () => fail(new MonitorTargetError(`${url.host} closed the connection`, true)))
-    request.end()
+    request.end(options.body)
   })
 }
 
@@ -233,6 +238,8 @@ export async function safeHttpRequest(rawUrl: string, options: SafeHttpOptions =
     maxBodyBytes: options.maxBodyBytes ?? 0,
     headers: options.headers ?? {},
     sockets: options.sockets,
+    body: options.method === 'POST' ? options.body : undefined,
+    allowPrivate: options.allowPrivate,
   }
   let url = new URL(rawUrl)
   for (let hop = 0; ; hop++) {

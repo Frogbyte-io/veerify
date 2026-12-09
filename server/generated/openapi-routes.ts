@@ -7495,6 +7495,184 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/oauth/requests/{id}": {
+    "get": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Read a pending OAuth authorization request",
+      "description": "What the consent screen shows: the app (name, verified host or not verified, redirect hosts), the requested scopes and the projects the signed-in user can include. Browser session only (API keys get 403).",
+      "operationId": "getOAuthAuthorizationRequest",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The request"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        },
+        "404": {
+          "description": "Unknown request"
+        },
+        "409": {
+          "description": "Already answered"
+        },
+        "410": {
+          "description": "Expired"
+        }
+      }
+    }
+  },
+  "/api/oauth/requests/{id}/approve": {
+    "post": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Approve an OAuth authorization request",
+      "description": "Creates the connection (grant) with the chosen scopes and projects and returns the URL to send the browser back to the app with a one-time code. Scopes not requested are ignored; tasks:write and agents:handoff need tasks:read. Every project must be one the user can open. Browser session only, same origin. 10 requests per 60 s per user.",
+      "operationId": "approveOAuthAuthorizationRequest",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "scopes",
+                "projectIds"
+              ],
+              "properties": {
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "feedback:read",
+                      "tasks:read",
+                      "tasks:write",
+                      "agents:handoff"
+                    ]
+                  },
+                  "maxItems": 4
+                },
+                "projectIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 200
+                },
+                "includePersonal": {
+                  "type": "boolean",
+                  "description": "Also allow the caller's personal tasks (needs tasks:read)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "data.redirectUrl: where to send the browser"
+        },
+        "400": {
+          "description": "No scope or no project chosen"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only, cross-site request, or a project the user cannot open"
+        },
+        "404": {
+          "description": "Unknown request"
+        },
+        "409": {
+          "description": "Already answered"
+        },
+        "410": {
+          "description": "Expired"
+        }
+      }
+    }
+  },
+  "/api/oauth/requests/{id}/deny": {
+    "post": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Deny an OAuth authorization request",
+      "description": "Returns the URL that tells the app access was denied. Browser session only, same origin.",
+      "operationId": "denyOAuthAuthorizationRequest",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data.redirectUrl: where to send the browser"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only, or a cross-site request"
+        },
+        "404": {
+          "description": "Unknown request"
+        },
+        "409": {
+          "description": "Already answered"
+        },
+        "410": {
+          "description": "Expired"
+        }
+      }
+    }
+  },
   "/api/onboarding/join": {
     "post": {
       "tags": [
@@ -8123,6 +8301,212 @@ export const openapiPaths = {
         },
         "409": {
           "description": "Slug already in use"
+        },
+        "429": {
+          "description": "Rate limit exceeded"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/agent-webhook": {
+    "delete": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Remove the agent handoff webhook",
+      "description": "Tasks can no longer be handed to an agent until a webhook is set again. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "deleteAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Removed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace or webhook not found"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Get the agent handoff webhook",
+      "description": "The workspace's agent handoff webhook (where hand_off_to_agent sends tasks), or null. The URL and secret are never returned, only urlHint. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "getAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: the webhook or null"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Create or update the agent handoff webhook",
+      "description": "Sets where hand_off_to_agent sends tasks (one webhook per workspace), e.g. a T3 Code webhook-triggered task URL. Deliveries are signed: X-Veerify-Signature = sha256=HMAC-SHA256(secret, '<X-Veerify-Timestamp>.<body>'). Creating the webhook, or rotateSecret, returns the signing secret once in data.secret. https only unless AGENT_WEBHOOK_ALLOW_PRIVATE=true. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "saveAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "Shown in task activity, e.g. T3 Code"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "Required when creating"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "rotateSecret": {
+                  "type": "boolean",
+                  "description": "Issue a new signing secret (returned once)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "data.webhook, and data.secret when a secret was issued"
+        },
+        "400": {
+          "description": "Invalid URL, or no URL when creating"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        },
+        "503": {
+          "description": "SECRETS_ENCRYPTION_KEY is not set"
+        }
+      }
+    }
+  },
+  "/api/orgs/{slug}/agent-webhook/test": {
+    "post": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Send a test event to the agent handoff webhook",
+      "description": "Posts a signed { type: 'ping' } event. data.ok tells whether the webhook answered 2xx. Owners and admins; 5 per minute. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "testAgentWebhook",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: { ok, status, error }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace or webhook not found"
         },
         "429": {
           "description": "Rate limit exceeded"
@@ -22321,6 +22705,71 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Key not found, not yours, or already revoked"
+        }
+      }
+    }
+  },
+  "/api/user/connected-apps": {
+    "get": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "List connected apps",
+      "description": "Apps connected through OAuth (for example a ChatGPT dot): scopes, projects and when they were last used. Browser session only (API keys get 403).",
+      "operationId": "listConnectedApps",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: connected apps, newest first"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        }
+      }
+    }
+  },
+  "/api/user/connected-apps/{grantId}": {
+    "delete": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Disconnect an app",
+      "description": "Revokes the connection and every token issued under it; the app's next call fails with 401. Browser session only (API keys get 403).",
+      "operationId": "disconnectConnectedApp",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "grantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Disconnected"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        },
+        "404": {
+          "description": "No such connected app"
         }
       }
     }
