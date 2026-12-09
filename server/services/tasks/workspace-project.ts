@@ -9,9 +9,10 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { product, project } from '~/server/database/schema/feedback'
-export { isWorkspaceProject } from '~/server/utils/project-access'
 import type { ProjectRow } from '~/server/utils/project-access'
 import { ensureTaskSettings } from './settings'
+
+export { isWorkspaceProject } from '~/server/utils/project-access'
 
 export const WORKSPACE_PROJECT_NAME = 'No project'
 /** Not a slug people can choose (`^[a-z0-9-]+$`), so it never collides and slug routes never find it. */

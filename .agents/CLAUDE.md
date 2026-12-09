@@ -253,6 +253,21 @@ Projects post events to Discord through incoming webhooks (Project settings → 
   `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
 - `monitor_down` is the only event that may ping: with the webhook's `mentionOnDown` its `content` is `@here`.
 
+### Tasks page (Stage 11)
+
+Plan: `docs/plans/2026-12-06-tasks-module/stage-11-one-page.md`. One `/tasks` page whose views decide what shows;
+project is a filter (`lib/task-view-config.ts`).
+
+- **No project**: one hidden project per workspace (`project.kind = 'workspace'`, `server/services/tasks/workspace-project.ts`),
+  created on first use, open to every member, key `TEAM`. Any query that lists a workspace's projects adds
+  `standardProjectsOnly` (`server/utils/project-access.ts`); `listAccessibleProjects(..., { includeWorkspace: true })`
+  is for Tasks only. It can never be the active project, be reached by slug or be connected to GitHub. Lookups by id
+  stay unchanged.
+- Built-in views My tasks / All tasks: code defaults, a workspace default (owners/admins) and per-person adjustments
+  in `task_view_builtin` (`server/services/tasks/builtin-views.ts`).
+- The page reads `GET /api/tasks/list` (`resolveTaskListScope` in `server/utils/task-list-scope.ts`); labels filter by
+  name across the projects in view.
+
 ### GitHub App
 
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
@@ -585,6 +600,9 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |
 | `POST /api/tasks/projects/[projectId]/[taskId]/restore`                                      | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
 | `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can be assigned (any workspace of the caller)                                                                                                                                |
+| `GET /api/tasks/list`, `GET /api/tasks/counts`                                               | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
+| `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves; `target: workspace` (the default for everyone) owners/admins only                                                                                 |
+| `GET`/`POST /api/tasks/workspace-project`                                                    | Required | Any workspace member: the workspace's No project (POST creates it on first use)                                                                                                                                        |
 | `POST /api/orgs/[slug]/invitations` (+ `DELETE /[invitationId]`)                             | Required | Owners/admins invite and revoke, keys too; only owners invite or revoke an `owner`                                                                                                                                     |
 | `POST /api/invitations/[id]/accept`                                                          | Required | Browser session only; the invited address, in no workspace, with a free seat (Better-Auth's accept is refused)                                                                                                         |
 | `PATCH`/`DELETE /api/orgs/[slug]/members/[memberId]`                                         | Required | Owners change anyone; admins plain members only; never the last owner (`organization-membership.ts`)                                                                                                                   |

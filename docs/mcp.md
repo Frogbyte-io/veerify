@@ -254,6 +254,22 @@ Email-domain self-signup is managed with `GET`/`POST /api/orgs/{slug}/signup-dom
 `PUT .../signup-domains/settings` (`{ "notifyAdmins": true }`); owners and admins only. Joining itself is browser-only. Removing
 a member blocks them from re-joining through the domain; accepting a new invitation, or being added again directly, clears the block for the live membership (sending the invitation does not).
 
+### "What's on my plate, and hand the team-day task to Sam"
+
+Tasks has one list for a workspace, filtered like the Tasks page's views (`search_api` with `tag: "Tasks"`).
+
+1. `call_api` `GET /api/tasks/list?assignee=mine` lists open tasks assigned to you plus your personal tasks
+   (`status=any` or `done` for more; `project=personal`, `project=none` for No project, or a project id narrows it;
+   `q=` searches titles and keys such as `VEER-31`). `GET /api/tasks/views/builtin` shows the My tasks and All tasks
+   views as you see them.
+2. Team work that fits no project goes to the workspace's **No project**: `POST /api/tasks/workspace-project` returns
+   its id (creating it the first time); use that id with the project task routes.
+3. To hand a personal task to someone, move and assign in one step: `POST
+/api/tasks/projects/personal/{taskKey}/transfer` with `{ "to": "<No project id>", "assigneeIds": ["<userId>"] }`.
+   `GET /api/tasks/list?people=1&project=none` lists who can be assigned there.
+4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
+"removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
+
 ## 6. Importing feedback from another tool
 
 Seven tools (project admin required) let an agent move feedback, comments, votes, people, statuses, categories and
