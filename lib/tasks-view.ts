@@ -426,3 +426,27 @@ export function shortAge(iso: string | null | undefined, now: Date = new Date())
   if (months < 12) return `${months}mo`
   return `${Math.floor(days / 365)}y`
 }
+
+type DropTask = { id: string; status: string; projectId: string | null }
+
+/**
+ * Whether a cross-project drop was made on a board that changed underneath the drag: the moved task is gone, left
+ * its source column, or moved to another space (a transfer), or a neighbour it is placed against is gone, left the
+ * target column or is in another space. Such a drop is dropped instead of undoing someone else's change.
+ */
+export function crossDropIsStale(params: {
+  dragged: DropTask
+  fromStatus: string
+  toStatus: string
+  anchors: { beforeId: string | null; afterId: string | null }
+  live: (id: string) => DropTask | undefined
+}): boolean {
+  const { dragged, fromStatus, toStatus, anchors, live } = params
+  const now = live(dragged.id)
+  if (!now || now.status !== fromStatus || now.projectId !== dragged.projectId) return true
+  return [anchors.beforeId, anchors.afterId].some((id) => {
+    if (!id) return false
+    const neighbour = live(id)
+    return !neighbour || neighbour.status !== toStatus || neighbour.projectId !== dragged.projectId
+  })
+}

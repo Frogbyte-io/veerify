@@ -458,6 +458,7 @@ import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { activeProjectStore } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
+import { TASK_DRAG_START } from '~/lib/task-gestures'
 import { defaultCreateDestination, readLastCreateProject, taskCreateChoices } from '~/lib/task-create-target'
 import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
 import taskActionsMixin from '~/lib/task-actions-mixin'
@@ -890,6 +891,8 @@ export default {
     onDragStart() {
       // Responses arriving from now on are held back (applyTasks) until the move settles.
       this.dragging = true
+      // A card held for its long press is being dragged after all: no sheet.
+      window.dispatchEvent(new CustomEvent(TASK_DRAG_START))
     },
 
     async onDragEnd(evt) {

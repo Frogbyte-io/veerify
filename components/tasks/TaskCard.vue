@@ -80,7 +80,7 @@
 </template>
 
 <script>
-import { LONG_PRESS_MS, longPressMoved } from '~/lib/task-gestures'
+import { LONG_PRESS_MS, longPressMoved, TASK_DRAG_START } from '~/lib/task-gestures'
 import { describeRecurrence, parseRecurrence } from '~/lib/task-recurrence'
 
 /** A task on the board, in the feedback kanban's card style. */
@@ -101,7 +101,7 @@ export default {
     return { press: null, pressTimer: null, pressToken: 0, swallowClick: false, actionsAt: 0 }
   },
   beforeUnmount() {
-    clearTimeout(this.pressTimer)
+    this.cancelPress()
   },
   methods: {
     openActions() {
@@ -123,9 +123,12 @@ export default {
       const point = event.touches[0]
       const token = this.pressToken
       this.press = { x: point.clientX, y: point.clientY }
+      // A second finger anywhere, or the board starting a real drag, ends the press.
+      document.addEventListener('touchstart', this.onOtherTouch, { capture: true, passive: true })
+      window.addEventListener(TASK_DRAG_START, this.cancelPress)
       this.pressTimer = setTimeout(() => {
         if (token !== this.pressToken || !this.press) return
-        this.press = null
+        this.cancelPress()
         this.swallowClick = true
         // A held card is "chosen" by the board's drag (touch delay): end that, so a move after the sheet opens
         // does not drag the card behind it.
@@ -144,7 +147,12 @@ export default {
       this.cancelPress()
       if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
     },
+    onOtherTouch(event) {
+      if (event.touches.length > 1) this.cancelPress()
+    },
     cancelPress() {
+      document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
+      window.removeEventListener(TASK_DRAG_START, this.cancelPress)
       clearTimeout(this.pressTimer)
       this.pressTimer = null
       this.pressToken++

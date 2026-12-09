@@ -3,6 +3,9 @@
  * swipe right for Done, swipe left for Delete, long press for the action sheet, pull down to refresh.
  */
 
+/** Window event a board sends when a card drag really starts (not just a held card): long presses stop. */
+export const TASK_DRAG_START = 'veerify:task-drag-start'
+
 /** Movement before a touch decides between a horizontal swipe and a vertical scroll. */
 export const AXIS_LOCK_PX = 10
 /** A long press: held this long without moving more than `LONG_PRESS_SLOP_PX`. */

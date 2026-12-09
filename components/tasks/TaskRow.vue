@@ -162,6 +162,7 @@ export default {
   },
   beforeUnmount() {
     clearTimeout(this.pressTimer)
+    this.unwatchOtherTouches()
   },
   methods: {
     width() {
@@ -185,6 +186,7 @@ export default {
       }
       const point = event.touches[0]
       this.touch = { id: point.identifier, x: point.clientX, y: point.clientY, axis: null, start: this.offset }
+      this.watchOtherTouches()
       this.sliding = false
       clearTimeout(this.pressTimer)
       if (this.selectMode) return
@@ -215,6 +217,7 @@ export default {
       this.offset = swipeOffset(this.touch.start + dx, this.width())
     },
     onTouchEnd(event) {
+      this.unwatchOtherTouches()
       // Only the finger that started the gesture ends it.
       if (
         this.touch &&
@@ -256,8 +259,22 @@ export default {
       // The row leaves the list; if the delete is refused it comes back closed.
       setTimeout(() => this.reset(), 250)
     },
+    /**
+     * While a gesture runs, a second finger anywhere on the screen (another row, the header) cancels it; those
+     * touches never reach this row's own handlers.
+     */
+    watchOtherTouches() {
+      document.addEventListener('touchstart', this.onOtherTouch, { capture: true, passive: true })
+    },
+    unwatchOtherTouches() {
+      document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
+    },
+    onOtherTouch(event) {
+      if (this.touch && event.touches.length > 1) this.cancelGesture()
+    },
     /** Drops the gesture in progress without doing anything; the row slides back. */
     cancelGesture() {
+      this.unwatchOtherTouches()
       clearTimeout(this.pressTimer)
       this.pressTimer = null
       this.touch = null

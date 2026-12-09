@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { longPressMoved, pullCommits, pullDistance, swipeAxis, swipeOffset, swipeOutcome } from '../lib/task-gestures'
-import { crossBoardColumns, crossMoveAnchors } from '../lib/tasks-view'
+import { crossBoardColumns, crossDropIsStale, crossMoveAnchors } from '../lib/tasks-view'
 
 describe('task gestures', () => {
   it('locks the axis only after 10 px, and only clearly horizontal movement is a swipe', () => {
@@ -92,5 +92,67 @@ describe('cross-project board', () => {
       beforeId: null,
       afterId: null,
     })
+  })
+})
+
+describe('crossDropIsStale', () => {
+  const dragged = { id: 'm', status: 'todo', projectId: 'a' }
+  const board = (tasks: { id: string; status: string; projectId: string | null }[]) => (id: string) =>
+    tasks.find((item) => item.id === id)
+  const anchors = { beforeId: 'n', afterId: null }
+
+  it('keeps a drop on a board that did not change', () => {
+    const live = board([dragged, { id: 'n', status: 'done', projectId: 'a' }])
+    expect(crossDropIsStale({ dragged, fromStatus: 'todo', toStatus: 'done', anchors, live })).toBe(false)
+  })
+
+  it('drops it when the card moved, left the list or was transferred meanwhile', () => {
+    const neighbour = { id: 'n', status: 'done', projectId: 'a' }
+    expect(
+      crossDropIsStale({
+        dragged,
+        fromStatus: 'todo',
+        toStatus: 'done',
+        anchors,
+        live: board([{ ...dragged, status: 'done' }, neighbour]),
+      })
+    ).toBe(true)
+    expect(crossDropIsStale({ dragged, fromStatus: 'todo', toStatus: 'done', anchors, live: board([neighbour]) })).toBe(
+      true
+    )
+    // Transferred to another space: same status, different project.
+    expect(
+      crossDropIsStale({
+        dragged,
+        fromStatus: 'todo',
+        toStatus: 'done',
+        anchors: { beforeId: null, afterId: null },
+        live: board([{ ...dragged, projectId: 'b' }]),
+      })
+    ).toBe(true)
+  })
+
+  it('drops it when a neighbour it is placed against left the column or the space', () => {
+    expect(
+      crossDropIsStale({
+        dragged,
+        fromStatus: 'todo',
+        toStatus: 'done',
+        anchors,
+        live: board([dragged, { id: 'n', status: 'review', projectId: 'a' }]),
+      })
+    ).toBe(true)
+    expect(
+      crossDropIsStale({
+        dragged,
+        fromStatus: 'todo',
+        toStatus: 'done',
+        anchors,
+        live: board([dragged, { id: 'n', status: 'done', projectId: null }]),
+      })
+    ).toBe(true)
+    expect(crossDropIsStale({ dragged, fromStatus: 'todo', toStatus: 'done', anchors, live: board([dragged]) })).toBe(
+      true
+    )
   })
 })

@@ -260,6 +260,27 @@ test.describe('on a phone', () => {
     expect((await stored(page.request, left))?.status).toBe('todo')
     await expect(multi).toBeVisible()
 
+    // A second finger somewhere else (the header) also cancels a delete swipe, even if it never touches the row.
+    box = await centerOf(multi)
+    const header = (await page.getByTestId('task-mobile-header').boundingBox())!
+    const s2 = box.left + box.width - 20
+    const at2 = (x: number, y: number, id: number) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at2(s2, box.y, 1)] })
+    for (let i = 1; i <= 10; i++) {
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [at2(s2 - (box.width * 0.8 * i) / 10, box.y, 1)],
+      })
+    }
+    const e2 = s2 - box.width * 0.8
+    const elsewhere = at2(header.x + 40, header.y + header.height / 2, 2)
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at2(e2, box.y, 1), elsewhere] })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at2(e2, box.y, 1)] })
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await page.waitForTimeout(500)
+    expect((await stored(page.request, left))?.status).toBe('todo')
+    await expect(multi).toBeVisible()
+
     // A vertical drag over a row scrolls; it never marks anything done.
     box = await centerOf(page.getByTestId(`task-row-${left.key}`))
     await touch(client, { x: box.x, y: box.y }, { dx: 12, dy: -60 })
@@ -382,6 +403,33 @@ test.describe('on a phone', () => {
     await expect(sheet).toBeHidden()
     await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0)
     await page.waitForFunction(() => document.body.style.pointerEvents !== 'none')
+
+    // Held past the board's drag delay, then moved a little (within the long press's slop): that starts a drag,
+    // which ends the press: no sheet.
+    box = await centerOf(card)
+    await page.evaluate(() => {
+      const flags = window as unknown as { dragStarted: boolean }
+      flags.dragStarted = false
+      window.addEventListener('veerify:task-drag-start', () => (flags.dragStarted = true))
+    })
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: box.x, y: box.y + 10, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
+    })
+    await page.waitForTimeout(300)
+    for (let i = 1; i <= 3; i++) {
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: box.x + i * 2, y: box.y + 10, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
+      })
+      await page.waitForTimeout(16)
+    }
+    await page.waitForTimeout(500)
+    const dragStarted = await page.evaluate(() => (window as unknown as { dragStarted: boolean }).dragStarted)
+    expect(dragStarted).toBe(true)
+    await expect(sheet).toHaveCount(0)
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await page.waitForTimeout(300)
 
     // A touch that moves right away scrolls the board: no sheet.
     box = await centerOf(card)

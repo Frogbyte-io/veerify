@@ -98,6 +98,13 @@ const taskActionsMixin = {
     },
   },
 
+  watch: {
+    // The sheet's task left the list (deleted, filtered out, moved elsewhere): the sheet is closed for good.
+    actionsTask(this: Host, value: Task | null) {
+      if (!value && this.actionsTaskId) this.actionsTaskId = null
+    },
+  },
+
   mounted(this: Host) {
     document.addEventListener('keydown', this.onTaskActionKeydown)
     document.addEventListener('focusin', this.onTaskActionFocus)
@@ -223,6 +230,7 @@ const taskActionsMixin = {
       this.resolvingUncertain = null
       if (this.uncertainTimer) clearTimeout(this.uncertainTimer)
       this.uncertainTimer = null
+      this.actionsTaskId = null
     },
 
     /** Marks tasks as being written; returns those that were not already (one write per task at a time). */

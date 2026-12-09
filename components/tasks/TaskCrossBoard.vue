@@ -23,7 +23,7 @@
             chosen-class="shadow-lg"
             class="min-h-[320px] space-y-3 p-3"
             :data-status="column.value"
-            @start="dragging = true"
+            @start="onDragStart"
             @end="onDragEnd"
           >
             <TaskCard
@@ -66,8 +66,9 @@
 
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
+import { TASK_DRAG_START } from '~/lib/task-gestures'
 import { TASK_STATUSES, TASK_STATUS_LABELS } from '~/lib/tasks'
-import { crossBoardColumns, crossMoveAnchors, projectLabelAmong } from '~/lib/tasks-view'
+import { crossBoardColumns, crossDropIsStale, crossMoveAnchors, projectLabelAmong } from '~/lib/tasks-view'
 
 /**
  * The board of My tasks and All projects: one column per status across projects, each project's cards kept
@@ -121,6 +122,11 @@ export default {
     openTask(task) {
       navigateTo(this.taskLink(task))
     },
+    onDragStart() {
+      this.dragging = true
+      // A card held for its long press is being dragged after all: no sheet.
+      window.dispatchEvent(new CustomEvent(TASK_DRAG_START))
+    },
     onDragEnd(evt) {
       this.dragging = false
       const toStatus = evt.to?.dataset?.status
@@ -135,13 +141,15 @@ export default {
       }
       const task = this.tasks.find((item) => item.id === movedId)
       const anchors = crossMoveAnchors(column, index)
-      // The list changed during the drag (someone else moved the card, or a neighbour left): this drop was made on a
-      // board that no longer exists, so it is dropped instead of undoing their change.
-      const live = (id) => this.tasks.find((item) => item.id === id)
-      const stale =
-        !task ||
-        task.status !== fromStatus ||
-        [anchors.beforeId, anchors.afterId].some((id) => id && live(id)?.status !== toStatus)
+      // The list changed during the drag (someone else moved or transferred the card, or a neighbour left): this drop
+      // was made on a board that no longer exists, so it is dropped instead of undoing their change.
+      const stale = crossDropIsStale({
+        dragged: column[index],
+        fromStatus,
+        toStatus,
+        anchors,
+        live: (id) => this.tasks.find((item) => item.id === id),
+      })
       this.layout()
       if (!stale) this.$emit('move', task, toStatus, anchors)
     },
