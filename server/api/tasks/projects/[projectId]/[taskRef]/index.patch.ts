@@ -41,6 +41,8 @@
  *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *               addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays" }
+ *               removeAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Unassigns these people from the current set (not with assigneeIds)" }
  *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400" }
  *               addLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay" }
  *               removeLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Removes these labels from the task's current set (not with labelIds)" }

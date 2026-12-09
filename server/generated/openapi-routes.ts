@@ -18240,7 +18240,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change many tasks at once",
-      "description": "Applies one action to up to 100 tasks, which may live in different projects and in the caller's personal tasks: `update` (status, priority, due date, assignees), `delete`, or `restore` (tasks deleted in the last 24 hours). Each item names its task by id and its space (`projectId`: a project id, or `personal` for the caller's own personal tasks), and is checked and written on its own exactly like the single-task routes (project access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and an item's own `patch` overrides it. `assigneeIds` needs every item in one project. For Undo, an update or restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409 unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the task back at that stored position). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Applies one action to up to 100 tasks, which may live in different projects and in the caller's personal tasks: `update` (status, priority, due date, assignees), `delete`, or `restore` (tasks deleted in the last 24 hours). Each item names its task by id and its space (`projectId`: a project id, or `personal` for the caller's own personal tasks), and is checked and written on its own exactly like the single-task routes (project access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and an item's own `patch` overrides it. `assigneeIds` needs every item in one project; `addAssigneeIds` / `removeAssigneeIds` change the current set of each task and work across projects. For Undo, an update or restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409 unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the task back at that stored position). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "bulkUpdateTasks",
       "security": [
         {
@@ -18299,6 +18299,22 @@ export const openapiPaths = {
                       "description": "Calendar date YYYY-MM-DD; null clears it"
                     },
                     "assigneeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20,
+                      "uniqueItems": true
+                    },
+                    "addAssigneeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20,
+                      "uniqueItems": true
+                    },
+                    "removeAssigneeIds": {
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -18366,6 +18382,22 @@ export const openapiPaths = {
                             "description": "Calendar date YYYY-MM-DD; null clears it"
                           },
                           "assigneeIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 20,
+                            "uniqueItems": true
+                          },
+                          "addAssigneeIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 20,
+                            "uniqueItems": true
+                          },
+                          "removeAssigneeIds": {
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -19272,6 +19304,24 @@ export const openapiPaths = {
                   },
                   "maxItems": 20,
                   "uniqueItems": true
+                },
+                "addAssigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays"
+                },
+                "removeAssigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Unassigns these people from the current set (not with assigneeIds)"
                 },
                 "labelIds": {
                   "type": "array",

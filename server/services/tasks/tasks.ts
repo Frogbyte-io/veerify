@@ -196,13 +196,15 @@ export async function spaceInfo(
 /** Personal tasks have no assignees, epics, feedback links or labels. */
 function assertPersonalFields(input: {
   assigneeIds?: string[]
+  addAssigneeIds?: string[]
+  removeAssigneeIds?: string[]
   labelIds?: string[]
   addLabelIds?: string[]
   removeLabelIds?: string[]
   epicId?: string | null
   feedbackId?: string
 }) {
-  if (input.assigneeIds?.length || input.epicId || input.feedbackId) {
+  if (input.assigneeIds?.length || input.addAssigneeIds?.length || input.epicId || input.feedbackId) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
   }
   if (input.labelIds?.length || input.addLabelIds?.length || input.removeLabelIds?.length) {
@@ -214,6 +216,9 @@ function assertPersonalFields(input: {
 function assertDatesInOrder(startDate: string | null, dueDate: string | null) {
   if (startDate && dueDate && startDate > dueDate) badRequest(TASK_DATES_ORDER_MESSAGE)
 }
+
+/** Assignees a task may have at once (the schema's bound on `assigneeIds`). */
+const ASSIGNEES_MAX = 20
 
 async function assertAssignable(projectId: string, assigneeIds: string[] | undefined) {
   for (const id of assigneeIds ?? []) {
@@ -567,10 +572,19 @@ export async function updateTask(
 }> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null
-  if (projectId) await assertAssignable(projectId, patch.assigneeIds)
+  if (projectId) await assertAssignable(projectId, [...(patch.assigneeIds ?? []), ...(patch.addAssigneeIds ?? [])])
   else assertPersonalFields(patch)
 
-  const { assigneeIds, labelIds, addLabelIds, removeLabelIds, feedbackId: _feedbackId, ...fields } = patch
+  const {
+    assigneeIds: sentAssigneeIds,
+    addAssigneeIds,
+    removeAssigneeIds,
+    labelIds,
+    addLabelIds,
+    removeLabelIds,
+    feedbackId: _feedbackId,
+    ...fields
+  } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false, labels: false }
@@ -587,6 +601,13 @@ export async function updateTask(
     if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
     else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
     const current = await assigneeIdsOf(tx, taskId)
+    // Deltas apply to the set as it is now, under the lock.
+    const assigneeIds =
+      sentAssigneeIds ??
+      (addAssigneeIds?.length || removeAssigneeIds?.length
+        ? [...new Set([...current, ...(addAssigneeIds ?? [])])].filter((id) => !removeAssigneeIds?.includes(id))
+        : undefined)
+    if (assigneeIds && assigneeIds.length > ASSIGNEES_MAX) badRequest(`At most ${ASSIGNEES_MAX} assignees`)
     const [updated] = await tx
       .update(task)
       .set({

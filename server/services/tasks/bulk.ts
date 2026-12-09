@@ -69,7 +69,16 @@ function itemError(error: unknown, item: { projectId: string; taskId: string }):
  */
 export async function runTaskBulk(actor: Actor, input: BulkTasksInput): Promise<BulkItemResult[]> {
   if (input.action === 'update') {
+    // A full set of assignees only makes sense within one project; deltas are checked per task.
     const withAssignees = input.items.filter((item) => ({ ...input.patch, ...item.patch }).assigneeIds !== undefined)
+    const mixed = input.items.some((item) => {
+      const merged = { ...input.patch, ...item.patch }
+      return (
+        merged.assigneeIds !== undefined &&
+        (merged.addAssigneeIds !== undefined || merged.removeAssigneeIds !== undefined)
+      )
+    })
+    if (mixed) refuse(400, ErrorCode.VALIDATION_ERROR, 'Send assigneeIds, or addAssigneeIds / removeAssigneeIds')
     const spaces = new Set(input.items.map((item) => item.projectId))
     if (withAssignees.length && (spaces.size > 1 || spaces.has(PERSONAL_SPACE))) {
       refuse(400, ErrorCode.VALIDATION_ERROR, 'Assignees can only be set on tasks of one project')

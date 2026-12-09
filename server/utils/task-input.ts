@@ -80,6 +80,40 @@ function labelsOneWay(
   }
 }
 
+/**
+ * Assignee changes relative to the current set (Stage 11's People board): applied under the task lock, so a move
+ * from one column to another never undoes someone else's change. Not together with `assigneeIds`.
+ */
+const assigneeDelta = {
+  addAssigneeIds: assigneeIds.optional(),
+  removeAssigneeIds: assigneeIds.optional(),
+}
+
+function assigneesOneWay(
+  value: { assigneeIds?: unknown; addAssigneeIds?: unknown; removeAssigneeIds?: unknown },
+  ctx: z.RefinementCtx
+) {
+  if (
+    value.assigneeIds !== undefined &&
+    (value.addAssigneeIds !== undefined || value.removeAssigneeIds !== undefined)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['assigneeIds'],
+      message: 'Send assigneeIds, or addAssigneeIds / removeAssigneeIds',
+    })
+  }
+  const added = Array.isArray(value.addAssigneeIds) ? value.addAssigneeIds : []
+  const removed = new Set(Array.isArray(value.removeAssigneeIds) ? value.removeAssigneeIds : [])
+  if (added.some((id) => removed.has(id))) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['removeAssigneeIds'],
+      message: 'A person cannot be added and removed at once',
+    })
+  }
+}
+
 function notEmpty(value: object, ctx: z.RefinementCtx) {
   if (Object.keys(value).length === 0) ctx.addIssue({ code: 'custom', message: 'Nothing to update' })
 }
@@ -111,10 +145,12 @@ export const updateTaskSchema = createTaskObject
   .extend({
     feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
     ...labelDelta,
+    ...assigneeDelta,
   })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
   .superRefine(labelsOneWay)
+  .superRefine(assigneesOneWay)
 
 /**
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
@@ -123,7 +159,7 @@ export const updateTaskSchema = createTaskObject
 export const updatePersonalTaskSchema = createTaskObject
   .omit({ inboxConversationId: true })
   .partial()
-  .extend(labelDelta)
+  .extend({ ...labelDelta, ...assigneeDelta })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
   .superRefine(labelsOneWay)
@@ -146,9 +182,11 @@ const bulkPatch = z
     priority: taskFields.priority.optional(),
     dueDate: taskFields.dueDate.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
+    ...assigneeDelta,
     position: z.number().finite().optional(),
   })
   .strict()
+  .superRefine(assigneesOneWay)
 
 export const bulkTasksSchema = z
   .object({
