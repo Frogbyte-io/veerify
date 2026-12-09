@@ -45,12 +45,14 @@
         :class="rail ? 'flex min-h-full flex-col gap-1 py-2' : 'mx-auto grid w-full md:max-w-2xl'"
         :style="rail ? undefined : { gridTemplateColumns: `repeat(${slotCount}, minmax(0, 1fr))` }"
       >
-        <NuxtLink
+        <!-- A link, but a plain handle while editing: the delete button must not sit inside a link. -->
+        <component
+          :is="editing ? 'div' : linkComponent"
           v-for="tab in displayTabs"
           :key="tab.url"
-          :to="tab.url"
-          prefetch-on="interaction"
+          v-bind="editing ? {} : { to: tab.url, prefetchOn: 'interaction' }"
           data-tab-slot
+          :data-tab-url="tab.url"
           :data-testid="`mobile-tab-${tab.url.split('/').pop()}`"
           :aria-current="activeUrl === tab.url ? 'page' : undefined"
           :class="[tabClass(activeUrl === tab.url), tabMotionClass(tab.url)]"
@@ -76,7 +78,7 @@
             </button>
           </span>
           <span class="max-w-full truncate px-1" :class="rail ? '' : 'md:px-0'">{{ tab.title }}</span>
-        </NuxtLink>
+        </component>
 
         <button
           v-if="editing && canAdd"
@@ -116,6 +118,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { NuxtLink } from '#components'
 import { cn } from '~/lib/utils'
 import { activeProjectStore, loadActiveProject } from '~/lib/active-project'
 import { loadTasksPresence, tasksPresence } from '~/lib/tasks-presence'
@@ -155,6 +158,9 @@ export default {
     this.navPrefsState = useNavPreferences()
   },
   computed: {
+    linkComponent() {
+      return NuxtLink
+    },
     visibleGroups() {
       const ctx = navVisibilityContext(activeProjectStore.context, this.hasActiveOrganization, tasksPresence.anywhere)
       return applyNavPreferences(getVisibleNavGroups(SIDEBAR_NAV_GROUPS, ctx), this.navPrefs)
@@ -207,6 +213,7 @@ export default {
   beforeUnmount() {
     this.endPress()
     mobileShell.tabsEditing = false
+    mobileShell.tabPickerOpen = false
     document.removeEventListener('pointerdown', this.onDocumentPointerDown, true)
     for (const name of PROJECT_EVENTS) window.removeEventListener(name, this.refreshActiveProject)
   },

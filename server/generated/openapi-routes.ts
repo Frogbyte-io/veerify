@@ -22015,7 +22015,7 @@ export const openapiPaths = {
         "User"
       ],
       "summary": "Update navigation preferences",
-      "description": "Replaces the given fields of the caller's menu preferences; omitted fields keep their value. Unknown entries are dropped, Settings (`/settings`) cannot be hidden, and only the first 6 tabs are kept. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Replaces the given fields of the caller's menu preferences; omitted fields keep their value. Unknown entries are dropped, Settings (`/settings`) cannot be hidden, and `mobileTabs` takes at most 6 pages (more is a 400). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateNavigationPreferences",
       "security": [
         {

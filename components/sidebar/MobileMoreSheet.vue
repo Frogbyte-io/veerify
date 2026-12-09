@@ -158,8 +158,8 @@ export default {
       return pickMobileTabs(this.shownGroups, this.navPrefs?.mobileTabs)
     },
     groups() {
-      // Editing lists hidden pages too, so they can be shown again.
-      if (this.editing) return moreNavGroups(this.allowedGroups, this.tabs)
+      // Editing lists every page, tabs and hidden ones too, so any page can be hidden or shown again.
+      if (this.editing) return this.allowedGroups
       const more = moreNavGroups(this.shownGroups, this.tabs)
       // Per-product boards (Feedback has a tab, so its sub-items live here).
       const products = productNavGroup(this.shownGroups, this.context, activeProjectStore.context?.products || [])

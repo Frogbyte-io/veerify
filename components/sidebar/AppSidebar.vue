@@ -252,7 +252,7 @@ function productUrl(base: string, product: ProductSummary) {
                 </SidebarMenuButton>
                 <NavVisibilityToggle
                   v-if="editing"
-                  class="absolute top-0 right-0"
+                  class="absolute top-0 right-0 group-data-[collapsible=icon]:hidden"
                   :hidden="isHidden(groupNavKey(group))"
                   :label="group.label"
                   @toggle="toggleHidden(groupNavKey(group))"
@@ -288,7 +288,7 @@ function productUrl(base: string, product: ProductSummary) {
                   </SidebarMenuButton>
                   <NavVisibilityToggle
                     v-if="editing && !isLocked(item.url)"
-                    class="absolute top-0 right-0"
+                    class="absolute top-0 right-0 group-data-[collapsible=icon]:hidden"
                     :hidden="isHidden(item.url)"
                     :label="item.title"
                     @toggle="toggleHidden(item.url)"

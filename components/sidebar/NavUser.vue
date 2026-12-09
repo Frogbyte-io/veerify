@@ -112,6 +112,7 @@ import { mobileShell } from '~/lib/mobile-shell'
 import { authClient } from '~/lib/auth-client'
 import { forgetPushDevice } from '~/lib/push-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
+import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import {
   clearDashboardBootstrapCache,
   fetchDashboardBootstrap,
@@ -321,6 +322,7 @@ export default {
         clearNavUserSessionCache()
         clearDashboardBootstrapCache()
         forgetReminderTimeZone()
+        forgetNavPreferences()
         this.session = null
         this.isPending = false
         await navigateTo('/login')

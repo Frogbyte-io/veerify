@@ -671,7 +671,7 @@ Veerify wins. Agent guide: `docs/mcp.md`.
   hide entries (eye buttons from NavUser → Customize menu, or Edit in the phone More sheet; Settings cannot be
   hidden; Marketing is hidden as one `group:marketing`) and hold a phone tab to edit the bar in place (`MobileTabBar`: delete badges, drag to reorder, Add tile opens
   `MobileTabPicker`). Hiding
-  applies after `getVisibleNavGroups`, never shows what the project or role does not allow, and not in the ⌘K palette.
+  applies after `getVisibleNavGroups`, never shows what the project or role does not allow, and does not affect the ⌘K palette.
 - The public site is one persistent `PublicProjectShell` (`PublicProjectSite`); tab data goes through
   `lib/public-cache.ts`.
 

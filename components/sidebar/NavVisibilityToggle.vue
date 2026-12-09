@@ -2,7 +2,6 @@
   <!-- Eye button shown next to menu entries while editing the menu (sidebar, More sheet). -->
   <button
     type="button"
-    :aria-pressed="String(!hidden)"
     :aria-label="hidden ? `Show ${label}` : `Hide ${label}`"
     :title="hidden ? 'Show in menu' : 'Hide from menu'"
     data-testid="nav-visibility-toggle"

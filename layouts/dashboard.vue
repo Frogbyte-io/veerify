@@ -155,6 +155,8 @@ export default {
       // A field focused while crossing 1024px must not leave the tab bar hidden afterwards.
       this.keyboardOpen = false
       if (!event.matches) mobileShell.moreOpen = false
+      // Edit modes belong to one layout (sidebar or phone shell); the other must not open in one.
+      mobileShell.navEditing = false
       this.syncShortLandscape()
     },
     handleOrientationChange() {

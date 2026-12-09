@@ -14,7 +14,7 @@
 
       <nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label="Pages">
         <p v-if="pageGroups.length === 0" class="px-2 py-6 text-center text-sm text-muted-foreground">
-          Every page is already a tab.
+          No other pages to add.
         </p>
         <section v-for="group in pageGroups" :key="group.id" class="pt-2">
           <!-- Groups with many pages (Marketing) are one row that opens in place, like the More sheet -->

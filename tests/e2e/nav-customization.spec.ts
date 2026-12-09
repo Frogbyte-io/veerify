@@ -36,7 +36,7 @@ async function tabUrls(page: Page) {
   return page
     .getByTestId('mobile-tab-bar')
     .locator('[data-tab-slot]')
-    .evaluateAll((links) => links.map((link) => new URL((link as HTMLAnchorElement).href).pathname))
+    .evaluateAll((tabs) => tabs.map((tab) => (tab as HTMLElement).dataset.tabUrl))
 }
 
 test.describe('Menu customization', () => {
