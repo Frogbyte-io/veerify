@@ -75,7 +75,14 @@ const SEARCH_LIMIT = 1_000
 function fail(statusCode: number, code: string, message: string): never {
   throw createError({
     statusCode,
-    statusMessage: statusCode === 409 ? 'Conflict' : statusCode === 404 ? 'Not Found' : 'Bad Request',
+    statusMessage:
+      statusCode === 409
+        ? 'Conflict'
+        : statusCode === 404
+          ? 'Not Found'
+          : statusCode === 403
+            ? 'Forbidden'
+            : 'Bad Request',
     data: createErrorResponse(code, message),
   })
 }
@@ -153,6 +160,17 @@ export function searchText(query: string): string {
     .join(' ')
 }
 
+/** The caller can still open the project and Tasks is on (checked again right before content is returned). */
+async function requireStillAllowed(projectId: string, userId: string) {
+  const [proj] = await db.select({ settings: project.settings }).from(project).where(eq(project.id, projectId))
+  if (!proj || !(await filterProjectAccess(projectId, [userId])).length) {
+    fail(404, ErrorCode.NOT_FOUND, 'Project not found')
+  }
+  if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+    fail(403, ErrorCode.FORBIDDEN, 'Tasks is not enabled for this project')
+  }
+}
+
 async function viewerOf(userId: string) {
   const [row] = await db
     .select({ name: user.name, githubId: user.githubId, githubLogin: user.githubLogin })
@@ -207,9 +225,15 @@ export async function listPickerIssues(
   }
   // Read again after the issues: content listed after a change to private (or after an admin disconnected the
   // repository or withdrew sharing meanwhile) is never shown without the confirmation.
-  const current = await usableConnection(input.project, input.connectionId)
-  const after = await fromGithub(() => currentRepository(ctx, current))
+  const after = await fromGithub(() => currentRepository(ctx, connection))
   if (after.id !== repository.id) fail(409, ErrorCode.CONFLICT, 'The repository changed on GitHub. Please try again.')
+  // After the last GitHub call: the caller can still open the project with Tasks on, and the same connection still
+  // exists, reaches the repository and may share its issues at the visibility GitHub just reported.
+  await requireStillAllowed(input.project.id, input.userId)
+  const current = await usableConnection(input.project, input.connectionId)
+  if (current.installationRowId !== connection.installationRowId || !deliverySharesContent(current, after.visibility)) {
+    fail(409, ErrorCode.CONFLICT, 'A project admin must confirm sharing this repository’s issues first')
+  }
   const issues = raw.filter((item) => !item.pull_request && item.state !== 'closed')
   return {
     repository: { connectionId: connection.id, fullName: repository.full_name },

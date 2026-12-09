@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
-import { project } from '~/server/database/schema/feedback'
+import { member } from '~/server/database/schema/auth'
+import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
   githubIssueMarker,
@@ -26,11 +27,11 @@ import { isModuleEnabled } from '~/lib/modules'
 import { importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
-import { formatTaskKey, positionBetween, TASK_PRIORITIES, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
+import { formatTaskKey, positionBetween, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
 import { announceFeedbackStatusChange } from '~/server/utils/feedback-status'
 import { createLogger } from '~/server/utils/logger'
 import { notifyUser } from '~/server/utils/notifications'
-import { filterProjectAccess } from '~/server/utils/project-access'
+import { resolveProjectRole } from '~/server/utils/project-access'
 import {
   notifyTaskAssigned,
   notifyTaskFollowers,
@@ -59,9 +60,9 @@ import {
   githubMentionLogins,
   issueAssignees,
   issueToFields,
+  hasPriorityLabel,
   labelNames,
   normalizeGithubText,
-  prefixed,
   priorityFromLabels,
   sortedIds,
   typeFromLabels,
@@ -1221,6 +1222,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
       contentSharedAt: githubRepoConnection.contentSharedAt,
       defaultType: githubRepoConnection.defaultType,
       defaultPriority: githubRepoConnection.defaultPriority,
+      syncDirection: githubRepoConnection.syncDirection,
       organizationId: project.organizationId,
       name: project.name,
     })
@@ -1245,6 +1247,23 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
     sender,
     assigneeIds: [...new Set([...mapped.values()].map((user) => user.id))],
   })
+}
+
+/** Project access for `userId`, with the project, workspace membership and project membership rows locked `for share`. */
+async function lockProjectAccess(tx: Tx, projectId: string, userId: string): Promise<boolean> {
+  const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
+  if (!proj) return false
+  await tx
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.organizationId, proj.organizationId), eq(member.userId, userId)))
+    .for('share')
+  await tx
+    .select({ id: projectMember.id })
+    .from(projectMember)
+    .where(and(eq(projectMember.projectId, projectId), eq(projectMember.userId, userId)))
+    .for('share')
+  return (await resolveProjectRole(proj, userId, tx)) !== null
 }
 
 export type PickedImportOutcome =
@@ -1274,8 +1293,9 @@ export async function importPickedIssue(
   if (!issue || !repo || issue.pull_request) return { outcome: 'not_found' }
   if (ctx.installation.suspendedAt) return { outcome: 'not_syncing' }
   const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
-  // The caller may have lost the project while GitHub was read: nothing is looked up or created for them then.
-  if (!(await filterProjectAccess(input.projectId, [input.user.id], tx)).length) return { outcome: 'no_access' }
+  // The caller may have lost the project while GitHub was read: nothing is looked up or created for them then. The
+  // rows that decide it are locked (`for share`, like a settings write), so a removal waits for this import or is seen.
+  if (!(await lockProjectAccess(tx, input.projectId, input.user.id))) return { outcome: 'no_access' }
   publishProjectsAfter(
     ctx,
     await applyDeliveredVisibility(
@@ -1306,6 +1326,7 @@ export async function importPickedIssue(
       contentSharedAt: githubRepoConnection.contentSharedAt,
       defaultType: githubRepoConnection.defaultType,
       defaultPriority: githubRepoConnection.defaultPriority,
+      syncDirection: githubRepoConnection.syncDirection,
       organizationId: project.organizationId,
       name: project.name,
       settings: project.settings,
@@ -1356,7 +1377,13 @@ export async function createTaskFromIssue(
     issue: GithubIssuePayload
     repo: Pick<Repository, 'id' | 'fullName'>
     projectId: string
-    connection: { organizationId: string; name: string; defaultType: string | null; defaultPriority: string | null }
+    connection: {
+      organizationId: string
+      name: string
+      defaultType: string | null
+      defaultPriority: string | null
+      syncDirection: string
+    }
     creatorId: string | null
     notifyAs: { id: string; name: string }
     sender: Sender
@@ -1377,10 +1404,9 @@ export async function createTaskFromIssue(
   const type = remote.type ?? defaults.type
   // GitHub has no "none" label: an issue without a `priority:*` label reads as none. The default priority is the
   // task's own (the snapshot keeps GitHub's none), so a two-way sync adds its label to the issue.
-  const hasPriorityLabel = labelNames(issue).some((label) =>
-    (TASK_PRIORITIES as readonly string[]).includes(prefixed(label, 'priority') ?? '')
-  )
-  const priority = hasPriorityLabel ? (remote.priority ?? defaults.priority) : defaults.priority
+  const labelled = hasPriorityLabel(labelNames(issue))
+  const priority = labelled ? (remote.priority ?? defaults.priority) : defaults.priority
+  const snapPriority = labelled ? priority : (remote.priority ?? priority)
   const description = await toVeerifyMarkdown(tx, projectId, remote.description)
   const now = new Date()
   const [row] = await tx
@@ -1425,7 +1451,7 @@ export async function createTaskFromIssue(
     // No (or several) type labels: the task's value counts as agreed, so nothing is pushed for it. Priority: what
     // GitHub says (none without a label), so a default priority is pushed as its label.
     snapTypeLabel: type,
-    snapPriorityLabel: hasPriorityLabel ? priority : (remote.priority ?? priority),
+    snapPriorityLabel: snapPriority,
     githubAssignees: githubUsers(issue),
     remoteUpdatedAt: new Date(issue.updated_at),
     remoteState: issueStateOf(issue),
@@ -1436,6 +1462,10 @@ export async function createTaskFromIssue(
     .insert(githubSyncOp)
     .values({ id: randomUUID(), kind: 'comments_read', taskId: row!.id })
     .onConflictDoNothing()
+  // A default priority GitHub does not show yet is sent as its label (two-way only); nothing else would queue it.
+  if (priority !== snapPriority && writesToGithub(connection)) {
+    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: row!.id })
+  }
 
   const key = formatTaskKey(settings.key, row!.number)
   const taskRef = { id: row!.id, key, title: row!.title }

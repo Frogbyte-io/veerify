@@ -191,13 +191,14 @@
               <Button
                 v-else-if="canManage && !connection.accessLost"
                 type="button"
-                variant="outline"
+                :variant="form.makeDefault ? 'secondary' : 'outline'"
                 size="sm"
+                :aria-pressed="form.makeDefault"
                 :disabled="saving"
                 data-testid="task-github-repo-settings-make-default"
-                @click="$emit('make-default', connection)"
+                @click="form.makeDefault = !form.makeDefault"
               >
-                Make this project the default
+                {{ form.makeDefault ? 'Becomes the default on Save' : 'Make this project the default' }}
               </Button>
             </SettingsRow>
             <SettingsRow
@@ -268,10 +269,12 @@ export default {
     projectId: { type: String, required: true },
     canManage: { type: Boolean, default: false },
   },
-  emits: ['update:open', 'saved', 'make-default'],
+  emits: ['update:open', 'saved'],
   data() {
     return {
       form: this.formFor(this.connection),
+      /** The settings as the dialog showed them when it opened: `changes` compares with these. */
+      baseline: null,
       saving: false,
       error: null,
       selectClass: SELECT_CLASS,
@@ -297,8 +300,15 @@ export default {
         ? 'Another Veerify project gets the unfiltered issues'
         : 'No project gets the unfiltered issues yet'
     },
+    /**
+     * What the admin changed in this dialog, against what it showed when it opened (not the connection as reloaded
+     * since: another admin's change made meanwhile is not undone by an untouched field).
+     */
     changes() {
-      return this.connection ? repoSettingsChanges(this.connection, this.form) : {}
+      if (!this.connection || !this.baseline) return {}
+      const changes = repoSettingsChanges(this.baseline, this.form)
+      if (this.form.makeDefault && !this.connection.isDefault) changes.isDefault = true
+      return changes
     },
     hasChanges() {
       return Object.keys(this.changes).length > 0
@@ -327,10 +337,12 @@ export default {
         defaultType: connection?.defaultType || 'task',
         defaultPriority: connection?.defaultPriority || 'none',
         labelFilter: connection?.labelFilter || '',
+        makeDefault: false,
       }
     },
     reset() {
       this.form = this.formFor(this.connection)
+      this.baseline = { ...this.form }
       this.error = null
     },
     setOpen(value) {

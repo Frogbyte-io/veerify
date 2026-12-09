@@ -95,7 +95,12 @@ export interface RepoSettingsForm {
 
 /** The PATCH body for what the dialog changed (nothing when nothing did). */
 export function repoSettingsChanges(
-  connection: ConnectionLike & { defaultType: TaskType; defaultPriority: TaskPriority },
+  connection: Omit<ConnectionLike, 'autoImport' | 'labelFilter'> & {
+    autoImport: boolean | null
+    labelFilter: string | null
+    defaultType: TaskType
+    defaultPriority: TaskPriority
+  },
   form: RepoSettingsForm
 ): Record<string, unknown> {
   const changes: Record<string, unknown> = {}

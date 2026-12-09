@@ -9,6 +9,7 @@ import {
   githubRepoConnection,
   githubSyncOp,
   githubWebhookDelivery,
+  taskGithubComment,
   taskGithubIssue,
 } from '../../server/database/schema/github'
 import { task } from '../../server/database/schema/tasks'
@@ -21,7 +22,7 @@ import { clearLabelCache } from '../../server/services/github/sync-outbound'
 import { runDueSyncOps } from '../../server/services/github/sync-worker'
 import { githubStateOfTasks } from '../../server/services/github/task-state'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
-import { createTaskComment } from '../../server/services/tasks/comments'
+import { createTaskComment, updateTaskComment } from '../../server/services/tasks/comments'
 import { createTask, softDeleteTask, updateTask } from '../../server/services/tasks/tasks'
 import { stubGithubEnv } from '../helpers/github-mock'
 import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
@@ -202,7 +203,8 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
       .select()
       .from(githubSyncOp)
       .where(inArray(githubSyncOp.taskId, [link!.taskId, storyLink!.taskId]))
-    expect(ops.map((op) => op.kind)).toEqual(['comments_read', 'comments_read'])
+    // Each queues its comments' read and the push of the default priority's label.
+    expect(ops.map((op) => op.kind).sort()).toEqual(['comments_read', 'comments_read', 'issue_push', 'issue_push'])
     await runWorker()
     expect(repo.issues.get(fake.number)!.labels.map((label) => label.name)).toEqual(['priority:high'])
     expect(github.writes().some((call) => call.path.includes(`/issues/${fake.number}/labels`))).toBe(true)
@@ -265,13 +267,68 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Queued before' })
     await setDirection('from_github')
     await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Written while one-way' })
-    expect(
-      (await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).map((op) => op.kind)
-    ).not.toContain('comment_push')
+    // The one written in one-way queues nothing; the one from before keeps the old direction revision.
+    const queued = await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+    expect(queued.filter((op) => op.kind === 'comment_push')).toHaveLength(1)
     await setDirection('both')
     await runWorker()
     await runWorker()
     expect(github.writes().filter((call) => call.path.includes('/comments'))).toHaveLength(0)
+  })
+
+  it('R1 (round 2): a push stopped by one-way leaves no echo marker behind', async () => {
+    const { taskId, issue } = await linkedTask()
+    await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Never sent' })
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues/${issue.number}`,
+      async () => {
+        await setDirection('from_github')
+        // As if the push had recorded its marker before reaching the write boundary.
+        await db
+          .update(taskGithubIssue)
+          .set({ pushInFlight: { title: 'Never sent' } })
+          .where(eq(taskGithubIssue.taskId, taskId))
+      }
+    )
+    await runWorker()
+    expect(github.writes()).toHaveLength(0)
+    const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+    expect(link!.pushInFlight).toBeNull()
+  })
+
+  it('R4 (round 2): hiding a synced comment around a switch to one-way never deletes it and leaves the mirror linked', async () => {
+    const { taskId } = await linkedTask()
+    const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Public first' })
+    await runWorker()
+    const posted = github.writes().filter((call) => call.method === 'POST' && call.path.endsWith('/comments'))
+    expect(posted).toHaveLength(1)
+    // Made internal while two-way (a delete is queued), then the repository turns one-way before the worker runs.
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: true })
+    await setDirection('from_github')
+    await runWorker()
+    expect(github.writes().filter((call) => call.method === 'DELETE')).toHaveLength(0)
+    const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    expect(mirror!.state).toBe('linked')
+    // In one-way, making it public and internal again marks nothing for deletion.
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: false })
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: true })
+    const [after] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    expect(after!.state).toBe('linked')
+  })
+
+  it('R6/R7 (round 2): priority:none takes the default, and a two-way import queues its label push', async () => {
+    await updateConnection(proj(), fx.ownerId, connectionId, { defaultPriority: 'urgent' })
+    const fake = github.addIssue(repo, {
+      title: 'Explicit none',
+      labels: [{ name: 'priority:none' }],
+      assignees: [{ ...gh.member, avatar_url: null }],
+    })
+    await deliver('issues', { action: 'opened', issue: fake })
+    const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, fake.node_id))
+    const [row] = await db.select().from(task).where(eq(task.id, link!.taskId))
+    expect(row!.priority).toBe('urgent')
+    const kinds = (await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, row!.id))).map((op) => op.kind)
+    expect(kinds).toContain('issue_push')
   })
 
   it('R7: an unknown priority label still takes the repository’s default', async () => {

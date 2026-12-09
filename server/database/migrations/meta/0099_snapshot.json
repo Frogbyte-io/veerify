@@ -1,5 +1,5 @@
 {
-  "id": "563e9751-7721-4315-a55f-367992daca95",
+  "id": "c1130009-593e-4393-9797-bcb01fc5f7a5",
   "prevId": "df12545f-bbd8-4472-879c-cd9bd2592f88",
   "version": "7",
   "dialect": "postgresql",
@@ -19069,6 +19069,13 @@
           "notNull": true,
           "default": "'both'"
         },
+        "direction_revision": {
+          "name": "direction_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "default_type": {
           "name": "default_type",
           "type": "text",
@@ -19317,6 +19324,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "direction_revision": {
+          "name": "direction_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "last_error": {
           "name": "last_error",

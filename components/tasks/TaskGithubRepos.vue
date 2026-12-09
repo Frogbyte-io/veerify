@@ -340,7 +340,6 @@
       :can-manage="canManage"
       @update:open="settingsFor = $event ? settingsFor : null"
       @saved="load()"
-      @make-default="makeDefault"
     />
 
     <Dialog :open="!!disconnecting" @update:open="disconnecting = $event ? disconnecting : null">

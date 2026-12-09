@@ -152,6 +152,11 @@ export const githubRepoConnection = pgTable(
      * Stage 07C, `stage-07-github-sync.md` "Changes before building 07C").
      */
     syncDirection: text('sync_direction').notNull().default('both'),
+    /**
+     * Bumped by every change of `sync_direction`. Comment ops carry the value they were queued at and are sent only
+     * while it is unchanged, so a comment queued around a switch to one-way is never sent after switching back (07C).
+     */
+    directionRevision: integer('direction_revision').notNull().default(0),
     /** The type an imported issue gets without a single `type:*` label; `null` = `task` (Stage 07C). */
     defaultType: text('default_type'),
     /** The priority an imported issue gets without a single `priority:*` label; `null` = `none` (Stage 07C). */
@@ -390,6 +395,11 @@ export const githubSyncOp = pgTable(
      * still the one it claimed; a change made meanwhile runs the op again.
      */
     revision: integer('revision').notNull().default(0),
+    /**
+     * For comment ops: the connection's `direction_revision` when queued (07C). A different one at send time means the
+     * repository was switched to one-way since: the op ends without writing.
+     */
+    directionRevision: integer('direction_revision'),
     /** Veerify's own message, never GitHub's response body. */
     lastError: text('last_error'),
     /**

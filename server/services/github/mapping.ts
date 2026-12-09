@@ -81,6 +81,17 @@ export function priorityFromLabels(labels: string[]): TaskPriority | null {
   return found.size === 1 ? [...found][0]! : null
 }
 
+/**
+ * Whether the labels name a priority (a known `priority:*` other than `none`, which GitHub cannot tell apart from no
+ * label): otherwise an imported issue takes its repository's default priority (07C).
+ */
+export function hasPriorityLabel(labels: string[]): boolean {
+  return labels.some((label) => {
+    const value = prefixed(label, 'priority')
+    return value !== null && value !== 'none' && (TASK_PRIORITIES as readonly string[]).includes(value)
+  })
+}
+
 /** The labels Veerify keeps on an issue for a type and priority (`none` has no label). */
 export function labelsFor(type: TaskType, priority: TaskPriority): string[] {
   return [`type:${type}`, ...(priority === 'none' ? [] : [`priority:${priority}`])]

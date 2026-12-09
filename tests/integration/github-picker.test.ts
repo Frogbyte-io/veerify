@@ -288,6 +288,44 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     await expect(list({})).rejects.toMatchObject({ statusCode: 409 })
   })
 
+  it('R2 (round 2): a repository disconnected during the last GitHub call shows nothing', async () => {
+    github.addIssue(repo, { title: 'Disconnected meanwhile' })
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues`,
+      () => {
+        // The repository read that follows the listing: the admin disconnects it while it is in flight.
+        github.beforeAnswer(
+          (call) => call.method === 'GET' && call.path === `/repositories/${repoId}`,
+          async () => {
+            await db
+              .update(githubRepoConnection)
+              .set({ accessLostAt: new Date() })
+              .where(eq(githubRepoConnection.id, conn.proj))
+          }
+        )
+      }
+    )
+    try {
+      await expect(list({})).rejects.toMatchObject({ statusCode: 409 })
+    } finally {
+      await db.update(githubRepoConnection).set({ accessLostAt: null }).where(eq(githubRepoConnection.id, conn.proj))
+    }
+  })
+
+  it('R2 (round 2): a caller removed during the listing gets nothing', async () => {
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues`,
+      async () => {
+        await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, fx.proj.id))
+      }
+    )
+    try {
+      await expect(list({})).rejects.toMatchObject({ statusCode: 404 })
+    } finally {
+      await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, fx.proj.id))
+    }
+  })
+
   it('R4: a caller who loses the project while GitHub is read imports nothing', async () => {
     const issue = github.addIssue(repo, { title: 'Access goes' })
     github.beforeAnswer(

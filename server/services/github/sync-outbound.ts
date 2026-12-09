@@ -258,10 +258,13 @@ export const ONE_WAY_CREATE_MESSAGE =
  * The write boundary's check (with the lease): the link's connection still syncs both ways. Read right before every
  * single write, so a direction saved while the op was reading GitHub stops it before its next write.
  */
-async function assertTwoWay(link: TaskGithubIssueRow): Promise<void> {
+async function assertTwoWay(link: TaskGithubIssueRow, op: SyncOpRow): Promise<void> {
   if (!link.installationRowId) return
   const [row] = await db
-    .select({ syncDirection: githubRepoConnection.syncDirection })
+    .select({
+      syncDirection: githubRepoConnection.syncDirection,
+      directionRevision: githubRepoConnection.directionRevision,
+    })
     .from(task)
     .innerJoin(
       githubRepoConnection,
@@ -273,13 +276,15 @@ async function assertTwoWay(link: TaskGithubIssueRow): Promise<void> {
     )
     .where(eq(task.id, link.taskId))
   if (row && !writesToGithub(row)) throw new OneWayError()
+  // A comment op queued before the direction last changed (around a switch to one-way): never sent.
+  if (row && op.directionRevision !== null && op.directionRevision !== row.directionRevision) throw new OneWayError()
 }
 
 /** Renews the op's lease and checks the direction: what runs right before every write to GitHub. */
 function beforeWriteOf(op: SyncOpRow, link: TaskGithubIssueRow) {
   return async () => {
     await holdLease(op)
-    await assertTwoWay(link)
+    await assertTwoWay(link, op)
   }
 }
 
@@ -582,8 +587,9 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
     return DONE
   }
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
-  // GitHub → Veerify only (07C): nothing is written; switching back to two-way reads the issue and pushes then.
-  if (sync.oneWay) return DONE
+  // GitHub → Veerify only (07C): nothing is written; switching back to two-way reads the issue and pushes then. The
+  // worker ends the op and undoes what it marked (`settleStoppedOp`).
+  if (sync.oneWay) throw new OneWayError()
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
@@ -861,10 +867,8 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'pending_create') return DONE
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
-  if (sync.oneWay) {
-    // Asked for just before the repository was switched to one-way: switching back queues the create again.
-    return { kind: 'refused', message: ONE_WAY_CREATE_MESSAGE }
-  }
+  // Asked for just before the repository was switched to one-way: switching back queues the create again.
+  if (sync.oneWay) throw new OneWayError()
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
@@ -1143,8 +1147,8 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   if (!sync || sync.link.state === 'broken') return DONE
   if (sync.link.state === 'pending_create') return deferFor(60_000, 'The issue is being created')
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
-  // GitHub → Veerify only (07C): comments stay in Veerify.
-  if (sync.oneWay) return DONE
+  // GitHub → Veerify only (07C): comments stay in Veerify; the worker ends the op (`settleStoppedOp`).
+  if (sync.oneWay) throw new OneWayError()
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
