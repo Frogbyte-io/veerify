@@ -729,6 +729,89 @@ describe('GitHub reconcile (real Postgres)', () => {
     })
   })
 
+  describe('final check (U1-U4)', () => {
+    const at = (offsetSeconds: number) => new Date(Date.now() - 45 * 60_000 + offsetSeconds * 1000).toISOString()
+
+    it('U1: a version that changed within the same second is applied again', async () => {
+      const issues: ReturnType<typeof github.addIssue>[] = []
+      for (let index = 0; index < 101; index++)
+        issues.push(github.addIssue(repo, { title: `Same ${index}`, updated_at: at(index) }))
+      const boundary = issues[99]!
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+        .where(eq(githubRepoConnection.id, connectionId))
+      let listings = 0
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues` && ++listings === 2,
+        () => {
+          // Assigned within the same second as page 1 saw it (its `updated_at` does not move).
+          boundary.assignees = [{ id: gh.member.id, login: gh.member.login, avatar_url: null }]
+        }
+      )
+      await reconcileSweep()
+      expect(
+        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, boundary.node_id))
+      ).toHaveLength(1)
+    }, 60_000)
+
+    it('U2: leaving a tied second lists again what an edit during it could have shifted', async () => {
+      const tied = at(10)
+      const issues: ReturnType<typeof github.addIssue>[] = []
+      for (let index = 0; index < 100; index++)
+        issues.push(github.addIssue(repo, { title: `Tied ${index}`, updated_at: tied }))
+      const watched = github.addIssue(repo, {
+        title: 'First after the tie',
+        updated_at: at(20),
+        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+      })
+      for (let index = 0; index < 5; index++)
+        github.addIssue(repo, { title: `Later ${index}`, updated_at: at(30 + index) })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+        .where(eq(githubRepoConnection.id, connectionId))
+      let listings = 0
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues` && ++listings === 3,
+        () => {
+          // While the tied second is read by page number, one of its issues is edited and moves to the end.
+          issues[0]!.updated_at = new Date().toISOString()
+        }
+      )
+      await reconcileSweep()
+      expect(
+        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, watched.node_id))
+      ).toHaveLength(1)
+    }, 60_000)
+
+    it('U3: a connection whose settings changed during the walk keeps its checkpoint', async () => {
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.addIssue(repo, { title: 'Any', updated_at: at(1) })
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues`,
+        async () => {
+          // Auto-import off and on again while the issues are being listed.
+          await db
+            .update(githubRepoConnection)
+            .set({ autoImport: false, updatedAt: new Date() })
+            .where(eq(githubRepoConnection.id, connectionId))
+          await db
+            .update(githubRepoConnection)
+            .set({ autoImport: true, updatedAt: new Date() })
+            .where(eq(githubRepoConnection.id, connectionId))
+        }
+      )
+      await reconcileSweep()
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
+    })
+  })
+
   describe('installation lifecycle', () => {
     it('S21: repositories with only issue links left are locked by unlink', async () => {
       const lonelyRepo = base + 40

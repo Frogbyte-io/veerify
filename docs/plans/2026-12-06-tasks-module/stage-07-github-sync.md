@@ -435,6 +435,20 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B2 final check (Sol, 2026-12-09)
+
+- **Changed versions (U1):** the walk applies an issue once per state, not per id and `updated_at`: a version that changed
+  within the same second (an assignment) is run through the import rule again.
+- **Tied seconds (U2):** pages within one tied second (more than 100 issues updated in it) do not count against the
+  10-page budget (up to 100 more pages); leaving a tie, full page or not, lists everything after the tied second again
+  from its start, so an issue an edit shifted onto a page already read is not skipped.
+- **Settings changed during a walk (U3):** a connection moves its checkpoint only when neither it nor its project changed
+  (`updated_at`) since the walk started: an import rule that skipped issues while auto-import was briefly off, or Tasks
+  briefly switched, is listed again.
+- **Migrations (U4):** `0096` is kept as first pushed (`since_swept_at`, `since_cursor`) and `0097` drops
+  `since_cursor`, so a database migrated at any pushed 07B2 tip upgrades. Only agent databases applied the regenerated
+  `0096` of `47b230e2`; they are rebuilt.
+
 ## 07B2 since sweep by keyset (extra Sol check, 2026-12-08)
 
 - **Keyset paging (T2, S2):** the since walk lists open issues by `updated_at` ascending and asks each next page from
@@ -443,11 +457,10 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   issue edited during the walk only moves later (it is seen again; the same id and `updated_at` is applied once) and
   nothing slips behind the cursor; no window is replayed forever. A walk reads at most 10 pages per sweep. The
   checkpoint (`since_swept_at`) is the newest `updated_at` fully processed, in GitHub's clock (the next walk starts
-  there); after an issue that could not be applied it is that issue's `updated_at`. `since_cursor` is gone (migration `0096` regenerated).
+  there); after an issue that could not be applied it is that issue's `updated_at`. `since_cursor` is dropped again by `0097` (U4).
 - **Identical timestamps:** a page filled by one single `updated_at` (the cursor's own) continues by page number within
-  that timestamp only. Known limit: more than 100 issues updated in the same second, with an edit among them during the
-  walk, could shift one past a page boundary inside that second; more than 1,000 in one second would keep the walk on
-  that second. Neither is realistic for issue traffic.
+  that timestamp (see "07B2 final check", U2). Known limit: more than 10,000 issues updated in one second would keep
+  the walk on that second.
 - **Visibility per group (S1):** each checkpoint group reads the repository's visibility right before its own listing
   and uses it for eligibility; after every page the visibility is read again and the strictest seen applies.
 

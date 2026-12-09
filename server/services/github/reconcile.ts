@@ -30,7 +30,14 @@ import { lockWorkspaceRepositories } from './repo-lock'
 import { deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
 import { applyAsInstallation } from './sync-apply'
 import { lockGithubIssues } from './issue-lock'
-import { applyIssueEvent, publishProjectsAfter, refreshRepositoryName, type AfterCommit, type Tx } from './sync-inbound'
+import {
+  applyIssueEvent,
+  issueStateOf,
+  publishProjectsAfter,
+  refreshRepositoryName,
+  type AfterCommit,
+  type Tx,
+} from './sync-inbound'
 import { kickSyncOps } from './sync-kick'
 import { installationToken } from './tokens'
 
@@ -60,6 +67,11 @@ const UNREADABLE_MS = 15 * 60_000
 const MAX_SINCE_PAGES = 10
 /** How far before the cursor each page is asked from (GitHub timestamps have one-second resolution). */
 const SINCE_OVERLAP_MS = 1_000
+/**
+ * Pages a walk may read within one tied second (more than 100 issues updated in the same second, as bulk edits do);
+ * they do not count against `MAX_SINCE_PAGES`. More than 10,000 in one second would keep the walk on that second.
+ */
+const MAX_TIE_PAGES = 100
 const FIRST_SINCE_MS = 24 * 60 * 60_000
 
 export interface ReconcileSummary {
@@ -471,22 +483,47 @@ async function sweepRepository(
 ): Promise<number> {
   let looked = 0
   const checkpoint = connections[0]!.sinceSweptAt
-  let since = checkpoint ?? new Date(now.getTime() - FIRST_SINCE_MS)
+  // What made these connections eligible, as of now: a settings change during the walk (auto-import off and on again,
+  // Tasks switched, a confirmation withdrawn) may have made the import rule skip issues for them, so their checkpoint
+  // then stays (U3).
+  const projectStamps = new Map(
+    (
+      await db
+        .select({ id: project.id, updatedAt: project.updatedAt })
+        .from(project)
+        .where(
+          inArray(
+            project.id,
+            connections.map((item) => item.projectId)
+          )
+        )
+    ).map((row) => [row.id, row.updatedAt.getTime()])
+  )
+  const connectionStamps = new Map(connections.map((item) => [item.id, item.updatedAt.getTime()]))
+  // The cursor: everything updated before it was processed. Pages are asked from one second before it (GitHub's `since`
+  // may leave the exact second out, and an issue edited during the walk can land in the cursor's own second).
+  let cursor = checkpoint ?? new Date(now.getTime() - FIRST_SINCE_MS)
+  let requestSince = new Date(cursor.getTime() - SINCE_OVERLAP_MS)
   let page = 1
+  let tie = false
+  let keysetPages = 0
+  let tiePages = 0
   let visibility = before.visibility
   let processedUpTo: Date | null = null
+  // The same issue in the same state is applied once; a version that changed (even within the same second) again (U1).
   const seen = new Set<string>()
-  walk: for (let request = 0; request < MAX_SINCE_PAGES; request++) {
-    // Asked from one second before the cursor: GitHub's `since` may exclude the exact second, and an issue edited
-    // during the walk can land in the cursor's own second; what is seen again is skipped by id and `updated_at`.
-    const batch = await listOpenIssuesPage(ctx, repoId, new Date(since.getTime() - SINCE_OVERLAP_MS), page)
+  walk: for (;;) {
+    if (tie ? tiePages >= MAX_TIE_PAGES : keysetPages >= MAX_SINCE_PAGES) break
+    const batch = await listOpenIssuesPage(ctx, repoId, requestSince, page)
+    if (tie) tiePages++
+    else keysetPages++
     // The visibility again, after the page: the strictest seen applies (content listed while the repository was, or
     // became, private needs the sharing confirmation; it is listed again once GitHub says public before and after).
     const after = await repositoryVisibility(ctx, repoId)
     if (!after) break
     visibility = stricter(visibility, after.visibility)
     for (const issue of batch) {
-      const key = `${issue.id}:${issue.updated_at}`
+      const key = `${issue.id}:${issue.updated_at}:${JSON.stringify(issueStateOf(issue))}`
       if (seen.has(key)) continue
       seen.add(key)
       if (issue.pull_request) continue
@@ -503,26 +540,38 @@ async function sweepRepository(
         }
       )
       if (!result?.result) {
-        // Everything before this issue was processed; it is listed again from here (inclusive).
+        // Everything before this issue was processed; it is listed again from here.
         const at = new Date(issue.updated_at)
-        processedUpTo = at.getTime() > since.getTime() ? at : since
+        processedUpTo = at.getTime() > cursor.getTime() ? at : cursor
         break walk
       }
     }
     const newest = batch.reduce((max, issue) => Math.max(max, Date.parse(issue.updated_at) || 0), 0)
+    if (tie && newest > cursor.getTime()) {
+      // Leaving a tie (whether or not this page is full): an issue edited meanwhile may have shifted another one onto a
+      // page already read, so everything after the tied second is listed again from its start (the tied second itself
+      // was read in full).
+      tie = false
+      page = 1
+      requestSince = new Date(cursor.getTime() + SINCE_OVERLAP_MS)
+      processedUpTo = cursor
+      continue
+    }
     if (batch.length < ISSUE_PAGE_SIZE) {
-      processedUpTo = newest > since.getTime() ? new Date(newest) : since
+      processedUpTo = newest > cursor.getTime() ? new Date(newest) : cursor
       break
     }
-    if (newest > since.getTime()) {
-      since = new Date(newest)
-      page = 1
-    } else {
-      // A whole page with one single `updated_at` (the cursor's own): the rest of that timestamp by page number.
+    if (newest <= cursor.getTime()) {
+      // A whole page that ends at the cursor (many issues within the same second): the rest of it by page number.
+      tie = true
       page++
+    } else {
+      cursor = new Date(newest)
+      requestSince = new Date(newest - SINCE_OVERLAP_MS)
+      page = 1
     }
-    // Everything before the cursor was processed; issues at the cursor itself are listed again next time (inclusive).
-    processedUpTo = since
+    // Everything before the cursor was processed; the cursor's own second is listed again next time.
+    processedUpTo = cursor
   }
   if (!processedUpTo || (checkpoint && processedUpTo.getTime() <= checkpoint.getTime())) return looked
   const reached = processedUpTo
@@ -539,7 +588,7 @@ async function sweepRepository(
     // on, and allowed to share the content as listed. Any other keeps its checkpoint, so what it skipped is listed
     // again for it.
     const current = await tx
-      .select({ connection: githubRepoConnection, settings: project.settings })
+      .select({ connection: githubRepoConnection, settings: project.settings, projectUpdatedAt: project.updatedAt })
       .from(githubRepoConnection)
       .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
       .where(
@@ -551,9 +600,12 @@ async function sweepRepository(
       .for('update', { of: githubRepoConnection })
     const eligible = current
       .filter(
-        ({ connection, settings }) =>
+        ({ connection, settings, projectUpdatedAt }) =>
           connection.installationRowId === installation.id &&
           (connection.sinceSweptAt?.getTime() ?? null) === (checkpoint?.getTime() ?? null) &&
+          // Unchanged since the walk started (its settings and its project's): see `connectionStamps` above.
+          connection.updatedAt.getTime() === connectionStamps.get(connection.id) &&
+          projectUpdatedAt?.getTime() === projectStamps.get(connection.projectId) &&
           !connection.accessLostAt &&
           connection.autoImport === true &&
           isModuleEnabled(settings as Record<string, unknown> | null, 'tasksEnabled') &&

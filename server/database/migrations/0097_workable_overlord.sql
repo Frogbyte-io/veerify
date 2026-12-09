@@ -1,0 +1,1 @@
+ALTER TABLE "github_repo_connection" DROP COLUMN "since_cursor";
