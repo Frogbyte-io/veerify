@@ -537,7 +537,11 @@ const taskActionsMixin = {
      * Moves a task between personal tasks and a project (`to`: a project id or `personal`) through the transfer
      * endpoint, which decides who may; the list refetches after.
      */
-    async taskActionTransfer(this: Host, to: string) {
+    /**
+     * Moves the sheet's task to `to`. `resolve` (optional) turns `to` into the destination id once the task is
+     * claimed (No project, created on first use); a `null` answer means it could not and nothing moves.
+     */
+    async taskActionTransfer(this: Host, to: string, resolve: ((to: string) => Promise<string | null>) | null = null) {
       const task = this.actionsTask
       this.closeTaskActions()
       if (!task) return
@@ -546,6 +550,11 @@ const taskActionsMixin = {
       const epoch = this.taskWriteEpoch
       this.taskActionsBegin()
       try {
+        if (resolve) {
+          const resolved = await resolve(to)
+          if (!resolved) return
+          to = resolved
+        }
         const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/transfer`, {
           method: 'POST',
           body: { to },

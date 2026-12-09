@@ -1,4 +1,6 @@
 import { toast } from 'vue-sonner'
+import { loadActiveProject } from '~/lib/active-project'
+import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import {
   applyViewQuery,
   BUILTIN_VIEW_KEYS,
@@ -124,6 +126,30 @@ const taskViewsMixin = {
         this.dropUnknownView(options.quiet)
       } catch {
         // The page works with the built-in defaults; a view in the URL stays until the list is known.
+      }
+    },
+
+    /**
+     * A link to a saved view of another of the caller's workspaces switches to that workspace first, so the view is
+     * among the views (the page works in the active workspace). A view the caller cannot see is left to
+     * `dropUnknownView`. Nothing happens when the URL names another view by the time the answers arrive.
+     */
+    async followViewWorkspace(this: Host) {
+      const key = this.activeViewKey
+      if (this.isBuiltinKey(key)) return
+      try {
+        const [response, context]: any[] = await Promise.all([
+          $fetch(`/api/tasks/views/${encodeURIComponent(key)}`),
+          loadActiveProject(),
+        ])
+        const organizationId = response?.data?.organizationId || ''
+        if (!organizationId || organizationId === context?.organization?.id) return
+        if (this.activeViewKey !== key || this.left) return
+        await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
+        clearDashboardBootstrapCache()
+        window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { organizationId } }))
+      } catch {
+        // The views load decides: a view it does not list is dropped from the URL.
       }
     },
 

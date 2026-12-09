@@ -409,7 +409,7 @@
 
     <TaskQuickCreateDialog
       v-model:open="showCreate"
-      :project-id="createProjectId"
+      :project-id="createOverride || createProjectId"
       allow-personal
       :project-choices="createChoices"
       :lists-project-id="''"
@@ -468,6 +468,10 @@ export default {
       counts: {},
       countsTimer: null,
       countsRequest: 0,
+      // Bumped per load: an answer for other filters or another workspace is dropped.
+      peopleRequest: 0,
+      labelsRequest: 0,
+      epicsRequest: 0,
       people: [],
       peopleFor: null,
       peopleLoading: false,
@@ -482,8 +486,12 @@ export default {
       epicsError: '',
       searchOpen: Boolean(this.$route.query.q),
       searchText: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
+      // The `q` last read from or written to the URL: a different one there came from navigation, not typing.
+      routeSearch: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
+      // Where this opening of New task puts the task when it is not the filter's project (New personal task).
+      createOverride: '',
       showSave: false,
       showViews: false,
       userId: null,
@@ -662,6 +670,9 @@ export default {
     },
   },
   watch: {
+    showCreate(open) {
+      if (!open) this.createOverride = ''
+    },
     '$route.query'() {
       this.syncViewState()
     },
@@ -683,8 +694,8 @@ export default {
     document.addEventListener('keydown', this.onKeydown)
     setPageCommands(this, {
       handlers: {
-        'tasks.new': { run: () => (this.showCreate = true), shortcut: ['N'] },
-        'tasks.new-personal': { run: () => (this.showCreate = true) },
+        'tasks.new': { run: () => this.openCreate(), shortcut: ['N'] },
+        'tasks.new-personal': { run: () => this.openCreate(PERSONAL_SPACE) },
       },
       actions: this.taskActionCommands(),
     })
@@ -697,6 +708,9 @@ export default {
         this.startRealtime()
       })
       .catch(() => {})
+    // A saved view of another workspace: switch there first, then load that workspace's views.
+    if (!this.isBuiltinKey(this.activeViewKey)) await this.followViewWorkspace()
+    if (this.left) return
     const views = this.loadTaskViews()
     // A saved view named in the URL decides the first load.
     if (!this.isBuiltinKey(this.activeViewKey)) await views
@@ -742,7 +756,11 @@ export default {
       if (this.$route.path !== '/tasks' || !this.started) return
       const next = this.viewStateFromRoute()
       const search = this.currentSearch()
-      if (search !== this.searchText && !this.searchOpen) this.searchText = search
+      if (search !== this.routeSearch) {
+        this.routeSearch = search
+        if (search !== this.searchText.trim()) this.searchText = search
+        if (search) this.searchOpen = true
+      }
       const reload = listQueryKey(next, search) !== this.lastQueryKey
       this.state = next
       if (reload) this.load()
@@ -769,13 +787,21 @@ export default {
       if (q) query.q = q
       else delete query.q
       if ((query.q || '') === (this.$route.query.q || '')) return
+      this.routeSearch = q
       this.$router.replace({ query })
     },
 
     onWorkspaceChanged() {
+      // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
+      if (!this.started) return
       this.loadTaskViews({ quiet: true })
       this.peopleFor = null
       this.labelsFor = null
+      this.epicsFor = null
+      this.peopleRequest++
+      this.labelsRequest++
+      this.epicsRequest++
+      this.peopleLoading = this.labelsLoading = this.epicsLoading = false
       this.load()
       this.loadCounts()
     },
@@ -895,18 +921,20 @@ export default {
     async loadPeople() {
       const key = this.state.project
       if (this.peopleFor === key && !this.peopleError) return
+      const request = ++this.peopleRequest
       this.peopleLoading = true
       this.peopleError = ''
       try {
         const response = await $fetch('/api/tasks/list', {
           query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
         })
+        if (request !== this.peopleRequest || this.left) return
         this.people = response?.data?.people || []
         this.peopleFor = key
       } catch (err) {
-        this.peopleError = apiErrorMessage(err, 'Could not load people')
+        if (request === this.peopleRequest) this.peopleError = apiErrorMessage(err, 'Could not load people')
       } finally {
-        this.peopleLoading = false
+        if (request === this.peopleRequest) this.peopleLoading = false
       }
     },
 
@@ -915,34 +943,38 @@ export default {
       const ids = this.singleProjectId ? [this.singleProjectId] : this.realProjects.map((project) => project.id)
       const key = ids.join(',')
       if (this.labelsFor === key && !this.labelsError) return
+      const request = ++this.labelsRequest
       this.labelsLoading = true
       this.labelsError = ''
       try {
         const lists = await Promise.all(
           ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/labels`))
         )
+        if (request !== this.labelsRequest || this.left) return
         this.labels = lists.flatMap((response) => response?.data || [])
         this.labelsFor = key
       } catch (err) {
-        this.labelsError = apiErrorMessage(err, 'Could not load labels')
+        if (request === this.labelsRequest) this.labelsError = apiErrorMessage(err, 'Could not load labels')
       } finally {
-        this.labelsLoading = false
+        if (request === this.labelsRequest) this.labelsLoading = false
       }
     },
 
     async loadEpics() {
       const id = this.singleProjectId
       if (!id || (this.epicsFor === id && !this.epicsError)) return
+      const request = ++this.epicsRequest
       this.epicsLoading = true
       this.epicsError = ''
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`)
+        if (request !== this.epicsRequest || this.left) return
         this.epics = response?.data || []
         this.epicsFor = id
       } catch (err) {
-        this.epicsError = apiErrorMessage(err, 'Could not load epics')
+        if (request === this.epicsRequest) this.epicsError = apiErrorMessage(err, 'Could not load epics')
       } finally {
-        this.epicsLoading = false
+        if (request === this.epicsRequest) this.epicsLoading = false
       }
     },
 
@@ -957,8 +989,9 @@ export default {
     taskActionsRemove(ids) {
       this.tasks = this.tasks.filter((task) => !ids.includes(task.id))
     },
-    taskActionsInsert(restored) {
-      this.tasks = appendTasks(this.tasks, restored)
+    // Restored or rolled-back tasks are read back with the current filters (they may no longer match them).
+    taskActionsInsert() {
+      this.refresh()
     },
     taskActionsRefresh() {
       this.refresh()
@@ -979,20 +1012,20 @@ export default {
       if (!task) return
       if (task.projectId) {
         this.closeTaskActions()
-        await navigateTo({ ...this.taskLink(task), query: { ...this.taskLink(task).query, move: '1' } })
+        await navigateTo({ ...this.taskLink(task), query: { ...this.taskLink(task).query, move: to || '1' } })
         return
       }
-      let target = to
-      if (to === PROJECT_FILTER_NONE) {
+      // The task is claimed before No project is looked up, so nothing else changes it meanwhile.
+      await this.taskActionTransfer(to, async (wanted) => {
+        if (wanted !== PROJECT_FILTER_NONE) return wanted
         try {
           const response = await $fetch('/api/tasks/workspace-project', { method: 'POST' })
-          target = response.data.id
+          return response.data.id
         } catch (err) {
           toast.error(apiErrorMessage(err, 'Could not move the task'))
-          return
+          return null
         }
-      }
-      await this.taskActionTransfer(target)
+      })
     },
 
     startRealtime() {
@@ -1017,6 +1050,11 @@ export default {
       if (this.showCreate || !isQuickCreateKey(event)) return
       if (document.querySelector('[role="dialog"], [role="menu"]')) return
       event.preventDefault()
+      this.showCreate = true
+    },
+
+    openCreate(destination = '') {
+      this.createOverride = destination
       this.showCreate = true
     },
 
