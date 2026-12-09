@@ -104,6 +104,13 @@ describe('legacyTasksLocation', () => {
       query: { view: 'all', project: 'personal', status: '', layout: 'timeline', due: 'overdue' },
     })
   })
+  it('an old All projects link (All projects active) becomes All tasks with its filters', () => {
+    expect(legacyTasksLocation('/tasks', { layout: 'timeline', assignee: 'anyone' }, 'all')).toEqual({
+      path: '/tasks',
+      query: { view: 'all', layout: 'timeline', assignee: '' },
+    })
+    expect(legacyTasksLocation('/tasks', {}, 'all')).toBeNull()
+  })
   it('an old project board link becomes All tasks filtered to the active project, any status', () => {
     expect(legacyTasksLocation('/tasks', { epic: 'e1' }, 'p1')).toEqual({
       path: '/tasks',

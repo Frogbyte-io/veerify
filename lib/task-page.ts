@@ -137,14 +137,19 @@ function legacyAssignee(value: string): string {
   return value
 }
 
+/** Query keys of the old All projects page (`/tasks` while All projects was active). */
+const LEGACY_ALL_KEYS = ['layout', 'assignee', 'type', 'priority', 'due', 'scale', 'lanes']
+
 /**
  * Where an old Tasks URL goes now, or null when it is not an old one. `activeProjectId` is the dashboard's single
- * active project (null in All projects): the old `/tasks` showed that project's board.
+ * active project: the old `/tasks` showed that project's board; `'all'` when All projects was active, where the old
+ * `/tasks` was the All projects page.
  *
  * - `/tasks/mine?…` → My tasks with its filters (`assignee=me` is My tasks' own default);
  * - `/tasks/personal?…` → All tasks filtered to Personal with the old board's filters and layout (it was the project
  *   board page on the personal space; `new=1` kept);
  * - `/tasks?<old project keys>` without `view`/`project` → All tasks filtered to the active project, any status;
+ * - the same in All projects (`activeProjectId` `'all'`) → All tasks with the old page's filters;
  * - `/tasks?view=<id>` and `/tasks` keep working as they are.
  */
 export function legacyTasksLocation(
@@ -168,6 +173,13 @@ export function legacyTasksLocation(
   }
   if (path === '/tasks' || path === '/tasks/') {
     if (typeof query.view === 'string' || typeof query.project === 'string') return null
+    if (activeProjectId === 'all') {
+      const old = pick(query, LEGACY_ALL_KEYS)
+      if (!Object.keys(old).length) return null
+      const next: Record<string, string> = { view: 'all', ...old }
+      if (old.assignee !== undefined) next.assignee = legacyAssignee(old.assignee)
+      return { path: '/tasks', query: next }
+    }
     const old = pick(query, LEGACY_PROJECT_KEYS)
     if (!Object.keys(old).length || !activeProjectId) return null
     return { path: '/tasks', query: boardLocation(activeProjectId, old) }

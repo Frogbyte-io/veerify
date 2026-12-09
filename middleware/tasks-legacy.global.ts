@@ -16,7 +16,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   // Only an old project board link needs the active project (the board it showed).
   if (to.path.startsWith('/tasks') && !to.query.view && !to.query.project && Object.keys(to.query).length) {
     const context = await loadActiveProject().catch(() => null)
-    const activeProjectId = context && context.scope !== 'all' ? (context.project?.id ?? null) : null
+    // In All projects the old `/tasks` was the All projects page.
+    const activeProjectId = context?.scope === 'all' ? 'all' : (context?.project?.id ?? null)
     const location = legacyTasksLocation(to.path, to.query, activeProjectId)
     if (location) return navigateTo(location, { replace: true })
   }
