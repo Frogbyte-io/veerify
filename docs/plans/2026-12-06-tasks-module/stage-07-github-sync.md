@@ -31,15 +31,18 @@ integration moves onto the App and is then removed.
   - the `tasks:github-reconcile` job (fingerprints, aliased GraphQL batches, pacing, ETags) and the "since" sweep
     that catches missed `opened` / `assigned` deliveries;
   - the 07A follow-ups S20, S21, S13, S17, S23 and S9 (installation lifecycle under the repository locks).
-- **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B2):
-  - the pick-and-import page;
+- **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback` from `main`, and **07C2**
+  `agent/TASKS-07C2-feedback-app` stacked on it for the feedback and legacy parts; split 2026-12-09, see "Changes
+  before building 07C"):
+  - the Repository settings dialog (auto-import, sync direction, defaults for imported issues, routing) and the
+    pick-and-import page (07C);
   - feedback → GitHub on the App: a per-project choice of **task + GitHub issue** or **GitHub issue only**
     (`feedback_github_issue` for the latter), the manual action and auto-create; an issue closed on GitHub always
     completes its linked feedback;
   - the legacy migration: old `github_integration` settings and feedback ↔ issue links onto the App as "issue only",
     with a report;
   - the feedback list and CSV read issue links through tasks and `feedback_github_issue`.
-- **07D — remove the old integration** (`agent/TASKS-07D-legacy-removal`, stacked on 07C; merged only when the
+- **07D — remove the old integration** (`agent/TASKS-07D-legacy-removal`, stacked on 07C2 or later `main`; merged only when the
   legacy report is empty in production or the user accepts what is left): drops `github_integration`, the old
   `github_issue_link`, their routes, UI and `GITHUB_CLIENT_*`.
 
@@ -375,6 +378,60 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   the fallback reads, `GITHUB_CLIENT_*` (`.env.example`,
   `nuxt.config.ts`, docs) and tells deployments to delete the old OAuth app (`docs/github-app.md`). Rows left in the
   report when 07D migrates are listed in the migration's notice; the user decides before merge.
+
+## Changes before building 07C (2026-12-09)
+
+`main` now has 07A, 07B, 07B2, 08A, 09A, 09B and 10 (last migration `0098`). What changed for 07C, and what 07C
+decides that the sections above left open:
+
+- **Split (budget):** 07C ships as two stacked branches:
+  - **07C** (`agent/TASKS-07C-import-feedback`, from `main`): the Repository settings dialog (auto-import, sync
+    direction with the one-way warning, defaults for imported issues, routing label, default project), the
+    pick-and-import page, and the Inbox "Create task" labels follow-up;
+  - **07C2** (`agent/TASKS-07C2-feedback-app`, stacked on 07C): feedback on the App (`feedback_github_issue`, the
+    per-project mode, manual action, auto-create, `issues.closed` on issue-only links, reconcile of their state, the
+    list / CSV reads) and the legacy migration with its report.
+  - 08B (`agent/TASKS-08B-github-labels`) stacks on 07C2.
+- **Repository settings dialog** (`components/tasks/TaskGithubRepoSettings.vue`, opened from a Settings button on each
+  row of Tasks settings → GitHub; members see it read-only). It replaces the inline Yes / No and label-filter form on
+  the rows, which keep a one-line summary. Sections: Import (automatic import; type and priority for imported issues
+  without a `type:*` / `priority:*` label; the label convention, read-only; "Import issues…" to the picker), Sync
+  (direction), Routing (label filter, Make default). 08B adds Labels. Saved with one PATCH of the changed fields.
+- **Sync direction** (`github_repo_connection.sync_direction`, `both` (default) | `from_github`; the plan only named
+  it): **GitHub → Veerify only** means Veerify never writes to that repository:
+  - deliveries, reads and imports apply as in two-way; a field changed on both sides takes GitHub's value (no
+    conflict), and conflicts already open on its tasks stay until resolved;
+  - nothing is pushed: field edits, status (Done / reopen), assignees, type / priority, comments, internal toggles,
+    deletes (the issue is not closed) and, in 08B, labels. Ops already queued end without writing (the worker checks
+    the direction of the link's connection at send time, like the pause checks);
+  - no new issues from Veerify in it (Create GitHub issue, quick-create, feedback issues): refused with 409, and the
+    pickers leave it out;
+  - switching back to two-way pushes what is still different on the Veerify side (fields only GitHub changed were
+    already taken); comments written meanwhile are not sent. The dialog shows this warning before saving.
+  - The task API shows it (`github.oneWay`) and the task page says "Changes here are not sent to GitHub".
+- **Defaults for imported issues** (`default_type`, `default_priority`, nullable = `task` / `none`): the type and
+  priority an imported issue gets (auto-import and picker) when it has no single `type:*` / `priority:*` label. The
+  snapshot takes the same value, so nothing is pushed for it. Read "default type / priority mapping" this way: the
+  label convention itself stays fixed (decision 5).
+- **Picker scope:** one repository at a time (the repository filter is a select of the project's connections, the
+  first usable one preselected), so "Load more" is a GitHub page cursor and never merges listings. Search uses
+  GitHub's issue search (`repo:… is:issue is:open in:title,body`), the filters use the issues listing
+  (`assignee=<login>` / `none`). No sidebar entry (Stage 11 rebuilds the Tasks navigation): the picker is linked from
+  Tasks settings → GitHub (header and each repository's dialog). "Assigned to me" needs the viewer's GitHub account
+  and is disabled with a note otherwise.
+- **Picker rows** also say "Already a task" for an address reserved by a transferred issue that kept its task, and
+  importing an issue whose pending create (07B) is in flight answers "Already a task".
+- **Imports by people** (picker) are created by the importing person (activity actor, follower), carry the issue's
+  mapped assignees (none is fine) and use the same create-and-link code as auto-import (`createTaskFromIssue`).
+
+## Open questions for 07C (recommendations)
+
+1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the
+   snapshot still moves, and closing on GitHub would no longer complete feedback; nobody asked for it.
+2. **Picker across all repositories at once?** Recommended: no; one repository per listing keeps paging honest. Revisit
+   if projects routinely connect many repositories.
+3. **Feedback issues on a one-way repository?** Recommended: refused (one-way means Veerify never writes there); the
+   Feedback settings list leaves such connections out and say why when the chosen one turns one-way.
 
 ## Decisions made while building 07A (2026-12-08)
 
@@ -971,20 +1028,43 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
       full read merges both sides; a stuck `pending_create` is adopted, not created twice.
 - [ ] Gates as in 07A, plus `tests/e2e/tasks-github-conflict.spec.ts`.
 
-# Part 07C — import picker and feedback on the App (`agent/TASKS-07C-import-feedback`, stacked on 07B2)
+# Part 07C — import picker and feedback on the App (`agent/TASKS-07C-import-feedback` from `main`; Tasks 2–3 in 07C2)
+
+### Task 0: Repository settings dialog (added 2026-12-09)
+
+**Files:** `server/database/schema/github.ts` (`sync_direction`, `default_type`, `default_priority`), migration,
+`server/services/github/repos.ts` (DTO and `updateConnection`), the connection PATCH route, `sync-inbound.ts`
+(defaults at import, GitHub wins in one-way), `sync-outbound.ts` / `sync-worker.ts` (no writes in one-way),
+`issue-create.ts` (409), `task-state.ts` (`oneWay`), `components/tasks/TaskGithubRepoSettings.vue`,
+`TaskGithubRepos.vue` (rows: summary + Settings), `lib/github-repo-settings.ts` (pure helpers); tests
+`tests/github-repo-settings.test.ts`, `tests/integration/github-repo-settings.test.ts`,
+`tests/e2e/tasks-github-repo-settings.spec.ts`.
+
+- [ ] Integration: PATCH stores direction and defaults (admins only, members 403, bad values 400); an import without
+      labels takes the defaults; in one-way a task edit, a comment and a delete write nothing to GitHub, a field changed
+      on both sides takes GitHub's; Create GitHub issue is 409; back to two-way pushes the Veerify-only change.
+- [ ] Playwright: open the dialog, switch to GitHub → Veerify only (the warning lists what is not sent back), set the
+      default type, save; a member sees it read-only.
 
 ### Task 1: Pick-and-import
 
 **Files:** `server/services/github/picker.ts`, routes `server/api/tasks/projects/[projectId]/github/issues.get.ts`,
-`issues/import.post.ts`, `pages/tasks/github/import.vue`, `components/tasks/TaskGithubImport.vue`, `nuxt.config.ts`,
-`middleware/auth.global.ts`, `lib/sidebar-nav.ts` (entry under Tasks when the project has connections); tests
-`tests/integration/github-picker.test.ts`, `tests/e2e/tasks-github-import.spec.ts`.
+`issues/import.post.ts`, `pages/tasks/github/import.vue`, `components/tasks/TaskGithubImport.vue`, `nuxt.config.ts`
+(`DASHBOARD_PAGE` covers `/tasks`), `middleware/auth.global.ts` (`/tasks` is protected); tests
+`tests/integration/github-picker.test.ts`, `tests/e2e/tasks-github-import.spec.ts`. No sidebar entry (see "Changes
+before building 07C").
 
 - [ ] Tests: filters (me / unassigned / all), already linked and routed elsewhere marked without project names,
       unrouted importable, import is idempotent under a concurrent webhook, non-members refused.
 - [ ] Playwright: open the picker, filter "Unassigned", import two issues, they appear in Backlog and leave the list.
 
-### Task 2: Feedback → GitHub on the App (task + issue, or issue only)
+### Task 1b: Inbox "Create task" offers labels (follow-up, 2026-12-09)
+
+`components/tasks/ConversationLinkedTasks.vue` lets quick-create load the project's lists itself (epics, people and
+labels), so the Labels field shows as in quick-create; Playwright in `tests/e2e/tasks-inbox.spec.ts` (or the existing
+inbox tasks spec).
+
+### Task 2 (07C2): Feedback → GitHub on the App (task + issue, or issue only)
 
 **Files:** `server/database/schema/tasks.ts` (feedback settings), `server/database/schema/github.ts`
 (`feedback_github_issue`), `server/services/tasks/settings.ts`, `server/services/github/feedback-issues.ts`,
@@ -1011,7 +1091,7 @@ queries; tests `tests/integration/github-feedback-issues.test.ts`, `tests/e2e/fe
       creates an issue in the fake GitHub; closing it there (signed webhook) shows the post as completed; switching to
       "Task + GitHub issue" makes the next post appear as a Backlog task.
 
-### Task 3: Legacy migration and report
+### Task 3 (07C2): Legacy migration and report
 
 **Files:** `server/services/github/legacy-migration.ts`, `scripts/github-legacy-migrate.ts` (+ `package.json`
 script), `server/api/workspace/github/legacy.get.ts`, a migrate route for project admins, the button in

@@ -26,6 +26,19 @@ Options API pages and components, `components/ui` (Popover, Command, Badge) unto
 (mapping, three-way merge, outbox, reconcile, Repository settings). Base: the code at 07A (`agent/TASKS-07A-sync`) and
 the 07B / 07C plans.
 
+## Changes before building 08B (2026-12-09)
+
+- **Base:** 08A is on `main`; 08B stacks on 07C2 (`agent/TASKS-07C2-feedback-app`), whose Repository settings dialog
+  (`TaskGithubRepoSettings.vue`) gets the Labels section.
+- **`issue_labels` was not reserved by 07B** (the `github_sync_op` kind check has no such kind): 08B adds it to the
+  check (migration) and to `SyncOpKind`.
+- **The `label` event is not sent by the App yet** (the user is turning it on). Everything works without it: inbound
+  label changes on issues come with `issues` `labeled` / `unlabeled` and every read, pushes use node ids, and the
+  dialog refreshes stored names whenever it lists the repository's labels (and drops mappings whose label GitHub no
+  longer lists, like `label.deleted`). The `label` handler is built and tested with signed fake deliveries.
+- **One-way repositories (07C):** labels follow GitHub only; nothing is pushed (no `issue_labels` op).
+- **Imports (07C picker and auto-import)** set mapped labels through the shared `createTaskFromIssue`.
+
 ## User decisions this plan follows (2026-12-08)
 
 1. **Tasks labels (08A):** per project; a label has a name and a colour; names are unique per project ignoring case
