@@ -8,6 +8,7 @@ import { and, eq } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
+import { supportInboxMember } from '~/server/database/schema/support'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -28,5 +29,18 @@ export async function lockMembership(tx: Tx, userId: string, projectId: string):
     .select({ projectId: projectMember.projectId })
     .from(projectMember)
     .where(and(eq(projectMember.projectId, projectId), eq(projectMember.userId, userId)))
+    .for('share')
+}
+
+/**
+ * Share-locks the user's Inbox membership of one inbox (if any) until the caller's transaction ends: removing the
+ * person from the inbox or changing their inbox role either completes first (and is seen by the check that follows)
+ * or waits until the side effect has started. Take it after `lockMembership`.
+ */
+export async function lockInboxMembership(tx: Tx, userId: string, inboxId: string): Promise<void> {
+  await tx
+    .select({ id: supportInboxMember.id })
+    .from(supportInboxMember)
+    .where(and(eq(supportInboxMember.inboxId, inboxId), eq(supportInboxMember.userId, userId)))
     .for('share')
 }

@@ -211,6 +211,15 @@ export async function requireGrantTask(
     // Keyed by task; each remembers the granted project whose key led to it (what `project` must name to pick it).
     const found = new Map<string, ResolvedTaskKey & { via: string }>()
     for (const projectId of projectIds) {
+      // The same source-project rule as the explicit path (granted, openable, Tasks on): a key is only followed
+      // from a project that `project` could name, so the ambiguity error never lists one the retry would refuse.
+      if (!projectRef) {
+        const usable = await requireGrantProject(ctx, projectId, 'tasksEnabled').then(
+          () => true,
+          () => false
+        )
+        if (!usable) continue
+      }
       const match = await resolveTaskKey(ctx.user.id, null, value, { projectId })
       // Only tasks that are in a granted project now count: a key that led to a task moved elsewhere is neither
       // a match nor named in the ambiguity error.

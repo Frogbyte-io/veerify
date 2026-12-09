@@ -3,7 +3,7 @@
  * project. No row means allowed; a project row overrides the workspace row. Plan D10.
  */
 import { randomUUID } from 'node:crypto'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { oauthAppPolicy } from '~/server/database/schema/oauth'
 import { project } from '~/server/database/schema/feedback'
@@ -11,6 +11,19 @@ import { project } from '~/server/database/schema/feedback'
 export type AppPolicyDto = {
   allowInboxSend: boolean
   projects: Array<{ id: string; name: string; allowInboxSend: boolean | null }>
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+const policyLockKey = (organizationId: string) => `oauth-app-policy:${organizationId}`
+
+/**
+ * Shared lock on a workspace's connected-app policy until the transaction ends. A send's final check takes it, and
+ * every policy write takes it exclusively (also when it inserts the first row), so a switch that completes is seen
+ * by every later send and a send that already passed its check finishes before the switch commits.
+ */
+export async function lockAppPolicyShared(tx: Tx, organizationId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${policyLockKey(organizationId)}, 0))`)
 }
 
 /** Whether apps may send Inbox replies in this project now. */
@@ -58,6 +71,7 @@ export async function setAppPolicy(
     if (projectIds.some((id) => !ownedIds.has(id))) return false
   }
   await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${policyLockKey(organizationId)}, 0))`)
     const now = new Date()
     if (input.allowInboxSend !== undefined) {
       const updated = await tx

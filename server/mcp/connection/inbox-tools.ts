@@ -15,9 +15,9 @@ import {
   supportInbox,
 } from '~/server/database/schema/support'
 import { resolveConversationSender } from '~/server/utils/conversation-sender'
-import { lockMembership } from '~/server/services/oauth/membership-lock'
+import { lockInboxMembership, lockMembership } from '~/server/services/oauth/membership-lock'
 import { project } from '~/server/database/schema/feedback'
-import { appInboxSendAllowed } from '~/server/services/oauth/app-policy'
+import { appInboxSendAllowed, lockAppPolicyShared } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createConversationReply } from '~/server/utils/conversation-reply'
 import { listAccessibleInboxes, requireConversationAccess, requireInboxAccess } from '~/server/utils/support-access'
@@ -265,15 +265,27 @@ function actorOf(ctx: ConnectionContext) {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
-/**
- * Re-checked inside the message's commit transaction, after its locks: the connection is still live with `scope` and
- * the project, the user can still work the inbox, and (for sends) app sending is still allowed. A disconnect, a
- * removed permission or a switched-off policy while the reply waited therefore stops it.
- */
-async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthScope, conversationId: string) {
+/** Locks the conversation for the message's commit transaction; returns it as it is now. */
+async function lockConversation(tx: Tx, conversationId: string) {
   // The conversation as it is now (locked): its current project and inbox, not the ones read before the lock wait.
   const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for('update')
   if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
+  return conv
+}
+
+/**
+ * The final authorization, inside the message's commit transaction and after every other lock it waits for: the
+ * connection is still live with `scope` and the project, the user can still work the inbox, and (for sends) app
+ * sending is still allowed. Each of these is share-locked until the message commits, so a disconnect, a removed
+ * permission or a switched-off policy either completes first (and stops the message) or waits until it is written.
+ * Lock order: conversation (caller), recipients (sends), grant, token, membership, inbox membership, policy.
+ */
+async function authorizeLocked(
+  tx: Tx,
+  ctx: ConnectionContext,
+  scope: OAuthScope,
+  conv: typeof conversation.$inferSelect
+) {
   const [grant] = await tx
     .select()
     .from(oauthGrant)
@@ -287,6 +299,7 @@ async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthSc
   }
   if (!grant.projectIds.includes(conv.projectId)) throw notFound()
   await lockMembership(tx, ctx.user.id, conv.projectId)
+  await lockInboxMembership(tx, ctx.user.id, conv.inboxId)
   const [proj] = await tx.select().from(project).where(eq(project.id, conv.projectId)).limit(1)
   if (!proj || !(await resolveProjectRole(proj, ctx.user.id, tx))) throw notFound()
   if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'supportEnabled')) throw notFound()
@@ -295,13 +308,40 @@ async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthSc
     () => false
   )
   if (!canWork) throw notFound()
-  if (scope === 'inbox:send' && !(await appInboxSendAllowed(proj.organizationId, proj.id, tx))) {
-    throw new ConnectionToolError(
-      'SEND_DISABLED',
-      'Workspace admins have switched off sending by connected apps for this project. Use suggest_reply instead.'
-    )
+  if (scope === 'inbox:send') {
+    await lockAppPolicyShared(tx, proj.organizationId)
+    if (!(await appInboxSendAllowed(proj.organizationId, proj.id, tx))) {
+      throw new ConnectionToolError(
+        'SEND_DISABLED',
+        'Workspace admins have switched off sending by connected apps for this project. Use suggest_reply instead.'
+      )
+    }
   }
+}
+
+/** Lock the conversation, then authorize (messages without recipients: internal notes). */
+async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthScope, conversationId: string) {
+  const conv = await lockConversation(tx, conversationId)
+  await authorizeLocked(tx, ctx, scope, conv)
   return conv
+}
+
+/** Runs a `NOWAIT` lock query; a row another transaction holds answers CONVERSATION_BUSY (retry). */
+async function withoutWaiting<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    const code =
+      (error as { code?: string; cause?: { code?: string } })?.code ??
+      (error as { cause?: { code?: string } })?.cause?.code
+    if (code === '55P03') {
+      throw new ConnectionToolError(
+        'CONVERSATION_BUSY',
+        "Someone is editing this conversation's people. Try again in a moment."
+      )
+    }
+    throw error
+  }
 }
 
 /**
@@ -328,28 +368,40 @@ async function assertRecipientsUnchanged(
     throw changed()
   }
   // Share locks until the reply commits: an email edit, a removed CC or an inbox address change made meanwhile either
-  // completed before (and is seen here) or waits until the reply is written. Lock order: conversation (locked by the
-  // caller), contact, participants, inbox.
-  const [customer] = await tx
-    .select({ email: contact.email })
-    .from(contact)
-    .where(eq(contact.id, fresh.contactId))
-    .limit(1)
-    .for('share')
+  // completed before (and is seen here) or waits until the reply is written. Contacts are locked in id order before
+  // their participant rows (the order contact deletion and merge use), and without waiting: a contact a writer holds
+  // answers "busy, retry" instead of queueing behind it (no lock cycle with deletion or merge, and no permission
+  // change can slip in during a wait). Lock order: conversation (caller), contacts, participants, inbox.
+  const ccBefore = await tx
+    .select({ contactId: conversationParticipant.contactId })
+    .from(conversationParticipant)
+    .where(and(eq(conversationParticipant.conversationId, fresh.id), eq(conversationParticipant.role, 'cc')))
+  const ccIds = [...new Set(ccBefore.map((p) => p.contactId).filter((id): id is string => Boolean(id)))].sort()
+  const contactIds = [...new Set([fresh.contactId, ...ccIds])].sort()
+  const lockedContacts = await withoutWaiting(() =>
+    tx
+      .select({ id: contact.id, email: contact.email })
+      .from(contact)
+      .where(inArray(contact.id, contactIds))
+      .orderBy(asc(contact.id))
+      .for('share', { noWait: true })
+  )
+  const customer = lockedContacts.find((row) => row.id === fresh.contactId)
   const to = outgoing.deliveryPayload.to
   if (!customer?.email || (Array.isArray(to) ? to.length !== 1 || to[0] !== customer.email : to !== customer.email)) {
     throw changed()
   }
-  const participants = await tx
-    .select({ contactId: conversationParticipant.contactId })
-    .from(conversationParticipant)
-    .where(and(eq(conversationParticipant.conversationId, fresh.id), eq(conversationParticipant.role, 'cc')))
-    .for('share')
-  const ccIds = participants.map((p) => p.contactId).filter((id): id is string => Boolean(id))
-  const ccRows = ccIds.length
-    ? await tx.select({ email: contact.email }).from(contact).where(inArray(contact.id, ccIds)).for('share')
-    : []
-  const cc = ccRows
+  const participants = await withoutWaiting(() =>
+    tx
+      .select({ contactId: conversationParticipant.contactId })
+      .from(conversationParticipant)
+      .where(and(eq(conversationParticipant.conversationId, fresh.id), eq(conversationParticipant.role, 'cc')))
+      .for('share', { noWait: true })
+  )
+  const ccNow = [...new Set(participants.map((p) => p.contactId).filter((id): id is string => Boolean(id)))].sort()
+  if (JSON.stringify(ccNow) !== JSON.stringify(ccIds)) throw changed()
+  const cc = lockedContacts
+    .filter((row) => ccIds.includes(row.id))
     .map((r) => r.email)
     .filter((e): e is string => Boolean(e))
     .sort()
@@ -446,8 +498,7 @@ const sendReply = defineTool({
         beforeMessage: async (tx, outgoing) => {
           await lockAndCountSends(tx, ctx.grant.id)
           // Re-checked under the row lock: a teammate may have taken it meanwhile.
-          // Re-checked under the row lock: a teammate may have taken it, or access may have changed, meanwhile.
-          const fresh = await assertStillAllowed(tx, ctx, 'inbox:send', row.id)
+          const fresh = await lockConversation(tx, row.id)
           if (fresh.assigneeUserId && fresh.assigneeUserId !== userId) {
             throw new ConnectionToolError(
               'ASSIGNED_TO_SOMEONE_ELSE',
@@ -455,6 +506,8 @@ const sendReply = defineTool({
             )
           }
           await assertRecipientsUnchanged(tx, fresh, row, outgoing)
+          // Authorization last, after every lock above: nothing it checks can change before the reply commits.
+          await authorizeLocked(tx, ctx, 'inbox:send', fresh)
         },
       })
       return { sent: true, messageId: message.id, url: conversationUrl(ctx, row) }

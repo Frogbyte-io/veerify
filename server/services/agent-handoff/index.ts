@@ -16,7 +16,7 @@ import { formatTaskKey } from '~/lib/tasks'
 import { project } from '~/server/database/schema/feedback'
 import { resolveProjectRole } from '~/server/utils/project-access'
 import { lockMembership } from '~/server/services/oauth/membership-lock'
-import { safeHttpRequest } from '~/server/services/status/net'
+import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
 
@@ -245,7 +245,7 @@ export function buildHandoffPayload(params: {
 
 export type HandoffSender = (
   url: string,
-  init: { body: string; headers: Record<string, string> }
+  init: { body: string; headers: Record<string, string>; target?: ResolvedTarget }
 ) => Promise<{ status: number }>
 
 const defaultSender: HandoffSender = async (url, init) => {
@@ -253,6 +253,7 @@ const defaultSender: HandoffSender = async (url, init) => {
     method: 'POST',
     body: init.body,
     headers: init.headers,
+    target: init.target,
     timeoutMs: HANDOFF_TIMEOUT_MS,
     maxRedirects: 0,
     maxBodyBytes: 0,
@@ -262,49 +263,64 @@ const defaultSender: HandoffSender = async (url, init) => {
 }
 
 let sender: HandoffSender = defaultSender
+const defaultResolver = async (url: string): Promise<ResolvedTarget | undefined> =>
+  resolveTarget(new URL(url).hostname, agentWebhookPrivateAllowed())
+let resolver = defaultResolver
 
-/** Tests only: replace the HTTP sender (null restores the SSRF-safe default). */
+/** Tests only: replace the HTTP sender (null restores the SSRF-safe default; a test sender skips DNS). */
 export function setHandoffSenderForTests(next: HandoffSender | null): void {
   sender = next ?? defaultSender
+  resolver = next ? async () => undefined : defaultResolver
 }
 
-/** Delivers a payload to a webhook row. Never throws: returns the outcome. */
-export async function deliverToWebhook(
-  row: AgentWebhookRow,
-  payload: { id: string } & Record<string, unknown>
-): Promise<{ ok: boolean; status: number | null; error: string | null }> {
+type Outcome = { ok: boolean; status: number | null; error: string | null }
+type WebhookTarget = { url: string; secret: string }
+
+/** The webhook's URL and secret, or why it cannot be used now (scheme rule as it is now, not as it was saved). */
+function openWebhook(row: AgentWebhookRow): WebhookTarget | { error: string } {
   let url: string
   let secret: string
   try {
     url = decryptSecret(row.encryptedUrl, urlAad(row.id))
     secret = decryptSecret(row.encryptedSecret, secretAad(row.id))
   } catch {
-    return { ok: false, status: null, error: 'The webhook could not be decrypted; save it again' }
+    return { error: 'The webhook could not be decrypted; save it again' }
   }
-  // The scheme rule as it is now (http only while AGENT_WEBHOOK_ALLOW_PRIVATE is on), not as it was when saved.
   const problem = agentWebhookUrlProblem(url)
-  if (problem) return { ok: false, status: null, error: problem }
+  if (problem) return { error: problem }
+  return { url, secret }
+}
+
+/** Signs and POSTs a payload (to `target` when DNS was resolved beforehand). Never throws. */
+async function postToWebhook(
+  hook: WebhookTarget,
+  payload: { id: string } & Record<string, unknown>,
+  target?: ResolvedTarget
+): Promise<Outcome> {
   const body = JSON.stringify(payload)
   const timestamp = String(Math.floor(Date.now() / 1000))
-  let outcome: { ok: boolean; status: number | null; error: string | null }
   try {
-    const response = await sender(url, {
+    const response = await sender(hook.url, {
       body,
+      target,
       headers: {
         'content-type': 'application/json',
         'user-agent': 'Veerify-Webhooks/1.0',
         'x-veerify-event': String(payload.type ?? HANDOFF_EVENT),
         'x-veerify-delivery': payload.id,
         'x-veerify-timestamp': timestamp,
-        'x-veerify-signature': signHandoff(secret, timestamp, body),
+        'x-veerify-signature': signHandoff(hook.secret, timestamp, body),
       },
     })
     const ok = response.status >= 200 && response.status < 300
-    outcome = { ok, status: response.status, error: ok ? null : `The webhook answered HTTP ${response.status}` }
+    return { ok, status: response.status, error: ok ? null : `The webhook answered HTTP ${response.status}` }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Request failed'
-    outcome = { ok: false, status: null, error: message.slice(0, MAX_ERROR_LENGTH) }
+    return { ok: false, status: null, error: message.slice(0, MAX_ERROR_LENGTH) }
   }
+}
+
+async function recordWebhookOutcome(webhookId: string, outcome: Outcome): Promise<void> {
   await db
     .update(agentWebhook)
     .set({
@@ -312,7 +328,17 @@ export async function deliverToWebhook(
       lastError: outcome.error,
       ...(outcome.ok ? { lastDeliveredAt: new Date() } : {}),
     })
-    .where(eq(agentWebhook.id, row.id))
+    .where(eq(agentWebhook.id, webhookId))
+}
+
+/** Delivers a payload to a webhook row (the test ping). Never throws: returns the outcome. */
+export async function deliverToWebhook(
+  row: AgentWebhookRow,
+  payload: { id: string } & Record<string, unknown>
+): Promise<Outcome> {
+  const hook = openWebhook(row)
+  const outcome = 'error' in hook ? { ok: false, status: null, error: hook.error } : await postToWebhook(hook, payload)
+  await recordWebhookOutcome(row.id, outcome)
   return outcome
 }
 
@@ -338,8 +364,8 @@ export async function handOffTask(params: {
   note: string | null
   baseUrl: string
   /**
-   * Runs inside the reservation transaction, after its locks: the caller re-checks its credential (and anything else
-   * that may have changed while waiting). Throwing aborts the handoff before anything is sent.
+   * Runs inside the reservation transaction and again inside the send transaction, after their locks: the caller
+   * re-checks (and share-locks) its credential. Throwing aborts the handoff before anything is sent.
    */
   authorize?: (tx: Tx) => Promise<void>
 }): Promise<{ deliveryId: string; webhook: string; status: number | null }> {
@@ -351,19 +377,17 @@ export async function handOffTask(params: {
   if (!(await getAgentWebhook(params.organizationId))?.enabled) throw noWebhook()
   const since = (ms: number) => new Date(Date.now() - ms)
   const deliveryId = randomUUID()
-  // Reserve the attempt first (status `sending`), under locks per task and per user, so parallel calls cannot all
-  // pass the cooldown and the hourly limit and start several agent runs.
-  const { webhook, task: current } = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:task:${params.task.id}`}, 0))`)
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:user:${params.userId}`}, 0))`)
-    // Everything that may have changed while waiting, read again after the locks: the credential (caller), the
-    // task (still live in the same project), the user's access to it, and the workspace webhook (still on).
-    await params.authorize?.(tx)
-    const [taskRow] = await tx
-      .select()
-      .from(task)
-      .where(and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt)))
-      .limit(1)
+
+  /**
+   * The task as it is now, where the user may still hand it off: live, in the same project of this workspace with
+   * Tasks on, and the user still a member. With `lock`, the task row is share-locked (it cannot move or change until
+   * the transaction ends) and so are the user's memberships.
+   */
+  const readLive = async (tx: Tx, lock: boolean): Promise<HandoffTask> => {
+    const where = and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt))
+    const [taskRow] = lock
+      ? await tx.select().from(task).where(where).limit(1).for('share')
+      : await tx.select().from(task).where(where).limit(1)
     if (!taskRow) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
     await lockMembership(tx, params.userId, params.task.project.id)
     const [proj] = await tx.select().from(project).where(eq(project.id, params.task.project.id)).limit(1)
@@ -381,6 +405,27 @@ export async function handOffTask(params: {
       .where(eq(taskProjectSettings.projectId, proj.id))
       .limit(1)
     if (!settings) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
+    const key = formatTaskKey(settings.key, taskRow.number)
+    return {
+      id: taskRow.id,
+      key,
+      title: taskRow.title,
+      description: taskRow.description,
+      status: taskRow.status,
+      priority: taskRow.priority,
+      dueDate: taskRow.dueDate ?? null,
+      url: `${params.baseUrl}/tasks/${encodeURIComponent(key)}?project=${encodeURIComponent(proj.id)}`,
+      project: { id: proj.id, name: proj.name },
+    }
+  }
+
+  // Reserve the attempt first (status `sending`), under locks per task and per user, so parallel calls cannot all
+  // pass the cooldown and the hourly limit and start several agent runs.
+  const webhook = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:task:${params.task.id}`}, 0))`)
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:user:${params.userId}`}, 0))`)
+    await params.authorize?.(tx)
+    await readLive(tx, false)
     const [hook] = await tx
       .select()
       .from(agentWebhook)
@@ -415,45 +460,91 @@ export async function handOffTask(params: {
       grantId: params.grantId,
       status: 'sending',
     })
-    const key = formatTaskKey(settings.key, taskRow.number)
-    const checked: HandoffTask = {
-      id: taskRow.id,
-      key,
-      title: taskRow.title,
-      description: taskRow.description,
-      status: taskRow.status,
-      priority: taskRow.priority,
-      dueDate: taskRow.dueDate ?? null,
-      url: `${params.baseUrl}/tasks/${encodeURIComponent(key)}?project=${encodeURIComponent(proj.id)}`,
-      project: { id: proj.id, name: proj.name },
-    }
-    return { webhook: hook, task: checked }
+    return hook
   })
 
-  // The payload is built from the rows checked above, not from what the caller read before waiting.
-  const payload = buildHandoffPayload({
-    deliveryId,
-    task: current,
-    note: params.note,
-    requestedBy: { id: params.userId, name: params.userName },
-    baseUrl: params.baseUrl,
-  })
-  const outcome = await deliverToWebhook(webhook, payload)
-  await db.transaction(async (tx) => {
-    await tx
-      .update(agentHandoff)
-      .set({ status: outcome.ok ? 'delivered' : 'failed', responseStatus: outcome.status, error: outcome.error })
-      .where(eq(agentHandoff.id, deliveryId))
-    if (outcome.ok) {
-      // The task may have been deleted meanwhile: then only the log row remains.
-      const live = await lockLiveTask(tx, params.task.project.id, params.task.id).catch(() => null)
-      if (live) {
-        await recordTaskActivity(tx, params.task.id, params.userId, [
-          { kind: 'handed_to_agent', data: { agent: webhook.name, deliveryId } },
-        ])
+  const settle = async (outcome: Outcome) => {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(agentHandoff)
+        .set({ status: outcome.ok ? 'delivered' : 'failed', responseStatus: outcome.status, error: outcome.error })
+        .where(eq(agentHandoff.id, deliveryId))
+      if (outcome.ok) {
+        // The task may have been deleted meanwhile: then only the log row remains.
+        const live = await lockLiveTask(tx, params.task.project.id, params.task.id).catch(() => null)
+        if (live) {
+          await recordTaskActivity(tx, params.task.id, params.userId, [
+            { kind: 'handed_to_agent', data: { agent: webhook.name, deliveryId } },
+          ])
+        }
       }
+    })
+  }
+
+  // DNS first, outside any transaction: the POST below connects to this checked, pinned address.
+  const opened = openWebhook(webhook)
+  const hookTarget = 'error' in opened ? null : opened
+  let target: ResolvedTarget | undefined
+  let early: Outcome | null = 'error' in opened ? { ok: false, status: null, error: opened.error } : null
+  if (hookTarget) {
+    try {
+      target = await resolver(hookTarget.url)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'could not resolve the webhook'
+      early = { ok: false, status: null, error: message.slice(0, MAX_ERROR_LENGTH) }
     }
-  })
+  }
+  if (early || !hookTarget) {
+    const failed = early ?? { ok: false, status: null, error: 'The webhook could not be used' }
+    await settle(failed)
+    await recordWebhookOutcome(webhook.id, failed)
+    throw new HandoffError('DELIVERY_FAILED', failed.error ?? 'The webhook did not accept the task')
+  }
+
+  // The authorization point. In one transaction, after the DNS wait: the credential (caller), the task and the
+  // user's access to it, and the workspace webhook (still on, still the URL and secret resolved above) are read again
+  // and share-locked, and the POST starts inside it. A disconnect, a token revocation, a task move, a removed member
+  // or a webhook change that completes therefore comes before the POST (and stops it), never between check and send.
+  let outcome: Outcome
+  try {
+    outcome = await db.transaction(async (tx) => {
+      await params.authorize?.(tx)
+      const current = await readLive(tx, true)
+      const [hook] = await tx
+        .select()
+        .from(agentWebhook)
+        .where(eq(agentWebhook.organizationId, params.organizationId))
+        .limit(1)
+        .for('share')
+      if (!hook || !hook.enabled) throw noWebhook()
+      if (
+        hook.id !== webhook.id ||
+        hook.encryptedUrl !== webhook.encryptedUrl ||
+        hook.encryptedSecret !== webhook.encryptedSecret
+      ) {
+        throw new HandoffError('WEBHOOK_CHANGED', 'The agent webhook was changed meanwhile. Try again.')
+      }
+      // The payload is built from the rows locked here, not from what the caller read before waiting.
+      const payload = buildHandoffPayload({
+        deliveryId,
+        task: current,
+        note: params.note,
+        requestedBy: { id: params.userId, name: params.userName },
+        baseUrl: params.baseUrl,
+      })
+      return await postToWebhook(hookTarget, payload, target)
+    })
+  } catch (error) {
+    // Refused at the final check: nothing was sent.
+    const message = error instanceof Error ? error.message : 'The handoff was refused'
+    await db
+      .update(agentHandoff)
+      .set({ status: 'failed', error: message.slice(0, MAX_ERROR_LENGTH) })
+      .where(eq(agentHandoff.id, deliveryId))
+    throw error
+  }
+  await settle(outcome)
+  await recordWebhookOutcome(webhook.id, outcome)
   if (!outcome.ok) throw new HandoffError('DELIVERY_FAILED', outcome.error ?? 'The webhook did not accept the task')
   return { deliveryId, webhook: webhook.name, status: outcome.status }
 }

@@ -165,6 +165,25 @@ const feedInput = {
   limit: z.number().int().min(1).max(100).default(50),
 }
 
+/**
+ * The `ingested_at` every message stored before the column existed got from its migration: one shared value, the
+ * earliest in the table (later rows are ingested after it). Read once per process; null when there are no messages.
+ */
+let backfillMark: string | null = null
+async function ingestedBackfillMark(): Promise<string | null> {
+  if (backfillMark) return backfillMark
+  const [row] = await db
+    .select({ at: sql<string | null>`to_char(min(${conversationMessage.ingestedAt}), 'YYYY-MM-DD"T"HH24:MI:SS.MS')` })
+    .from(conversationMessage)
+  backfillMark = row?.at ?? null
+  return backfillMark
+}
+
+/** Tests only: pin the backfill mark (a stored `ingested_at`), or null to read it from the table again. */
+export function setIngestedBackfillMarkForTests(value: Date | null): void {
+  backfillMark = value ? value.toISOString().slice(0, 23) : null
+}
+
 const inboxChanges = defineTool({
   name: 'inbox_changes',
   title: 'Inbox changes since last check',
@@ -191,6 +210,9 @@ const inboxChanges = defineTool({
     // only count if their message time is recent enough, on this page and every later one.
     const firstCall = !input.cursor
     if (firstCall) Object.assign(start, { floor: start.t, since: settled })
+    // Only those backfilled rows are filtered by message time; a message ingested recently stays in the feed
+    // whatever its own (possibly old) date says.
+    const backfillAt = start.floor !== undefined ? await ingestedBackfillMark() : null
     const rows = await db
       .select({ message: conversationMessage, conv: conversation, authorName: user.name, contactName: contact.name })
       .from(conversationMessage)
@@ -207,11 +229,11 @@ const inboxChanges = defineTool({
           isNull(conversation.spamAt),
           inArray(conversationMessage.kind, ['incoming', 'outgoing', 'note']),
           after(conversationMessage.ingestedAt, conversationMessage.id, start, settled),
-          ...(start.floor !== undefined && start.since !== undefined
+          ...(start.floor !== undefined && backfillAt
             ? [
                 or(
-                  gte(conversationMessage.createdAt, new Date(start.floor)),
-                  sql`${conversationMessage.ingestedAt} > ${new Date(start.since).toISOString()}::timestamp`
+                  sql`${conversationMessage.ingestedAt} <> ${backfillAt}::timestamp`,
+                  gte(conversationMessage.createdAt, new Date(start.floor))
                 )!,
               ]
             : [])

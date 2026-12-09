@@ -392,6 +392,33 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - A capped late sweep stores its range (cursor and end) and finishes it before starting a new window.
 - Ambiguous task keys name the granted project whose key led to each task, which `project` accepts.
 
+### Security review, round 5 (behaviour that changed)
+
+- Agent handoff: after the reservation, the webhook's address is resolved (DNS) outside any transaction; then one
+  transaction re-checks and share-locks the credential (grant, token), the task row, the user's memberships and the
+  workspace webhook (still on, same URL and secret), builds the payload from those rows and starts the POST to the
+  resolved address while holding the locks. A webhook switched off or replaced meanwhile refuses the handoff
+  (`NO_WEBHOOK` / `WEBHOOK_CHANGED`) and nothing is sent.
+- App replies: the conversation is locked, then the recipients (contacts in id order, then the CC participant rows,
+  without waiting: a contact or participant another writer holds answers `CONVERSATION_BUSY`, retry), then the inbox;
+  the final authorization runs last: grant, token, workspace and project membership, Inbox membership (share-locked)
+  and the app policy (shared advisory lock per workspace; every policy write takes it exclusively, also for the first
+  override). A removal from the inbox or a policy switch that completes before the reply commits stops it.
+- Event delivery: the final check share-locks the resource row (task, conversation, feedback) and the Inbox
+  membership too, checks subscription expiry against the clock after its lock waits, and signs with a timestamp
+  taken right before the request.
+- Unsubscribe resolves the subscription from the grant's own projects (by id or slug) without needing current
+  access to the project, then locks grant, subscription, token and checks the token last.
+- A renewal that widens the subscription's snapshot (a project or Personal back in) starts a new generation.
+- `inbox_changes`: only rows that carry the migration's backfill stamp (the earliest `ingested_at`) are filtered by
+  message time on a fresh feed; a recently stored message with an old date is included.
+- A finished capped sweep whose range ended before the current late window hands the stretch up to the watermark
+  to the next sweep, so sweep coverage stays continuous.
+- An unqualified task key is only followed from granted projects the user can open with Tasks on (the same rule as
+  `project`), so the ambiguity error only names projects a retry accepts.
+- Residual: a reply racing a contact merge or deletion that also touches the conversation can still abort with a
+  database deadlock error (nothing is sent; retry).
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),

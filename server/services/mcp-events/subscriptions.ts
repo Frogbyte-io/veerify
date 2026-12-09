@@ -5,9 +5,10 @@
  * belongs to the user and client of the grant; its id is derived from (user, client, URL, name, arguments).
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { and, count, eq, gt, isNull, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oauth'
+import { project } from '~/server/database/schema/feedback'
 import type { ModuleKey } from '~/lib/modules'
 import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
 import { decryptSecret, encryptSecret } from '~/server/utils/secrets'
@@ -318,13 +319,23 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       })
     })
     const now = new Date()
+    // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
+    const projectIds = grant.projectIds.filter((projectId) => ctx.grant.projectIds.includes(projectId))
+    const includePersonal = grant.includePersonal && ctx.grant.includePersonal
     // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
-    // deliveries queued for the earlier one, and no signing grace for the earlier secret.
+    // deliveries queued for the earlier one, and no signing grace for the earlier secret. So does a renewal that
+    // widens the snapshot (e.g. a project restored to the grant): events from the time it was excluded, queued or
+    // produced late, are never delivered under the wider snapshot.
+    const widened =
+      Boolean(existing) &&
+      (projectIds.some((projectId) => !existing!.projectIds.includes(projectId)) ||
+        (includePersonal && !existing!.includePersonal))
     const restart =
       !existing ||
       !existing.active ||
       existing.grantId !== grant.id ||
-      existing.refreshBefore.getTime() <= now.getTime()
+      existing.refreshBefore.getTime() <= now.getTime() ||
+      widened
     if (restart) {
       const [active] = await tx
         .select({ n: count() })
@@ -370,9 +381,8 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
     const values = {
       grantId: grant.id,
       ...(restart ? { activeSince: now, generation: (existing?.generation ?? 0) + 1 } : {}),
-      // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
-      projectIds: grant.projectIds.filter((projectId) => ctx.grant.projectIds.includes(projectId)),
-      includePersonal: grant.includePersonal && ctx.grant.includePersonal,
+      projectIds,
+      includePersonal,
       encryptedSecret: encryptEventSecret(id, secret),
       ...previous,
       refreshBefore,
@@ -398,34 +408,82 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
   return { id, refreshBefore: refreshBefore.toISOString(), cursor: null, truncated: false }
 }
 
+/**
+ * The ids `unsubscribe` may mean: its arguments as subscribe stored them, without requiring current access to the
+ * project (a user who lost access, or a tool switched off, must still be able to stop a subscription). A project
+ * argument is matched against the grant's own projects by id or slug.
+ */
+async function unsubscribeIds(
+  ctx: ConnectionContext,
+  definition: McpEventDefinition,
+  raw: unknown,
+  url: string
+): Promise<string[]> {
+  const parsed = definition.arguments.safeParse(raw ?? {})
+  if (!parsed.success) return []
+  const args = { ...parsed.data }
+  const key = (a: Record<string, unknown>) =>
+    subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args: a })
+  if (typeof args.project !== 'string') return [key(args)]
+  const wanted = args.project
+  const candidates = ctx.grant.projectIds.length
+    ? await db
+        .select({ id: project.id })
+        .from(project)
+        .where(and(inArray(project.id, ctx.grant.projectIds), or(eq(project.id, wanted), eq(project.slug, wanted))))
+    : []
+  return candidates.map((candidate) => key({ ...args, project: candidate.id }))
+}
+
 /** Idempotent: an unknown key is fine. */
 export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParams) {
+  const tokenGone = () =>
+    new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', { reason: 'token_renewed' })
   await requireLiveToken(ctx).catch(() => {
-    throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', { reason: 'token_renewed' })
+    throw tokenGone()
   })
   const definition = findMcpEvent(params.name)
   if (!definition) return {}
-  let args: Record<string, unknown>
   let url: string
   try {
-    args = await normalizeArguments(ctx, definition, params.arguments)
     url = new URL(String(params.delivery?.url ?? '')).toString()
   } catch {
     return {}
   }
-  const id = subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args })
+  const ids = await unsubscribeIds(ctx, definition, params.arguments, url)
+  if (!ids.length) return {}
+  // Lock order: grant, subscription, token. The token is checked last, after every wait (e.g. behind an event POST
+  // holding the subscription), so a request whose token was revoked meanwhile changes nothing.
   // Only this connection's own subscription (a request from a replaced grant leaves the new one alone).
   // Deactivated, not deleted: the row keeps its generation, so a later re-subscribe starts a newer one and nothing
   // queued for this activation can be sent under it.
-  await db
-    .update(oauthEventSubscription)
-    .set({ active: false, disabledReason: 'unsubscribed', updatedAt: new Date() })
-    .where(
-      and(
-        eq(oauthEventSubscription.id, id),
-        eq(oauthEventSubscription.userId, ctx.user.id),
-        eq(oauthEventSubscription.grantId, ctx.grant.id)
+  await db.transaction(async (tx) => {
+    await tx.select({ id: oauthGrant.id }).from(oauthGrant).where(eq(oauthGrant.id, ctx.grant.id)).for('share')
+    const rows = await tx
+      .select({ id: oauthEventSubscription.id })
+      .from(oauthEventSubscription)
+      .where(
+        and(
+          inArray(oauthEventSubscription.id, ids),
+          eq(oauthEventSubscription.userId, ctx.user.id),
+          eq(oauthEventSubscription.grantId, ctx.grant.id)
+        )
       )
-    )
+      .orderBy(asc(oauthEventSubscription.id))
+      .for('update')
+    await requireLiveToken(ctx, tx, { lock: true }).catch(() => {
+      throw tokenGone()
+    })
+    if (!rows.length) return
+    await tx
+      .update(oauthEventSubscription)
+      .set({ active: false, disabledReason: 'unsubscribed', updatedAt: new Date() })
+      .where(
+        inArray(
+          oauthEventSubscription.id,
+          rows.map((row) => row.id)
+        )
+      )
+  })
   return {}
 }

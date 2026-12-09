@@ -36,7 +36,7 @@ import { requireInboxAccess } from '~/server/utils/support-access'
 import { findMcpEvent, type McpEventName } from './catalog'
 import { decodeWebhookSecret, signatureHeader } from './signing'
 import { decryptEventSecret, eventResolver, eventSender } from './subscriptions'
-import { lockMembership } from '~/server/services/oauth/membership-lock'
+import { lockInboxMembership, lockMembership } from '~/server/services/oauth/membership-lock'
 import type { ResolvedTarget } from '~/server/services/status/net'
 
 const log = createLogger('mcp-events')
@@ -79,6 +79,7 @@ type Subscriber = Pick<OAuthEventSubscriptionRow, 'userId' | 'projectIds' | 'inc
  * be in the grant now and in the subscription's snapshot (a widened grant never widens an existing subscription).
  */
 type Executor = Pick<typeof db, 'select'>
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 export async function mayReceive(
   sub: Subscriber,
@@ -110,21 +111,29 @@ export async function mayReceive(
  * Where the event's resource is now: a task, conversation or feedback that was deleted, marked spam or moved is
  * checked at its current place (or not delivered at all). Null: drop the event.
  */
-export async function currentCheck(check: Check, executor: Executor = db): Promise<Check | null> {
+export async function currentCheck(check: Check, executor: Executor = db, lockTx?: Tx): Promise<Check | null> {
+  // With `lockTx`: the resource row is share-locked until that transaction ends, so it cannot move, be deleted or be
+  // marked spam between this read and the POST that follows it.
   if (check.taskId) {
-    const [row] = await executor.select().from(task).where(eq(task.id, check.taskId)).limit(1)
+    const [row] = lockTx
+      ? await lockTx.select().from(task).where(eq(task.id, check.taskId)).limit(1).for('share')
+      : await executor.select().from(task).where(eq(task.id, check.taskId)).limit(1)
     if (!row || row.deletedAt) return null
     return row.projectId
       ? { scope: check.scope, taskId: row.id, projectId: row.projectId }
       : { scope: check.scope, taskId: row.id, personalOwnerId: row.ownerUserId ?? '' }
   }
   if (check.conversationId) {
-    const [row] = await executor.select().from(conversation).where(eq(conversation.id, check.conversationId)).limit(1)
+    const [row] = lockTx
+      ? await lockTx.select().from(conversation).where(eq(conversation.id, check.conversationId)).limit(1).for('share')
+      : await executor.select().from(conversation).where(eq(conversation.id, check.conversationId)).limit(1)
     if (!row || row.deletedAt || row.spamAt) return null
     return { scope: check.scope, conversationId: row.id, projectId: row.projectId, inboxId: row.inboxId }
   }
   if (check.feedbackId) {
-    const [row] = await executor.select().from(feedback).where(eq(feedback.id, check.feedbackId)).limit(1)
+    const [row] = lockTx
+      ? await lockTx.select().from(feedback).where(eq(feedback.id, check.feedbackId)).limit(1).for('share')
+      : await executor.select().from(feedback).where(eq(feedback.id, check.feedbackId)).limit(1)
     if (!row) return null
     return { scope: check.scope, feedbackId: row.id, projectId: row.projectId }
   }
@@ -242,6 +251,12 @@ async function withWatermark<R extends { id: string; at: Date }>(
       sweep = { t: tail.at.toISOString(), id: tail.id, end: end.t.toISOString(), endId: end.id }
       break
     }
+  }
+  // A saved range that finished here but ended before this pass's late window leaves a stretch neither swept nor
+  // in the window: the main scan read it, but a row there that commits late would be missed. It becomes the next
+  // range (from the finished end to the current watermark), so sweep coverage stays continuous.
+  if (!sweep && pending && end.t.getTime() < windowStart.getTime()) {
+    sweep = { t: end.t.toISOString(), id: end.id, end: position.t.toISOString(), endId: position.id }
   }
   if (sweep || mark.sweep) {
     await db.update(oauthEventWatermark).set({ sweep }).where(eq(oauthEventWatermark.source, source))
@@ -722,7 +737,6 @@ export async function deliverMcpEvents(): Promise<{
     } catch (err) {
       resolveError = (err instanceof Error ? err.message : 'could not resolve the callback').slice(0, 300)
     }
-    const timestamp = String(Math.floor(Date.now() / 1000))
     const attempts = row.attempts + 1
     let status: number | null = null
     let error: string | null = resolveError
@@ -769,10 +783,16 @@ export async function deliverMcpEvents(): Promise<{
               .limit(1)
               .for('share')
           : []
-        const current = liveGrant && liveSub ? { sub: liveSub, grant: liveGrant } : null
+        // Expiry against the clock after the lock waits, not the one the query was built with.
+        const current =
+          liveGrant && liveSub && liveSub.refreshBefore.getTime() > Date.now()
+            ? { sub: liveSub, grant: liveGrant }
+            : null
         if (!current) return 'stale' as const
-        const now = await currentCheck(queued, tx)
+        // Lock order after grant and subscription: the resource (share), then the person's memberships (share).
+        const now = await currentCheck(queued, tx, tx)
         if (now?.projectId) await lockMembership(tx, current.sub.userId, now.projectId)
+        if (now?.inboxId) await lockInboxMembership(tx, current.sub.userId, now.inboxId)
         if (
           !now ||
           (now.projectId ?? null) !== (queued.projectId ?? null) ||
@@ -793,6 +813,8 @@ export async function deliverMcpEvents(): Promise<{
             error = 'secret unreadable'
             return 'sent' as const
           }
+          // Timestamped after every lock wait, right before the request.
+          const timestamp = String(Math.floor(Date.now() / 1000))
           const response = await send(sub.callbackUrl, {
             body,
             target,

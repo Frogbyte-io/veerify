@@ -23,7 +23,8 @@ const support = await import('../../server/database/schema/support')
 const { task } = await import('../../server/database/schema/tasks')
 const { runConnectionTool } = await import('../../server/mcp/connection/server')
 const { connectionTools } = await import('../../server/mcp/connection/tools')
-const { encodeCursor, setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
+const { encodeCursor, setFeedSettleMsForTests, setIngestedBackfillMarkForTests } =
+  await import('../../server/mcp/connection/changes')
 const flow = await import('../../server/services/oauth/flow')
 const events = await import('../../server/services/mcp-events/subscriptions')
 const { runMcpEvents, deliverMcpEvents } = await import('../../server/services/mcp-events/dispatch')
@@ -129,6 +130,7 @@ describe('security review round 3 regressions (real Postgres)', () => {
     events.setEventSenderForTests(null)
     events.setCallbackCheckForTests(null)
     handoff.setHandoffSenderForTests(null)
+    setIngestedBackfillMarkForTests(null)
     delete process.env.AGENT_WEBHOOK_ALLOW_PRIVATE
   })
 
@@ -273,8 +275,10 @@ describe('security review round 3 regressions (real Postgres)', () => {
     expect((await call(ctx, 'inbox_changes', { cursor: v2 })).body.error.code).toBe('INVALID_CURSOR')
     const tasksCursor = encodeCursor({ t: Date.now(), id: '' }, 'tasks')
     expect((await call(ctx, 'inbox_changes', { cursor: tasksCursor })).body.error.code).toBe('INVALID_CURSOR')
-    // A message from long ago that was only stored now (like every row from before ingested_at existed).
-    await incoming('Ancient history', { createdAt: new Date(Date.now() - 30 * 24 * 3600_000) })
+    // A message from long ago stamped with the migration's time (like every row from before ingested_at existed).
+    const stamp = new Date(Date.now() - 60 * 60_000)
+    setIngestedBackfillMarkForTests(stamp)
+    await incoming('Ancient history', { createdAt: new Date(Date.now() - 30 * 24 * 3600_000), ingestedAt: stamp })
     const first = await call(ctx, 'inbox_changes', {})
     expect(JSON.stringify(first.body)).not.toContain('Ancient history')
   })
@@ -475,7 +479,8 @@ describe('security review round 3 regressions (real Postgres)', () => {
 
   it('r4-5: rows stamped with the migration time never appear on later pages of a fresh feed', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
-    const stamp = new Date(Date.now() - 60 * 60_000)
+    const stamp = new Date(Date.now() - 60 * 60_000 + 7)
+    setIngestedBackfillMarkForTests(stamp)
     await incoming('Recent at migration', {
       id: `aaaa-${randomUUID()}`,
       ingestedAt: stamp,
@@ -590,5 +595,319 @@ describe('security review round 3 regressions (real Postgres)', () => {
     } finally {
       await db.delete(user).where(eq(user.id, extraUser))
     }
+  })
+  // ---- Round 5 ----
+
+  const subscriptionOf = async (ctx: ConnectionContext) =>
+    (
+      await db
+        .select()
+        .from(schema.oauthEventSubscription)
+        .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    )[0]!
+
+  const messagesWith = (body: string) =>
+    db
+      .select()
+      .from(support.conversationMessage)
+      .where(and(eq(support.conversationMessage.conversationId, ids.conv), eq(support.conversationMessage.body, body)))
+
+  it('r5-1: a webhook switched off while the handoff resolves its target stops the POST', async () => {
+    await handoff.saveAgentWebhook(f.orgId, f.ownerId, { name: 'Agent', url: 'https://agent.example.test/r5-1' })
+    let calls = 0
+    handoff.setHandoffSenderForTests(async () => {
+      calls++
+      return { status: 202 }
+    })
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const target = await createTask(f.proj, f.ownerId, { title: 'Webhook off soon' })
+    try {
+      // The reservation reads the webhook while the switch is uncommitted; the final check waits for it and sees it.
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          await tx
+            .update(schema.agentWebhook)
+            .set({ enabled: false })
+            .where(eq(schema.agentWebhook.organizationId, f.orgId))
+        },
+        () => call(ctx, 'hand_off_to_agent', { key: target.key })
+      )
+      const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+      expect(result.body.error.code).toBe('NO_WEBHOOK')
+      expect(calls).toBe(0)
+      const [logged] = await db.select().from(schema.agentHandoff).where(eq(schema.agentHandoff.taskId, target.id))
+      expect(logged!.status).toBe('failed')
+    } finally {
+      await db.update(schema.agentWebhook).set({ enabled: true }).where(eq(schema.agentWebhook.organizationId, f.orgId))
+    }
+  })
+
+  it('r5-2: removal from the inbox or a policy switch while a reply waits stops the reply', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const [membership] = await db
+      .select()
+      .from(support.supportInboxMember)
+      .where(and(eq(support.supportInboxMember.inboxId, ids.inbox), eq(support.supportInboxMember.userId, f.memberId)))
+    try {
+      const removed = await settleBlockedBehind(
+        async (tx) => {
+          await tx.delete(support.supportInboxMember).where(eq(support.supportInboxMember.id, membership!.id))
+        },
+        () => call(ctx, 'send_reply', { id: ids.conv, body: 'Inbox race' })
+      )
+      expect((removed as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.isError).toBe(true)
+      expect(await messagesWith('Inbox race')).toHaveLength(0)
+    } finally {
+      await db.insert(support.supportInboxMember).values(membership!).onConflictDoNothing()
+    }
+    const { oauthAppPolicy } = schema
+    try {
+      // The first override of the project (an insert): the send passed the early check, the final one sees it.
+      const switched = await settleBlockedBehind(
+        async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`oauth-app-policy:${f.orgId}`}, 0))`)
+          await tx
+            .insert(oauthAppPolicy)
+            .values({ id: randomUUID(), organizationId: f.orgId, projectId: f.proj.id, allowInboxSend: false })
+        },
+        () => call(ctx, 'send_reply', { id: ids.conv, body: 'Policy race' })
+      )
+      expect((switched as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.body.error.code).toBe(
+        'SEND_DISABLED'
+      )
+      expect(await messagesWith('Policy race')).toHaveLength(0)
+    } finally {
+      await db.delete(oauthAppPolicy).where(eq(oauthAppPolicy.organizationId, f.orgId))
+    }
+  })
+
+  it('r5-3: removal from the inbox, or the conversation marked spam, while the worker waits stops the POST', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    const got = receiver('/r5-3')
+    await subscribeTo(ctx, 'inbox.message.received', '/r5-3')
+    await runMcpEvents()
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    const queueOne = async (body: string) => {
+      events.setEventSenderForTests(async () => ({ status: 500, body: '' }))
+      await incoming(body)
+      await runMcpEvents()
+      receiver('/r5-3')
+      await db
+        .update(schema.oauthEventDelivery)
+        .set({ nextAttemptAt: new Date(0) })
+        .where(
+          and(eq(schema.oauthEventDelivery.subscriptionId, sub!.id), eq(schema.oauthEventDelivery.status, 'pending'))
+        )
+    }
+    const [membership] = await db
+      .select()
+      .from(support.supportInboxMember)
+      .where(and(eq(support.supportInboxMember.inboxId, ids.inbox), eq(support.supportInboxMember.userId, f.memberId)))
+    await queueOne('Before inbox removal')
+    got.length = 0
+    try {
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          await tx.delete(support.supportInboxMember).where(eq(support.supportInboxMember.id, membership!.id))
+        },
+        () => deliverMcpEvents()
+      )
+      expect(outcome.status).toBe('fulfilled')
+      expect(JSON.stringify(got)).not.toContain('Before inbox removal')
+    } finally {
+      await db.insert(support.supportInboxMember).values(membership!).onConflictDoNothing()
+    }
+    await queueOne('Before spam')
+    const spamGot = receiver('/r5-3')
+    try {
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          await tx.update(support.conversation).set({ spamAt: new Date() }).where(eq(support.conversation.id, ids.conv))
+        },
+        () => deliverMcpEvents()
+      )
+      expect(outcome.status).toBe('fulfilled')
+      expect(JSON.stringify(spamGot)).not.toContain('Before spam')
+    } finally {
+      await db.update(support.conversation).set({ spamAt: null }).where(eq(support.conversation.id, ids.conv))
+    }
+  })
+
+  it('r5-4: a CC contact held by another writer answers busy at once instead of queueing behind it', async () => {
+    const ccId = `sol_r3_cc5_${randomUUID()}`
+    await db.insert(support.contact).values({ id: ccId, projectId: f.proj.id, name: 'CC5', email: 'cc5@example.org' })
+    await db
+      .insert(support.conversationParticipant)
+      .values({ id: randomUUID(), conversationId: ids.conv, contactId: ccId, role: 'cc' })
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    let locked!: () => void
+    const isLocked = new Promise<void>((resolve) => (locked = resolve))
+    const holder = db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from ${support.contact} where ${support.contact.id} = ${ccId} for update`)
+      locked()
+      await released
+    })
+    try {
+      await isLocked
+      const started = Date.now()
+      const result = await call(ctx, 'send_reply', { id: ids.conv, body: 'Busy CC' })
+      expect(result.body.error.code).toBe('CONVERSATION_BUSY')
+      expect(Date.now() - started).toBeLessThan(3000)
+    } finally {
+      release()
+      await holder
+      await db.delete(support.conversationParticipant).where(eq(support.conversationParticipant.contactId, ccId))
+      await db.delete(support.contact).where(eq(support.contact.id, ccId))
+    }
+    expect(await messagesWith('Busy CC')).toHaveLength(0)
+  })
+
+  it('r5-5: unsubscribe works without project access, and not with a token revoked while it waited', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    receiver('/r5-5')
+    const subscribeProject = (path: string) =>
+      events.subscribe(ctx, {
+        name: 'inbox.message.received',
+        arguments: { project: f.proj.id },
+        delivery: { mode: 'webhook', url: `https://receiver.example.test${path}`, secret: SECRET },
+      })
+    const unsubscribeProject = (path: string) =>
+      events.unsubscribe(ctx, {
+        name: 'inbox.message.received',
+        arguments: { project: f.proj.id },
+        delivery: { mode: 'webhook', url: `https://receiver.example.test${path}` },
+      })
+    const subRow = async (id: string) =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!
+    const { id: tokenRaceId } = await subscribeProject('/r5-5-token')
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(
+          sql`select 1 from ${schema.oauthEventSubscription} where ${schema.oauthEventSubscription.id} = ${tokenRaceId} for update`
+        )
+        await tx.update(schema.oauthToken).set({ revokedAt: new Date() }).where(eq(schema.oauthToken.id, ctx.tokenId!))
+      },
+      () => unsubscribeProject('/r5-5-token')
+    )
+    expect(outcome.status).toBe('rejected')
+    expect((await subRow(tokenRaceId)).active).toBe(true)
+
+    const fresh = (await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })).ctx
+    const { id } = await events.subscribe(fresh, {
+      name: 'inbox.message.received',
+      arguments: { project: f.proj.id },
+      delivery: { mode: 'webhook', url: 'https://receiver.example.test/r5-5', secret: SECRET },
+    })
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: true, feedbackEnabled: true } })
+      .where(eq(project.id, f.proj.id))
+    try {
+      await events.unsubscribe(fresh, {
+        name: 'inbox.message.received',
+        arguments: { project: f.proj.id },
+        delivery: { mode: 'webhook', url: 'https://receiver.example.test/r5-5' },
+      })
+      expect(await subRow(id)).toMatchObject({ active: false, disabledReason: 'unsubscribed' })
+    } finally {
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: true, supportEnabled: true, feedbackEnabled: true } })
+        .where(eq(project.id, f.proj.id))
+    }
+  })
+
+  it('r5-7: a renewal that widens the snapshot starts a new generation', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [f.proj.id, f.other.id] })
+    receiver('/r5-7')
+    const renew = () =>
+      events.subscribe(ctx, {
+        name: 'feedback.created',
+        arguments: {},
+        delivery: { mode: 'webhook', url: 'https://receiver.example.test/r5-7', secret: SECRET },
+      })
+    const { id } = await renew()
+    const row = async () =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!
+    const first = await row()
+    expect([...first.projectIds].sort()).toEqual([f.proj.id, f.other.id].sort())
+    // Same snapshot: the same generation.
+    await renew()
+    expect((await row()).generation).toBe(first.generation)
+    // Trimmed (as when a project left the grant), then renewed with it back: a new generation from now.
+    await db
+      .update(schema.oauthEventSubscription)
+      .set({ projectIds: [f.proj.id] })
+      .where(eq(schema.oauthEventSubscription.id, id))
+    await renew()
+    const renewed = await row()
+    expect(renewed.generation).toBe(first.generation + 1)
+    expect(renewed.activeSince.getTime()).toBeGreaterThan(first.activeSince.getTime())
+  })
+
+  it('r5-8: a fresh feed shows a recently stored message even when its own date is old', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    setIngestedBackfillMarkForTests(new Date(Date.now() - 5 * 3600_000))
+    await incoming('Delayed delivery', {
+      createdAt: new Date(Date.now() - 40 * 24 * 3600_000),
+      ingestedAt: new Date(Date.now() - 60_000),
+    })
+    let cursor: string | undefined
+    const seen: string[] = []
+    for (let i = 0; i < 50; i++) {
+      const page = await call(ctx, 'inbox_changes', { ...(cursor ? { cursor } : {}), limit: 100 })
+      seen.push(...page.body.changes.map((c: { untrustedExcerpt: string }) => c.untrustedExcerpt))
+      cursor = page.body.nextCursor
+      if (!page.body.hasMore) break
+    }
+    expect(seen).toContain('Delayed delivery')
+  })
+
+  it('r5-9: a finished capped sweep hands the stretch up to the watermark to the next sweep', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    const got = receiver('/r5-9')
+    await subscribeTo(ctx, 'inbox.message.received', '/r5-9')
+    // Active for a while already, so a row from minutes ago is one it should get.
+    await db
+      .update(schema.oauthEventSubscription)
+      .set({ activeSince: new Date(Date.now() - 30 * 60_000) })
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    await runMcpEvents()
+    const source = 'inbox.messages.v2'
+    const position = new Date(Date.now() - 60_000)
+    const end = new Date(Date.now() - 10 * 60_000)
+    await db
+      .update(schema.oauthEventWatermark)
+      .set({
+        position,
+        ids: [''],
+        sweep: { t: new Date(Date.now() - 20 * 60_000).toISOString(), id: '', end: end.toISOString(), endId: '' },
+      })
+      .where(eq(schema.oauthEventWatermark.source, source))
+    await runMcpEvents()
+    const [mark] = await db
+      .select()
+      .from(schema.oauthEventWatermark)
+      .where(eq(schema.oauthEventWatermark.source, source))
+    expect(mark!.sweep).toMatchObject({ t: end.toISOString(), end: position.toISOString() })
+    // A row that commits late, behind the main watermark and before the late window, is still found.
+    const lateId = await incoming('Committed late', { ingestedAt: new Date(Date.now() - 5 * 60_000) })
+    got.length = 0
+    await runMcpEvents()
+    const queued = await db
+      .select()
+      .from(schema.oauthEventDelivery)
+      .where(
+        and(
+          eq(schema.oauthEventDelivery.subscriptionId, (await subscriptionOf(ctx)).id),
+          sql`${schema.oauthEventDelivery.data}::text like ${`%${lateId}%`}`
+        )
+      )
+    expect(queued).toHaveLength(1)
   })
 })
