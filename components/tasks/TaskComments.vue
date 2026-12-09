@@ -68,7 +68,11 @@
           <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
         </div>
         <p v-if="confirmInternal" class="text-xs text-destructive" data-testid="task-comment-internal-warning">
-          This comment is on {{ githubIssue }}. Making it internal deletes it there.
+          <template v-if="githubOneWay">
+            This comment is on {{ githubIssue }}. The repository syncs one-way, so its copy there stays visible on
+            GitHub.
+          </template>
+          <template v-else>This comment is on {{ githubIssue }}. Making it internal deletes it there.</template>
         </p>
       </div>
       <TaskMentionText v-else :text="comment.body" :members="members" />
@@ -113,6 +117,8 @@ export default {
     mentionNote: { type: String, default: '' },
     /** The linked GitHub issue (`acme/web#12`) whose comments mirror the public ones (07B), or empty. */
     githubIssue: { type: String, default: '' },
+    /** The issue's repository syncs GitHub → Veerify only (07C): nothing is deleted there. */
+    githubOneWay: { type: Boolean, default: false },
   },
   data() {
     return {

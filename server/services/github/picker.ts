@@ -160,6 +160,13 @@ export function searchText(query: string): string {
     .join(' ')
 }
 
+/** Whether the user can open the project's Tasks (project access and Tasks on). */
+async function canOpenTasks(projectId: string, userId: string): Promise<boolean> {
+  const [proj] = await db.select({ settings: project.settings }).from(project).where(eq(project.id, projectId))
+  if (!proj || !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) return false
+  return (await filterProjectAccess(projectId, [userId])).length > 0
+}
+
 /** The caller can still open the project and Tasks is on (checked again right before content is returned). */
 async function requireStillAllowed(projectId: string, userId: string) {
   const [proj] = await db.select({ settings: project.settings }).from(project).where(eq(project.id, projectId))
@@ -244,7 +251,7 @@ export async function listPickerIssues(
   ]
   const stillOpen = new Set<string>()
   for (const projectId of others) {
-    if ((await filterProjectAccess(projectId, [input.userId])).length) stillOpen.add(projectId)
+    if (await canOpenTasks(projectId, input.userId)) stillOpen.add(projectId)
   }
   const issues = described.map((item) =>
     item.task && item.task.projectId !== input.project.id && !stillOpen.has(item.task.projectId)
@@ -277,8 +284,10 @@ async function describeIssues(
       number: taskGithubIssue.issueNumber,
       nodeId: taskGithubIssue.issueNodeId,
       taskNumber: task.number,
+      taskDeletedAt: task.deletedAt,
       projectId: task.projectId,
       organizationId: project.organizationId,
+      settings: project.settings,
     })
     .from(taskGithubIssue)
     .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
@@ -290,7 +299,11 @@ async function describeIssues(
       )
     )
   const reserved = await db
-    .select({ number: githubIssueMarker.issueNumber, nodeId: githubIssueMarker.issueNodeId })
+    .select({
+      repoId: githubIssueMarker.repoId,
+      number: githubIssueMarker.issueNumber,
+      nodeId: githubIssueMarker.issueNodeId,
+    })
     .from(githubIssueMarker)
     .where(
       and(
@@ -301,11 +314,14 @@ async function describeIssues(
         )
       )
     )
-  // Which linked projects the viewer can open (their tasks are linked to by key), and their keys.
+  // Which linked projects the viewer can open with Tasks on (their live tasks are linked to by key), and their keys.
   const keyOf = new Map<string, string>()
   const openable = new Set<string>()
+  const checked = new Set<string>()
   for (const link of links) {
-    if (!link.projectId || keyOf.has(link.projectId) || link.organizationId !== connection.organizationId) continue
+    if (!link.projectId || checked.has(link.projectId) || link.organizationId !== connection.organizationId) continue
+    checked.add(link.projectId)
+    if (!isModuleEnabled(link.settings as Record<string, unknown> | null, 'tasksEnabled')) continue
     if (!(await filterProjectAccess(link.projectId, [viewerId])).length) continue
     openable.add(link.projectId)
     keyOf.set(link.projectId, (await spaceInfo(projectSpace(link.projectId)))?.key ?? '')
@@ -339,11 +355,13 @@ async function describeIssues(
     const link = links.find(
       (item) => item.nodeId === issue.node_id || (item.repoId === connection.repoId && item.number === issue.number)
     )
-    const held = reserved.some((item) => item.nodeId === issue.node_id || item.number === issue.number)
+    const held = reserved.some(
+      (item) => item.nodeId === issue.node_id || (item.repoId === connection.repoId && item.number === issue.number)
+    )
     let status: PickerIssueStatus = 'importable'
     let linkedTask: PickerIssueDto['task'] = null
     if (link) {
-      if (link.projectId && openable.has(link.projectId)) {
+      if (link.projectId && openable.has(link.projectId) && !link.taskDeletedAt) {
         status = 'linked'
         linkedTask = { key: formatTaskKey(keyOf.get(link.projectId) ?? '', link.taskNumber), projectId: link.projectId }
       } else status = 'linked_elsewhere'
@@ -421,10 +439,11 @@ async function toResult(result: PickedImportOutcome, viewerId: string): Promise<
   if (result.outcome !== 'already_linked') return { outcome: result.outcome }
   if (!result.taskId) return { outcome: 'already_linked', task: null }
   const [row] = await db
-    .select({ number: task.number, projectId: task.projectId })
+    .select({ number: task.number, projectId: task.projectId, deletedAt: task.deletedAt })
     .from(task)
     .where(eq(task.id, result.taskId))
-  if (!row?.projectId || !(await filterProjectAccess(row.projectId, [viewerId])).length) {
+  // Named only when the caller can open it: a live task, in a project they can open with Tasks on.
+  if (!row?.projectId || row.deletedAt || !(await canOpenTasks(row.projectId, viewerId))) {
     return { outcome: 'already_linked', task: null }
   }
   const key = (await spaceInfo(projectSpace(row.projectId)))?.key ?? ''

@@ -168,7 +168,10 @@ export async function updateTaskComment(
     // Its GitHub copy is going away from now on: a delete delivered before the worker gets to it leaves the comment.
     // One direction decision (07C) for both the mirror and the op, so they never disagree.
     const direction = space.kind === 'project' ? await linkDirection(tx, taskId) : null
-    await noteMirrorChange(tx, commentId, direction)
+    // Only a real change of text or visibility counts (an unchanged save must not clear a one-way change).
+    if (updated.body !== existing.body || updated.internal !== existing.internal) {
+      await noteMirrorChange(tx, commentId, direction)
+    }
     if (updated.internal && !existing.internal) await markMirrorDeleting(tx, commentId, direction)
     const queued =
       space.kind === 'project' && visible && (updated.body !== existing.body || updated.internal !== existing.internal)

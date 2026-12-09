@@ -434,6 +434,46 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(mirror!.state).toBe('linked')
   })
 
+  it('round 5: an unchanged save after switching back does not publish the one-way edit', async () => {
+    const { taskId } = await linkedTask()
+    github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0)
+    const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'First' })
+    await runWorker()
+    await setDirection('from_github')
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { body: 'One-way text' })
+    await setDirection('both')
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { body: 'One-way text' })
+    await runWorker()
+    await runWorker()
+    expect(repo.comments.size).toBe(0)
+  })
+
+  it('round 5: a delete that may have landed is settled by a read after switching back, sending nothing', async () => {
+    const { taskId } = await linkedTask()
+    const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Shown' })
+    await runWorker()
+    expect(repo.comments.size).toBe(1)
+    // Hidden in two-way; its DELETE fails without reaching GitHub.
+    github.failNext((call) => call.method === 'DELETE', 0)
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: true })
+    await runWorker()
+    await setDirection('from_github')
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: false })
+    await db
+      .update(githubSyncOp)
+      .set({ notBefore: new Date(0) })
+      .where(eq(githubSyncOp.taskId, taskId))
+    await runWorker()
+    await setDirection('both')
+    const writesBefore = github.writes().length
+    await runWorker()
+    await runWorker()
+    expect(github.writes()).toHaveLength(writesBefore)
+    expect(repo.comments.size).toBe(1)
+    const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    expect(mirror!.state).toBe('linked')
+  })
+
   it('round 3: in one-way a marker left by a stopped push does not hide a GitHub edit', async () => {
     const { taskId, issue } = await linkedTask('Snap A')
     await setDirection('from_github')

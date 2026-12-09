@@ -425,6 +425,29 @@ decides that the sections above left open:
 - **Imports by people** (picker) are created by the importing person (activity actor, follower), carry the issue's
   mapped assignees (none is fine) and use the same create-and-link code as auto-import (`createTaskFromIssue`).
 
+## 07C review rounds (Sol, 2026-12-09; five rounds, fixed after the last)
+
+- **One-way stops at the write boundary:** the direction is read right before every write (with the lease); an op
+  stopped there ends and undoes what it marked (push marker; a first-attempt comment delete's mirror). One-way merges
+  use the stored snapshot. Residual accepted: a write already sent when one-way is saved can land.
+- **Comment ops carry the connection's `direction_revision`** (bumped by every direction change; coalescing keeps a
+  stamped value; ops from before `0099` get 0 in `0100`) and end unsent when it changed. One direction decision marks a
+  mirror `deleting` and queues its delete; in one-way nothing is marked.
+- **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0101`): set by a real change of text or
+  visibility in one-way, cleared by one in two-way. Switching back queues a sync for mirrors left `pending` or
+  `deleting`; for a comment changed in one-way it only settles the earlier attempt (adopt a landed post, read an
+  uncertain delete) and sends nothing newer until a two-way change.
+- **Picker:** re-reads the repository after listing; after building its answer, re-checks project access, Tasks, the
+  connection and sharing; tasks of other projects are named only while live and openable with Tasks on (also in
+  import answers); reservations match by node id or repository + number.
+- **Picker import:** locks project access (project, member, project member `for share`) after the repository and
+  installation locks and before the connection rows; checks the requested connection before any link lookup or
+  adoption.
+- **Defaults:** only a known `priority:*` other than `none` counts as a priority label; a two-way import whose default
+  priority GitHub does not show queues the push of its label.
+- **Dialog:** saves only what changed since it opened; Make default is part of the same save. The internal-comment
+  confirmation says the GitHub copy stays in one-way.
+
 ## Open questions for 07C (recommendations)
 
 1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the

@@ -1190,6 +1190,8 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   // sent until the comment changes again in two-way. A post that never landed is forgotten (a later two-way change
   // posts it then).
   if (row?.oneWayChangedAt) {
+    // A delete that may have landed earlier: GitHub says whether the copy is still there.
+    if (row.state === 'deleting' && row.githubCommentId) await settleUncertainDelete(config, link, row)
     if (!row.githubCommentId) {
       await db
         .delete(taskGithubComment)
@@ -1215,6 +1217,30 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
     return postComment(config, op, sync, comment!, row)
   }
   return editComment(config, op, sync, verified.repository, comment!, row)
+}
+
+/**
+ * A mirror left `deleting` by a delete that may or may not have reached GitHub (07C, after a one-way change): read the
+ * comment with the installation token and record what GitHub has (`linked` while it is there, `deleted` when gone),
+ * without sending anything.
+ */
+async function settleUncertainDelete(
+  config: GithubAppConfig,
+  link: TaskGithubIssueRow,
+  row: typeof taskGithubComment.$inferSelect
+) {
+  let state: 'linked' | 'deleted'
+  try {
+    await getComment(await readContext(config, link), link.repoId, row.githubCommentId!)
+    state = 'linked'
+  } catch (error) {
+    if (!(error instanceof GithubApiError) || (error.status !== 404 && error.status !== 410)) throw error
+    state = 'deleted'
+  }
+  await db
+    .update(taskGithubComment)
+    .set({ state, updatedAt: new Date() })
+    .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), eq(taskGithubComment.state, 'deleting')))
 }
 
 async function postComment(

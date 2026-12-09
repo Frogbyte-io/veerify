@@ -7,6 +7,7 @@ import { account, user } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import {
   githubInstallation,
+  githubIssueMarker,
   githubRepoConnection,
   githubSyncOp,
   githubWebhookDelivery,
@@ -198,6 +199,28 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
       if (call.path === '/search/issues') expect(call.query.get('q')).toContain('repo:acme/web')
       else expect(call.path).toMatch(new RegExp(`^/repositories/${repoId}(/|$)`))
     }
+  })
+
+  it('round 5: a deleted task is not linked to, and another repository’s reservation blocks nothing', async () => {
+    const gone = github.addIssue(repo, { title: 'Task deleted later' })
+    const free = github.addIssue(repo, { title: 'Same number elsewhere' })
+    await importNumbers([gone.number])
+    const link = await linkOf(gone.node_id)
+    await db.update(task).set({ deletedAt: new Date() }).where(eq(task.id, link!.taskId))
+    // A transferred issue's reservation in another repository, with this page's other issue's number.
+    await db.insert(githubIssueMarker).values({
+      id: randomUUID(),
+      kind: 'issue_transferred',
+      repoId: repoId + 999,
+      issueNumber: free.number,
+      issueNodeId: `I_other_${randomUUID()}`,
+      remoteAt: new Date(),
+    })
+    const listed = new Map((await list({})).issues.map((item) => [item.number, item]))
+    expect(listed.get(gone.number)).toMatchObject({ status: 'linked_elsewhere', task: null })
+    expect(listed.get(free.number)).toMatchObject({ status: 'importable' })
+    const [again] = await importNumbers([gone.number])
+    expect(again).toMatchObject({ outcome: 'already_linked', task: null })
   })
 
   it('"Assigned to me" needs a connected GitHub account', async () => {

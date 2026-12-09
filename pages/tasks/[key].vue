@@ -119,6 +119,7 @@
           :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
           :mention-note="mentionNote"
           :github-issue="githubIssueRef"
+          :github-one-way="Boolean(task.github && task.github.oneWay)"
         />
         <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
