@@ -191,6 +191,8 @@ const taskViewsMixin = {
     },
 
     onTaskViewSaved(this: Host, view: Record<string, any>, options: { open?: boolean } = { open: true }) {
+      // A view of another workspace (saved before a switch) never joins this workspace's list.
+      if (view.organizationId && this.listOrganizationId && view.organizationId !== this.listOrganizationId) return
       // An admin made someone else's view private: it is theirs alone now.
       if (view.visibility === 'private' && !view.canEdit) {
         this.onTaskViewDeleted(view.id)
