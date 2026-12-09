@@ -1031,10 +1031,9 @@ export default {
       this.saveLabels({ remove: [labelId] })
     },
 
+    /** Adds or removes one person against the stored set (like labels), so another tab's change is never undone. */
     toggleAssignee(userId) {
-      const current = this.task.assignees.map((person) => person.id)
-      const next = current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId]
-      this.save({ assigneeIds: next })
+      this.save(this.isAssigned(userId) ? { removeAssigneeIds: [userId] } : { addAssigneeIds: [userId] })
     },
 
     formatDate(value) {
