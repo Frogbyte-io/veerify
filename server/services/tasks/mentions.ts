@@ -85,7 +85,12 @@ export function assertNoNewMentions(previous: string, next: string): void {
  * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them. The people
  * mentioned follow the task again when they can open `projectId`.
  */
-export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: string): Promise<void> {
+export async function restoreTaskMentions(
+  tx: Tx,
+  taskId: string,
+  projectId: string,
+  options: { onlyWithAccess?: boolean } = {}
+): Promise<void> {
   const [row] = await tx.select({ description: task.description }).from(task).where(eq(task.id, taskId))
   const comments = await tx
     .select({ id: taskComment.id, body: taskComment.body })
@@ -114,7 +119,15 @@ export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: str
         .where(inArray(user.id, [...new Set(values.map((value) => value.mentionedUserId))]))
     ).map((row) => row.id)
   )
-  const kept = values.filter((value) => existing.has(value.mentionedUserId))
+  let kept = values.filter((value) => existing.has(value.mentionedUserId))
+  // A copy within the project (the next occurrence) gives rows only to people who can open it: a move to another
+  // project removed the others' rows, and a copy must not bring them back.
+  if (options.onlyWithAccess && kept.length) {
+    const allowed = new Set(
+      await filterProjectAccess(projectId, [...new Set(kept.map((value) => value.mentionedUserId))], tx)
+    )
+    kept = kept.filter((value) => allowed.has(value.mentionedUserId))
+  }
   if (!kept.length) return
   await tx.insert(taskMention).values(kept).onConflictDoNothing()
   // Mentioned people who can open the project follow the task again (moving it to personal had removed them).
