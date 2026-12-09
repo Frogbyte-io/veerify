@@ -20921,7 +20921,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Move a task to another project or between personal tasks and a project",
-      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified. Every move is recorded in the activity log. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified, except people assigned with `assigneeIds`. Every move is recorded in the activity log. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "transferTask",
       "security": [
         {
@@ -20968,6 +20968,15 @@ export const openapiPaths = {
                 "expectedPlan": {
                   "type": "string",
                   "description": "For a move between projects: the planToken of the preview (GET on this path). The move then happens only if it would still drop the same things; otherwise 409 MOVE_PLAN_CHANGED with the new plan in error.details.plan"
+                },
+                "assigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "uniqueItems": true,
+                  "description": "For a move into a project: assign these people in the same step (each must be able to open the target, else 400 and nothing moves). They are notified"
                 }
               }
             }

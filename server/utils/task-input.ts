@@ -239,6 +239,12 @@ export const transferTaskSchema = z.object({
   to: z.string().trim().min(1, 'Choose where to move the task'),
   // The preview's `planToken`: a move between projects then happens only if it would drop the same things.
   expectedPlan: z.string().trim().min(1).max(100).optional(),
+  // Assign these people right after a move into a project, in the same transaction (Stage 11).
+  assigneeIds: z
+    .array(z.string().min(1))
+    .max(10)
+    .refine((ids) => new Set(ids).size === ids.length, 'Assignees must be unique')
+    .optional(),
 })
 
 /** A due bucket and the viewer's calendar date it is measured from (the UTC date when missing). */

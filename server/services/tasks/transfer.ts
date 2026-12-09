@@ -18,7 +18,7 @@ import {
 } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } from '~/lib/tasks'
-import { isOrganizationAdminRole } from '~/server/utils/project-access'
+import { filterProjectAccess, isOrganizationAdminRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { requireConversationAccess } from '~/server/utils/support-access'
 import { recordTaskActivity } from './activity'
@@ -67,6 +67,46 @@ async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, u
   }
 }
 
+/** People a move may assign at once (as `assigneeIds` on create). */
+export const MOVE_ASSIGNEES_MAX = 10
+
+/**
+ * Assigns people to a task that has just moved into `targetId`, inside the move's transaction (Stage 11: moving a
+ * personal task to someone on the People board). Every one must be able to open the target (400 otherwise, and the
+ * whole move rolls back). Returns who was newly assigned.
+ */
+async function assignAfterMove(
+  tx: Tx,
+  taskId: string,
+  targetId: string,
+  assigneeIds: string[],
+  actorUserId: string
+): Promise<string[]> {
+  if (!assigneeIds.length) return []
+  const allowed = new Set(await filterProjectAccess(targetId, assigneeIds, tx))
+  if (assigneeIds.some((id) => !allowed.has(id))) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'An assignee cannot open the project the task moves to'),
+    })
+  }
+  const current = new Set(
+    (await tx.select({ userId: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, taskId))).map(
+      (row) => row.userId
+    )
+  )
+  const added = assigneeIds.filter((id) => !current.has(id))
+  if (!added.length) return []
+  await tx
+    .insert(taskAssignee)
+    .values(added.map((userId) => ({ taskId, userId })))
+    .onConflictDoNothing()
+  await addTaskFollowers(tx, taskId, added)
+  await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'assignees_changed', data: { added, removed: [] } }])
+  return added
+}
+
 /**
  * Moves the owner's personal task into a project: it takes the project's next key and the end of its status
  * column, and keeps its comments, links, activity, status, priority, type and description. The old `ME-n`
@@ -75,7 +115,8 @@ async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, u
 export async function transferToProject(
   ownerUserId: string,
   taskId: string,
-  target: { id: string; organizationId: string; name: string }
+  target: { id: string; organizationId: string; name: string },
+  options: { assigneeIds?: string[] } = {}
 ): Promise<TaskDto> {
   const from = personalSpace(ownerUserId)
   const to = projectSpace(target.id)
@@ -119,6 +160,7 @@ export async function transferToProject(
         },
       },
     ])
+    await assignAfterMove(tx, taskId, target.id, options.assigneeIds ?? [], ownerUserId)
     return updated!
   })
   return taskToDto(to, row)
@@ -454,7 +496,7 @@ export async function transferBetweenProjects(
   taskId: string,
   target: MoveTarget,
   actorUserId: string,
-  options: { expectedPlan?: string } = {}
+  options: { expectedPlan?: string; assigneeIds?: string[] } = {}
 ): Promise<TaskDto> {
   const from = projectSpace(fromProjectId)
   const to = projectSpace(target.id)
@@ -553,6 +595,7 @@ export async function transferBetweenProjects(
         },
       },
     ])
+    await assignAfterMove(tx, taskId, target.id, options.assigneeIds ?? [], actorUserId)
     return updated!
   })
   return taskToDto(to, row)
