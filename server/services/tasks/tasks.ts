@@ -838,7 +838,8 @@ export async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: T
 
 /**
  * Soft-deletes a task; a linked GitHub issue is closed (07B), its link kept, with `actorUserId`'s token when given.
- * Returns the deletion's `updatedAt`, which a later restore may require (Undo); a restore does not reopen the issue.
+ * Returns the deletion's `updatedAt`, which a later restore may require (Undo); restoring an open task reopens the
+ * issue through the same sync.
  */
 export async function softDeleteTask(
   spaceRef: SpaceRef,

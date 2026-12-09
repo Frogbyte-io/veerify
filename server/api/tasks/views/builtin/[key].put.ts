@@ -8,8 +8,8 @@
  *       Saves the config of a built-in view of the active workspace (`my` or `all`): for the caller only
  *       (`target: me`, anyone in the workspace) or as the workspace default everyone sees unless they adjusted it
  *       themselves (`target: workspace`, workspace owners and admins; 403 otherwise). The config is canonicalised;
- *       label ids that are not labels of the workspace are dropped. A project filter must name a project of the
- *       workspace the caller can open, and a workspace default cannot be filtered to one project (400). Requires
+ *       label ids of projects you cannot open with Tasks on are dropped. A project filter must name a project of the
+ *       workspace the caller can open with Tasks on, and a workspace default cannot be filtered to one project (400). Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: saveBuiltinTaskView
  *     security:
@@ -39,6 +39,10 @@
  *                     type: object
  *                     additionalProperties: { type: string, maxLength: 2000 }
  *                     description: "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels (ids, comma separated, or none), type, priority, due, epic"
+ *                   properties:
+ *                     type: array
+ *                     maxItems: 20
+ *                     items: { type: string, enum: [key, type, status, priority, updatedAt, epic, assignees] }
  *                   timeline:
  *                     type: object
  *                     properties:

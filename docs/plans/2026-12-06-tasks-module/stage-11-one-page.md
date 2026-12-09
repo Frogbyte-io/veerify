@@ -125,9 +125,9 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
 - **Shown** only in Tasks: the page's project filter and sidebar shortcuts, New task, Move, the Assign flow, the task
   page's project chip, `/tasks/settings?project=<id>` (key, Done retention, labels; no GitHub tab) and
   `/tasks/epics?project=<id>`.
-- **"Tasks anywhere"** (whether the sidebar shows Tasks): unchanged rule; `GET /api/tasks/mine` lists No project
-  among the projects with Tasks on once it exists. It is created only on first use (a task created in or moved to
-  it), so it never turns Tasks on by itself.
+- **"Tasks anywhere"** (whether the sidebar shows Tasks): No project counts only while it holds a live task
+  (`workspaceProjectsWithTasks`), although its row has `tasksEnabled: true` so Tasks can open it. It is created only
+  on first use, and an empty one never turns Tasks on by itself.
 
 ### One kind of view
 
@@ -167,7 +167,7 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
     question 1.
   - My tasks opens by default. Built-ins cannot be renamed, shared or deleted.
 - **Migration of saved views** (custom SQL migration through `yarn db:generate --custom`, then the generated one that
-  drops `scope`; a pure TS twin `migrateLegacyViewConfig(scope, projectId, config)` in `lib/task-views.ts` is
+  drops `scope`; a pure TS twin `migrateLegacyViewConfig(scope, projectId, config)` in `lib/task-view-config.ts` is
   unit-tested against the same table of cases, and an integration test runs the SQL on seeded legacy rows):
 
   | Old scope | `project`                        | `assignee`                             | `status`                    | Rest                                                                |
@@ -359,9 +359,9 @@ without a scope; `BUILTIN_VIEWS` with the code defaults; `migrateLegacyViewConfi
 
 ### Task 2: Built-in views
 
-**Files:** `server/database/schema/tasks.ts` (`taskViewBuiltin`), migration, `server/services/tasks/views.ts`
-(`builtinView(userId, orgId, key)`, `saveBuiltinView(actor, orgId, key, config, target: 'me' | 'workspace')`,
-`resetBuiltinView`), routes `server/api/tasks/views/builtin/[key].put.ts` (`{ config, target }`),
+**Files:** `server/database/schema/tasks.ts` (`taskViewBuiltin`), migration, `server/services/tasks/builtin-views.ts`
+(`listBuiltinViews(userId, orgId)`, `saveBuiltinView(userId, orgId, key, config, target: 'me' | 'workspace')`,
+`resetBuiltinView(userId, orgId, key, target)`), routes `server/api/tasks/views/builtin/[key].put.ts` (`{ config, target }`),
 `[key].delete.ts` (`?target=me|workspace`), tests `tests/integration/task-views-builtin.test.ts`.
 
 - [ ] Tests: effective config precedence (user → workspace → code); a member saves and resets their own; a member's

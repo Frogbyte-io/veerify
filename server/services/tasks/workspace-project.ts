@@ -48,7 +48,8 @@ export async function getWorkspaceProject(organizationId: string): Promise<Proje
 /**
  * The workspace's No project, created with its default product and task settings (key `TEAM`, or the next free one)
  * when it does not exist yet. Concurrent first uses create one row: a per-workspace advisory lock, then the partial
- * unique index as a backstop. The actor must be a member of the workspace (checked under locks; 403 otherwise).
+ * unique index as a backstop. Creating it needs the actor to still be a member (checked under locks; 403 otherwise);
+ * an existing one is returned as is, so callers check membership first (the routes do).
  */
 export async function ensureWorkspaceProject(organizationId: string, actorUserId: string): Promise<ProjectRow> {
   const existing = await getWorkspaceProject(organizationId)

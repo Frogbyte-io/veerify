@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, isNull, or } from 'drizzle-orm'
+import { isModuleEnabled } from '~/lib/modules'
 import { db } from '~/server/database/drizzle'
 import { member, organization, user } from '~/server/database/schema/auth'
 import { taskViewBuiltin } from '~/server/database/schema/tasks'
@@ -123,8 +124,9 @@ async function requireLockedTargetRights(tx: Tx, userId: string, organizationId:
 }
 
 /**
- * The config as stored: canonical; a workspace default has no single-project filter; a project filter must be a project of this workspace that the caller can open
- * (400 otherwise, so a default never points elsewhere); label ids that are not labels of this workspace are dropped.
+ * The config as stored: canonical; a workspace default has no single-project filter; a project filter must be a
+ * project of this workspace that the caller can open with Tasks on (400 otherwise, so a view never points at
+ * something the list would leave out); label ids of projects the caller cannot open with Tasks on are dropped.
  */
 async function storedConfig(
   userId: string,
@@ -140,8 +142,13 @@ async function storedConfig(
   }
   if (isProjectIdFilter(projectFilter)) {
     const proj = await getProjectById(projectFilter)
-    if (!proj || proj.organizationId !== organizationId || !(await resolveProjectRole(proj, userId))) {
-      refuse(400, 'The project filter names a project you cannot open in this workspace')
+    if (
+      !proj ||
+      proj.organizationId !== organizationId ||
+      !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled') ||
+      !(await resolveProjectRole(proj, userId))
+    ) {
+      refuse(400, 'The project filter names a project you cannot open with Tasks on in this workspace')
     }
   }
   const ids = splitViewSet(config.filters.labels)

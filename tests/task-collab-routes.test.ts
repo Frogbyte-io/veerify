@@ -90,7 +90,8 @@ vi.mock('~/server/utils/task-realtime', () => ({
   notifyTaskMentioned: mocks.notifyTaskMentioned,
   notifyTaskFollowers: mocks.notifyTaskFollowers,
   publishTasksChanged: mocks.publishTasksChanged,
-  // The real fan-out, over the mocked notifiers (the route calls this one helper after an update).
+  // Mirrors the production helper's fan-out over the mocked notifiers (the route calls this one helper after an
+  // update); the helper itself is covered by tests/integration/task-assignee-delta.test.ts.
   notifyAfterTaskUpdate: async (params: {
     task: { status: string }
     projectId: string

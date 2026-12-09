@@ -35,6 +35,15 @@ export async function resolveTaskListScope(
   const projects = (await listAccessibleProjects(organizationId, userId, { includeWorkspace: true })).filter((p) =>
     isModuleEnabled(p.settings as Record<string, unknown> | null, 'tasksEnabled')
   )
+  return narrowTaskListScope(projects, userId, projectFilter)
+}
+
+/** `resolveTaskListScope` over projects already listed (the caller's, with Tasks on): no query of its own. */
+export function narrowTaskListScope(
+  projects: TaskListProject[],
+  userId: string,
+  projectFilter: string | undefined
+): TaskListScope {
   const workspaceProject = projects.find((p) => p.kind === 'workspace') ?? null
   const all = projects.map((p) => p.id)
   if (!projectFilter) return { projects, workspaceProject, projectIds: all, personalOwnerId: userId }

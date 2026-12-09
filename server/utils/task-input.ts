@@ -10,7 +10,14 @@ import {
   VIEW_PROPERTIES,
   VIEW_SORTS,
 } from '~/lib/task-view-config'
-import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
+import {
+  EPIC_STATUSES,
+  TASK_LINK_KINDS,
+  TASK_MOVE_ASSIGNEES_MAX,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  TASK_TYPES,
+} from '~/lib/tasks'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -247,7 +254,7 @@ export const transferTaskSchema = z.object({
   // Assign these people right after a move into a project, in the same transaction (Stage 11).
   assigneeIds: z
     .array(z.string().min(1))
-    .max(10)
+    .max(TASK_MOVE_ASSIGNEES_MAX)
     .refine((ids) => new Set(ids).size === ids.length, 'Assignees must be unique')
     .optional(),
 })

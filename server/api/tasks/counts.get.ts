@@ -37,7 +37,7 @@ import { getTaskView } from '~/server/services/tasks/views'
 import { requireAuthWithOrganization } from '~/server/utils/project-context'
 import { createSuccessResponse } from '~/server/utils/response'
 import { taskCountsQuerySchema } from '~/server/utils/task-input'
-import { resolveTaskListScope } from '~/server/utils/task-list-scope'
+import { narrowTaskListScope, resolveTaskListScope } from '~/server/utils/task-list-scope'
 import { validateQuery } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
@@ -49,8 +49,14 @@ export default defineEventHandler(async (event) => {
   /** Open tasks a view shows (Done ones when it filters Done); 0 for a project the caller can no longer open. */
   async function countFor(config: TaskViewConfig): Promise<number> {
     const state = viewStateFromConfig(config)
-    const scope = await resolveTaskListScope(organizationId, userId, state.project || undefined).catch(() => null)
-    if (!scope) return 0
+    let scope
+    try {
+      // The projects were listed once for the request; narrowing only refuses (403) a project not among them.
+      scope = narrowTaskListScope(all.projects, userId, state.project || undefined)
+    } catch (error) {
+      if ((error as { statusCode?: number })?.statusCode === 403) return 0
+      throw error
+    }
     const status = state.status || 'open'
     const filters: AcrossFilters = {
       assignee: state.assignee || undefined,
@@ -75,13 +81,17 @@ export default defineEventHandler(async (event) => {
   }
 
   const views: Record<string, number> = {}
-  for (const view of await listBuiltinViews(userId, organizationId)) views[view.key] = await countFor(view.config)
-  for (const id of query.views) {
-    // The same visibility rules as opening the view; another workspace's views are not counted here.
-    const view = await getTaskView(userId, id)
-    if (!view || view.organizationId !== organizationId) continue
-    views[id] = await countFor(view.config)
-  }
+  const builtins = await listBuiltinViews(userId, organizationId)
+  const counted = await Promise.all([
+    ...builtins.map(async (view) => [view.key, await countFor(view.config)] as const),
+    ...query.views.map(async (id) => {
+      // The same visibility rules as opening the view; another workspace's views are not counted here.
+      const view = await getTaskView(userId, id)
+      if (!view || view.organizationId !== organizationId) return null
+      return [id, await countFor(view.config)] as const
+    }),
+  ])
+  for (const entry of counted) if (entry) views[entry[0]] = entry[1]
   const projects = await countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId })
   for (const id of [...all.projectIds, 'personal']) projects[id] ??= 0
   return createSuccessResponse({ views, projects })

@@ -113,7 +113,7 @@ describe('the Tasks page list (real Postgres)', () => {
     await createPersonalTask(annId, { title: 'Ann private' })
     await createTask({ id: foreignId, organizationId: f.otherOrgId, name: 'Foreign' }, f.outsiderId, {
       title: 'Other workspace',
-    }).catch(() => undefined)
+    })
     // A task in a project with Tasks off stays out of every list.
     await db.insert(task).values({
       id: randomUUID(),
@@ -137,6 +137,11 @@ describe('the Tasks page list (real Postgres)', () => {
     expect(sorted(await titles(annId, undefined, { openness: 'open' }))).toEqual(
       sorted(['Fix login bug', 'Polish header', 'Order office chairs', 'Team day', 'Ann private'])
     )
+  })
+
+  it("another workspace's tasks never show, even to someone who owns this one", async () => {
+    expect(await titles(f.ownerId, undefined, {})).not.toContain('Other workspace')
+    expect(await titles(f.ownerId, undefined, { assignee: 'none' })).not.toContain('Other workspace')
   })
 
   it('My tasks: assigned to me plus my personal tasks', async () => {

@@ -9,10 +9,12 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
-// The locked path stores the notification only for someone who can still open the project ('gone' cannot).
+// The locked path (its access check is covered by tests/integration/task-11a-access-races.test.ts) is mocked here:
+// these tests only check what is handed to it.
+const lockedCalls: Array<{ projectId: string; userId: string }> = []
 vi.mock('~/server/services/tasks/locked-notification', () => ({
-  notifyProjectMemberLocked: async (_projectId: string, { userId, ...params }: { userId: string }) => {
-    if (userId === 'gone') return false
+  notifyProjectMemberLocked: async (projectId: string, { userId, ...params }: { userId: string }) => {
+    lockedCalls.push({ projectId, userId })
     await mocks.notifyUser(userId, params)
     return true
   },
@@ -35,6 +37,7 @@ const task = { id: 't3', key: 'VEER-3', title: 'Fix the login page' } as never
 const actor = { id: 'u-actor', name: 'Mara' }
 
 beforeEach(() => {
+  lockedCalls.length = 0
   mocks.notifyUser.mockReset()
   mocks.notifyUser.mockResolvedValue(null)
   mocks.publishRealtime.mockReset()
@@ -67,10 +70,12 @@ describe('notifyTaskAssigned', () => {
     expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ link: '/tasks/VEER-3' }))
   })
 
-  it('skips someone who lost access to the project since the write', async () => {
-    await notifyTaskAssigned({ task, projectId: 'p1', assigneeIds: ['gone', 'u1'], actor })
-    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
-    expect(mocks.notifyUser).toHaveBeenCalledWith('u1', expect.anything())
+  it('hands each other assignee and the project to the locked path, which checks access', async () => {
+    await notifyTaskAssigned({ task, projectId: 'p1', assigneeIds: ['u2', 'u-actor', 'u1'], actor })
+    expect(lockedCalls).toEqual([
+      { projectId: 'p1', userId: 'u2' },
+      { projectId: 'p1', userId: 'u1' },
+    ])
   })
 
   it('does not reject when notifying throws', async () => {

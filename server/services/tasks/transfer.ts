@@ -72,9 +72,6 @@ async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, u
 /** Assignees a task may have at once (as on create and update). */
 const ASSIGNEES_MAX = 20
 
-/** People a move may assign at once. */
-export const MOVE_ASSIGNEES_MAX = 10
-
 /**
  * Assigns people to a task that has just moved into `targetId`, inside the move's transaction (Stage 11: moving a
  * personal task to someone on the People board). Every one must be able to open the target (400 otherwise, and the
