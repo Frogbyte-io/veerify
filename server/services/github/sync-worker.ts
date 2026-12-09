@@ -20,7 +20,16 @@ import {
 } from './outbox'
 import './quota'
 import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
-import { createIssueForOp, pushIssue, setSyncError, syncComment, type OpOutcome } from './sync-outbound'
+import {
+  createIssueForOp,
+  DONE,
+  ONE_WAY_CREATE_MESSAGE,
+  OneWayError,
+  pushIssue,
+  setSyncError,
+  syncComment,
+  type OpOutcome,
+} from './sync-outbound'
 
 /**
  * The GitHub sync worker (Stage 07B): claims due `github_sync_op` rows (`for update skip locked` with a lease, so
@@ -109,6 +118,14 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
   } catch (error) {
     // Another worker holds it now: it sends and finishes the op; this one leaves it alone.
     if (error instanceof LeaseLostError) return 'failed'
+    // Switched to GitHub → Veerify only while the op ran (07C): nothing more is written, the op ends.
+    if (error instanceof OneWayError) {
+      if (showsOnTask(op)) {
+        await setSyncError(op.taskId, op.kind === 'issue_create' ? ONE_WAY_CREATE_MESSAGE : null, source)
+      }
+      await finishOp(op)
+      return DONE
+    }
     const { message, status } = failureMessage(error)
     if (error instanceof GithubApiError && error.status === 422) {
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).

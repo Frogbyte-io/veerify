@@ -240,6 +240,49 @@ export async function verifyRepository(
   return { repository: { id: found.id, full_name: found.full_name, visibility } }
 }
 
+/**
+ * Thrown right before a write to GitHub when the link's repository was switched to GitHub → Veerify only (07C) after the
+ * op started: the write is not sent and the op ends (`sync-worker.ts`).
+ */
+export class OneWayError extends Error {
+  constructor() {
+    super('The repository syncs GitHub → Veerify only')
+    this.name = 'OneWayError'
+  }
+}
+
+export const ONE_WAY_CREATE_MESSAGE =
+  'Not created: this repository syncs GitHub → Veerify only. Switch it back to two-way to create the issue.'
+
+/**
+ * The write boundary's check (with the lease): the link's connection still syncs both ways. Read right before every
+ * single write, so a direction saved while the op was reading GitHub stops it before its next write.
+ */
+async function assertTwoWay(link: TaskGithubIssueRow): Promise<void> {
+  if (!link.installationRowId) return
+  const [row] = await db
+    .select({ syncDirection: githubRepoConnection.syncDirection })
+    .from(task)
+    .innerJoin(
+      githubRepoConnection,
+      and(
+        eq(githubRepoConnection.projectId, task.projectId),
+        eq(githubRepoConnection.repoId, link.repoId),
+        eq(githubRepoConnection.installationRowId, link.installationRowId)
+      )
+    )
+    .where(eq(task.id, link.taskId))
+  if (row && !writesToGithub(row)) throw new OneWayError()
+}
+
+/** Renews the op's lease and checks the direction: what runs right before every write to GitHub. */
+function beforeWriteOf(op: SyncOpRow, link: TaskGithubIssueRow) {
+  return async () => {
+    await holdLease(op)
+    await assertTwoWay(link)
+  }
+}
+
 /** Whether a failure with a person's token should be tried once more with the installation token. */
 function retryAsInstallation(error: unknown): boolean {
   return (
@@ -268,7 +311,7 @@ export async function withWriteAuth<T>(
     config,
     auth: auth.auth,
     quotaKey: auth.as === 'installation' ? link.installationRowId! : undefined,
-    beforeWrite: () => holdLease(op),
+    beforeWrite: beforeWriteOf(op, link),
   })
   try {
     return await write(ctx(first), first.as)
@@ -332,7 +375,7 @@ async function ensureLabel(config: GithubAppConfig, op: SyncOpRow, link: TaskGit
   const key = `${link.repoId}:${name.toLowerCase()}`
   const seen = knownLabels.get(key)
   if (seen && seen > Date.now()) return
-  const ctx = { ...(await readContext(config, link)), beforeWrite: () => holdLease(op) }
+  const ctx = { ...(await readContext(config, link)), beforeWrite: beforeWriteOf(op, link) }
   if (!(await labelExists(ctx, link.repoId, name))) {
     await createLabel(ctx, link.repoId, name, LABEL_COLORS[name] ?? 'ededed')
   }
@@ -820,11 +863,7 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   if (sync.oneWay) {
     // Asked for just before the repository was switched to one-way: switching back queues the create again.
-    return {
-      kind: 'refused',
-      message:
-        'Not created: this repository syncs GitHub → Veerify only. Switch it back to two-way to create the issue.',
-    }
+    return { kind: 'refused', message: ONE_WAY_CREATE_MESSAGE }
   }
   const { link } = sync
   const verified = await verifyRepository(config, sync)

@@ -246,6 +246,48 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(repo.issues.get(issue.number)!.title).toBe('GitHub title')
   })
 
+  it('R1: a direction saved while the worker reads GitHub stops its write', async () => {
+    const { taskId, issue } = await linkedTask()
+    await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Pushed?' })
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues/${issue.number}`,
+      () => setDirection('from_github')
+    )
+    await runWorker()
+    expect(github.writes()).toHaveLength(0)
+    expect(repo.issues.get(issue.number)!.title).toBe(issue.title)
+    expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).toHaveLength(0)
+  })
+
+  it('R3: comments written in one-way, or queued before it, are never sent after switching back', async () => {
+    const { taskId } = await linkedTask()
+    // Queued while two-way, then the repository turns one-way and back before the worker runs.
+    await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Queued before' })
+    await setDirection('from_github')
+    await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Written while one-way' })
+    expect(
+      (await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).map((op) => op.kind)
+    ).not.toContain('comment_push')
+    await setDirection('both')
+    await runWorker()
+    await runWorker()
+    expect(github.writes().filter((call) => call.path.includes('/comments'))).toHaveLength(0)
+  })
+
+  it('R7: an unknown priority label still takes the repository’s default', async () => {
+    await updateConnection(proj(), fx.ownerId, connectionId, { defaultPriority: 'high' })
+    const fake = github.addIssue(repo, {
+      title: 'Legacy priority',
+      labels: [{ name: 'priority:legacy' }],
+      assignees: [{ ...gh.member, avatar_url: null }],
+    })
+    await deliver('issues', { action: 'opened', issue: fake })
+    const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, fake.node_id))
+    const [row] = await db.select().from(task).where(eq(task.id, link!.taskId))
+    expect(row!.priority).toBe('high')
+    expect(link!.snapPriorityLabel).toBe('none')
+  })
+
   it('one-way: Create GitHub issue is refused', async () => {
     await setDirection('from_github')
     const created = await createTask(fx.proj, fx.ownerId, { title: 'No issue here' })

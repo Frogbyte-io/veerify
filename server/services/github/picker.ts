@@ -205,6 +205,11 @@ export async function listPickerIssues(
     raw = await fromGithub(() => listOpenIssuesForPicker(ctx, connection.repoId, input.page, assignee))
     hasMore = raw.length === PICKER_PAGE_SIZE
   }
+  // Read again after the issues: content listed after a change to private (or after an admin disconnected the
+  // repository or withdrew sharing meanwhile) is never shown without the confirmation.
+  const current = await usableConnection(input.project, input.connectionId)
+  const after = await fromGithub(() => currentRepository(ctx, current))
+  if (after.id !== repository.id) fail(409, ErrorCode.CONFLICT, 'The repository changed on GitHub. Please try again.')
   const issues = raw.filter((item) => !item.pull_request && item.state !== 'closed')
   return {
     repository: { connectionId: connection.id, fullName: repository.full_name },
@@ -324,7 +329,7 @@ async function describeIssues(
 export type PickerImportOutcome =
   | { outcome: 'imported'; task: { id: string; key: string } }
   | { outcome: 'already_linked'; task: { key: string } | null }
-  | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' }
+  | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' | 'no_access' }
 
 export type PickerImportResult = { number: number } & PickerImportOutcome
 

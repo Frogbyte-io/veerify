@@ -26,10 +26,11 @@ import { isModuleEnabled } from '~/lib/modules'
 import { importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
-import { formatTaskKey, positionBetween, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
+import { formatTaskKey, positionBetween, TASK_PRIORITIES, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
 import { announceFeedbackStatusChange } from '~/server/utils/feedback-status'
 import { createLogger } from '~/server/utils/logger'
 import { notifyUser } from '~/server/utils/notifications'
+import { filterProjectAccess } from '~/server/utils/project-access'
 import {
   notifyTaskAssigned,
   notifyTaskFollowers,
@@ -1249,7 +1250,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
 export type PickedImportOutcome =
   | { outcome: 'imported'; taskId: string; key: string }
   | { outcome: 'already_linked'; taskId: string | null }
-  | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' }
+  | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' | 'no_access' }
 
 /**
  * The pick-and-import page (07C): a project member imports an issue they picked. `ctx.payload` carries the issue and
@@ -1273,6 +1274,8 @@ export async function importPickedIssue(
   if (!issue || !repo || issue.pull_request) return { outcome: 'not_found' }
   if (ctx.installation.suspendedAt) return { outcome: 'not_syncing' }
   const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
+  // The caller may have lost the project while GitHub was read: nothing is looked up or created for them then.
+  if (!(await filterProjectAccess(input.projectId, [input.user.id], tx)).length) return { outcome: 'no_access' }
   publishProjectsAfter(
     ctx,
     await applyDeliveredVisibility(
@@ -1374,7 +1377,9 @@ export async function createTaskFromIssue(
   const type = remote.type ?? defaults.type
   // GitHub has no "none" label: an issue without a `priority:*` label reads as none. The default priority is the
   // task's own (the snapshot keeps GitHub's none), so a two-way sync adds its label to the issue.
-  const hasPriorityLabel = labelNames(issue).some((label) => prefixed(label, 'priority') !== null)
+  const hasPriorityLabel = labelNames(issue).some((label) =>
+    (TASK_PRIORITIES as readonly string[]).includes(prefixed(label, 'priority') ?? '')
+  )
   const priority = hasPriorityLabel ? (remote.priority ?? defaults.priority) : defaults.priority
   const description = await toVeerifyMarkdown(tx, projectId, remote.description)
   const now = new Date()

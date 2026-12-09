@@ -277,6 +277,34 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     expect(row!.contentSharedAt).toBeNull()
   })
 
+  it('R2: a repository made private while its issues are listed shows nothing', async () => {
+    github.addIssue(repo, { title: 'Turning secret' })
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues`,
+      () => {
+        repo.visibility = 'private'
+      }
+    )
+    await expect(list({})).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  it('R4: a caller who loses the project while GitHub is read imports nothing', async () => {
+    const issue = github.addIssue(repo, { title: 'Access goes' })
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues/${issue.number}`,
+      async () => {
+        await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, fx.proj.id))
+      }
+    )
+    try {
+      const [result] = await importNumbers([issue.number])
+      expect(result).toMatchObject({ outcome: 'no_access' })
+      expect(await linkOf(issue.node_id)).toBeUndefined()
+    } finally {
+      await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, fx.proj.id))
+    }
+  })
+
   it('a connection of another project, or a lost one, cannot be used', async () => {
     await expect(
       listPickerIssues(config, {

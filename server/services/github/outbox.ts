@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
+import { githubRepoConnection, githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
+import { task } from '~/server/database/schema/tasks'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Executor = Tx | typeof db
@@ -114,6 +115,8 @@ export async function enqueueCommentSync(
     .where(eq(taskGithubIssue.taskId, input.taskId))
   // A comment written while the issue is still being created goes out once it exists (the create queues a push).
   if (!link || link.state === 'broken') return false
+  // A repository synced GitHub → Veerify only (07C): comments stay in Veerify, also after switching back.
+  if (!(await linkWritesToGithub(tx, input.taskId))) return false
   await enqueueSyncOp(tx, {
     kind: input.remove ? 'comment_delete' : 'comment_push',
     taskId: input.taskId,
@@ -122,6 +125,27 @@ export async function enqueueCommentSync(
     delayMs: link.state === 'pending_create' ? 60_000 : 0,
   })
   return true
+}
+
+/**
+ * Whether Veerify writes to the GitHub repository of the task's issue link: its connection in the task's project
+ * syncs both ways (07C). No link or no connection: true (the worker's own checks pause or end such ops).
+ */
+export async function linkWritesToGithub(executor: Executor, taskId: string): Promise<boolean> {
+  const [row] = await executor
+    .select({ syncDirection: githubRepoConnection.syncDirection })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(
+      githubRepoConnection,
+      and(
+        eq(githubRepoConnection.projectId, task.projectId),
+        eq(githubRepoConnection.repoId, taskGithubIssue.repoId),
+        eq(githubRepoConnection.installationRowId, taskGithubIssue.installationRowId)
+      )
+    )
+    .where(eq(taskGithubIssue.taskId, taskId))
+  return !row || row.syncDirection !== 'from_github'
 }
 
 /** How long a task page's look at its issue counts as fresh. */

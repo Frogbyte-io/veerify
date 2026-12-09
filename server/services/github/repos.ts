@@ -8,6 +8,7 @@ import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
   githubRepoConnection,
+  githubSyncOp,
   taskGithubIssue,
   type GithubInstallationRow,
   type GithubRepoConnectionRow,
@@ -460,6 +461,8 @@ export async function updateConnection(
       .returning()
     if (changes.syncDirection === 'both' && syncDirectionOf(connection) !== 'both') {
       await resumeTwoWay(tx, connection)
+    } else if (changes.syncDirection === 'from_github' && syncDirectionOf(connection) !== 'from_github') {
+      await dropQueuedCommentWrites(tx, connection)
     }
     const [repoDefault] = row.isDefault
       ? [row]
@@ -493,6 +496,27 @@ async function resumeTwoWay(tx: Tx, connection: GithubRepoConnectionRow) {
       taskId: link.taskId,
     })
   }
+}
+
+/**
+ * Into one-way (07C): comment writes still queued for the project's links of the repository are dropped, so they are
+ * never sent, also if it switches back before the worker runs. (Field pushes are dropped by the worker; what still
+ * differs is pushed after switching back, as the dialog says.)
+ */
+async function dropQueuedCommentWrites(tx: Tx, connection: GithubRepoConnectionRow) {
+  await tx.delete(githubSyncOp).where(
+    and(
+      inArray(githubSyncOp.kind, ['comment_push', 'comment_delete']),
+      inArray(
+        githubSyncOp.taskId,
+        tx
+          .select({ id: taskGithubIssue.taskId })
+          .from(taskGithubIssue)
+          .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+          .where(and(eq(task.projectId, connection.projectId), eq(taskGithubIssue.repoId, connection.repoId)))
+      )
+    )
+  )
 }
 
 /**

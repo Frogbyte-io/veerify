@@ -32,6 +32,7 @@
             id="task-github-import-repo"
             v-model="connectionId"
             :class="selectClass"
+            :disabled="importing"
             data-testid="task-github-import-repo"
           >
             <option v-for="connection in usable" :key="connection.id" :value="connection.id">
@@ -92,16 +93,21 @@
         class="py-8 text-center text-sm text-muted-foreground"
         data-testid="task-github-import-empty"
       >
-        No open issues
-        {{
-          query
-            ? 'match the search'
-            : filter === 'mine'
-              ? 'are assigned to you'
-              : filter === 'unassigned'
-                ? 'are unassigned'
-                : 'in this repository'
-        }}.
+        <template v-if="hasMore"
+          >No issues on this page (pull requests are left out). Load more to keep looking.</template
+        >
+        <template v-else>
+          No open issues
+          {{
+            query
+              ? 'match the search'
+              : filter === 'mine'
+                ? 'are assigned to you'
+                : filter === 'unassigned'
+                  ? 'are unassigned'
+                  : 'in this repository'
+          }}.
+        </template>
       </p>
 
       <ul v-else class="divide-y rounded-md border" aria-label="Open issues">
@@ -117,7 +123,7 @@
             type="checkbox"
             class="mt-1 h-4 w-4 shrink-0 accent-primary"
             :value="issue.number"
-            :disabled="importing"
+            :disabled="importing || (atLimit && !selected.includes(issue.number))"
             :aria-label="`Import #${issue.number} ${issue.title}`"
             :data-testid="`task-github-import-pick-${issue.number}`"
           />
@@ -163,7 +169,7 @@
 
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Button
-          v-if="hasMore && issues.length"
+          v-if="hasMore"
           variant="outline"
           size="sm"
           :disabled="loading"
@@ -176,7 +182,7 @@
         <span v-else />
         <div class="flex items-center gap-3">
           <span class="text-sm text-muted-foreground" aria-live="polite" data-testid="task-github-import-count">
-            {{ selected.length }} selected
+            {{ atLimit ? `${selected.length} selected (the most at once)` : `${selected.length} selected` }}
           </span>
           <Button
             :disabled="!selected.length || importing"
@@ -199,7 +205,10 @@ import { apiErrorMessage } from '~/lib/api-error'
 const SELECT_CLASS =
   'mt-1 flex h-8 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
 
+const IMPORT_MAX = 50
+
 const OUTCOME_TEXT = {
+  no_access: 'you can no longer open this project',
   already_linked: 'already a task',
   routed_elsewhere: 'belongs to another project',
   closed: 'closed on GitHub',
@@ -238,6 +247,8 @@ export default {
       selected: [],
       importing: false,
       request: 0,
+      /** Bumped whenever another listing is shown (repository, filter, search, project): late answers leave it alone. */
+      view: 0,
       selectClass: SELECT_CLASS,
       filters: [
         { value: 'all', label: 'All' },
@@ -251,6 +262,10 @@ export default {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
     },
     /** Connections the picker can read: reachable, and allowed to share their issues with the project. */
+    /** The import route takes at most this many issues at once. */
+    atLimit() {
+      return this.selected.length >= IMPORT_MAX
+    },
     usable() {
       return this.connections.filter((connection) => !connection.accessLost && connection.contentShared)
     },
@@ -296,6 +311,7 @@ export default {
       this.reload()
     },
     reload() {
+      this.view++
       this.issues = []
       this.selected = []
       this.page = 1
@@ -335,9 +351,12 @@ export default {
     async importSelected() {
       if (!this.selected.length || this.importing) return
       const numbers = [...this.selected]
+      // The listing this import was made from: its answer only changes that listing.
+      const view = this.view
+      const api = this.api
       this.importing = true
       try {
-        const response = await $fetch(`${this.api}/issues/import`, {
+        const response = await $fetch(`${api}/issues/import`, {
           method: 'POST',
           body: { connectionId: this.connectionId, numbers },
         })
@@ -354,6 +373,7 @@ export default {
         for (const result of others) {
           toast.error(`#${result.number} was not imported: ${OUTCOME_TEXT[result.outcome] || result.outcome}`)
         }
+        if (view !== this.view || api !== this.api) return
         // Imported issues leave the list; the others show why on the next load.
         const done = new Set(imported.map((result) => result.number))
         this.issues = this.issues.filter((issue) => !done.has(issue.number))
