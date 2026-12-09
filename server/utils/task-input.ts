@@ -72,8 +72,8 @@ function labelsOneWay(
     ctx.addIssue({ code: 'custom', path: ['labelIds'], message: 'Send labelIds, or addLabelIds / removeLabelIds' })
   }
   const added = Array.isArray(value.addLabelIds) ? value.addLabelIds : []
-  const removed = Array.isArray(value.removeLabelIds) ? value.removeLabelIds : []
-  if (added.some((id) => removed.includes(id))) {
+  const removed = new Set(Array.isArray(value.removeLabelIds) ? value.removeLabelIds : [])
+  if (added.some((id) => removed.has(id))) {
     ctx.addIssue({ code: 'custom', path: ['removeLabelIds'], message: 'A label cannot be added and removed at once' })
   }
 }
