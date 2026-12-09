@@ -568,8 +568,15 @@ const taskActionsMixin = {
         if (epoch === this.taskWriteEpoch && response?.data) this.taskActionsReplace([response.data])
       } catch (err) {
         if (epoch !== this.taskWriteEpoch) return
-        this.taskActionsReplace([before])
-        toast.error(apiErrorMessage(err, 'Could not move the task'))
+        const status = apiErrorStatus(err) || 0
+        if (status >= 400 && status < 500) {
+          // Refused: nothing changed, the card goes back.
+          this.taskActionsReplace([before])
+          toast.error(apiErrorMessage(err, 'Could not move the task'))
+        } else {
+          // No usable answer: the move may have landed; the card stays locked until its saved state is read back.
+          this.markUncertain([before])
+        }
       } finally {
         this.releaseTasks(claimed, epoch)
         if (epoch === this.taskWriteEpoch) this.taskActionsEnd()
