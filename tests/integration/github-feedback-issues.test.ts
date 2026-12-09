@@ -606,6 +606,34 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       }
     })
 
+    it('a task-backed create whose repository is disconnected right before its POST forgets its attempt', async () => {
+      const row = await post('Disconnected before send')
+      const filed = (await file(row, 'task_and_issue')) as { taskId: string }
+      // Its labels exist already, so nothing is written (or checked) before the attempt is reserved; the disconnect
+      // lands while they are read, before the reservation, and is first seen by the check right before the POST.
+      for (const name of ['type:task', 'type:bug', 'type:story']) repo.labels.add(name)
+      clearLabelCache()
+      github.beforeAnswer(
+        (call) => call.method === 'GET' && call.path.includes('/labels/'),
+        async () => {
+          await db
+            .update(githubRepoConnection)
+            .set({ repoId: repoId + 999 })
+            .where(eq(githubRepoConnection.id, conn.two))
+        }
+      )
+      try {
+        await runWorker()
+        expect(github.writes().filter((call) => call.method === 'POST' && call.path.endsWith('/issues'))).toHaveLength(
+          0
+        )
+        const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, filed.taskId))
+        expect(link).toMatchObject({ state: 'pending_create', createAttemptAt: null, createAttemptId: null })
+      } finally {
+        await db.update(githubRepoConnection).set({ repoId }).where(eq(githubRepoConnection.id, conn.two))
+      }
+    })
+
     it('an old-integration issue is recorded on the App only on the move’s own repository', async () => {
       const row = await post('Legacy in flight')
       const legacyId = randomUUID()

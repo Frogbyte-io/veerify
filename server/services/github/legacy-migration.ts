@@ -202,6 +202,10 @@ export async function migrateLegacyGithubIntegration(
     .select()
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.repoId)))
+  // A rerun after the cutover only moves late links: a repository an admin disconnected since stays disconnected.
+  if (!connection && previous?.status === 'migrated') {
+    return result('migrated', null, previous.linked, previous.missing)
+  }
   if (!connection) {
     try {
       const made = await connectRepository(config, {
@@ -276,13 +280,18 @@ export async function migrateLegacyGithubIntegration(
     const wasMigrated = (current.settings?.appMigration as MigrationRecord | undefined)?.status === 'migrated'
     const autoCreate = wasMigrated ? false : current.autoCreateIssues && current.syncEnabled
     // The App takes over: a settings row an admin left at `off` (or none) files "issue only" now. A project already
-    // filing on the App keeps its choice.
-    const [settings] = await tx
-      .select()
-      .from(feedbackGithubSettings)
-      .where(eq(feedbackGithubSettings.projectId, projectId))
-      .for('update')
-    if (!settings) {
+    // filing on the App keeps its choice. Only on the first cutover: a rerun (late links) never changes the settings an
+    // admin made since (filing turned off stays off).
+    const [settings] = wasMigrated
+      ? [undefined]
+      : await tx
+          .select()
+          .from(feedbackGithubSettings)
+          .where(eq(feedbackGithubSettings.projectId, projectId))
+          .for('update')
+    if (wasMigrated) {
+      // Nothing to change.
+    } else if (!settings) {
       await tx
         .insert(feedbackGithubSettings)
         .values({ projectId, mode: 'issue_only', connectionId: connection!.id, autoCreate })

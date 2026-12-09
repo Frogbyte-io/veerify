@@ -38,3 +38,27 @@ export async function persistGithubIntegrationAccessToken(
 
   return updated.length > 0
 }
+
+/**
+ * Whether the old integration row, as locked for a manual filing, is still the connection that was checked: same
+ * project and repository. One switched meanwhile never gets the post with the earlier owner/repo (07C2).
+ */
+export function isSameLegacyConnection(
+  locked: { projectId: string; owner: string; repo: string } | null | undefined,
+  checked: { projectId: string; owner: string; repo: string }
+): boolean {
+  return Boolean(
+    locked && locked.projectId === checked.projectId && locked.owner === checked.owner && locked.repo === checked.repo
+  )
+}
+
+/**
+ * Whether an old-integration create may have made an issue although no issue was read back: it was sent and then
+ * failed without an answer, or GitHub answered with a server error. A refusal (4xx) made nothing. Such a post is not
+ * filed on the App as well (07C2: never two issues for one post).
+ */
+export function legacyCreateMayExist(attempt: { sent: boolean; status?: number; threw?: boolean }): boolean {
+  if (!attempt.sent) return false
+  if (attempt.threw) return true
+  return attempt.status !== undefined && attempt.status >= 500
+}

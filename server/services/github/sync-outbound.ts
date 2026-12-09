@@ -967,8 +967,9 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
         assignees: [...logins.values()],
       })
     } catch (error) {
-      // Stopped before the POST (one-way, 07C2): this attempt sent nothing, so it is forgotten and may move.
-      if (error instanceof OneWayError) {
+      // Stopped before the POST (one-way, or the repository disconnected meanwhile): this attempt sent nothing, so it
+      // is forgotten and may move (a retry against another repository is not mistaken for an ambiguous send).
+      if (error instanceof OneWayError || error instanceof PausedError) {
         await db
           .update(taskGithubIssue)
           .set({ createAttemptAt: null, createAttemptBy: null, createAttemptId: null })

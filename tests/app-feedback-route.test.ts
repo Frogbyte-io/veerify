@@ -59,6 +59,11 @@ vi.mock('~/server/database/drizzle', () => ({
       },
     })),
     update: vi.fn(() => ({ set: () => ({ where: () => Promise.resolve() }) })),
+    // The post and its automatic filing run in one transaction (07C2); here the transaction is the same mock.
+    transaction: vi.fn(async (run: (tx: unknown) => unknown) => {
+      const { db } = await import('~/server/database/drizzle')
+      return run(db)
+    }),
   },
 }))
 

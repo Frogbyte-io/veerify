@@ -111,6 +111,7 @@ import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
 import { parseRepoFullName, buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
 import { claimFeedbackFiling, feedbackHasAppIssue } from '~/server/services/github/feedback-issues'
+import { isSameLegacyConnection } from '~/server/utils/github-integration'
 
 const createGitHubIssueSchema = z.object({
   feedbackId: z.string().min(1, 'Feedback ID is required'),
@@ -216,6 +217,18 @@ export default defineEventHandler(async (event) => {
       .from(githubIntegration)
       .where(eq(githubIntegration.id, integration.id))
       .for('share')
+    // The integration as locked must still be this project's connection to the repository checked above: one switched
+    // to another repository (or project) meanwhile never gets this post with the earlier owner/repo.
+    if (active && !isSameLegacyConnection(active, { projectId: project.id, owner, repo })) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(
+          ErrorCode.CONFLICT,
+          'The GitHub connection of this project changed meanwhile. Pick the repository again.'
+        ),
+      })
+    }
     const moved =
       (active?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
     if (!active?.accessToken || moved || (await feedbackHasAppIssue(selectedFeedback.id, project.id, tx))) {

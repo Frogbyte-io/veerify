@@ -71,6 +71,7 @@ import {
   type FiledFeedback,
 } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
+import { legacyCreateMayExist } from '~/server/utils/github-integration'
 
 const logger = createLogger('feedback')
 
@@ -218,6 +219,10 @@ export default defineEventHandler(async (event) => {
     html_url: string
     state: string
   } | null = null
+  // A create sent through the old integration whose outcome is unknown (no answer, or a server error): GitHub may have
+  // made the issue, so this post is not filed on the App as well (it can still be filed from the feedback list).
+  let legacyOutcomeUnknown = false
+  let legacySent = false
 
   if (integration?.autoCreateIssues && integration.syncEnabled && integration.accessToken) {
     const labels = buildIssueLabels({
@@ -230,6 +235,7 @@ export default defineEventHandler(async (event) => {
     try {
       await ensureGitHubLabels(integration.owner, integration.repo, labels, integration.accessToken)
 
+      legacySent = true
       const issueResponse = await fetch(
         `https://api.github.com/repos/${integration.owner}/${integration.repo}/issues`,
         {
@@ -248,6 +254,7 @@ export default defineEventHandler(async (event) => {
       )
 
       if (!issueResponse.ok) {
+        legacyOutcomeUnknown = legacyCreateMayExist({ sent: legacySent, status: issueResponse.status })
         const issueError = (await issueResponse.json().catch(() => null)) as { message?: string } | null
         logger.error('Failed to auto-create GitHub issue', {
           feedbackId,
@@ -262,6 +269,8 @@ export default defineEventHandler(async (event) => {
         }
       }
     } catch (error) {
+      // Sent but no answer (or a later step failed): the issue may exist on GitHub.
+      if (!createdIssue) legacyOutcomeUnknown = legacyCreateMayExist({ sent: legacySent, threw: true })
       logger.error('Auto-create GitHub issue failed', {
         feedbackId,
         projectId: body.projectId,
@@ -357,7 +366,7 @@ export default defineEventHandler(async (event) => {
         // Auto-create on the App, after any old-integration link (which it then sees: one issue per post), written with the post, sent by the worker after commit (never calls GitHub here).
         // Not after a successful old-integration create: that is this post's issue (and filing would take the
         // repository lock while this transaction holds the old row).
-        if (!createdIssue)
+        if (!createdIssue && !legacyOutcomeUnknown)
           filedOnGithub = await autoFileNewFeedback(tx, {
             project: proj,
             post: created,

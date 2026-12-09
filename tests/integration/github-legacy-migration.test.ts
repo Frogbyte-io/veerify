@@ -214,6 +214,31 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
         .where(inArray(feedbackGithubIssue.feedbackId, [a.id, b.id, c.id, d.id]))
     ).toHaveLength(2)
     expect(github.writes()).toHaveLength(0)
+
+    // After the cutover an admin turns filing off, then disconnects the repository: a later run (the missing link keeps
+    // it looking unfinished) changes neither.
+    await db
+      .update(feedbackGithubSettings)
+      .set({ mode: 'off', autoCreate: false })
+      .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+    const third = await migrateLegacyGithubIntegration(config, fx.proj.id)
+    expect(third).toMatchObject({ status: 'migrated' })
+    const [kept] = await db
+      .select()
+      .from(feedbackGithubSettings)
+      .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+    expect(kept).toMatchObject({ mode: 'off', autoCreate: false })
+    await db.delete(githubRepoConnection).where(eq(githubRepoConnection.projectId, fx.proj.id))
+    const fourth = await migrateLegacyGithubIntegration(config, fx.proj.id)
+    expect(fourth).toMatchObject({ status: 'migrated' })
+    expect(
+      await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.projectId, fx.proj.id))
+    ).toHaveLength(0)
+    const [stillOff] = await db
+      .select()
+      .from(feedbackGithubSettings)
+      .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+    expect(stillOff).toMatchObject({ mode: 'off' })
   })
 
   it('an unreachable repository is reported and keeps working on the old integration; a Tasks-off project migrates', async () => {
