@@ -1,0 +1,190 @@
+import { expect, test } from '@playwright/test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
+import type {
+  OAuthClientInformationMixed,
+  OAuthClientMetadata,
+  OAuthTokens,
+} from '@modelcontextprotocol/sdk/shared/auth.js'
+import { loginViaProgrammaticPage } from './helpers/auth'
+
+/**
+ * The OAuth connection for MCP clients (ChatGPT dots), end to end: the MCP SDK's own OAuth client discovers the
+ * authorization server from /mcp's 401, registers, the user consents in the browser, the client calls tools, and
+ * disconnecting in Settings → Connected apps cuts it off.
+ */
+
+const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
+const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
+const CALLBACK = 'http://127.0.0.1:47999/mcp-e2e-callback'
+const SCREENSHOTS = process.env.MCP_OAUTH_SCREENSHOT_DIR || 'test-results/mcp-oauth'
+
+test.setTimeout(120_000)
+
+class TestOAuthProvider implements OAuthClientProvider {
+  client?: OAuthClientInformationMixed
+  stored?: OAuthTokens
+  verifier = ''
+  authorizationUrl?: URL
+
+  get redirectUrl() {
+    return CALLBACK
+  }
+
+  get clientMetadata(): OAuthClientMetadata {
+    return {
+      client_name: 'Veerify e2e dot',
+      redirect_uris: [CALLBACK],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    }
+  }
+
+  clientInformation() {
+    return this.client
+  }
+
+  saveClientInformation(info: OAuthClientInformationMixed) {
+    this.client = info
+  }
+
+  tokens() {
+    return this.stored
+  }
+
+  saveTokens(tokens: OAuthTokens) {
+    this.stored = tokens
+  }
+
+  redirectToAuthorization(url: URL) {
+    this.authorizationUrl = url
+  }
+
+  saveCodeVerifier(verifier: string) {
+    this.verifier = verifier
+  }
+
+  codeVerifier() {
+    return this.verifier
+  }
+}
+
+function json(result: unknown): any {
+  const content = (result as { content: Array<{ text: string }> }).content
+  return JSON.parse(content[0]!.text)
+}
+
+test('an MCP client connects with OAuth, uses only what was granted, and is cut off on disconnect', async ({
+  page,
+  playwright,
+  baseURL,
+}) => {
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const serverUrl = new URL('/mcp', baseURL)
+  const provider = new TestOAuthProvider()
+
+  // 1. No token: the client discovers OAuth from the 401, registers and asks for authorization.
+  const first = new Client({ name: 'veerify-e2e-dot', version: '1.0.0' })
+  await expect(
+    first.connect(new StreamableHTTPClientTransport(serverUrl, { authProvider: provider }))
+  ).rejects.toThrow()
+  expect(provider.authorizationUrl, 'the client should have been sent to authorize').toBeTruthy()
+  expect(provider.client?.client_id).toMatch(/^vfy_cli_/)
+  expect(provider.authorizationUrl!.searchParams.get('code_challenge_method')).toBe('S256')
+
+  // 2. Consent in the browser: feedback and tasks, no handoff; the Demo project and personal tasks.
+  let code: string | null = null
+  await page.route('http://127.0.0.1:47999/**', async (route) => {
+    const url = new URL(route.request().url())
+    code = url.searchParams.get('code')
+    expect(url.searchParams.get('iss')).toBe(new URL(baseURL!).origin)
+    await route.fulfill({ status: 200, contentType: 'text/plain', body: 'connected' })
+  })
+  await page.goto(provider.authorizationUrl!.toString())
+  await expect(page.getByTestId('oauth-consent-request')).toBeVisible()
+  await expect(page.getByTestId('oauth-client-name')).toHaveText('Veerify e2e dot')
+  await expect(page.getByTestId('oauth-client-unverified')).toBeVisible()
+  const allow = page.getByTestId('oauth-allow')
+  await expect(allow).toBeDisabled()
+  await page.getByTestId('oauth-scope-agents:handoff').getByRole('checkbox').click()
+  await page.locator('[data-testid^="oauth-project-"]', { hasText: 'Demo Project' }).getByRole('checkbox').click()
+  await page.getByTestId('oauth-personal').getByRole('checkbox').click()
+  await page.screenshot({ path: `${SCREENSHOTS}/consent.png`, fullPage: true })
+  await expect(allow).toBeEnabled()
+  await allow.click()
+  await expect.poll(() => code).toMatch(/^vfy_oac_/)
+
+  // 3. Finish the flow and call tools as the connected app.
+  const authTransport = new StreamableHTTPClientTransport(serverUrl, { authProvider: provider })
+  await authTransport.finishAuth(code!)
+  expect(provider.stored?.access_token).toMatch(/^vfy_oat_/)
+  const client = new Client({ name: 'veerify-e2e-dot', version: '1.0.0' })
+  await client.connect(new StreamableHTTPClientTransport(serverUrl, { authProvider: provider }))
+  const tools = (await client.listTools()).tools.map((tool) => tool.name)
+  expect(tools).toEqual(expect.arrayContaining(['list_projects', 'list_recent_feedback', 'create_task']))
+  expect(tools).not.toContain('hand_off_to_agent')
+  expect(tools).not.toContain('call_api')
+
+  const projects = json(await client.callTool({ name: 'list_projects', arguments: {} }))
+  const demo = projects.projects.find((p: { name: string }) => p.name === 'Demo Project')
+  expect(demo).toBeTruthy()
+  expect(projects.projects).toHaveLength(1)
+  expect(projects.personalTasks).toBe(true)
+
+  const feedback = json(await client.callTool({ name: 'list_recent_feedback', arguments: { project: demo.id } }))
+  expect(feedback.feedback.length).toBeGreaterThan(0)
+  expect(feedback.feedback[0].url).toContain('/feedback/')
+
+  const created = json(
+    await client.callTool({ name: 'create_task', arguments: { project: 'personal', title: 'Task from the e2e dot' } })
+  )
+  expect(created.key).toMatch(/^ME-\d+$/)
+  const done = json(await client.callTool({ name: 'update_task', arguments: { key: created.key, status: 'done' } }))
+  expect(done.status).toBe('done')
+
+  // A project that was not picked fails.
+  const other = await client.callTool({ name: 'list_recent_feedback', arguments: { project: 'mobile' } })
+  expect(other.isError).toBe(true)
+  expect(json(other).error.code).toBe('PROJECT_NOT_ALLOWED')
+
+  // The access token is not an API credential: /api/ refuses it (no cookie in this context).
+  const bare = await playwright.request.newContext({ baseURL })
+  try {
+    const api = await bare.get('/api/tasks/mine', {
+      headers: { authorization: `Bearer ${provider.stored!.access_token}` },
+    })
+    expect(api.status()).toBe(401)
+  } finally {
+    await bare.dispose()
+  }
+
+  // 4. Connected apps lists it; disconnecting cuts the client off.
+  await page.goto('/settings?tab=connected-apps')
+  const row = page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' }).first()
+  await expect(row).toBeVisible()
+  await expect(row.getByTestId('connected-app-projects')).toContainText('Personal tasks, Demo Project')
+  await page.screenshot({ path: `${SCREENSHOTS}/connected-apps.png`, fullPage: true })
+  await row.getByTestId('connected-app-disconnect').click()
+  await page.getByTestId('connected-app-disconnect-confirm').click()
+  await expect(page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' })).toHaveCount(0)
+
+  await expect(client.callTool({ name: 'list_projects', arguments: {} })).rejects.toThrow()
+  await client.close().catch(() => {})
+})
+
+test('OAuth metadata is published and an unknown token gets 401', async ({ playwright, baseURL }) => {
+  const bare = await playwright.request.newContext({ baseURL })
+  try {
+    const response = await bare.get('/api/tasks/mine', { headers: { authorization: 'Bearer vfy_oat_invalid' } })
+    expect(response.status()).toBe(401)
+    const metadata = await bare.get('/.well-known/oauth-authorization-server')
+    expect(metadata.ok()).toBe(true)
+    expect((await metadata.json()).code_challenge_methods_supported).toEqual(['S256'])
+    const resource = await bare.get('/.well-known/oauth-protected-resource/mcp')
+    expect((await resource.json()).resource).toBe(`${new URL(baseURL!).origin}/mcp`)
+  } finally {
+    await bare.dispose()
+  }
+})
