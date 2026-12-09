@@ -25,6 +25,7 @@ describe('task gestures', () => {
     // A row not measured yet (width 0) never commits.
     expect(swipeOutcome(5, 0)).toBe('cancel')
     expect(swipeOutcome(200, 0)).toBe('cancel')
+    expect(swipeOutcome(-100, 0)).toBe('cancel')
   })
 
   it('the row follows the finger within its width', () => {

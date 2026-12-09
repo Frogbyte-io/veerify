@@ -232,26 +232,17 @@ describe('task actions mixin', () => {
     }
   })
 
-  it('a move to personal tasks or a project with no usable answer is read back, a refusal is reported', async () => {
-    vi.useFakeTimers()
-    try {
-      const one = task('a')
-      vi.stubGlobal(
-        '$fetch',
-        vi
-          .fn()
-          .mockRejectedValueOnce(new Error('network down'))
-          .mockImplementation(() => new Promise(() => {}))
-      )
-      const self = host([one])
-      self.actionsTaskId = 'a'
-      self.actionsTask = one
-      await self.taskActionTransfer('personal')
-      expect(self.uncertainTasks.a).toBeTruthy()
-      expect(toast.error).not.toHaveBeenCalledWith('Could not move the task')
-    } finally {
-      vi.useRealTimers()
-    }
+  it('a move to personal tasks or a project with no usable answer re-reads the list instead of the task', async () => {
+    const one = task('a')
+    vi.stubGlobal('$fetch', vi.fn().mockRejectedValueOnce(new Error('network down')))
+    const self = host([one])
+    self.actionsTask = one
+    await self.taskActionTransfer('personal')
+    // Not a per-task read-back (it may live in the other space now): the list is read again and the task is free.
+    expect(self.uncertainTasks).toEqual({})
+    expect(self.pendingTaskIds).toEqual([])
+    expect(self.taskActionsRefresh).toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Could not confirm the move; showing the tasks as saved')
   })
 
   it('a refused cross-project board move goes back', async () => {

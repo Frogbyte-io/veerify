@@ -53,6 +53,9 @@ function focusedTaskId(): string | null {
   return holder?.dataset.taskId || null
 }
 
+/** A move between personal tasks and a project whose answer was lost: the list re-read shows where the task is. */
+const UNCONFIRMED_MOVE = 'Could not confirm the move; showing the tasks as saved'
+
 /** How far apart two agreeing reads of an uncertain task must be before it counts as settled. */
 export const UNCERTAIN_SETTLE_MS = 2000
 
@@ -548,16 +551,17 @@ const taskActionsMixin = {
           body: { to },
         })
         if (epoch === this.taskWriteEpoch) {
-          toast.success(
-            `Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response?.data?.key ?? ''}`
-          )
+          if (response?.data?.key) {
+            toast.success(`Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response.data.key}`)
+          } else toast.error(UNCONFIRMED_MOVE)
         }
       } catch (err) {
         if (epoch === this.taskWriteEpoch) {
           const status = apiErrorStatus(err) || 0
-          // Refused (4xx): nothing moved. Anything else may have moved it: read back like any unanswered write.
+          // Refused (4xx): nothing moved. Anything else may have moved it to the other space (where a read-back by its
+          // old space cannot find it): the list re-read after this write shows where it is.
           if (status >= 400 && status < 500) toast.error(apiErrorMessage(err, 'Could not move the task'))
-          else this.markUncertain([task])
+          else toast.error(UNCONFIRMED_MOVE)
         }
       } finally {
         this.releaseTasks(claimed, epoch)

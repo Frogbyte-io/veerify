@@ -195,6 +195,8 @@ export default {
     },
     onContextMenu(event) {
       if (this.selectMode) return
+      // A right-click on the title keeps the browser's link menu; a touch long press always opens the sheet.
+      if (event.pointerType !== 'touch' && event.target?.closest?.('a')) return
       event.preventDefault()
       this.openActions()
     },

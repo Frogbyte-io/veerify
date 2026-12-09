@@ -82,6 +82,7 @@ export default {
   },
   beforeUnmount() {
     window.removeEventListener(TASK_DRAG_START, this.reset)
+    document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
     document.documentElement.style.overscrollBehaviorY = this.previousOverscroll || ''
   },
   methods: {
@@ -95,6 +96,8 @@ export default {
       const point = event.touches[0]
       this.touch = { x: point.clientX, y: point.clientY, axis: null }
       this.settling = false
+      // A second finger anywhere on the page (the header too, outside this wrapper) ends the pull.
+      document.addEventListener('touchstart', this.onOtherTouch, { capture: true, passive: true })
     },
     onTouchMove(event) {
       if (!this.touch) return
@@ -115,6 +118,7 @@ export default {
         return
       }
       const commit = Boolean(this.touch) && pullCommits(this.distance)
+      document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
       this.touch = null
       this.settling = true
       this.distance = 0
@@ -126,7 +130,11 @@ export default {
         this.refreshing = false
       }
     },
+    onOtherTouch(event) {
+      if (this.touch && event.touches.length > 1) this.reset()
+    },
     reset() {
+      document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
       this.touch = null
       this.settling = true
       this.distance = 0
