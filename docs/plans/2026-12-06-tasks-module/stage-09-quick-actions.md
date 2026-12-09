@@ -49,6 +49,15 @@ User's decisions (2026-12-08), as given:
    recently used project, else the first; on My tasks "Personal". "New task" on All projects is always enabled,
    disabled only when no project can take a task (with the reason shown). Epic and assignees reload for the picked
    project and values it does not have are cleared. `N` and the palette's "New task" open the same dialog.
+9. **Compact phone list** (added 2026-12-08, 09B; reference: a phone-width issues list): on phones the task lists of
+   My tasks, the project list and All projects fit as many rows as possible. A small header (context line over a bold
+   title, search and "+" icons) replaces the page header; views and filters are single rows of pill-shaped chips that
+   scroll sideways; each row has the status checkbox in a left gutter, the title on up to two lines with its key in
+   muted text, its age top right (`3d`, `2mo`) and one meta line (project or status pill, priority icon, due date,
+   small assignee avatars). Rows are full-bleed with hairline dividers. Layout only: the desktop layout and every quick
+   action (checkbox, swipes, long press) stay as they are. On phones the "…" button is visually hidden but stays for
+   keyboards and screen readers; the header's layout buttons and Epics link become chips in the filter row. There is
+   no back arrow: these pages have no parent page.
 
 Builder's calls (recorded here):
 
@@ -211,6 +220,16 @@ projects)`, `crossMoveAnchors(column, index)`; `board=1` param for the board on 
   long press on rows and cards, "…" button.
 - Tests: unit thresholds; Playwright (390×844, `hasTouch`): swipe right → Done + Undo, swipe left full → deleted +
   Undo, long press opens the sheet and sets priority.
+
+### 09B-4 Compact phone lists
+
+- `components/tasks/TaskRow.vue` (one row markup, restyled below `sm`: status gutter, two-line title with its key, age
+  top right, one meta line with project or status, up to two labels, priority, due date, assignees; "…" visually
+  hidden but focusable), `components/tasks/TaskMobileHeader.vue`, chip rows in `pages/tasks/mine.vue`,
+  `components/tasks/TaskAllProjects.vue`, `pages/tasks/index.vue` and `TaskViewTabs.vue`; full-bleed groups in
+  `TaskGroupedList.vue`. `shortAge` in `lib/tasks-view.ts` (unit tested).
+- Tests: Playwright at 390×844 (`tests/e2e/tasks-mobile.spec.ts`): a one-line row is at most 62 px and spans the
+  screen, the filter chips scroll sideways on one line; the swipe, long-press and select-mode tests run on these rows.
 
 ### 09B-3 Pull to refresh
 

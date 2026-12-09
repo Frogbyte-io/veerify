@@ -206,6 +206,54 @@ describe('task actions mixin', () => {
     })
   })
 
+  it('a cross-project board move with an empty answer or a 5xx stays locked until it is read back', async () => {
+    vi.useFakeTimers()
+    try {
+      const failures = [
+        async () => ({}),
+        async () => Promise.reject(Object.assign(new Error('Bad'), { statusCode: 502 })),
+      ]
+      for (const failure of failures) {
+        const one = task('a')
+        // The move landed after all: the read-back finds it Done.
+        const saved = { data: { ...one, status: 'done', updatedAt: 'u1' } }
+        vi.stubGlobal('$fetch', vi.fn().mockImplementationOnce(failure).mockResolvedValue(saved))
+        const self = host([one])
+        await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+        expect(self.pendingTaskIds).toEqual(['a'])
+        expect(self.shown[0].status).toBe('done')
+        await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+        expect(self.pendingTaskIds).toEqual([])
+        expect(self.uncertainTasks).toEqual({})
+        expect(self.shown[0]).toMatchObject({ status: 'done', updatedAt: 'u1' })
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a move to personal tasks or a project with no usable answer re-reads the list instead of the task', async () => {
+    const one = task('a')
+    vi.stubGlobal('$fetch', vi.fn().mockRejectedValueOnce(new Error('network down')))
+    const self = host([one])
+    self.actionsTask = one
+    await self.taskActionTransfer('personal')
+    // Not a per-task read-back (it may live in the other space now): the list is read again and the task is free.
+    expect(self.uncertainTasks).toEqual({})
+    expect(self.pendingTaskIds).toEqual([])
+    expect(self.taskActionsRefresh).toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Could not confirm the move; showing the tasks as saved')
+  })
+
+  it('a refused cross-project board move goes back', async () => {
+    vi.stubGlobal('$fetch', vi.fn().mockRejectedValueOnce(Object.assign(new Error('No'), { statusCode: 403 })))
+    const one = task('a')
+    const self = host([one])
+    await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+    expect(self.shown[0].status).toBe('todo')
+    expect(self.pendingTaskIds).toEqual([])
+  })
+
   it('a refused restore removes only rows the Undo added, never one already shown', async () => {
     const live = task('a')
     const gone = task('b')

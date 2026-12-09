@@ -53,6 +53,9 @@ function focusedTaskId(): string | null {
   return holder?.dataset.taskId || null
 }
 
+/** A move between personal tasks and a project whose answer was lost: the list re-read shows where the task is. */
+const UNCONFIRMED_MOVE = 'Could not confirm the move; showing the tasks as saved'
+
 /** How far apart two agreeing reads of an uncertain task must be before it counts as settled. */
 export const UNCERTAIN_SETTLE_MS = 2000
 
@@ -81,13 +84,27 @@ const taskActionsMixin = {
       uncertainTimer: null as ReturnType<typeof setTimeout> | null,
       // The write epoch whose read-back is running, if any (a list left behind never blocks the next one's).
       resolvingUncertain: null as number | null,
+      // The task the action sheet (long press, "…", right-click) is open for; the sheet shows it as listed now.
+      actionsTaskId: null as string | null,
     }
   },
 
   computed: {
+    /** The task the action sheet is for, as the list shows it now (null once it leaves the list). */
+    actionsTask(this: Host): Task | null {
+      if (!this.actionsTaskId) return null
+      return this.taskActionsList().find((task: Task) => task.id === this.actionsTaskId) || null
+    },
     selectedTasks(this: Host): Task[] {
       const byId = new Map<string, Task>(this.taskActionsList().map((task: Task) => [task.id, task]))
       return this.selectedTaskIds.map((id: string) => byId.get(id)).filter(Boolean)
+    },
+  },
+
+  watch: {
+    // The sheet's task left the list (deleted, filtered out, moved elsewhere): the sheet is closed for good.
+    actionsTask(this: Host, value: Task | null) {
+      if (!value && this.actionsTaskId) this.actionsTaskId = null
     },
   },
 
@@ -231,6 +248,7 @@ const taskActionsMixin = {
       this.resolvingUncertain = null
       if (this.uncertainTimer) clearTimeout(this.uncertainTimer)
       this.uncertainTimer = null
+      this.actionsTaskId = null
     },
 
     /** Marks tasks as being written; returns those that were not already (one write per task at a time). */
@@ -354,7 +372,7 @@ const taskActionsMixin = {
       action: BulkAction,
       tasks: Task[],
       patch: BulkPatch = {},
-      options: { undo?: boolean } = {}
+      options: { undo?: boolean; expectCurrent?: boolean } = {}
     ) {
       const claimed: Task[] = this.claimTasks(tasks)
       if (!claimed.length) return
@@ -370,7 +388,10 @@ const taskActionsMixin = {
       try {
         const results = await this.postTaskBulk(
           action,
-          before.map((task) => bulkItem(task)),
+          before.map((task) => ({
+            ...bulkItem(task),
+            ...(options.expectCurrent && task.updatedAt ? { expectUpdatedAt: String(task.updatedAt) } : {}),
+          })),
           action === 'update' ? patch : undefined
         )
         // The page moved on (another project): this answer belongs to a list that is gone.
@@ -487,6 +508,116 @@ const taskActionsMixin = {
       }
     },
 
+    /** Opens the action sheet for `task` (long press on phones, the "…" button or a right-click elsewhere). */
+    openTaskActions(this: Host, task: Task) {
+      this.actionsTaskId = task.id
+    },
+
+    closeTaskActions(this: Host) {
+      this.actionsTaskId = null
+    },
+
+    /**
+     * A change from the action sheet: one task, with Undo like the bulk bar. An assignee change replaces the whole
+     * set, so it only applies while the task is as the sheet showed it (`expectUpdatedAt`; 409 otherwise).
+     */
+    async taskActionUpdate(this: Host, patch: BulkPatch) {
+      const task = this.actionsTask
+      this.closeTaskActions()
+      if (task) await this.runTaskBulk('update', [task], patch, { expectCurrent: Boolean(patch.assigneeIds) })
+    },
+
+    async taskActionDelete(this: Host) {
+      const task = this.actionsTask
+      this.closeTaskActions()
+      if (task) await this.runTaskBulk('delete', [task])
+    },
+
+    /**
+     * Moves a task between personal tasks and a project (`to`: a project id or `personal`) through the transfer
+     * endpoint, which decides who may; the list refetches after.
+     */
+    async taskActionTransfer(this: Host, to: string) {
+      const task = this.actionsTask
+      this.closeTaskActions()
+      if (!task) return
+      const claimed: Task[] = this.claimTasks([task])
+      if (!claimed.length) return
+      const epoch = this.taskWriteEpoch
+      this.taskActionsBegin()
+      try {
+        const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/transfer`, {
+          method: 'POST',
+          body: { to },
+        })
+        if (epoch === this.taskWriteEpoch) {
+          if (response?.data?.key) {
+            toast.success(`Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response.data.key}`)
+          } else toast.error(UNCONFIRMED_MOVE)
+        }
+      } catch (err) {
+        if (epoch === this.taskWriteEpoch) {
+          const status = apiErrorStatus(err) || 0
+          // Refused (4xx): nothing moved. Anything else may have moved it to the other space (where a read-back by its
+          // old space cannot find it): the list re-read after this write shows where it is.
+          if (status >= 400 && status < 500) toast.error(apiErrorMessage(err, 'Could not move the task'))
+          else toast.error(UNCONFIRMED_MOVE)
+        }
+      } finally {
+        this.releaseTasks(claimed, epoch)
+        if (epoch === this.taskWriteEpoch) {
+          this.taskRefreshWanted = true
+          this.taskActionsEnd()
+        }
+      }
+    },
+
+    /**
+     * A card dropped into `status` on the cross-project board, between same-space neighbours (`anchors`). Shown at
+     * once, written through the task's own move endpoint (its project's permissions), rolled back on failure. A
+     * task with a write still in flight is not moved again (the board lays it out where it is).
+     */
+    async moveTaskAcross(
+      this: Host,
+      task: Task,
+      status: QuickTask['status'],
+      anchors: { beforeId: string | null; afterId: string | null }
+    ) {
+      const claimed: Task[] = this.claimTasks([task])
+      if (!claimed.length) {
+        this.taskActionsReplace([{ ...task }])
+        return
+      }
+      const epoch = this.taskWriteEpoch
+      const before = { ...task }
+      this.taskActionsReplace([{ ...task, status }])
+      this.taskActionsBegin()
+      try {
+        const response: any = await $fetch(`/api/tasks/projects/${task.projectId ?? 'personal'}/${task.id}/move`, {
+          method: 'POST',
+          body: { status, ...anchors },
+        })
+        if (epoch !== this.taskWriteEpoch) return
+        // An answer without the moved task says nothing about where it is: read back like an unanswered move.
+        if (response?.data?.id === task.id) this.taskActionsReplace([response.data])
+        else this.markUncertain([before])
+      } catch (err) {
+        if (epoch !== this.taskWriteEpoch) return
+        const status = apiErrorStatus(err) || 0
+        if (status >= 400 && status < 500) {
+          // Refused: nothing changed, the card goes back.
+          this.taskActionsReplace([before])
+          toast.error(apiErrorMessage(err, 'Could not move the task'))
+        } else {
+          // No usable answer: the move may have landed; the card stays locked until its saved state is read back.
+          this.markUncertain([before])
+        }
+      } finally {
+        this.releaseTasks(claimed, epoch)
+        if (epoch === this.taskWriteEpoch) this.taskActionsEnd()
+      }
+    },
+
     onTaskActionFocus(this: Host) {
       const id = focusedTaskId()
       if (id) this.lastFocusedTaskId = id
@@ -523,7 +654,7 @@ const taskActionsMixin = {
 
     onTaskActionKeydown(this: Host, event: KeyboardEvent) {
       const shortcut = taskShortcut(event)
-      if (!shortcut || !this.taskActionsActive() || overlayOpen()) return
+      if (!shortcut || !this.taskActionsActive() || this.actionsTaskId || overlayOpen()) return
       let acted = false
       if (shortcut === 'select') acted = this.shortcutSelect()
       else if (shortcut === 'done') acted = this.shortcutDone()

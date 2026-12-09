@@ -1,6 +1,12 @@
 <template>
   <PageContainer width="full" data-testid="tasks-page">
-    <PageHeader :title="pageTitle" :description="pageDescription">
+    <TaskMobileHeader
+      :context="mobileContext"
+      :title="gate === 'all' ? 'All projects' : 'Tasks'"
+      :can-create="canCreate"
+      @new="openCreate('backlog')"
+    />
+    <PageHeader class="max-sm:hidden" :title="pageTitle" :description="pageDescription">
       <template #actions>
         <div v-if="gate !== 'all'" class="flex items-center rounded-md border p-0.5">
           <Button
@@ -84,7 +90,7 @@
       @retry="project ? reload() : bootstrap()"
     />
 
-    <div v-else class="flex min-w-0 flex-col gap-4">
+    <div v-else class="flex min-w-0 flex-col gap-4 max-sm:gap-2">
       <TaskViewTabs
         v-if="!isPersonal"
         scope="project"
@@ -99,7 +105,28 @@
         @deleted="onTaskViewDeleted"
         @stale="loadTaskViews({ quiet: true })"
       />
-      <div class="flex flex-wrap items-center gap-2" data-testid="tasks-filters">
+      <div
+        class="flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]"
+        data-testid="tasks-filters"
+      >
+        <!-- Phones: the header's layout buttons and Epics link, as chips. -->
+        <select
+          :value="filters.layout"
+          :class="[selectClass, 'sm:hidden']"
+          aria-label="Layout"
+          data-testid="tasks-layout-mobile"
+          @change="setFilter('layout', $event.target.value)"
+        >
+          <option value="board">Board</option>
+          <option value="list">List</option>
+          <option value="timeline">Timeline</option>
+        </select>
+        <NuxtLink
+          v-if="!personalPage"
+          to="/tasks/epics"
+          class="inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-xs sm:hidden"
+          >Epics</NuxtLink
+        >
         <select
           v-if="!isPersonal"
           :value="filters.assignee"
@@ -183,6 +210,7 @@
         <Button
           v-if="filters.layout !== 'timeline'"
           size="sm"
+          class="max-sm:shrink-0"
           :variant="selectMode ? 'secondary' : 'ghost'"
           :aria-pressed="selectMode"
           data-testid="tasks-select"
@@ -194,191 +222,240 @@
         <p v-if="refreshError" class="text-sm text-destructive">{{ refreshError }}</p>
       </div>
 
-      <!-- Board -->
-      <div v-if="filters.layout === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
-        <div class="flex min-w-max gap-4">
-          <div
-            v-for="column in statuses"
-            :key="column.value"
-            :data-testid="`tasks-column-${column.value}`"
-            class="flex w-[300px] shrink-0 flex-col rounded-xl border bg-muted/30"
-          >
-            <div class="flex items-center justify-between rounded-t-xl border-b bg-card/50 p-3">
-              <h3 class="text-sm font-semibold">{{ column.label }}</h3>
-              <div class="flex items-center gap-1">
-                <Badge variant="secondary" class="font-mono">{{ columns[column.value]?.length ?? 0 }}</Badge>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-6 w-6"
-                  :aria-label="`New task in ${column.label}`"
-                  @click="openCreate(column.value)"
-                >
-                  <Icon name="lucide:plus" class="h-4 w-4" />
-                </Button>
+      <TaskPullRefresh :refresh="pullRefresh" :disabled="!ready">
+        <!-- Board -->
+        <div v-if="filters.layout === 'board'" data-testid="tasks-board" class="overflow-x-auto pb-4">
+          <div class="flex min-w-max gap-4">
+            <div
+              v-for="column in statuses"
+              :key="column.value"
+              :data-testid="`tasks-column-${column.value}`"
+              class="flex w-[300px] shrink-0 flex-col rounded-xl border bg-muted/30"
+            >
+              <div class="flex items-center justify-between rounded-t-xl border-b bg-card/50 p-3">
+                <h3 class="text-sm font-semibold">{{ column.label }}</h3>
+                <div class="flex items-center gap-1">
+                  <Badge variant="secondary" class="font-mono">{{ columns[column.value]?.length ?? 0 }}</Badge>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6"
+                    :aria-label="`New task in ${column.label}`"
+                    @click="openCreate(column.value)"
+                  >
+                    <Icon name="lucide:plus" class="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
-            </div>
-            <div class="relative flex-1">
-              <VueDraggable
-                v-model="columns[column.value]"
-                :group="{ name: 'tasks', pull: true, put: true }"
-                :animation="150"
-                ghost-class="opacity-40"
-                chosen-class="shadow-lg"
-                class="min-h-[420px] space-y-3 p-3"
-                :data-status="column.value"
-                @start="onDragStart"
-                @end="onDragEnd"
-              >
-                <TaskCard
-                  v-for="task in columns[column.value]"
-                  :key="task.id"
-                  :task="task"
-                  :to="taskLink(task)"
-                  quick-done
-                  :select-mode="selectMode"
-                  :selected="selectedTaskIds.includes(task.id)"
-                  @open="openTask"
-                  @toggle-done="toggleTaskDone"
-                  @select="toggleTaskSelected"
-                />
-              </VueDraggable>
-              <div
-                v-if="!columns[column.value]?.length"
-                class="pointer-events-none absolute inset-0 flex items-start justify-center p-3"
-              >
-                <div
-                  class="flex h-24 w-full items-center justify-center rounded-lg border-2 border-dashed text-sm text-muted-foreground"
+              <div class="relative flex-1">
+                <VueDraggable
+                  v-model="columns[column.value]"
+                  :group="{ name: 'tasks', pull: true, put: true }"
+                  :animation="150"
+                  :delay="boardDragDelay"
+                  :delay-on-touch-only="true"
+                  :disabled="Boolean(actionsTask) || selectMode"
+                  ghost-class="opacity-40"
+                  :chosen-class="chosenClass"
+                  class="min-h-[420px] space-y-3 p-3"
+                  :data-status="column.value"
+                  @start="onDragStart"
+                  @end="onDragEnd"
                 >
-                  {{ hasFilters ? 'No matching tasks' : 'Drop here' }}
+                  <TaskCard
+                    v-for="task in columns[column.value]"
+                    :key="task.id"
+                    :task="task"
+                    :to="taskLink(task)"
+                    quick-done
+                    :select-mode="selectMode"
+                    :selected="selectedTaskIds.includes(task.id)"
+                    @open="openTask"
+                    @toggle-done="toggleTaskDone"
+                    @select="toggleTaskSelected"
+                    @actions="openTaskActions"
+                  />
+                </VueDraggable>
+                <div
+                  v-if="!columns[column.value]?.length"
+                  class="pointer-events-none absolute inset-0 flex items-start justify-center p-3"
+                >
+                  <div
+                    class="flex h-24 w-full items-center justify-center rounded-lg border-2 border-dashed text-sm text-muted-foreground"
+                  >
+                    {{ hasFilters ? 'No matching tasks' : 'Drop here' }}
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- Timeline -->
-      <TaskTimeline
-        v-else-if="filters.layout === 'timeline'"
-        :tasks="tasks"
-        :scale="filters.scale"
-        :lanes="isPersonal ? 'none' : filters.lanes"
-        :lane-options="isPersonal ? [] : timelineLaneOptions"
-        :save="saveTaskDates"
-        :task-link="taskLink"
-        :reset-key="project.id"
-        @update:scale="setFilter('scale', $event)"
-        @update:lanes="setFilter('lanes', $event)"
-      />
-
-      <!-- List grouped by label -->
-      <div v-else-if="groupByLabel" data-testid="tasks-list-grouped">
-        <p v-if="!sortedTasks.length" class="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
-          {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
-        </p>
-        <TaskGroupedList
-          v-else
-          :groups="labelGroups"
-          show-labels
-          quick-done
-          :select-mode="selectMode"
-          :selected-ids="selectedTaskIds"
-          @toggle-done="toggleTaskDone"
-          @select="toggleTaskSelected"
+        <!-- Timeline -->
+        <TaskTimeline
+          v-else-if="filters.layout === 'timeline'"
+          :tasks="tasks"
+          :scale="filters.scale"
+          :lanes="isPersonal ? 'none' : filters.lanes"
+          :lane-options="isPersonal ? [] : timelineLaneOptions"
+          :save="saveTaskDates"
+          :task-link="taskLink"
+          :reset-key="project.id"
+          @update:scale="setFilter('scale', $event)"
+          @update:lanes="setFilter('lanes', $event)"
         />
-      </div>
 
-      <!-- List -->
-      <Card v-else data-testid="tasks-list">
-        <CardContent class="overflow-x-auto p-0">
-          <table class="w-full text-sm">
-            <thead class="border-b text-left text-xs text-muted-foreground">
-              <tr>
-                <th class="w-10 px-4 py-2"><span class="sr-only">Done</span></th>
-                <th v-for="column in listColumns" :key="column.key" class="px-4 py-2 font-medium">
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1 hover:text-foreground"
-                    :data-testid="`tasks-sort-${column.key}`"
-                    @click="toggleSort(column.key)"
-                  >
-                    {{ column.label }}
-                    <Icon
-                      v-if="sort.key === column.key"
-                      :name="sort.direction === 'asc' ? 'lucide:arrow-up' : 'lucide:arrow-down'"
-                      class="h-3 w-3"
-                    />
-                  </button>
-                </th>
-                <template v-if="!isPersonal">
-                  <th class="px-4 py-2 font-medium">Labels</th>
-                  <th class="px-4 py-2 font-medium">Epic</th>
-                  <th class="px-4 py-2 font-medium">Assignees</th>
-                </template>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="!sortedTasks.length">
-                <td :colspan="isPersonal ? 8 : 11" class="px-4 py-10 text-center text-muted-foreground">
-                  {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
-                </td>
-              </tr>
-              <tr
+        <!-- List grouped by label -->
+        <div v-else-if="groupByLabel" data-testid="tasks-list-grouped">
+          <p v-if="!sortedTasks.length" class="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
+            {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
+          </p>
+          <TaskGroupedList
+            v-else
+            :groups="labelGroups"
+            show-labels
+            quick-done
+            :select-mode="selectMode"
+            :selected-ids="selectedTaskIds"
+            @toggle-done="toggleTaskDone"
+            @done="markTasksDone([$event])"
+            @select="toggleTaskSelected"
+            @actions="openTaskActions"
+            @delete="deleteTasks([$event])"
+          />
+        </div>
+
+        <!-- List -->
+        <Card
+          v-else
+          class="max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 max-sm:shadow-none"
+          data-testid="tasks-list"
+        >
+          <CardContent class="overflow-x-auto p-0">
+            <table class="hidden w-full text-sm sm:table">
+              <thead class="border-b text-left text-xs text-muted-foreground">
+                <tr>
+                  <th class="w-10 px-4 py-2"><span class="sr-only">Done</span></th>
+                  <th v-for="column in listColumns" :key="column.key" class="px-4 py-2 font-medium">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 hover:text-foreground"
+                      :data-testid="`tasks-sort-${column.key}`"
+                      @click="toggleSort(column.key)"
+                    >
+                      {{ column.label }}
+                      <Icon
+                        v-if="sort.key === column.key"
+                        :name="sort.direction === 'asc' ? 'lucide:arrow-up' : 'lucide:arrow-down'"
+                        class="h-3 w-3"
+                      />
+                    </button>
+                  </th>
+                  <template v-if="!isPersonal">
+                    <th class="px-4 py-2 font-medium">Labels</th>
+                    <th class="px-4 py-2 font-medium">Epic</th>
+                    <th class="px-4 py-2 font-medium">Assignees</th>
+                  </template>
+                  <th class="w-10 px-2 py-2"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!sortedTasks.length">
+                  <td :colspan="isPersonal ? 9 : 12" class="px-4 py-10 text-center text-muted-foreground">
+                    {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
+                  </td>
+                </tr>
+                <tr
+                  v-for="task in sortedTasks"
+                  :key="task.id"
+                  class="cursor-pointer border-b last:border-0 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                  :class="{ 'bg-primary/5': selectMode && selectedTaskIds.includes(task.id) }"
+                  tabindex="0"
+                  :aria-selected="selectMode ? (selectedTaskIds.includes(task.id) ? 'true' : 'false') : undefined"
+                  :data-task-id="task.id"
+                  :data-testid="`tasks-list-row-${task.key}`"
+                  @click.capture="selectMode && $event.target?.closest?.('a') && $event.preventDefault()"
+                  @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
+                  @keydown.enter.self="openTask(task)"
+                  @contextmenu="onRowContextMenu($event, task)"
+                >
+                  <td class="px-4 py-2">
+                    <span class="inline-flex items-center gap-3">
+                      <Checkbox
+                        v-if="selectMode"
+                        :model-value="selectedTaskIds.includes(task.id)"
+                        :aria-label="`Select ${task.key}`"
+                        :data-testid="`task-select-${task.key}`"
+                        @update:model-value="toggleTaskSelected(task)"
+                        @click.stop
+                      />
+                      <TaskDoneCheck :task="task" @toggle="toggleTaskDone" />
+                    </span>
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">{{ task.key }}</td>
+                  <td class="px-4 py-2 font-medium">
+                    <NuxtLink
+                      :to="taskLink(task)"
+                      class="hover:underline focus-visible:underline"
+                      :data-testid="`tasks-list-link-${task.key}`"
+                      @click.stop="selectMode && toggleTaskSelected(task)"
+                      >{{ task.title }}</NuxtLink
+                    >
+                  </td>
+                  <td class="px-4 py-2"><TaskMeta :type="task.type" only="type" labels /></td>
+                  <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
+                  <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
+                  <td class="px-4 py-2"><TaskDueDate :date="task.dueDate" :status="task.status" /></td>
+                  <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
+                  <template v-if="!isPersonal">
+                    <td class="px-4 py-2">
+                      <div class="flex flex-wrap gap-1">
+                        <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
+                      </div>
+                    </td>
+                    <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
+                    <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
+                  </template>
+                  <td class="w-10 px-2 py-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="h-7 w-7 text-muted-foreground"
+                      :aria-label="`Actions for ${task.key}`"
+                      :data-testid="`tasks-list-actions-${task.key}`"
+                      @click.stop="openTaskActions(task)"
+                    >
+                      <Icon name="lucide:ellipsis" class="h-4 w-4" />
+                    </Button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <!-- Phones: rows that swipe (Done / Delete) and long-press for the action sheet. -->
+            <ul class="text-sm sm:hidden" data-testid="tasks-list-mobile">
+              <li v-if="!sortedTasks.length" class="px-4 py-10 text-center text-muted-foreground">
+                {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet.' }}
+              </li>
+              <TaskRow
                 v-for="task in sortedTasks"
                 :key="task.id"
-                class="cursor-pointer border-b last:border-0 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
-                :class="{ 'bg-primary/5': selectMode && selectedTaskIds.includes(task.id) }"
-                tabindex="0"
-                :aria-selected="selectMode ? (selectedTaskIds.includes(task.id) ? 'true' : 'false') : undefined"
-                :data-task-id="task.id"
-                :data-testid="`tasks-list-row-${task.key}`"
-                @click.capture="selectMode && $event.target?.closest?.('a') && $event.preventDefault()"
-                @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
-                @keydown.enter.self="openTask(task)"
-              >
-                <td class="px-4 py-2">
-                  <span class="inline-flex items-center gap-3">
-                    <Checkbox
-                      v-if="selectMode"
-                      :model-value="selectedTaskIds.includes(task.id)"
-                      :aria-label="`Select ${task.key}`"
-                      :data-testid="`task-select-${task.key}`"
-                      @update:model-value="toggleTaskSelected(task)"
-                      @click.stop
-                    />
-                    <TaskDoneCheck :task="task" @toggle="toggleTaskDone" />
-                  </span>
-                </td>
-                <td class="whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">{{ task.key }}</td>
-                <td class="px-4 py-2 font-medium">
-                  <NuxtLink
-                    :to="taskLink(task)"
-                    class="hover:underline focus-visible:underline"
-                    :data-testid="`tasks-list-link-${task.key}`"
-                    @click.stop="selectMode && toggleTaskSelected(task)"
-                    >{{ task.title }}</NuxtLink
-                  >
-                </td>
-                <td class="px-4 py-2"><TaskMeta :type="task.type" only="type" labels /></td>
-                <td class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
-                <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
-                <td class="px-4 py-2"><TaskDueDate :date="task.dueDate" :status="task.status" /></td>
-                <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
-                <template v-if="!isPersonal">
-                  <td class="px-4 py-2">
-                    <div class="flex flex-wrap gap-1">
-                      <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
-                    </div>
-                  </td>
-                  <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
-                  <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
-                </template>
-              </tr>
-            </tbody>
-          </table>
-        </CardContent>
-      </Card>
+                :task="task"
+                :to="taskLink(task)"
+                :select-mode="selectMode"
+                :selected="selectedTaskIds.includes(task.id)"
+                :secondary="statusLabel(task.status)"
+                :testid="`tasks-mobile-row-${task.key}`"
+                link-testid="tasks-mobile-link"
+                @toggle-done="toggleTaskDone"
+                @select="toggleTaskSelected"
+                @actions="openTaskActions"
+                @delete="deleteTasks([$event])"
+                @done="markTasksDone([$event])"
+              />
+            </ul>
+          </CardContent>
+        </Card>
+      </TaskPullRefresh>
     </div>
 
     <TaskBulkBar
@@ -388,6 +465,17 @@
       @update="bulkUpdateSelected"
       @delete="bulkDeleteSelected"
       @clear="clearTaskSelection"
+    />
+
+    <TaskActionsSheet
+      v-if="ready"
+      :task="actionsTask"
+      :projects="createProjects"
+      :to="actionsTask ? taskLink(actionsTask) : ''"
+      @close="closeTaskActions"
+      @update="taskActionUpdate"
+      @delete="taskActionDelete"
+      @transfer="taskActionTransfer"
     />
 
     <TaskQuickCreateDialog
@@ -416,6 +504,7 @@ import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { activeProjectStore } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
+import { BOARD_TOUCH_DRAG_DELAY_MS, TASK_CARD_CHOSEN_CLASS, TASK_DRAG_START } from '~/lib/task-gestures'
 import { defaultCreateDestination, readLastCreateProject, taskCreateChoices } from '~/lib/task-create-target'
 import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
 import taskActionsMixin from '~/lib/task-actions-mixin'
@@ -444,7 +533,7 @@ import {
 } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
-  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-8 max-sm:shrink-0 max-sm:rounded-full max-sm:px-3 max-sm:text-xs'
 
 export default {
   name: 'TasksPage',
@@ -475,6 +564,8 @@ export default {
       pendingMoves: {},
       // A layout asked for while a card was being dragged; it runs once the drop is recorded.
       layoutPending: false,
+      boardDragDelay: BOARD_TOUCH_DRAG_DELAY_MS,
+      chosenClass: TASK_CARD_CHOSEN_CLASS,
       // The project quick-create opens on (picked when it opens).
       createProjectId: '',
       refreshError: null,
@@ -550,6 +641,12 @@ export default {
     createBlockedReason() {
       if (this.gate !== 'all' || this.isLoading || this.canCreate) return ''
       return 'No project in this workspace has Tasks on'
+    },
+    /** The small line over the title on phones: the project, or the workspace in All projects. */
+    mobileContext() {
+      if (this.personalPage) return 'Personal'
+      if (this.gate === 'all') return activeProjectStore.context?.organization?.name || ''
+      return this.project?.name || ''
     },
     sortedTasks() {
       return sortTasks(this.tasks, this.sort.key, this.sort.direction)
@@ -863,6 +960,8 @@ export default {
     onDragStart() {
       // Responses arriving from now on are held back (applyTasks) until the move settles.
       this.dragging = true
+      // A card held for its long press is being dragged after all: no sheet.
+      window.dispatchEvent(new CustomEvent(TASK_DRAG_START))
     },
 
     async onDragEnd(evt) {
@@ -1038,6 +1137,16 @@ export default {
     taskActionsRefresh() {
       this.refreshPending = false
       this.onTasksRealtimeChange()
+    },
+    /** Right-click on a list row opens the action sheet; on the title link the browser's own menu stays. */
+    onRowContextMenu(event, task) {
+      if (this.selectMode || event.target?.closest?.('a')) return
+      event.preventDefault()
+      this.openTaskActions(task)
+    },
+    /** Pull to refresh: the board's quiet refetch. */
+    pullRefresh() {
+      return this.onTasksRealtimeChange()
     },
     taskActionsActive() {
       return this.ready && !this.showCreate && !this.dragging && this.filters.layout !== 'timeline'

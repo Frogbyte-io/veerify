@@ -250,6 +250,7 @@ export const myTasksQuerySchema = z.object({
   project: z.string().min(1).optional(),
   status: listTasksQuerySchema.shape.status,
   type: listTasksQuerySchema.shape.type,
+  board: listTasksQuerySchema.shape.board,
   ...dueQuery,
   ...paging,
 })

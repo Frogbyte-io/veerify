@@ -1,6 +1,11 @@
 <template>
   <PageContainer width="full" data-testid="my-tasks-page">
-    <PageHeader title="My tasks" description="Tasks from every project you can open, and your personal tasks">
+    <TaskMobileHeader context="Tasks" title="My tasks" @new="showCreate = true" />
+    <PageHeader
+      class="max-sm:hidden"
+      title="My tasks"
+      description="Tasks from every project you can open, and your personal tasks"
+    >
       <template #actions>
         <Button data-testid="my-tasks-new" @click="showCreate = true">
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
@@ -9,7 +14,7 @@
       </template>
     </PageHeader>
 
-    <div class="flex min-w-0 flex-col gap-4">
+    <div class="flex min-w-0 flex-col gap-4 max-sm:gap-2">
       <TaskViewTabs
         scope="mine"
         :views="taskViews"
@@ -22,8 +27,11 @@
         @deleted="onTaskViewDeleted"
         @stale="loadTaskViews({ quiet: true })"
       />
-      <div class="flex flex-wrap items-center gap-2" data-testid="my-tasks-filters">
-        <div class="flex items-center rounded-md border p-0.5">
+      <div
+        class="flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]"
+        data-testid="my-tasks-filters"
+      >
+        <div class="flex items-center rounded-md border p-0.5 max-sm:shrink-0 max-sm:rounded-full">
           <Button
             v-for="option in layouts"
             :key="option.value"
@@ -93,7 +101,7 @@
           <option v-for="option in dueOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
         </select>
         <select
-          v-if="filters.layout !== 'timeline'"
+          v-if="filters.layout === 'list'"
           :value="filters.group"
           :class="selectClass"
           aria-label="Group by"
@@ -107,6 +115,7 @@
         <Button
           v-if="filters.layout !== 'timeline'"
           size="sm"
+          class="max-sm:shrink-0"
           :variant="selectMode ? 'secondary' : 'ghost'"
           :aria-pressed="selectMode"
           data-testid="my-tasks-select"
@@ -118,56 +127,83 @@
         <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
       </div>
 
-      <div v-if="loading" class="space-y-3">
-        <Skeleton v-for="n in 3" :key="n" class="h-32 w-full rounded-xl" />
-      </div>
-      <Card v-else-if="error" data-testid="my-tasks-error">
-        <CardContent class="py-8 text-center">
-          <p class="mb-3 text-sm text-destructive">{{ error }}</p>
-          <Button variant="outline" size="sm" @click="load()">Retry</Button>
-        </CardContent>
-      </Card>
-      <Card v-else-if="!groups.length && filters.layout !== 'timeline'">
-        <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="my-tasks-empty">
-          {{ emptyText }}
-        </CardContent>
-      </Card>
-      <template v-else>
-        <TaskTimeline
-          v-if="filters.layout === 'timeline'"
-          :tasks="tasks"
-          :scale="filters.scale"
-          :lanes="filters.lanes"
-          :lane-options="timelineLaneOptions"
-          :projects="projects"
-          :save="saveTaskDates"
-          :task-link="taskLink"
-          @update:scale="setFilter('scale', $event)"
-          @update:lanes="setFilter('lanes', $event)"
-        />
-        <TaskGroupedList
-          v-else
-          :groups="groups"
-          :projects="projects"
-          :show-project="filters.group === 'status'"
-          quick-done
-          :select-mode="selectMode"
-          :selected-ids="selectedTaskIds"
-          @toggle-done="toggleTaskDone"
-          @select="toggleTaskSelected"
-        />
-        <div v-if="hasMore" class="flex justify-center">
-          <Button variant="outline" :disabled="loadingMore" data-testid="my-tasks-more" @click="loadMore">
-            Load more
-          </Button>
+      <TaskPullRefresh :refresh="pullRefresh" :disabled="loading">
+        <div v-if="loading" class="space-y-3">
+          <Skeleton v-for="n in 3" :key="n" class="h-32 w-full rounded-xl" />
         </div>
-      </template>
+        <Card v-else-if="error" data-testid="my-tasks-error">
+          <CardContent class="py-8 text-center">
+            <p class="mb-3 text-sm text-destructive">{{ error }}</p>
+            <Button variant="outline" size="sm" @click="load()">Retry</Button>
+          </CardContent>
+        </Card>
+        <Card v-else-if="!groups.length && filters.layout === 'list'">
+          <CardContent class="py-10 text-center text-sm text-muted-foreground" data-testid="my-tasks-empty">
+            {{ emptyText }}
+          </CardContent>
+        </Card>
+        <template v-else>
+          <TaskTimeline
+            v-if="filters.layout === 'timeline'"
+            :tasks="tasks"
+            :scale="filters.scale"
+            :lanes="filters.lanes"
+            :lane-options="timelineLaneOptions"
+            :projects="projects"
+            :save="saveTaskDates"
+            :task-link="taskLink"
+            @update:scale="setFilter('scale', $event)"
+            @update:lanes="setFilter('lanes', $event)"
+          />
+          <TaskCrossBoard
+            v-else-if="filters.layout === 'board'"
+            :tasks="tasks"
+            :projects="projects"
+            :task-link="taskLink"
+            :select-mode="selectMode"
+            :selected-ids="selectedTaskIds"
+            :disabled="Boolean(actionsTask)"
+            @move="moveTaskAcross"
+            @toggle-done="toggleTaskDone"
+            @select="toggleTaskSelected"
+            @actions="openTaskActions"
+          />
+          <TaskGroupedList
+            v-else
+            :groups="groups"
+            :projects="projects"
+            :show-project="filters.group === 'status'"
+            quick-done
+            :select-mode="selectMode"
+            :selected-ids="selectedTaskIds"
+            @toggle-done="toggleTaskDone"
+            @select="toggleTaskSelected"
+            @actions="openTaskActions"
+            @delete="deleteTasks([$event])"
+            @done="markTasksDone([$event])"
+          />
+          <div v-if="hasMore" class="flex justify-center">
+            <Button variant="outline" :disabled="loadingMore" data-testid="my-tasks-more" @click="loadMore">
+              Load more
+            </Button>
+          </div>
+        </template>
+      </TaskPullRefresh>
       <TaskBulkBar
         v-if="selectMode && filters.layout !== 'timeline' && !loading && !error"
         :tasks="selectedTasks"
         @update="bulkUpdateSelected"
         @delete="bulkDeleteSelected"
         @clear="clearTaskSelection"
+      />
+      <TaskActionsSheet
+        :task="actionsTask"
+        :projects="projects"
+        :to="actionsTask ? taskLink(actionsTask) : ''"
+        @close="closeTaskActions"
+        @update="taskActionUpdate"
+        @delete="taskActionDelete"
+        @transfer="taskActionTransfer"
       />
     </div>
 
@@ -207,7 +243,7 @@ import {
 } from '~/lib/tasks-view'
 
 const SELECT_CLASS =
-  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  'h-9 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:h-8 max-sm:shrink-0 max-sm:rounded-full max-sm:px-3 max-sm:text-xs'
 
 /**
  * My tasks: every task the user can open in all their workspaces (projects with Tasks on) plus their personal
@@ -246,6 +282,7 @@ export default {
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       dueOptions: DUE_FILTER_OPTIONS,
       layouts: [
+        { value: 'board', label: 'Board', icon: 'lucide:kanban' },
         { value: 'list', label: 'List', icon: 'lucide:list' },
         { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
       ],
@@ -491,6 +528,11 @@ export default {
     },
     taskActionsRefresh() {
       this.refresh()
+    },
+    /** Pull to refresh: a quiet re-read of everything shown. */
+    pullRefresh() {
+      // After a failed first load the error card goes only with a fresh load.
+      return this.error ? this.load() : this.refresh()
     },
     taskActionsActive() {
       return !this.loading && !this.error && this.filters.layout !== 'timeline'
