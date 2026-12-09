@@ -16,6 +16,7 @@ import {
   undoUpdateItems,
   chunkItems,
   TASK_BULK_MAX,
+  UNKNOWN_OUTCOME,
   type QuickTask,
 } from '../lib/task-quick-actions'
 
@@ -103,6 +104,22 @@ describe('task quick actions', () => {
     const items = Array.from({ length: 205 }, (_, n) => n)
     expect(chunkItems(items).map((chunk) => chunk.length)).toEqual([TASK_BULK_MAX, TASK_BULK_MAX, 5])
     expect(chunkItems([])).toEqual([])
+  })
+
+  it('bulk outcomes count a server error or an unanswered item as unknown, not refused', () => {
+    const outcome = bulkOutcome([
+      { projectId: 'p1', taskId: 't1', ok: false, error: { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Oops' } },
+      {
+        projectId: 'p1',
+        taskId: 't2',
+        ok: false,
+        error: { statusCode: 0, code: UNKNOWN_OUTCOME, message: 'No answer' },
+      },
+      { projectId: 'p1', taskId: 't3', ok: false, error: { statusCode: 409, code: 'CONFLICT', message: 'Changed' } },
+    ])
+    expect(outcome.unknown).toEqual(['t1', 't2'])
+    expect(outcome.failed.map((item) => item.taskId)).toEqual(['t3'])
+    expect(outcome.message).toBe('1 task was not changed: Changed')
   })
 
   it('bulk outcomes split changed and refused tasks and name the first error', () => {

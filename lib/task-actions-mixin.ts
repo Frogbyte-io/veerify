@@ -500,6 +500,8 @@ const taskActionsMixin = {
 
     /** `X`: select or unselect the focused task. Returns whether it acted. */
     shortcutSelect(this: Host, useLast = false): boolean {
+      // Also from the palette: nothing while the list has no selection (loading, an error, the timeline).
+      if (!this.taskActionsActive()) return false
       const task = this.shortcutTask(useLast)
       if (!task) return false
       this.toggleTaskSelected(task)
@@ -508,6 +510,7 @@ const taskActionsMixin = {
 
     /** `D`: the selection (or else the focused task) to Done. Returns whether it acted. */
     shortcutDone(this: Host, useLast = false): boolean {
+      if (!this.taskActionsActive()) return false
       if (this.selectedTasks.length) {
         void this.markTasksDone(this.selectedTasks)
         return true

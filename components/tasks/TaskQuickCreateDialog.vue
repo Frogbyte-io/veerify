@@ -19,7 +19,7 @@
 
           <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
             Project
-            <select v-model="destination" :class="selectClass" data-testid="task-create-project">
+            <select v-model="destination" :class="selectClass" :disabled="saving" data-testid="task-create-project">
               <option v-for="option in projectOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
               <option v-if="allowPersonal" value="personal">Personal (only you)</option>
             </select>

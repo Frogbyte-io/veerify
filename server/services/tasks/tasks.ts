@@ -128,7 +128,7 @@ function assertUnchangedSince(row: TaskRow, updatedAt: string) {
     throw createError({
       statusCode: 409,
       statusMessage: 'Conflict',
-      data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since'),
+      data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since it was last loaded'),
     })
   }
 }

@@ -13,11 +13,11 @@
             class="flex min-h-11 items-center gap-3 border-b px-4 py-2 last:border-0 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
             :class="{ 'bg-primary/5': selectMode && selectedIds.includes(task.id) }"
             tabindex="0"
-            :aria-selected="selectMode ? (selectedIds.includes(task.id) ? 'true' : 'false') : undefined"
             :data-task-id="task.id"
             :data-testid="`task-row-${task.key}`"
             @click.capture="blockLinkInSelectMode"
             @click="selectMode && $emit('select', task)"
+            @keydown.enter.self="selectMode ? $emit('select', task) : navigateTo(link(task))"
           >
             <Checkbox
               v-if="selectMode"

@@ -402,12 +402,20 @@ describe('restore and bulk task changes (real Postgres)', () => {
         false
       )
       expect(bulkTasksSchema.safeParse({ action: 'update', items: [item(1)] }).success).toBe(false)
+      // A version alone is nothing to update.
       expect(
         bulkTasksSchema.safeParse({
           action: 'update',
           items: [{ ...item(1), expectUpdatedAt: '2026-12-08T10:00:00Z' }],
         }).success
       ).toBe(false)
+      // With a change it is accepted (any ISO timestamp; the service compares it to the millisecond).
+      expect(
+        bulkTasksSchema.safeParse({
+          action: 'update',
+          items: [{ ...item(1), patch: { priority: 'low' }, expectUpdatedAt: '2026-12-08T10:00:00Z' }],
+        }).success
+      ).toBe(true)
       expect(
         bulkTasksSchema.safeParse({
           action: 'delete',

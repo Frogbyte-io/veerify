@@ -3,7 +3,6 @@
     class="group cursor-grab select-none transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
     :class="{ 'border-primary bg-primary/5': selected }"
     tabindex="0"
-    :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
     :data-testid="`task-card-${task.key}`"
     :data-task-id="task.id"
     @click.capture="blockLinkInSelectMode"
@@ -20,6 +19,8 @@
             :data-testid="`task-select-${task.key}`"
             @update:model-value="$emit('select', task)"
             @click.stop
+            @pointerdown.stop
+            @mousedown.stop
           />
           <TaskDoneCheck v-if="quickDone" :task="task" @toggle="$emit('toggle-done', task)" />
           <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
