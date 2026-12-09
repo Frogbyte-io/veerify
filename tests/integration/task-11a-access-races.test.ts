@@ -9,7 +9,17 @@ import { task } from '../../server/database/schema/tasks'
 import { createLabel } from '../../server/services/tasks/labels'
 import { listBuiltinViews, saveBuiltinView } from '../../server/services/tasks/builtin-views'
 import { runTaskBulk } from '../../server/services/tasks/bulk'
-import { createPersonalTask, createTask, getTask, listTasksAcross, updateTask } from '../../server/services/tasks/tasks'
+import {
+  countTasksAcross,
+  createPersonalTask,
+  createTask,
+  getTask,
+  listTasksAcross,
+  updateTask,
+} from '../../server/services/tasks/tasks'
+import { createEpic } from '../../server/services/tasks/epics'
+import { notifyProjectMemberLocked } from '../../server/services/tasks/locked-notification'
+import { notification } from '../../server/database/schema/notifications'
 import { lockTaskSpaces, personalSpace, projectSpace } from '../../server/services/tasks/space'
 import { transferBetweenProjects, transferToProject } from '../../server/services/tasks/transfer'
 import { ensureWorkspaceProject, workspaceProjectsWithTasks } from '../../server/services/tasks/workspace-project'
@@ -238,6 +248,8 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     try {
       const settled = await settleBlockedBehind(
         async (tx) => {
+          // As `organization-membership.ts` demotes: the workspace row first, then the membership.
+          await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, f.orgId)).for('update')
           await tx
             .update(member)
             .set({ role: 'member' })
@@ -296,5 +308,62 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     const parsed = taskListQuerySchema.parse({ status: '', type: '', priority: '', due: '' })
     expect([parsed.status, parsed.type, parsed.priority, parsed.due]).toEqual(['any', undefined, undefined, undefined])
     expect(taskListQuerySchema.parse({}).status).toBe('open')
+  })
+
+  it('a PATCH setting an epic waits for a project deletion and is refused, without a deadlock', async () => {
+    const doomedId = `task_11a_races_doomed_${randomUUID()}`
+    await db.insert(project).values({
+      id: doomedId,
+      organizationId: f.orgId,
+      name: 'Doomed',
+      slug: `doomed-${randomUUID()}`,
+      settings: { tasksEnabled: true },
+    })
+    const doomed = { id: doomedId, organizationId: f.orgId, name: 'Doomed' }
+    const launch = await createEpic(doomed, f.ownerId, { title: 'Launch' })
+    const t = await createTask(doomed, f.ownerId, { title: 'Goes away' })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.delete(project).where(eq(project.id, doomedId))
+      },
+      () => updateTask(doomedId, t.id, f.ownerId, { epicId: launch.id })
+    )
+    expect(settled.status).toBe('rejected')
+    expect((settled as PromiseRejectedResult).reason?.code).not.toBe('40P01')
+  })
+
+  it('epic=none lists and counts tasks without an epic', async () => {
+    const launch = await createEpic(f.proj, f.ownerId, { title: 'With epic' })
+    const withEpic = await createTask(f.proj, f.ownerId, { title: 'In an epic', epicId: launch.id })
+    const without = await createTask(f.proj, f.ownerId, { title: 'No epic here' })
+    const scope = { projectIds: [f.proj.id], personalOwnerId: null, actorUserId: f.ownerId }
+    const ids = (await listTasksAcross({ ...scope, filters: { epicId: 'none' }, limit: 500, offset: 0 })).tasks.map(
+      (x) => x.id
+    )
+    expect(ids).toContain(without.id)
+    expect(ids).not.toContain(withEpic.id)
+    expect(await countTasksAcross({ ...scope, filters: { epicId: 'none' } })).toBe(ids.length)
+  })
+
+  it('an assignment notification is stored only while its recipient can open the project', async () => {
+    const params = (userId: string) => ({
+      userId,
+      type: 'task_assigned' as const,
+      title: 'Owner assigned you X-1',
+      body: 'Secret title',
+      projectId: f.proj.id,
+    })
+    expect(await notifyProjectMemberLocked(f.proj.id, params(f.memberId))).toBe(true)
+    expect(await notifyProjectMemberLocked(f.proj.id, params(f.outsiderId))).toBe(false)
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.select({ id: organization.id }).from(organization).where(eq(organization.id, f.orgId)).for('update')
+        await removeAnn(tx)
+      },
+      () => notifyProjectMemberLocked(f.proj.id, params(annId))
+    )
+    expect(settled).toEqual({ status: 'fulfilled', value: false })
+    const stored = await db.select().from(notification).where(eq(notification.userId, annId))
+    expect(stored).toHaveLength(0)
   })
 })

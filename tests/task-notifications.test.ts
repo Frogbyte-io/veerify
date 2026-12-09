@@ -1,16 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  notifyUser: vi.fn(async () => null as unknown),
+  notifyUser: vi.fn(async (_userId: string, _params: unknown) => null as unknown),
   publishRealtime: vi.fn(async () => {}),
   filterProjectAccess: vi.fn(async (_projectId: string, userIds: string[]) => userIds),
   followersToNotify: vi.fn(async () => [] as string[]),
   mayNotifyAboutTask: vi.fn<typeof import('~/server/services/tasks/followers').mayNotifyAboutTask>(async () => true),
 }))
 
-vi.mock('~/server/utils/project-access', () => ({
-  filterProjectAccess: mocks.filterProjectAccess,
-  hasProjectAccess: async (_projectId: string, userId: string) => userId !== 'gone',
+vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
+// The locked path stores the notification only for someone who can still open the project ('gone' cannot).
+vi.mock('~/server/services/tasks/locked-notification', () => ({
+  notifyProjectMemberLocked: async (_projectId: string, { userId, ...params }: { userId: string }) => {
+    if (userId === 'gone') return false
+    await mocks.notifyUser(userId, params)
+    return true
+  },
 }))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))

@@ -3,7 +3,8 @@ import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
 import { safeErrorFields } from '~/server/utils/safe-error'
-import { filterProjectAccess, hasProjectAccess } from '~/server/utils/project-access'
+import { filterProjectAccess } from '~/server/utils/project-access'
+import { notifyProjectMemberLocked } from '~/server/services/tasks/locked-notification'
 import { projectChannel, publishRealtime, userChannel } from '~/server/services/realtime'
 import { followersToNotify, mayNotifyAboutTask } from '~/server/services/tasks/followers'
 import { toSpace, type SpaceRef } from '~/server/services/tasks/space'
@@ -22,9 +23,9 @@ export async function notifyTaskAssigned(params: {
   for (const userId of params.assigneeIds) {
     if (userId === actor.id) continue
     try {
-      // Checked again after the write: someone who lost access since is not told the task's title.
-      if (!(await hasProjectAccess(projectId, userId))) continue
-      await notifyUser(userId, {
+      // Stored only while they can still open the project, decided on locked rows in the same transaction.
+      await notifyProjectMemberLocked(projectId, {
+        userId,
         type: 'task_assigned',
         title: `${actor.name} assigned you ${task.key}`,
         body: task.title,

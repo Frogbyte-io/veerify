@@ -605,8 +605,6 @@ export async function updateTask(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,
       fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
     )
-    if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
-    else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
     const current = await assigneeIdsOf(tx, taskId)
     // Deltas apply to the set as it is now, under the lock.
     const assigneeIds =
@@ -635,6 +633,9 @@ export async function updateTask(
       }
       if (adding.some((id) => !roleIn(access, projectId, id))) badRequest('Assignee cannot open this project')
     }
+    // After the access rows: project, then epic, the order a project deletion takes them in.
+    if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
+    else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
     const [updated] = await tx
       .update(task)
       .set({
@@ -912,6 +913,7 @@ export type AcrossFilters = {
   today?: string
   /** Tasks created from this Inbox conversation. */
   inboxConversationId?: string
+  /** An epic id, or `none` for tasks without an epic. */
   epicId?: string
   /**
    * `none` (tasks without labels) or label ids: tasks with a label whose name (ignoring case) is the name of any of
@@ -949,7 +951,8 @@ function acrossConditions(params: AcrossScope): SQL | null {
   else if (filters.openness === 'done') conditions.push(eq(task.status, 'done'))
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))
-  if (filters.epicId) conditions.push(eq(task.epicId, filters.epicId))
+  if (filters.epicId === 'none') conditions.push(isNull(task.epicId))
+  else if (filters.epicId) conditions.push(eq(task.epicId, filters.epicId))
   conditions.push(...dueConditions(filters.due, filters.today))
   if (filters.inboxConversationId) conditions.push(eq(task.inboxConversationId, filters.inboxConversationId))
   if (filters.assignee === 'me' || filters.assignee === 'mine') {
