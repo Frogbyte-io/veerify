@@ -315,10 +315,9 @@ export default {
             if (apiErrorCode(err) === 'MOVE_PLAN_CHANGED') {
               changed = task
               const fresh = apiErrorDetails(err)?.plan
-              const previews = { ...this.previews }
-              if (fresh) previews[task.id] = fresh
-              else delete previews[task.id]
-              this.previews = previews
+              this.previews = fresh
+                ? { ...this.previews, [task.id]: fresh }
+                : Object.fromEntries(Object.entries(this.previews).filter(([id]) => id !== task.id))
               break
             }
             failed++

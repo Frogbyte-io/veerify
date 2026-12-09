@@ -353,9 +353,9 @@ export default {
           if (isUnknownSaveOutcome(err)) this.load()
         }
       } finally {
-        const busy = { ...this.busyFields }
-        for (const field of fields) delete busy[field]
-        this.busyFields = busy
+        this.busyFields = Object.fromEntries(
+          Object.entries(this.busyFields).filter(([field]) => !fields.includes(field))
+        )
       }
     },
     onLabelCreated(label) {
