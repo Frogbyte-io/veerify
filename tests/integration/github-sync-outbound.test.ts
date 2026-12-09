@@ -808,6 +808,25 @@ describe('GitHub outbound sync (real Postgres)', () => {
       const [resolved] = await db.select().from(task).where(eq(task.id, second.taskId))
       expect(resolved!.conflict).toBeNull()
     })
+
+    it('keeping the GitHub description leaves a Veerify mention token typed on GitHub as text', async () => {
+      const { taskId, issue } = await linkedTask({ title: 'Base' })
+      await db.update(task).set({ description: 'Mine' }).where(eq(task.id, taskId))
+      const fake = repo.issues.get(issue.number)!
+      fake.body = `Ping @[Owner](user:${fx.ownerId})`
+      fake.updated_at = github.tick()
+      await deliver('issues', { action: 'edited', issue: fake })
+      const [before] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(Object.keys(before!.conflict!.fields)).toContain('description')
+      await resolveTaskConflict({
+        projectId: fx.proj.id,
+        taskId,
+        actorUserId: fx.ownerId,
+        resolutions: { description: { choice: 'github' } },
+      })
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row!.description).toBe(`Ping @\\[Owner](user:${fx.ownerId})`)
+    })
   })
 
   describe('review round 1', () => {
