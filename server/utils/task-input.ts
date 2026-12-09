@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
+import { VIEW_LABELS_MAX, VIEW_SORTS } from '~/lib/task-view-config'
 import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
 import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
 
@@ -262,6 +263,38 @@ export const allTasksQuerySchema = listTasksQuerySchema
   .omit({ epic: true, feedback: true, labels: true })
   .extend(paging)
 
+/** The Tasks page's list (Stage 11): the filters of `lib/task-view-config.ts`, plus search, sort and paging. */
+export const taskListQuerySchema = z
+  .object({
+    project: z.string().min(1).max(200).optional(),
+    assignee: z.string().min(1).max(200).optional(),
+    status: z.enum(['open', 'any', 'done', ...TASK_STATUSES.filter((s) => s !== 'done')]).default('open'),
+    labels: z
+      .string()
+      .max(2000)
+      .optional()
+      .transform((value, ctx) => {
+        if (!value) return undefined
+        const ids = [...new Set(value.split(',').map((id) => id.trim()))].filter(Boolean)
+        if (ids.includes('none')) {
+          if (ids.length > 1) ctx.addIssue({ code: 'custom', message: 'none cannot be combined with labels' })
+          return 'none' as const
+        }
+        if (ids.length > VIEW_LABELS_MAX) ctx.addIssue({ code: 'custom', message: 'Too many labels' })
+        return ids
+      }),
+    type: z.enum(TASK_TYPES).optional(),
+    priority: z.enum(TASK_PRIORITIES).optional(),
+    due: z.enum(DUE_FILTERS).optional(),
+    today: calendarDate.optional(),
+    epic: z.string().min(1).max(200).optional(),
+    q: z.string().trim().min(2).max(100).optional(),
+    sort: z.enum(VIEW_SORTS).default('updated'),
+    board: z.enum(['1']).optional(),
+    people: z.enum(['1']).optional(),
+  })
+  .extend(paging)
+
 export const updateTaskSettingsSchema = z
   .object({
     key: z.string().optional(),
@@ -424,6 +457,7 @@ export type BulkTasksInput = z.infer<typeof bulkTasksSchema>
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>
 export type MyTasksQuery = z.infer<typeof myTasksQuerySchema>
 export type AllTasksQuery = z.infer<typeof allTasksQuerySchema>
+export type TaskListQuery = z.infer<typeof taskListQuerySchema>
 export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
 export type CreateEpicInput = z.infer<typeof createEpicSchema>
 export type UpdateEpicInput = z.infer<typeof updateEpicSchema>

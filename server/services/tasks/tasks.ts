@@ -27,6 +27,7 @@ import {
   task,
   taskAssignee,
   taskFeedbackLink,
+  taskLabel,
   taskLabelAssignment,
   taskProjectSettings,
   type TaskRow,
@@ -44,6 +45,7 @@ import {
   formatTaskKey,
   needsRebalance,
   parseTaskRef,
+  PERSONAL_SPACE,
   PERSONAL_TASK_KEY,
   positionBetween,
   TASK_STATUSES,
@@ -847,9 +849,11 @@ export async function restoreTask(
   return taskToDto(space, row)
 }
 
-/** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */
+/** Filters shared by My tasks, All projects and the Tasks page. `assignee`: `me` (or `mine`), `anyone`, `none` or a user id. */
 export type AcrossFilters = {
   status?: TaskStatus[]
+  /** `open`: not Done; `done`: Done only (Stage 11). `status` takes precedence when both are given. */
+  openness?: 'open' | 'done'
   type?: TaskType
   priority?: TaskPriority
   assignee?: string
@@ -860,26 +864,28 @@ export type AcrossFilters = {
   today?: string
   /** Tasks created from this Inbox conversation. */
   inboxConversationId?: string
+  epicId?: string
+  /**
+   * `none` (tasks without labels) or label ids: tasks with a label whose name (ignoring case) is the name of any of
+   * them, in any project in view. Only labels of projects in view count, so an id of another project matches nothing.
+   */
+  labels?: string[] | 'none'
+  /** Title contains (ignoring case), or the task key (`VEER-31`, `ME-4`). */
+  q?: string
 }
 
-/**
- * Tasks of many projects, plus the personal tasks of `personalOwnerId` when given, in one query (and one each for
- * assignees and epics), newest update first. With `assignee: 'me'` a personal task counts as the caller's;
- * `none` leaves personal tasks out. Callers pass only project ids the actor can open with Tasks on.
- */
-export async function listTasksAcross(params: {
-  projectIds: string[]
-  personalOwnerId: string | null
-  actorUserId: string
-  filters: AcrossFilters
-  limit: number
-  offset: number
-}): Promise<{ tasks: TaskDto[]; hasMore: boolean }> {
-  const { projectIds, personalOwnerId, actorUserId, filters, limit, offset } = params
+/** Orders of the Tasks page (`lib/task-view-config.ts`); `updated` is the default. */
+export type AcrossSort = 'updated' | 'created' | 'due' | 'priority' | 'key'
+
+type AcrossScope = { projectIds: string[]; personalOwnerId: string | null; actorUserId: string; filters: AcrossFilters }
+
+/** The WHERE of a cross-project list; null when nothing can match (no space in view). */
+function acrossConditions(params: AcrossScope): SQL | null {
+  const { projectIds, personalOwnerId, actorUserId, filters } = params
   const spaces: SQL[] = []
   if (projectIds.length) spaces.push(inArray(task.projectId, projectIds))
   if (personalOwnerId) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, personalOwnerId))!)
-  if (!spaces.length) return { tasks: [], hasMore: false }
+  if (!spaces.length) return null
 
   const assignedTo = (userId: string) =>
     exists(
@@ -890,17 +896,55 @@ export async function listTasksAcross(params: {
     )
   const conditions: SQL[] = [or(...spaces)!, isNull(task.deletedAt)]
   if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
+  else if (filters.openness === 'open') conditions.push(ne(task.status, 'done'))
+  else if (filters.openness === 'done') conditions.push(eq(task.status, 'done'))
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))
+  if (filters.epicId) conditions.push(eq(task.epicId, filters.epicId))
   conditions.push(...dueConditions(filters.due, filters.today))
   if (filters.inboxConversationId) conditions.push(eq(task.inboxConversationId, filters.inboxConversationId))
-  if (filters.assignee === 'me') conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
-  else if (filters.assignee === 'none') {
+  if (filters.assignee === 'me' || filters.assignee === 'mine') {
+    conditions.push(or(isNull(task.projectId), assignedTo(actorUserId))!)
+  } else if (filters.assignee === 'none') {
     conditions.push(
       isNotNull(task.projectId),
       notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id)))
     )
   } else if (filters.assignee && filters.assignee !== 'anyone') conditions.push(assignedTo(filters.assignee))
+  if (filters.labels === 'none') {
+    conditions.push(notExists(db.select().from(taskLabelAssignment).where(eq(taskLabelAssignment.taskId, task.id))))
+  } else if (filters.labels?.length) {
+    if (!projectIds.length) return null
+    // Names of the chosen labels, among projects in view only; then any label of that name on the task.
+    const chosenNames = db
+      .select({ name: sql`lower(${taskLabel.name})` })
+      .from(taskLabel)
+      .where(and(inArray(taskLabel.id, filters.labels), inArray(taskLabel.projectId, projectIds)))
+    conditions.push(
+      exists(
+        db
+          .select()
+          .from(taskLabelAssignment)
+          .innerJoin(taskLabel, eq(taskLabel.id, taskLabelAssignment.labelId))
+          .where(and(eq(taskLabelAssignment.taskId, task.id), sql`lower(${taskLabel.name}) in (${chosenNames})`))
+      )
+    )
+  }
+  if (filters.q) {
+    const text = filters.q.trim()
+    const pattern = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+    const byTitle = sql`${task.title} ilike ${pattern}`
+    const key = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,9})$/.exec(text)
+    if (key) {
+      const prefix = key[1]!.toUpperCase()
+      const number = Number(key[2])
+      const byKey =
+        prefix === PERSONAL_TASK_KEY
+          ? and(isNull(task.projectId), eq(task.number, number))
+          : and(eq(taskProjectSettings.key, prefix), eq(task.number, number))
+      conditions.push(or(byTitle, byKey)!)
+    } else conditions.push(byTitle)
+  }
   if (filters.board) {
     // Stored timestamps are UTC wall times (`timestamp` without zone), so the cutoff is computed the same way.
     const now = sql`${new Date().toISOString()}::timestamp`
@@ -913,13 +957,43 @@ export async function listTasksAcross(params: {
       )!
     )
   }
+  return and(...conditions)!
+}
+
+const PRIORITY_RANK = sql`case ${task.priority} when 'urgent' then 0 when 'high' then 1 when 'medium' then 2 when 'low' then 3 else 4 end`
+
+function acrossOrder(sort: AcrossSort): SQL[] {
+  switch (sort) {
+    case 'created':
+      return [desc(task.createdAt), asc(task.id)]
+    case 'due':
+      return [sql`${task.dueDate} asc nulls last`, desc(task.updatedAt), asc(task.id)]
+    case 'priority':
+      return [PRIORITY_RANK, desc(task.updatedAt), asc(task.id)]
+    case 'key':
+      return [sql`coalesce(${taskProjectSettings.key}, ${PERSONAL_TASK_KEY}) asc`, asc(task.number), asc(task.id)]
+    default:
+      return [desc(task.updatedAt), asc(task.id)]
+  }
+}
+
+/**
+ * Tasks of the given projects plus (with `personalOwnerId`) that user's personal tasks, newest update first unless
+ * `sort` says otherwise. The caller has checked access to every project id.
+ */
+export async function listTasksAcross(
+  params: AcrossScope & { limit: number; offset: number; sort?: AcrossSort }
+): Promise<{ tasks: TaskDto[]; hasMore: boolean }> {
+  const { limit, offset } = params
+  const where = acrossConditions(params)
+  if (!where) return { tasks: [], hasMore: false }
 
   const rows = await db
     .select({ task, key: taskProjectSettings.key })
     .from(task)
     .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
-    .where(and(...conditions))
-    .orderBy(desc(task.updatedAt), asc(task.id))
+    .where(where)
+    .orderBy(...acrossOrder(params.sort ?? 'updated'))
     .limit(limit + 1)
     .offset(offset)
   const page = rows.slice(0, limit)
@@ -931,6 +1005,38 @@ export async function listTasksAcross(params: {
     ),
     hasMore: rows.length > limit,
   }
+}
+
+/** How many tasks a cross-project list would show (same rules as `listTasksAcross`). */
+export async function countTasksAcross(params: AcrossScope): Promise<number> {
+  const where = acrossConditions(params)
+  if (!where) return 0
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(task)
+    .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+    .where(where)
+  return Number(row?.n ?? 0)
+}
+
+/**
+ * Open tasks per space for the Tasks page's project shortcuts: each project id, and `personal` for the user's own.
+ * One grouped query.
+ */
+export async function countOpenTasksBySpace(params: {
+  projectIds: string[]
+  personalOwnerId: string | null
+}): Promise<Record<string, number>> {
+  const spaces: SQL[] = []
+  if (params.projectIds.length) spaces.push(inArray(task.projectId, params.projectIds))
+  if (params.personalOwnerId) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, params.personalOwnerId))!)
+  if (!spaces.length) return {}
+  const rows = await db
+    .select({ projectId: task.projectId, n: sql<number>`count(*)::int` })
+    .from(task)
+    .where(and(or(...spaces), isNull(task.deletedAt), ne(task.status, 'done')))
+    .groupBy(task.projectId)
+  return Object.fromEntries(rows.map((row) => [row.projectId ?? PERSONAL_SPACE, Number(row.n)]))
 }
 
 /** A project as cross-project task lists show it: name, task key (null before its first task) and workspace. */

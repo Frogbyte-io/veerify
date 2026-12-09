@@ -18400,6 +18400,233 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/counts": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Open-task counts for the Tasks page sidebar",
+      "description": "Open tasks in the active workspace for the Tasks page's sidebar: `views` has the built-in views as the caller sees them (`my`, `all`), `projects` each project the caller can open with Tasks on (No project under its id, and `personal` for the caller's own personal tasks). A view that filters Done counts its Done tasks. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "countTasksPage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ views: { my, all }, projects: { [projectId or personal]: number } }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/list": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Tasks of the Tasks page",
+      "description": "The tasks of the active workspace the caller can open (projects with Tasks on, No project included) plus their own personal tasks, filtered like a view of the Tasks page. `project`: empty for every project and personal tasks, `personal`, `none` (No project) or a project id (403 when the caller cannot open it with Tasks on). `assignee`: `mine` (assigned to the caller, plus their personal tasks), `none` (unassigned project tasks) or a user id. `status`: `open` (default, not Done), `any`, `done` or one status. `labels`: `none` or label ids (comma separated); a task matches when it has a label with the same name (ignoring case) as one of them, in any project in view. `epic` applies with one project. `q` searches titles and task keys. `sort`: `updated` (default), `created`, `due`, `priority` or `key`. `board=1` leaves out Done tasks past each project's Done retention. `people=1` adds who can be assigned (one project: the people who can open it; otherwise every member of the workspace). Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTasksPage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "project",
+          "schema": {
+            "type": "string",
+            "description": "personal, none (No project) or a project id; empty for all"
+          }
+        },
+        {
+          "in": "query",
+          "name": "assignee",
+          "schema": {
+            "type": "string",
+            "description": "mine, none or a user id; empty for anyone"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "open",
+              "any",
+              "done",
+              "backlog",
+              "todo",
+              "in_progress",
+              "review"
+            ],
+            "default": "open"
+          }
+        },
+        {
+          "in": "query",
+          "name": "labels",
+          "schema": {
+            "type": "string",
+            "description": "none, or label ids (comma separated, at most 20)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "type",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "story",
+              "task"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "priority",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "urgent"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "due",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "overdue",
+              "today",
+              "next7",
+              "later",
+              "none"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date the due bucket is measured from"
+          }
+        },
+        {
+          "in": "query",
+          "name": "epic",
+          "schema": {
+            "type": "string",
+            "description": "An epic id; only with one project"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "schema": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          }
+        },
+        {
+          "in": "query",
+          "name": "sort",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "created",
+              "due",
+              "priority",
+              "key"
+            ],
+            "default": "updated"
+          }
+        },
+        {
+          "in": "query",
+          "name": "board",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "people",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 200
+          }
+        },
+        {
+          "in": "query",
+          "name": "offset",
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project); `people`: `{ id, name, image }`"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "`project` is not a project the caller can open with Tasks on"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
   "/api/tasks/mine": {
     "get": {
       "tags": [
