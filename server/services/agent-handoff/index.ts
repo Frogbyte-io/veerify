@@ -4,12 +4,15 @@
  * Plan: docs/plans/2026-12-09-dot-connection.md (D7).
  */
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { and, count, eq, gt, inArray, sql } from 'drizzle-orm'
+import { and, count, eq, gt, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { agentHandoff, agentWebhook, type AgentWebhookRow } from '~/server/database/schema/oauth'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { lockLiveTask } from '~/server/services/tasks/space'
+import { task } from '~/server/database/schema/tasks'
+import { project } from '~/server/database/schema/feedback'
+import { resolveProjectRole } from '~/server/utils/project-access'
 import { safeHttpRequest } from '~/server/services/status/net'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
@@ -20,6 +23,8 @@ export const HANDOFF_TIMEOUT_MS = 10_000
 export const HANDOFF_TASK_COOLDOWN_MS = 5 * 60_000
 export const HANDOFF_USER_HOURLY_LIMIT = 30
 const MAX_ERROR_LENGTH = 300
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 const urlAad = (id: string) => `agent-webhook:${id}`
 const secretAad = (id: string) => `agent-webhook-secret:${id}`
@@ -326,21 +331,48 @@ export async function handOffTask(params: {
   grantId: string | null
   note: string | null
   baseUrl: string
+  /**
+   * Runs inside the reservation transaction, after its locks: the caller re-checks its credential (and anything else
+   * that may have changed while waiting). Throwing aborts the handoff before anything is sent.
+   */
+  authorize?: (tx: Tx) => Promise<void>
 }): Promise<{ deliveryId: string; webhook: string; status: number | null }> {
-  const webhook = await getAgentWebhook(params.organizationId)
-  if (!webhook || !webhook.enabled) {
-    throw new HandoffError(
+  const noWebhook = () =>
+    new HandoffError(
       'NO_WEBHOOK',
       'No agent webhook is set up for this workspace. A workspace admin can add one in Workspace settings → Integrations.'
     )
-  }
+  if (!(await getAgentWebhook(params.organizationId))?.enabled) throw noWebhook()
   const since = (ms: number) => new Date(Date.now() - ms)
   const deliveryId = randomUUID()
   // Reserve the attempt first (status `sending`), under locks per task and per user, so parallel calls cannot all
   // pass the cooldown and the hourly limit and start several agent runs.
-  await db.transaction(async (tx) => {
+  const { webhook, task: current } = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:task:${params.task.id}`}, 0))`)
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:user:${params.userId}`}, 0))`)
+    // Everything that may have changed while waiting, read again after the locks: the credential (caller), the
+    // task (still live in the same project), the user's access to it, and the workspace webhook (still on).
+    await params.authorize?.(tx)
+    const [taskRow] = await tx
+      .select()
+      .from(task)
+      .where(and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt)))
+      .limit(1)
+    if (!taskRow) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
+    const [proj] = await tx.select().from(project).where(eq(project.id, params.task.project.id)).limit(1)
+    if (
+      !proj ||
+      proj.organizationId !== params.organizationId ||
+      !(await resolveProjectRole(proj, params.userId, tx))
+    ) {
+      throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
+    }
+    const [hook] = await tx
+      .select()
+      .from(agentWebhook)
+      .where(eq(agentWebhook.organizationId, params.organizationId))
+      .limit(1)
+    if (!hook || !hook.enabled) throw noWebhook()
     const [recentForTask] = await tx
       .select({ value: count() })
       .from(agentHandoff)
@@ -369,11 +401,20 @@ export async function handOffTask(params: {
       grantId: params.grantId,
       status: 'sending',
     })
+    return { webhook: hook, task: taskRow }
   })
 
+  // The payload is built from the rows checked above, not from what the caller read before waiting.
   const payload = buildHandoffPayload({
     deliveryId,
-    task: params.task,
+    task: {
+      ...params.task,
+      title: current.title,
+      description: current.description,
+      status: current.status,
+      priority: current.priority,
+      dueDate: current.dueDate ?? null,
+    },
     note: params.note,
     requestedBy: { id: params.userId, name: params.userName },
     baseUrl: params.baseUrl,

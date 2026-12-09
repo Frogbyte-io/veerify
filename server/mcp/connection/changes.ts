@@ -23,7 +23,6 @@ import type { ConnectionTool } from './tools'
  * that data can name feedback or projects outside this connection's grant (or Inbox content), as the dashboard redacts.
  */
 const DESCRIBED_KINDS = new Set([
-  'created',
   'status_changed',
   'assignees_changed',
   'priority_changed',
@@ -36,6 +35,8 @@ const DESCRIBED_KINDS = new Set([
   'handed_to_agent',
 ])
 const GENERIC_DESCRIPTIONS: Record<string, string> = {
+  // `created` can carry a predecessor key or a GitHub issue reference from elsewhere.
+  created: 'created the task',
   feedback_linked: 'linked feedback',
   feedback_unlinked: 'unlinked feedback',
   moved_to_project: 'moved the task',
@@ -88,9 +89,24 @@ function startOf(input: { cursor?: string; since?: string }): ChangeCursor {
   return { t: since, id: '' }
 }
 
-/** Keyset condition: (createdAt, id) strictly after the cursor, so pages never repeat or skip rows of one instant. */
+/**
+ * Rows younger than this are not returned yet: a row whose transaction commits a little after a newer one still
+ * lands after the cursor instead of behind it.
+ */
+let settleMs = 10_000
+/** Tests only. */
+export function setFeedSettleMsForTests(ms: number | null): void {
+  settleMs = ms ?? 10_000
+}
+
+/**
+ * Keyset condition: (time, id) strictly after the cursor, so pages never repeat or skip rows of one instant, and
+ * older than the settle delay.
+ */
 function after(column: AnyColumn, idColumn: AnyColumn, cursor: ChangeCursor): SQL {
-  return sql`(${column}, ${idColumn}) > (${new Date(cursor.t).toISOString()}::timestamp, ${cursor.id})`
+  const settled = new Date(Date.now() - settleMs).toISOString()
+  // Milliseconds, like the cursor (database-clock columns carry microseconds).
+  return sql`(date_trunc('milliseconds', ${column}), ${idColumn}) > (${new Date(cursor.t).toISOString()}::timestamp, ${cursor.id}) and ${column} <= ${settled}::timestamp`
 }
 
 /** The page (oldest first) and the cursor after it. */
@@ -152,14 +168,14 @@ const inboxChanges = defineTool({
           isNull(conversation.deletedAt),
           isNull(conversation.spamAt),
           inArray(conversationMessage.kind, ['incoming', 'outgoing', 'note']),
-          after(conversationMessage.createdAt, conversationMessage.id, start)
+          after(conversationMessage.ingestedAt, conversationMessage.id, start)
         )
       )
-      .orderBy(asc(conversationMessage.createdAt), asc(conversationMessage.id))
+      .orderBy(asc(sql`date_trunc('milliseconds', ${conversationMessage.ingestedAt})`), asc(conversationMessage.id))
       .limit(input.limit + 1)
     const names = new Map(projects.map((p) => [p.id, p.name]))
     const { page, hasMore, cursor } = pageAndCursor(
-      rows.map((row) => ({ ...row, id: row.message.id, at: row.message.createdAt })),
+      rows.map((row) => ({ ...row, id: row.message.id, at: row.message.ingestedAt })),
       input.limit,
       start
     )
@@ -208,7 +224,8 @@ const taskChanges = defineTool({
     }
     if (ctx.grant.includePersonal) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, ctx.user.id))!)
     if (!spaces.length) return { changes: [], nextCursor: encodeCursor(start), hasMore: false }
-    const visible = or(...spaces)!
+    // Live tasks only, like every task read.
+    const visible = and(or(...spaces)!, isNull(task.deletedAt))!
     const [activities, comments] = await Promise.all([
       db
         .select({ entry: taskActivity, task, key: taskProjectSettings.key, actor: user.name })

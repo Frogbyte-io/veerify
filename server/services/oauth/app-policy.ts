@@ -14,8 +14,12 @@ export type AppPolicyDto = {
 }
 
 /** Whether apps may send Inbox replies in this project now. */
-export async function appInboxSendAllowed(organizationId: string, projectId: string): Promise<boolean> {
-  const rows = await db.select().from(oauthAppPolicy).where(eq(oauthAppPolicy.organizationId, organizationId))
+export async function appInboxSendAllowed(
+  organizationId: string,
+  projectId: string,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<boolean> {
+  const rows = await executor.select().from(oauthAppPolicy).where(eq(oauthAppPolicy.organizationId, organizationId))
   const forProject = rows.find((row) => row.projectId === projectId)
   if (forProject) return forProject.allowInboxSend
   const workspace = rows.find((row) => row.projectId === null)

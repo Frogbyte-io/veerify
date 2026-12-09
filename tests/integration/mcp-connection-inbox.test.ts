@@ -19,6 +19,7 @@ const { runConnectionTool } = await import('../../server/mcp/connection/server')
 const { connectionTools } = await import('../../server/mcp/connection/tools')
 const { setAppPolicy } = await import('../../server/services/oauth/app-policy')
 const { revokeConnectedApp } = await import('../../server/services/oauth/flow')
+const { setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
 const { taskFixture } = await import('./task-fixtures')
 const { cleanupClients, connect } = await import('./oauth-helpers')
 
@@ -67,6 +68,7 @@ describe('OAuth connection Inbox tools (real Postgres)', () => {
   let readOnly: ConnectionContext
 
   beforeAll(async () => {
+    setFeedSettleMsForTests(0)
     await f.setup()
     await db
       .update(project)

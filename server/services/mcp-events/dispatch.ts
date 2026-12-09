@@ -39,13 +39,14 @@ import { decryptEventSecret, eventSender } from './subscriptions'
 
 const log = createLogger('mcp-events')
 const PAGE = 500
-/** Rows claimed per pass: each takes at most 10 s, so all of them start well inside the lease. */
-const CLAIM = 8
+/** Rows sent per pass; each is claimed right before it is sent. */
+const PER_PASS = 50
 export const MAX_ATTEMPTS = 5
 /** Wait before attempt n+1 (after n failed attempts). */
 export const BACKOFF_MS = [30_000, 120_000, 300_000, 600_000]
 export const MAX_BODY_BYTES = 256 * 1024
-const LEASE_MS = 120_000
+/** Lease of one claimed row: DNS (5 s) and the request (10 s) finish well inside it. */
+const LEASE_MS = 60_000
 
 /**
  * What must still hold for an event: the scope, and where the resource is. `taskId` / `conversationId` /
@@ -174,6 +175,7 @@ async function enqueue(items: Queued[]): Promise<number> {
         name: item.sub.name,
         data: item.data,
         check: item.check,
+        generation: item.sub.generation,
       }))
     )
     .onConflictDoNothing({ target: [oauthEventDelivery.subscriptionId, oauthEventDelivery.sourceKey] })
@@ -207,27 +209,38 @@ async function withWatermark<R extends { id: string; at: Date }>(
     return 0
   }
   const position: Position = { t: mark.position, id: mark.ids[0] ?? '' }
-  const fresh = await read(position)
-  const late = (await read({ t: new Date(mark.position.getTime() - LATE_WINDOW_MS), id: '' })).filter(
-    (row) =>
-      row.at.getTime() < mark.position.getTime() ||
-      (row.at.getTime() === mark.position.getTime() && row.id <= position.id)
-  )
+  const behind = (row: R) =>
+    row.at.getTime() < mark.position.getTime() ||
+    (row.at.getTime() === mark.position.getTime() && row.id <= position.id)
   let queued = 0
-  for (const row of [...late, ...fresh]) queued += await enqueue(await handle(row))
+  // The whole late window, page by page (deliveries are unique, so rows already handled cost a lookup only).
+  let cursor: Position = { t: new Date(mark.position.getTime() - LATE_WINDOW_MS), id: '' }
+  for (let pages = 0; pages < 20; pages++) {
+    const page = (await read(cursor)).filter(behind)
+    for (const row of page) queued += await enqueue(await handle(row))
+    if (page.length < PAGE) break
+    const tail = page[page.length - 1]!
+    cursor = { t: tail.at, id: tail.id }
+  }
+  const fresh = await read(position)
+  for (const row of fresh) queued += await enqueue(await handle(row))
   if (!fresh.length) return queued
   fresh.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const last = fresh[fresh.length - 1]!
+  // Never past the server's own clock: a source time in the future (e.g. imported data) must not skip real rows.
+  const now = Date.now()
+  const next = last.at.getTime() > now ? { position: new Date(now), id: '' } : { position: last.at, id: last.id }
   await db
     .update(oauthEventWatermark)
-    .set({ position: last.at, ids: [last.id], updatedAt: new Date() })
+    .set({ position: next.position, ids: [next.id], updatedAt: new Date() })
     .where(eq(oauthEventWatermark.source, source))
   return queued
 }
 
 /** Keyset: (createdAt, id) strictly after the position. */
 function after(column: AnyColumn, idColumn: AnyColumn, position: Position): SQL {
-  return sql`(${column}, ${idColumn}) > (${position.t.toISOString()}::timestamp, ${position.id})`
+  // Milliseconds, like the stored position (database-clock columns carry microseconds).
+  return sql`(date_trunc('milliseconds', ${column}), ${idColumn}) > (${position.t.toISOString()}::timestamp, ${position.id})`
 }
 
 function conversationLink(conversationId: string, inboxId: string) {
@@ -239,7 +252,8 @@ function taskLink(key: string, projectId: string | null) {
 
 async function produceInboxMessages(): Promise<number> {
   return withWatermark(
-    'inbox.messages',
+    // ingestedAt: the database clock, never a sender's Date header (v2 discards positions taken from those).
+    'inbox.messages.v2',
     async (position) =>
       (
         await db
@@ -251,12 +265,12 @@ async function produceInboxMessages(): Promise<number> {
           .where(
             and(
               eq(conversationMessage.kind, 'incoming'),
-              after(conversationMessage.createdAt, conversationMessage.id, position)
+              after(conversationMessage.ingestedAt, conversationMessage.id, position)
             )
           )
-          .orderBy(asc(conversationMessage.createdAt), asc(conversationMessage.id))
+          .orderBy(asc(sql`date_trunc('milliseconds', ${conversationMessage.ingestedAt})`), asc(conversationMessage.id))
           .limit(PAGE)
-      ).map((row) => ({ ...row, id: row.message.id, at: row.message.createdAt })),
+      ).map((row) => ({ ...row, id: row.message.id, at: row.message.ingestedAt })),
     async ({ message, conv, projectName, sender }) => {
       if (conv.deletedAt || conv.spamAt) return []
       return fanOut(
@@ -274,7 +288,7 @@ async function produceInboxMessages(): Promise<number> {
           url: conversationLink(conv.id, conv.inboxId),
         },
         {
-          at: message.createdAt,
+          at: message.ingestedAt,
           accept: (sub) => {
             const assigned = (sub.arguments as { assigned?: string }).assigned ?? 'any'
             if (assigned === 'me') return conv.assigneeUserId === sub.userId
@@ -296,7 +310,7 @@ async function produceInboxMessages(): Promise<number> {
 
 async function produceConversationAssignments(): Promise<number> {
   return withWatermark(
-    'inbox.assignments',
+    'inbox.assignments.v2',
     async (position) =>
       (
         await db
@@ -309,12 +323,12 @@ async function produceConversationAssignments(): Promise<number> {
               eq(conversationMessage.kind, 'activity'),
               sql`${conversationMessage.metadata} -> 'change' ->> 'field' = 'assigneeUserId'`,
               sql`${conversationMessage.metadata} -> 'change' ->> 'to' is not null`,
-              after(conversationMessage.createdAt, conversationMessage.id, position)
+              after(conversationMessage.ingestedAt, conversationMessage.id, position)
             )
           )
-          .orderBy(asc(conversationMessage.createdAt), asc(conversationMessage.id))
+          .orderBy(asc(sql`date_trunc('milliseconds', ${conversationMessage.ingestedAt})`), asc(conversationMessage.id))
           .limit(PAGE)
-      ).map((row) => ({ ...row, id: row.message.id, at: row.message.createdAt })),
+      ).map((row) => ({ ...row, id: row.message.id, at: row.message.ingestedAt })),
     async ({ message, conv, projectName }) => {
       const to = String((message.metadata as { change?: { to?: unknown } })?.change?.to ?? '')
       // Assigning yourself is not news.
@@ -329,7 +343,7 @@ async function produceConversationAssignments(): Promise<number> {
           subject: clip(conv.subject || '(no subject)'),
           url: conversationLink(conv.id, conv.inboxId),
         },
-        { userIds: [to], at: message.createdAt }
+        { userIds: [to], at: message.ingestedAt }
       )
     }
   )
@@ -581,30 +595,27 @@ export async function deliverMcpEvents(): Promise<{
   failed: number
 }> {
   const result = { delivered: 0, dropped: 0, retried: 0, failed: 0 }
-  const claimToken = randomUUID()
-  const claimed = await db.transaction(async (tx) => {
-    const rows = await tx
-      .select()
-      .from(oauthEventDelivery)
-      .where(and(eq(oauthEventDelivery.status, 'pending'), lte(oauthEventDelivery.nextAttemptAt, new Date())))
-      .orderBy(asc(oauthEventDelivery.nextAttemptAt))
-      .limit(CLAIM)
-      .for('update', { skipLocked: true })
-    if (rows.length) {
+  const send = eventSender()
+  // One row at a time, claimed just before it is sent, so a lease never runs out while the row waits its turn.
+  // Delivery is at least once: receivers deduplicate by webhook-id (the event id, stable across retries).
+  for (let n = 0; n < PER_PASS; n++) {
+    const claimToken = randomUUID()
+    const row = await db.transaction(async (tx) => {
+      const [due] = await tx
+        .select()
+        .from(oauthEventDelivery)
+        .where(and(eq(oauthEventDelivery.status, 'pending'), lte(oauthEventDelivery.nextAttemptAt, new Date())))
+        .orderBy(asc(oauthEventDelivery.nextAttemptAt))
+        .limit(1)
+        .for('update', { skipLocked: true })
+      if (!due) return null
       await tx
         .update(oauthEventDelivery)
         .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS), claimToken })
-        .where(
-          inArray(
-            oauthEventDelivery.id,
-            rows.map((r) => r.id)
-          )
-        )
-    }
-    return rows
-  })
-  const send = eventSender()
-  for (const row of claimed) {
+        .where(eq(oauthEventDelivery.id, due.id))
+      return due
+    })
+    if (!row) break
     // Only this worker's claim may record the outcome (a slow pass never overwrites a later one).
     const finish = (set: Partial<typeof oauthEventDelivery.$inferInsert>) =>
       db
@@ -618,18 +629,29 @@ export async function deliverMcpEvents(): Promise<{
       .where(eq(oauthEventSubscription.id, row.subscriptionId))
       .limit(1)
     const sub = found?.sub
-    if (!sub || !sub.active || sub.refreshBefore.getTime() < Date.now()) {
+    // A delivery queued for an earlier activation of this subscription (another grant, an old secret) is never sent.
+    if (!sub || !sub.active || sub.refreshBefore.getTime() < Date.now() || sub.generation !== row.generation) {
       await finish({ status: 'dropped', lastError: 'subscription inactive' })
       result.dropped++
       continue
     }
-    const check = await currentCheck(row.check as Check)
-    if (!check || !(await mayReceive(sub, found.grant, check))) {
+    const queued = row.check as Check
+    const check = await currentCheck(queued)
+    // The payload names the resource where it was: if it moved, the payload is stale (and may name a place the
+    // grant no longer covers), so it is dropped rather than re-authorized at the new place.
+    const moved =
+      !check ||
+      (check.projectId ?? null) !== (queued.projectId ?? null) ||
+      (check.personalOwnerId ?? null) !== (queued.personalOwnerId ?? null) ||
+      (check.inboxId ?? null) !== (queued.inboxId ?? null)
+    const wanted = (sub.arguments as { project?: string }).project
+    const filtered = Boolean(wanted && check?.projectId !== wanted)
+    if (moved || filtered || !(await mayReceive(sub, found.grant, check!))) {
       if (found.grant.revokedAt) {
         await db
           .update(oauthEventSubscription)
           .set({ active: false, disabledReason: 'revoked', updatedAt: new Date() })
-          .where(eq(oauthEventSubscription.id, sub.id))
+          .where(and(eq(oauthEventSubscription.id, sub.id), eq(oauthEventSubscription.grantId, found.grant.id)))
       }
       await finish({ status: 'dropped', lastError: 'access lost' })
       result.dropped++

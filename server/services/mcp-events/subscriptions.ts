@@ -5,9 +5,9 @@
  * belongs to the user and client of the grant; its id is derived from (user, client, URL, name, arguments).
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, eq, gt, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { oauthEventSubscription } from '~/server/database/schema/oauth'
+import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oauth'
 import type { ModuleKey } from '~/lib/modules'
 import { resolveTarget, safeHttpRequest } from '~/server/services/status/net'
 import { decryptSecret, encryptSecret } from '~/server/utils/secrets'
@@ -250,20 +250,6 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
   const url = await callbackCheck(delivery.url)
   const id = subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args })
 
-  const [existing] = await db.select().from(oauthEventSubscription).where(eq(oauthEventSubscription.id, id)).limit(1)
-  if (!existing || !existing.active) {
-    const [active] = await db
-      .select({ n: count() })
-      .from(oauthEventSubscription)
-      .where(and(eq(oauthEventSubscription.grantId, ctx.grant.id), eq(oauthEventSubscription.active, true)))
-    if (Number(active?.n ?? 0) >= MAX_SUBSCRIPTIONS_PER_GRANT) {
-      throw new McpEventError(EVENT_ERRORS.exhausted, 'Too many subscriptions on this connection', {
-        limit: 'subscriptions',
-        max: MAX_SUBSCRIPTIONS_PER_GRANT,
-      })
-    }
-  }
-
   // No delivery before the callback proves it is the subscriber's.
   await verifyCallback(url, id, key)
 
@@ -274,60 +260,114 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       : requested === null
         ? MAX_TTL_MS
         : DEFAULT_TTL_MS
-  const now = new Date()
-  const refreshBefore = new Date(now.getTime() + ttl)
   const secret = delivery.secret as string
-  let previous: { encryptedPreviousSecret: string | null; previousSecretUntil: Date | null } = {
-    encryptedPreviousSecret: null,
-    previousSecretUntil: null,
-  }
-  if (existing) {
-    const oldSecret = (() => {
-      try {
-        return decryptEventSecret(id, existing.encryptedSecret)
-      } catch {
-        return null
-      }
-    })()
-    if (oldSecret && oldSecret !== secret) {
-      previous = {
-        encryptedPreviousSecret: existing.encryptedSecret,
-        previousSecretUntil: new Date(now.getTime() + SECRET_ROTATION_GRACE_MS),
-      }
-    } else {
-      previous = {
-        encryptedPreviousSecret: existing.encryptedPreviousSecret,
-        previousSecretUntil: existing.previousSecretUntil,
+
+  // After the (slow, external) challenge: one short transaction re-checks the grant as it is now, takes the quota
+  // under a lock per grant, and writes. A request from a grant revoked meanwhile (e.g. a reconnect) changes nothing.
+  const refreshBefore = await db.transaction(async (tx) => {
+    const [grant] = await tx
+      .select()
+      .from(oauthGrant)
+      .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
+      .limit(1)
+      .for('share')
+    if (!grant)
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'This connection was disconnected', { reason: 'revoked' })
+    if (!grant.scopes.includes(definition.scope)) {
+      throw new McpEventError(EVENT_ERRORS.forbidden, `This connection was not granted ${definition.scope}`, {
+        reason: 'missing_scope',
+        scope: definition.scope,
+      })
+    }
+    if (typeof args.project === 'string' && !grant.projectIds.includes(args.project)) {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'That project is not available to this connection', {
+        reason: 'project_not_allowed',
+      })
+    }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mcp-events:grant:${grant.id}`}, 0))`)
+    const [existing] = await tx
+      .select()
+      .from(oauthEventSubscription)
+      .where(eq(oauthEventSubscription.id, id))
+      .limit(1)
+      .for('update')
+    const now = new Date()
+    // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
+    // deliveries queued for the earlier one, and no signing grace for the earlier secret.
+    const restart =
+      !existing ||
+      !existing.active ||
+      existing.grantId !== grant.id ||
+      existing.refreshBefore.getTime() <= now.getTime()
+    if (restart) {
+      const [active] = await tx
+        .select({ n: count() })
+        .from(oauthEventSubscription)
+        .where(
+          and(
+            eq(oauthEventSubscription.grantId, grant.id),
+            eq(oauthEventSubscription.active, true),
+            gt(oauthEventSubscription.refreshBefore, now)
+          )
+        )
+      if (Number(active?.n ?? 0) >= MAX_SUBSCRIPTIONS_PER_GRANT) {
+        throw new McpEventError(EVENT_ERRORS.exhausted, 'Too many subscriptions on this connection', {
+          limit: 'subscriptions',
+          max: MAX_SUBSCRIPTIONS_PER_GRANT,
+        })
       }
     }
-  }
-  // A new, reactivated or rebound subscription only hears about events from now on (no replay).
-  const restart = !existing || !existing.active || existing.grantId !== ctx.grant.id
-  const values = {
-    grantId: ctx.grant.id,
-    ...(restart ? { activeSince: now } : {}),
-    // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
-    projectIds: ctx.grant.projectIds,
-    includePersonal: ctx.grant.includePersonal,
-    encryptedSecret: encryptEventSecret(id, secret),
-    ...previous,
-    refreshBefore,
-    active: true,
-    disabledReason: null,
-    updatedAt: now,
-  }
-  await db
-    .insert(oauthEventSubscription)
-    .values({
-      id,
-      userId: ctx.user.id,
-      clientId: ctx.grant.clientId,
-      name: definition.name,
-      arguments: args,
-      callbackUrl: url,
-      ...values,
-    })
-    .onConflictDoUpdate({ target: oauthEventSubscription.id, set: values })
+    let previous: { encryptedPreviousSecret: string | null; previousSecretUntil: Date | null } = {
+      encryptedPreviousSecret: null,
+      previousSecretUntil: null,
+    }
+    if (existing && !restart) {
+      const oldSecret = (() => {
+        try {
+          return decryptEventSecret(id, existing.encryptedSecret)
+        } catch {
+          return null
+        }
+      })()
+      previous =
+        oldSecret && oldSecret !== secret
+          ? {
+              encryptedPreviousSecret: existing.encryptedSecret,
+              previousSecretUntil: new Date(now.getTime() + SECRET_ROTATION_GRACE_MS),
+            }
+          : {
+              encryptedPreviousSecret: existing.encryptedPreviousSecret,
+              previousSecretUntil: existing.previousSecretUntil,
+            }
+    }
+    const refreshBefore = new Date(now.getTime() + ttl)
+    const values = {
+      grantId: grant.id,
+      ...(restart ? { activeSince: now, generation: (existing?.generation ?? 0) + 1 } : {}),
+      // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
+      projectIds: grant.projectIds,
+      includePersonal: grant.includePersonal,
+      encryptedSecret: encryptEventSecret(id, secret),
+      ...previous,
+      refreshBefore,
+      active: true,
+      disabledReason: null,
+      updatedAt: now,
+    }
+    await tx
+      .insert(oauthEventSubscription)
+      .values({
+        id,
+        userId: ctx.user.id,
+        clientId: ctx.grant.clientId,
+        name: definition.name,
+        arguments: args,
+        callbackUrl: url,
+        ...values,
+      })
+      .onConflictDoUpdate({ target: oauthEventSubscription.id, set: values })
+    return refreshBefore
+  })
   // No replay: events are delivered from now on.
   return { id, refreshBefore: refreshBefore.toISOString(), cursor: null, truncated: false }
 }
@@ -345,8 +385,15 @@ export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParam
     return {}
   }
   const id = subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args })
+  // Only this connection's own subscription (a request from a replaced grant leaves the new one alone).
   await db
     .delete(oauthEventSubscription)
-    .where(and(eq(oauthEventSubscription.id, id), eq(oauthEventSubscription.userId, ctx.user.id)))
+    .where(
+      and(
+        eq(oauthEventSubscription.id, id),
+        eq(oauthEventSubscription.userId, ctx.user.id),
+        eq(oauthEventSubscription.grantId, ctx.grant.id)
+      )
+    )
   return {}
 }

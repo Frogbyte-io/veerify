@@ -178,7 +178,9 @@ export async function requireGrantTask(
     const found = new Map<string, ResolvedTaskKey>()
     for (const projectId of projectIds) {
       const match = await resolveTaskKey(ctx.user.id, null, value, { projectId })
-      if (match) found.set(match.taskId, match)
+      // Only tasks that are in a granted project now count: a key that led to a task moved elsewhere is neither
+      // a match nor named in the ambiguity error.
+      if (match && ctx.grant.projectIds.includes(match.projectId)) found.set(match.taskId, match)
     }
     if (found.size > 1) {
       throw new ConnectionToolError(

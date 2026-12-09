@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { contact, conversation, conversationMessage } from '~/server/database/schema/support'
+import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createConversationReply } from '~/server/utils/conversation-reply'
@@ -223,7 +224,7 @@ const suggestReply = defineTool({
   inputSchema: { id: z.string().min(1).max(100), body: z.string().min(1).max(20_000) },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   async handler(ctx, input) {
-    const { conversation: row, project: draftProject } = await requireGrantConversation(ctx, input.id)
+    const { conversation: row } = await requireGrantConversation(ctx, input.id)
     await requireLiveGrant(ctx, ['inbox:draft'], { projectId: row.projectId })
     const { message } = await createConversationReply({
       existing: row,
@@ -233,7 +234,7 @@ const suggestReply = defineTool({
       metadata: { suggestedReply: true },
       beforeMessage: async (tx) => {
         await lockAndCountSends(tx, ctx.grant.id, 'note')
-        await assertStillAllowed(tx, ctx, 'inbox:draft', row, draftProject.organizationId)
+        await assertStillAllowed(tx, ctx, 'inbox:draft', row.id)
       },
     })
     return { saved: true, messageId: message.id, sent: false, url: conversationUrl(ctx, row) }
@@ -259,13 +260,10 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  * the project, the user can still work the inbox, and (for sends) app sending is still allowed. A disconnect, a
  * removed permission or a switched-off policy while the reply waited therefore stops it.
  */
-async function assertStillAllowed(
-  tx: Tx,
-  ctx: ConnectionContext,
-  scope: OAuthScope,
-  conv: { projectId: string; inboxId: string },
-  organizationId: string
-) {
+async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthScope, conversationId: string) {
+  // The conversation as it is now (locked): its current project and inbox, not the ones read before the lock wait.
+  const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for('update')
+  if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
   const [grant] = await tx
     .select()
     .from(oauthGrant)
@@ -277,17 +275,21 @@ async function assertStillAllowed(
     throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
   }
   if (!grant.projectIds.includes(conv.projectId)) throw notFound()
+  const [proj] = await tx.select().from(project).where(eq(project.id, conv.projectId)).limit(1)
+  if (!proj || !(await resolveProjectRole(proj, ctx.user.id, tx))) throw notFound()
+  if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'supportEnabled')) throw notFound()
   const canWork = await requireInboxAccess(conv.inboxId, ctx.user.id, tx).then(
     (access) => access.capabilities.canWorkConversations,
     () => false
   )
   if (!canWork) throw notFound()
-  if (scope === 'inbox:send' && !(await appInboxSendAllowed(organizationId, conv.projectId))) {
+  if (scope === 'inbox:send' && !(await appInboxSendAllowed(proj.organizationId, proj.id, tx))) {
     throw new ConnectionToolError(
       'SEND_DISABLED',
       'Workspace admins have switched off sending by connected apps for this project. Use suggest_reply instead.'
     )
   }
+  return conv
 }
 
 /** Serializes sends of one grant and enforces the per-grant send limits. */
@@ -359,23 +361,14 @@ const sendReply = defineTool({
         beforeMessage: async (tx) => {
           await lockAndCountSends(tx, ctx.grant.id)
           // Re-checked under the row lock: a teammate may have taken it meanwhile.
-          const [fresh] = await tx
-            .select({
-              assignee: conversation.assigneeUserId,
-              spamAt: conversation.spamAt,
-              deletedAt: conversation.deletedAt,
-            })
-            .from(conversation)
-            .where(eq(conversation.id, row.id))
-            .for('update')
-          if (!fresh || fresh.deletedAt || fresh.spamAt) throw notFound()
-          if (fresh.assignee && fresh.assignee !== userId) {
+          // Re-checked under the row lock: a teammate may have taken it, or access may have changed, meanwhile.
+          const fresh = await assertStillAllowed(tx, ctx, 'inbox:send', row.id)
+          if (fresh.assigneeUserId && fresh.assigneeUserId !== userId) {
             throw new ConnectionToolError(
               'ASSIGNED_TO_SOMEONE_ELSE',
               'This conversation was just assigned to a teammate.'
             )
           }
-          await assertStillAllowed(tx, ctx, 'inbox:send', row, project.organizationId)
         },
       })
       return { sent: true, messageId: message.id, resolved, url: conversationUrl(ctx, row) }

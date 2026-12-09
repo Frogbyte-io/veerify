@@ -326,6 +326,32 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - Task keys that exist in two granted workspaces need `project`; task results carry `projectId`.
 - Agent handoffs reserve the attempt under locks before calling the webhook.
 
+### Security review, round 2 (behaviour that changed)
+
+- Inbox messages get a server-owned `ingested_at` (database clock); `inbox_changes` and the Inbox event producers
+  order by it, so a sender's `Date` header can neither stall events nor make a feed skip mail. Producer watermarks
+  never move past the server's clock; the Inbox sources restarted (`.v2`). Keysets compare at millisecond precision.
+- Feeds hold back rows younger than 10 seconds, so a row whose transaction commits a moment late still lands after
+  the cursor. Producers page through the whole two-minute late window.
+- Event deliveries are dropped when their resource moved (even into another granted project: the payload names the
+  old place), when the subscription's project filter no longer matches, or when they belong to an earlier activation
+  of the subscription (`generation`). A restart (new, reactivated, expired, rebound) starts a new generation with no
+  grace for the old secret. Rows are claimed one at a time just before sending; delivery is at least once and
+  receivers deduplicate by `webhook-id`.
+- Subscribe re-checks the grant, scope and project after the callback challenge, in a transaction that takes the
+  quota under a lock per grant. Unsubscribe and worker updates only touch the grant's own subscription.
+- Handoffs re-check the credential, the task (live, same project), the user's access and the webhook after taking
+  their locks, and build the payload from those rows. Inbox replies and suggestions re-read the locked conversation
+  and check grant, project role, Inbox switch, inbox access and send policy in the same transaction.
+- No database work waits on another pooled connection inside a transaction: approval fetches client metadata first
+  (fresh: a CIMD document older than 24 hours is fetched again and approval fails closed if that fails), and Inbox
+  checks use the transaction.
+- Deny also honours the current redirect policy. Ambiguous task keys only consider tasks that are in a granted
+  project now. `task_changes` leaves out deleted tasks and describes `created` without data.
+- **Residual, accepted:** a task write checks the grant immediately before calling the task service; the service's
+  own lock wait (milliseconds) is not covered, because the task services are not changed by this work. A permission
+  removed in that window takes effect on the next call.
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),

@@ -233,6 +233,8 @@ export const oauthEventSubscription = pgTable(
     refreshBefore: timestamp('refresh_before').notNull(),
     // Only source events from this moment on are delivered (no replay); reset when reactivated or rebound.
     activeSince: timestamp('active_since').defaultNow().notNull(),
+    // Bumped on every (re)activation: deliveries of an older generation are never sent.
+    generation: integer('generation').notNull().default(1),
     active: boolean('active').notNull().default(true),
     disabledReason: text('disabled_reason'),
     lastDeliveredAt: timestamp('last_delivered_at'),
@@ -266,6 +268,7 @@ export const oauthEventDelivery = pgTable(
     name: text('name').notNull(),
     data: jsonb('data').$type<Record<string, unknown>>().notNull(),
     check: jsonb('check').$type<Record<string, unknown>>().notNull().default({}),
+    generation: integer('generation').notNull().default(1),
     // pending | delivered | dropped | failed
     status: text('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),

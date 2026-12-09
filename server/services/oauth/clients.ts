@@ -143,7 +143,10 @@ async function fetchCimd(clientId: string): Promise<{ name: string | null; clien
  * The client for `client_id`: a CIMD URL is fetched (or read from the 24 h cache), anything else must be a
  * registered client. Throws `OAuthError('invalid_client')`.
  */
-export async function resolveOAuthClient(clientId: string | null | undefined): Promise<OAuthClientRow> {
+export async function resolveOAuthClient(
+  clientId: string | null | undefined,
+  options: { fresh?: boolean } = {}
+): Promise<OAuthClientRow> {
   if (typeof clientId !== 'string' || !clientId || clientId.length > 500) {
     throw new OAuthError('invalid_client', 'client_id is required')
   }
@@ -158,7 +161,8 @@ export async function resolveOAuthClient(clientId: string | null | undefined): P
   try {
     doc = await fetchCimd(clientId)
   } catch (error) {
-    if (cached && age < CIMD_STALE_MS) return cached
+    // `fresh` (approval): no stale fallback; a withdrawn or broken document fails closed.
+    if (cached && age < CIMD_STALE_MS && !options.fresh) return cached
     throw error
   }
   const values = { name: doc.name, clientUri: doc.clientUri, redirectUris: doc.uris, fetchedAt: new Date() }

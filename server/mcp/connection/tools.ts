@@ -3,7 +3,8 @@
  * reminders, agent suggestions and handoff. No generic API access and no Inbox content.
  * Writes use the same task services and notification helpers as the dashboard routes.
  */
-import { and, asc, desc, eq, gte } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
+import { oauthGrant } from '~/server/database/schema/oauth'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -608,6 +609,26 @@ const handOffToAgent = defineTool({
         userName: ctx.user.name,
         grantId: ctx.grant.id,
         note: input.note?.trim() || null,
+        // After the handoff locks: the connection must still be live with these permissions and this project.
+        authorize: async (tx) => {
+          const [grant] = await tx
+            .select()
+            .from(oauthGrant)
+            .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
+            .limit(1)
+            .for('share')
+          if (!grant) {
+            throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+          }
+          for (const scope of ['agents:handoff', 'tasks:read'] as const) {
+            if (!grant.scopes.includes(scope)) {
+              throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
+            }
+          }
+          if (!grant.projectIds.includes(proj.id)) {
+            throw new ConnectionToolError('PROJECT_NOT_ALLOWED', 'That project is not available to this connection.')
+          }
+        },
         baseUrl: ctx.baseUrl,
       })
       await publishTasksChanged(proj.id)

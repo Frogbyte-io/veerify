@@ -25,6 +25,7 @@ const events = await import('../../server/services/mcp-events/subscriptions')
 const { runMcpEvents, deliverMcpEvents } = await import('../../server/services/mcp-events/dispatch')
 const handoff = await import('../../server/services/agent-handoff')
 const { createTask } = await import('../../server/services/tasks/tasks')
+const { setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
 const { taskFixture, settleBlockedBehind } = await import('./task-fixtures')
 const { cleanupClients, connect, pkcePair, REDIRECT, registerClient } = await import('./oauth-helpers')
 
@@ -55,6 +56,7 @@ async function call(ctx: ConnectionContext, name: string, args: Record<string, u
 
 describe('security review round 1 regressions (real Postgres)', () => {
   beforeAll(async () => {
+    setFeedSettleMsForTests(0)
     await f.setup()
     await db
       .update(project)

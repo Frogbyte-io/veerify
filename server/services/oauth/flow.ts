@@ -208,11 +208,17 @@ export async function approveAuthorization(id: string, userId: string, input: Ap
   if (projectIds.length === 0 && !includePersonal) requestError(400, 'Pick at least one project.')
 
   const code = generateOAuthSecret(AUTH_CODE_PREFIX)
+  // Client metadata is (re)fetched before the transaction, never while it holds a connection, and must be current:
+  // a CIMD document that is gone or invalid now fails closed.
+  const pending = await loadPendingRequest(id)
+  await resolveOAuthClient(pending.clientId, { fresh: true }).catch(() =>
+    requestError(400, 'This app could not be verified. Start again from the app.')
+  )
   return await db.transaction(async (tx) => {
     const request = await loadPendingRequest(id, tx, true)
     if (redirectUriProblem(request.redirectUri)) requestError(400, 'This app may no longer be connected here.')
     // The code goes to the callback chosen at /oauth/authorize; it must still be one the client lists now.
-    const client = await resolveOAuthClient(request.clientId).catch(() => null)
+    const [client] = await tx.select().from(oauthClient).where(eq(oauthClient.id, request.clientId)).limit(1)
     if (!client || !client.redirectUris.includes(request.redirectUri)) {
       requestError(400, 'This app changed where it wants to be sent back. Start again from the app.')
     }
@@ -248,6 +254,8 @@ export async function denyAuthorization(id: string, userId: string): Promise<str
       .update(oauthAuthorizationRequest)
       .set({ status: 'denied', userId })
       .where(eq(oauthAuthorizationRequest.id, id))
+    // The current redirect policy applies to every way out of consent: a host removed since stays unreached.
+    if (redirectUriProblem(request.redirectUri)) return '/oauth/consent?error=invalid_request'
     return buildRedirect(request.redirectUri, {
       error: 'access_denied',
       error_description: 'The user denied the request',
