@@ -163,7 +163,10 @@ export default {
       this.previewError = ''
       this.moving = false
       const offered = (id) => id === PERSONAL_SPACE || this.destinations.some((option) => option.id === id)
-      const first = this.destinations.find((option) => splitMove(this.tasks, option.id, PERSONAL_SPACE).move.length)
+      // Never No project by default: choosing it makes it (on first use), which only an explicit pick should do.
+      const first = this.destinations.find(
+        (option) => option.id !== PROJECT_FILTER_NONE && splitMove(this.tasks, option.id, PERSONAL_SPACE).move.length
+      )
       this.choose(this.initial && offered(this.initial) ? this.initial : first?.id || '')
     },
 
