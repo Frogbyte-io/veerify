@@ -19271,6 +19271,16 @@ export const openapiPaths = {
             "type": "string",
             "description": "Task id or key, e.g. VEER-31"
           }
+        },
+        {
+          "in": "header",
+          "name": "X-Veerify-Save-Timeout",
+          "schema": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000,
+            "description": "How long (ms) the client waits for this save. A save that only gets the task's lock after that (minus 2 s) is refused with 409 SAVE_EXPIRED, so a save the client gave up never lands after a newer one"
+          }
         }
       ],
       "requestBody": {
@@ -19447,6 +19457,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        },
+        "409": {
+          "description": "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied"
         }
       }
     }

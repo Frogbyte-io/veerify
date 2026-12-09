@@ -87,8 +87,8 @@ import { validateBody } from '~/server/utils/validation'
  * `X-Veerify-Save-Timeout`: how long (ms) the client waits for this save. Measured from when the request arrives, minus
  * a margin; a save that only gets the task lock after that is refused, since the client gave it up already.
  */
-function saveDeadline(event: Parameters<typeof getHeader>[0]): number | undefined {
-  const value = Number(getHeader(event, 'x-veerify-save-timeout'))
+function saveDeadline(event: { node?: { req?: { headers?: Record<string, unknown> } } }): number | undefined {
+  const value = Number(event?.node?.req?.headers?.['x-veerify-save-timeout'])
   if (!Number.isFinite(value) || value < 1_000) return undefined
   return Date.now() + Math.min(value, 120_000) - SAVE_DEADLINE_MARGIN_MS
 }
@@ -112,7 +112,7 @@ export default defineEventHandler(async (event) => {
     existing.id,
     session.user.id,
     body,
-    notAfter === undefined ? {} : { notAfter }
+    ...(notAfter === undefined ? [] : [{ notAfter }])
   )
   await publishTasksChanged(space)
   const actor = { id: session.user.id, name: session.user.name }
