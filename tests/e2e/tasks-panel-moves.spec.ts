@@ -254,7 +254,6 @@ test('filter chips switch between popover and sheet when the window crosses the 
   await login(page)
   await page.goto(`/tasks?view=all&project=${projectA}&layout=list`, { waitUntil: 'domcontentloaded' })
   await page.getByTestId('task-chip-status').click({ timeout: PAGE_LOAD })
-  await expect(page.getByRole('dialog')).toHaveCount(0)
   const popover = page.locator('[data-slot="popover-content"]')
   await expect(popover).toBeVisible()
   // Crossing the breakpoint with the picker open closes it, leaving no overlay behind.

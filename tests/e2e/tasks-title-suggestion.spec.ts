@@ -54,7 +54,7 @@ async function login(page: Page) {
       data: { apiKey: 'sk-ant-api03-e2e-fake-key-000000' },
     })
     expect(saved.ok(), await saved.text()).toBeTruthy()
-    const status = (await saved.json()).data?.status
+    const status = (await saved.json()).data?.credential?.status
     // A server Playwright started runs with the fake: an invalid key there is a broken fixture, not a skip.
     if (process.env.PLAYWRIGHT_BASE_URL) {
       test.skip(status !== 'valid', 'The server under test does not use the fake LLM (ANTHROPIC_API_BASE_URL)')
