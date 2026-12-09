@@ -252,8 +252,16 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
   const ids = rows.map((row) => row.id)
   const assignees = ids.length
     ? await db
-        .select({ taskId: taskAssignee.taskId, id: user.id, name: user.name, image: user.image })
+        .select({
+          taskId: taskAssignee.taskId,
+          projectId: task.projectId,
+          ownerUserId: task.ownerUserId,
+          id: user.id,
+          name: user.name,
+          image: user.image,
+        })
         .from(taskAssignee)
+        .innerJoin(task, eq(task.id, taskAssignee.taskId))
         .innerJoin(user, eq(user.id, taskAssignee.userId))
         .where(inArray(taskAssignee.taskId, ids))
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
@@ -283,8 +291,12 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     recurrence: parseRecurrence(row.recurrence),
     previousTaskId: row.previousTaskId ?? null,
     inboxConversationId: row.inboxConversationId ?? null,
+    // Only while the task is still where it was read: one that moved in between shows no assignees of its new space.
     assignees: assignees
-      .filter((assignee) => assignee.taskId === row.id)
+      .filter(
+        (assignee) =>
+          assignee.taskId === row.id && assignee.projectId === row.projectId && assignee.ownerUserId === row.ownerUserId
+      )
       .map(({ id, name, image }) => ({ id, name, image })),
     labels: labels.get(row.id) ?? [],
     epicId: row.epicId,
