@@ -65,10 +65,35 @@ export function queueTaskSave<T>(
 }
 
 /**
- * Sent with every queued task PATCH: the server refuses the save (409 `SAVE_EXPIRED`) when it only gets the task lock
- * after the client gave it up, so a timed-out save never lands after a newer one.
+ * The server's clock as last seen (`Date` header of a task answer) minus ours, in ms; null until one was seen. Lets a
+ * save carry its deadline in the server's clock, so a request held up on the way (a proxy) cannot start a fresh
+ * deadline when it arrives.
  */
-export const TASK_SAVE_HEADERS = { 'x-veerify-save-timeout': String(TASK_SAVE_TIMEOUT_MS) }
+export const serverClock: { offset: number | null } = { offset: null }
+
+/** ofetch `onResponse` hook: learns the server clock from the answer's `Date` header. */
+export function noteServerClock({ response }: { response?: { headers?: Headers } }): void {
+  const date = Date.parse(response?.headers?.get?.('date') || '')
+  if (Number.isFinite(date)) serverClock.offset = date - Date.now()
+}
+
+/**
+ * Headers for a queued task PATCH, made when it is sent: its timeout, and (once the server clock is known) its
+ * deadline in the server's clock. The server refuses the save (409 `SAVE_EXPIRED`) when it only gets the task lock
+ * after either, so a save the client gave up never lands after a newer one.
+ */
+export function taskSaveHeaders(now = Date.now()): Record<string, string> {
+  const headers: Record<string, string> = { 'x-veerify-save-timeout': String(TASK_SAVE_TIMEOUT_MS) }
+  if (serverClock.offset !== null) {
+    headers['x-veerify-save-deadline'] = String(Math.round(now + serverClock.offset + TASK_SAVE_TIMEOUT_MS))
+  }
+  return headers
+}
+
+/** What every queued task PATCH passes to `$fetch` besides its method, body and signal. */
+export function taskSaveFetchOptions() {
+  return { headers: taskSaveHeaders(), onResponse: noteServerClock }
+}
 
 /** A save that timed out on the client: the server may or may not have applied it, so the task is read again. */
 export function isUnknownSaveOutcome(err: unknown): boolean {

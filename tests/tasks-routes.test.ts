@@ -315,3 +315,20 @@ describe('task routes', () => {
     })
   })
 })
+
+describe('saveDeadline', async () => {
+  const { saveDeadline } = await import('~/server/utils/task-save-deadline')
+  it('takes the earlier of the timeout from arrival and the deadline in server time, minus the margin', () => {
+    const now = 1_000_000_000
+    expect(saveDeadline({ 'x-veerify-save-timeout': '20000' }, now)).toBe(now + 18_000)
+    // Held up on the way: the client's deadline (server clock) is nearly over on arrival.
+    expect(saveDeadline({ 'x-veerify-save-timeout': '20000', 'x-veerify-save-deadline': String(now + 500) }, now)).toBe(
+      now - 1_500
+    )
+    // An implausible deadline never extends the timeout.
+    expect(
+      saveDeadline({ 'x-veerify-save-timeout': '20000', 'x-veerify-save-deadline': String(now + 999_999_999) }, now)
+    ).toBe(now + 18_000)
+    expect(saveDeadline({}, now)).toBeUndefined()
+  })
+})

@@ -88,3 +88,16 @@ describe('task save queue', () => {
     expect(isUnknownSaveOutcome(new Error('400'))).toBe(false)
   })
 })
+
+describe('server clock', async () => {
+  const { noteServerClock, serverClock, taskSaveHeaders } = await import('../lib/task-save-queue')
+  it('sends the deadline in server time once the server clock is known', () => {
+    serverClock.offset = null
+    expect(taskSaveHeaders(1_000)).toEqual({ 'x-veerify-save-timeout': '20000' })
+    noteServerClock({ response: { headers: new Headers({ date: new Date(Date.now() + 5_000).toUTCString() }) } })
+    expect(Math.abs((serverClock.offset ?? 0) - 5_000)).toBeLessThan(1_500)
+    serverClock.offset = 5_000
+    expect(taskSaveHeaders(1_000)['x-veerify-save-deadline']).toBe(String(1_000 + 5_000 + 20_000))
+    serverClock.offset = null
+  })
+})

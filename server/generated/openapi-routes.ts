@@ -19315,6 +19315,14 @@ export const openapiPaths = {
         },
         {
           "in": "header",
+          "name": "X-Veerify-Save-Deadline",
+          "schema": {
+            "type": "integer",
+            "description": "The latest moment (ms since epoch, server clock) the client still waits for this save; with X-Veerify-Save-Timeout the earlier one applies"
+          }
+        },
+        {
+          "in": "header",
           "name": "X-Veerify-Save-Timeout",
           "schema": {
             "type": "integer",
