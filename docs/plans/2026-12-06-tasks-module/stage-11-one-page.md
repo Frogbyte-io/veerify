@@ -81,6 +81,10 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
    workspace's projects plus Personal (not every workspace, as My tasks does today); with one project filtered, a ⋯ menu
    offers that project's Tasks settings and epics; on phones `@` opens the people list above the keyboard.
 
+10. **GitHub on the one page (added 2026-12-09):** it must be easy to see which repository and issue a task is linked
+    to and to open the issue on GitHub. GitHub comments stay synced with task comments (Stage 07), and a comment can
+    still be made private: only visible in Veerify, never sent to GitHub.
+
 ## Decisions (builder's call, recorded here)
 
 ### No project: one workspace project per workspace (confirmed, no new kind of task space)
@@ -247,6 +251,23 @@ hasMore }`:
   above the description, then comments, with the composer pinned at the bottom and "Open full page" for links, GitHub,
   feedback, reminders and repeat. **Mark done** (or "Reopen") sits in the sticky header. The page keeps its two-column
   layout and gains the same Mark done button.
+
+### GitHub on the page and in the detail (user decision 10)
+
+- Nothing new on the server: the task DTO already carries `github` (`repoFullName`, `number`, `url`, `syncState`,
+  `badges`) and comments carry `internal` and `githubAuthor` (Stage 07).
+- **Rows and cards:** a linked task shows `owner/repo#123` (GitHub mark + `repo#123`, full name on hover) as a link
+  that opens the issue in a new tab; it does not open the task. On phones it is part of the second line. A task whose
+  issue is still being created shows "Creating issue…"; a broken link shows the existing broken badge. 07's sync
+  badges (conflict, not syncing) stay.
+- **Detail (panel and full screen):** the chip row has a GitHub chip `owner/repo#123` with "Open on GitHub" (new tab),
+  plus the sync state when it is not syncing; the existing issue section (`TaskGithubIssue`) stays under "More" on
+  the panel and on the full page.
+- **Comments:** GitHub comments show the GitHub login and mark ("on GitHub"). The pinned composer of a linked task
+  has a "Private" toggle ("Only visible in Veerify, not posted to GitHub"), off by default; private comments show a
+  "Private" badge. It is the existing `internal` flag (wording changes from "Internal" to "Private" in the UI only;
+  the API field stays `internal`). Tasks without an issue keep the toggle hidden (nothing leaves Veerify anyway).
+  Making a synced comment private keeps 07's confirmation ("deletes it on GitHub").
 
 ### AI titles
 
@@ -441,7 +462,8 @@ any filter, Done column rule), `TaskTimeline.vue` (lanes), `TaskRow.vue` (two-li
 Assign on desktop), `TaskCard.vue`, phone boards with scroll snap; tests in `tasks-one-page.spec.ts`.
 
 - [ ] Playwright: list, board (drag to Done on desktop; one column per screen with snapping on phone), timeline; the
-      layout switch is saved with the view.
+      layout switch is saved with the view; a linked task's row and card show `repo#123` linking to the issue (fake
+      GitHub App, as `tasks-github*.spec.ts`).
 - [ ] Implement; commit `feat(tasks): list, board and timeline layouts on the one page`.
 
 ### Task 3: Old URLs, navigation and swipe left
@@ -485,7 +507,9 @@ history back closes), tests `tests/e2e/tasks-detail.spec.ts`.
 - [ ] Playwright: desktop row click opens the panel and the list stays clickable; Mark done marks it and the row leaves
       the open-only view with Undo; changing status, assignee, due and labels from the chips; a comment with Enter; an
       `@` mention notifies; phone: full screen, the header with Mark done stays while scrolling a long description, the
-      composer stays at the bottom, back returns to the same scroll position; `/tasks/KEY` still works.
+      composer stays at the bottom, back returns to the same scroll position; `/tasks/KEY` still works; a linked
+      task's detail shows its `repo#123` chip opening the issue, a GitHub comment shows the GitHub login, and a
+      comment posted with "Private" never reaches the fake GitHub while a normal one does.
 - [ ] Implement; commit `feat(tasks): open a task beside the list or full screen, with Mark done`.
 
 # Part 11D — New task, description first, AI titles (`agent/TASKS-11D-ai-titles`)
