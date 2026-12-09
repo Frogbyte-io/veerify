@@ -81,6 +81,7 @@
             :labels="labels"
             :epics="epics"
             :api="spaceApi"
+            :busy="busyFields"
             @save="saveFields"
             @label-created="onLabelCreated"
           />
@@ -126,6 +127,22 @@ import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS }
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
+/** The chip a PATCH body belongs to. */
+const PATCH_FIELDS = {
+  status: 'status',
+  priority: 'priority',
+  dueDate: 'due',
+  epicId: 'epic',
+  addAssigneeIds: 'assignees',
+  removeAssigneeIds: 'assignees',
+  addLabelIds: 'labels',
+  removeLabelIds: 'labels',
+}
+
+function fieldsOf(patch) {
+  return [...new Set(Object.keys(patch).map((key) => PATCH_FIELDS[key] || key))]
+}
+
 /**
  * A task opened from the Tasks page (Stage 11C): a panel on the right on desktop, full screen on a phone. Shows the
  * task with Mark done / Reopen, its fields as editable chips (`TaskDetailFields`) and its comments, with the comment
@@ -155,8 +172,8 @@ export default {
       request: 0,
       labels: [],
       epics: [],
-      /** Field saves in flight (each queued, applied in order). */
-      fieldSaves: 0,
+      /** Fields with a save in flight (`status`, `assignees`, ...): each is disabled until its save settles. */
+      busyFields: {},
       /** The visible viewport on phones (the on-screen keyboard shrinks it), so the composer stays above it. */
       viewport: null,
     }
@@ -171,7 +188,12 @@ export default {
     /** The task as the Move dialog needs it (its project from where it was read). */
     moveTask() {
       if (!this.task) return null
-      return { id: this.task.id, key: this.task.key, projectId: this.isPersonal ? null : this.space }
+      return {
+        id: this.task.id,
+        key: this.task.key,
+        projectId: this.isPersonal ? null : this.space,
+        inboxConversationId: this.task.inboxConversationId || null,
+      }
     },
     spaceApi() {
       return this.space ? `/api/tasks/projects/${encodeURIComponent(this.space)}` : ''
@@ -315,7 +337,10 @@ export default {
       if (!this.task) return
       const task = this.task
       const url = this.taskApi
-      this.fieldSaves++
+      const fields = fieldsOf(patch)
+      // One save per field at a time: a second pick while the first is in flight could be skipped or doubled.
+      if (fields.some((field) => this.busyFields[field])) return
+      this.busyFields = { ...this.busyFields, ...Object.fromEntries(fields.map((field) => [field, true])) }
       try {
         const response = await queueTaskSave((signal) =>
           $fetch(url, { method: 'PATCH', body: patch, signal, headers: TASK_SAVE_HEADERS })
@@ -328,7 +353,9 @@ export default {
           if (isUnknownSaveOutcome(err)) this.load()
         }
       } finally {
-        this.fieldSaves--
+        const busy = { ...this.busyFields }
+        for (const field of fields) delete busy[field]
+        this.busyFields = busy
       }
     },
     onLabelCreated(label) {

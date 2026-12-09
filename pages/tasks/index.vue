@@ -1399,9 +1399,12 @@ export default {
 
     /** The Move dialog for these tasks (the sheet, the bulk bar, the panel), with `initial` chosen. */
     openMoveDialog(tasks, initial = '') {
-      const list = (tasks || [])
-        .filter(Boolean)
-        .map((task) => ({ id: task.id, key: task.key, projectId: task.projectId }))
+      const list = (tasks || []).filter(Boolean).map((task) => ({
+        id: task.id,
+        key: task.key,
+        projectId: task.projectId,
+        inboxConversationId: task.inboxConversationId || null,
+      }))
       if (!list.length) return
       this.moveInitial = initial
       this.moveTasks = list
@@ -1430,7 +1433,12 @@ export default {
 
     /** A change made in the panel (Mark done) shows in the list at once; the refresh confirms it. */
     onPanelChanged(task) {
-      this.tasks = this.tasks.map((item) => (item.id === task.id ? { ...item, ...task } : item))
+      // A late answer for a task that has since moved (another project) or changed again is not laid over the row.
+      const fits = (item) =>
+        item.id === task.id &&
+        (item.projectId || null) === (task.projectId || null) &&
+        !(item.updatedAt && task.updatedAt && Date.parse(item.updatedAt) > Date.parse(task.updatedAt))
+      this.tasks = this.tasks.map((item) => (fits(item) ? { ...item, ...task } : item))
       this.refresh()
     },
   },

@@ -200,6 +200,39 @@ test('Move from the bulk bar moves several tasks after one combined preview', as
   expect((await stored(page.request, projectB, two.id))?.projectId).toBe(projectB)
 })
 
+test('a bulk move stops at a task whose losses changed after the preview, and moves it on the second confirm', async ({
+  page,
+}) => {
+  await login(page)
+  const one = await createTask(page.request, projectA, { title: `Plan one ${RUN}` })
+  const two = await createTask(page.request, projectA, { title: `Plan two ${RUN}` })
+  await page.goto(`/tasks?view=all&project=${projectA}&layout=list`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-row-${two.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  await page.getByTestId('tasks-select').click()
+  await page.getByTestId(`task-select-${one.key}`).click()
+  await page.getByTestId(`task-select-${two.key}`).click()
+  await page.getByTestId('task-bulk-move').click()
+  await page.getByTestId('task-move-dialog-destination').selectOption(projectB)
+  await expect(page.getByTestId('task-move-dialog-keeps-all')).toBeVisible({ timeout: PAGE_LOAD })
+  // After the preview, the second task gets a label the destination does not have.
+  const label = await post<{ id: string }>(page.request, `/api/tasks/projects/${projectA}/labels`, {
+    name: `Late ${RUN}`.slice(0, 50),
+  })
+  const patched = await page.request.patch(`/api/tasks/projects/${projectA}/${two.id}`, {
+    data: { addLabelIds: [label.id] },
+  })
+  expect(patched.ok(), await patched.text()).toBeTruthy()
+  await page.getByTestId('task-move-dialog-confirm').click()
+  await expect(page.getByTestId('task-move-dialog-drops')).toContainText(`Late ${RUN}`.slice(0, 50), {
+    timeout: PAGE_LOAD,
+  })
+  await expect.poll(async () => (await stored(page.request, projectB, one.id))?.projectId).toBe(projectB)
+  expect((await stored(page.request, projectA, two.id))?.projectId).toBe(projectA)
+  await page.getByTestId('task-move-dialog-confirm').click()
+  await expect(page.getByTestId('task-move-dialog')).toBeHidden({ timeout: PAGE_LOAD })
+  expect((await stored(page.request, projectB, two.id))?.labels).toEqual([])
+})
+
 test('filter chips switch between popover and sheet when the window crosses the phone width', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks?view=all&project=${projectA}&layout=list`, { waitUntil: 'domcontentloaded' })
@@ -247,6 +280,19 @@ test.describe('on a phone', () => {
   })
 
   test('the full-screen panel edits a chip and keeps the composer at the bottom', async ({ page }) => {
+    // A stand-in visual viewport the test can shrink like the on-screen keyboard does.
+    await page.addInitScript(() => {
+      const listeners: Array<() => void> = []
+      const fake = {
+        height: window.innerHeight,
+        offsetTop: 0,
+        addEventListener: (_: string, listener: () => void) => listeners.push(listener),
+        removeEventListener: () => {},
+        fire: () => listeners.forEach((listener) => listener()),
+      }
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake })
+      ;(window as unknown as { __fakeViewport: typeof fake }).__fakeViewport = fake
+    })
     await login(page)
     const task = await createTask(page.request, projectA, { title: `Phone chips ${RUN}` })
     const panel = await openPanel(page, task, projectA)
@@ -258,5 +304,19 @@ test.describe('on a phone', () => {
     expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBeGreaterThanOrEqual(840)
     await composer.getByTestId('task-comment-input').tap()
     await expect(composer.getByTestId('task-comment-input')).toBeFocused()
+    // The on-screen keyboard shrinks the visible viewport: the composer and its button stay above it.
+    await page.evaluate(() => {
+      const fake = (window as unknown as { __fakeViewport: { height: number; offsetTop: number; fire: () => void } })
+        .__fakeViewport
+      fake.height = 500
+      fake.offsetTop = 40
+      fake.fire()
+    })
+    await expect
+      .poll(async () => {
+        const submit = await composer.getByTestId('task-comment-submit').boundingBox()
+        return submit ? submit.y + submit.height : 9999
+      })
+      .toBeLessThanOrEqual(541)
   })
 })
