@@ -94,10 +94,14 @@ describe('legacyTasksLocation', () => {
       query: { view: 'v1', assignee: '' },
     })
   })
-  it('Personal becomes All tasks filtered to Personal, keeping New task', () => {
+  it('Personal becomes All tasks filtered to Personal, keeping its board, filters and New task', () => {
     expect(legacyTasksLocation('/tasks/personal', { new: '1' }, 'p1')).toEqual({
       path: '/tasks',
-      query: { view: 'all', project: 'personal', new: '1' },
+      query: { view: 'all', project: 'personal', status: '', layout: 'board', new: '1' },
+    })
+    expect(legacyTasksLocation('/tasks/personal/', { layout: 'timeline', due: 'overdue' }, null)).toEqual({
+      path: '/tasks',
+      query: { view: 'all', project: 'personal', status: '', layout: 'timeline', due: 'overdue' },
     })
   })
   it('an old project board link becomes All tasks filtered to the active project, any status', () => {

@@ -95,9 +95,11 @@ test('N creates a personal task that shows under Personal and on My tasks', asyn
   await login(page)
   myId = ((await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json()).data.user.id as string) || ''
 
-  // The old Personal page is All tasks filtered to Personal now.
+  // The old Personal page is All tasks filtered to Personal now, as a board.
   await page.goto('/tasks/personal', { waitUntil: 'domcontentloaded' })
-  await expect(page).toHaveURL(/\/tasks\?(?=.*view=all)(?=.*project=personal)/, { timeout: PAGE_LOAD })
+  await expect(page).toHaveURL(/\/tasks\?(?=.*view=all)(?=.*project=personal)(?=.*layout=board)/, {
+    timeout: PAGE_LOAD,
+  })
   await expect(page.getByTestId('tasks-header')).toBeVisible({ timeout: PAGE_LOAD })
   // Tasks is on in a project the user can open, so You lists Tasks.
   const sidebar = page.getByTestId('app-sidebar')
@@ -114,7 +116,8 @@ test('N creates a personal task that shows under Personal and on My tasks', asyn
 
   const created = await findPersonalTask(page.request, `Fix the server ${RUN}`)
   expect(created?.key).toMatch(/^ME-\d+$/)
-  await expect(page.getByTestId(`task-row-${created!.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  // The old Personal page was a board, and the link keeps that.
+  await expect(page.getByTestId(`task-card-${created!.key}`)).toBeVisible({ timeout: PAGE_LOAD })
 
   // From a project board, N offers Personal in the Project field; the task does not land on the project board.
   await openProjectTasks(page, projectA)

@@ -6,9 +6,8 @@ import { legacyTasksLocation } from '~/lib/task-page'
  * `/tasks/personal`, and an old project board link (`/tasks?epic=…` in one project). See `legacyTasksLocation`.
  */
 export default defineNuxtRouteMiddleware(async (to) => {
-  if (to.path !== '/tasks' && to.path !== '/tasks/' && to.path !== '/tasks/mine' && to.path !== '/tasks/personal') {
-    return
-  }
+  const paths = ['/tasks', '/tasks/', '/tasks/mine', '/tasks/mine/', '/tasks/personal', '/tasks/personal/']
+  if (!paths.includes(to.path)) return
   // `/tasks/mine` and `/tasks/personal` would otherwise match the task page (`/tasks/[key]`): redirect them on the
   // server too, so the page is never rendered (and hydrated) as a task first.
   const quick = legacyTasksLocation(to.path, to.query, null)

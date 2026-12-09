@@ -142,7 +142,8 @@ function legacyAssignee(value: string): string {
  * active project (null in All projects): the old `/tasks` showed that project's board.
  *
  * - `/tasks/mine?…` → My tasks with its filters (`assignee=me` is My tasks' own default);
- * - `/tasks/personal?…` → All tasks filtered to Personal (`new=1` kept);
+ * - `/tasks/personal?…` → All tasks filtered to Personal with the old board's filters and layout (it was the project
+ *   board page on the personal space; `new=1` kept);
  * - `/tasks?<old project keys>` without `view`/`project` → All tasks filtered to the active project, any status;
  * - `/tasks?view=<id>` and `/tasks` keep working as they are.
  */
@@ -161,7 +162,7 @@ export function legacyTasksLocation(
     return { path: '/tasks', query: next }
   }
   if (path === '/tasks/personal' || path === '/tasks/personal/') {
-    const next: Record<string, string> = { view: 'all', project: PERSONAL_SPACE }
+    const next = boardLocation(PERSONAL_SPACE, pick(query, LEGACY_PROJECT_KEYS))
     if (query.new === '1') next.new = '1'
     return { path: '/tasks', query: next }
   }
@@ -169,12 +170,17 @@ export function legacyTasksLocation(
     if (typeof query.view === 'string' || typeof query.project === 'string') return null
     const old = pick(query, LEGACY_PROJECT_KEYS)
     if (!Object.keys(old).length || !activeProjectId) return null
-    const next: Record<string, string> = { view: 'all', project: activeProjectId, status: '', ...old }
-    if (old.assignee !== undefined) next.assignee = legacyAssignee(old.assignee)
-    // The old project page grouped the list by label or not at all.
-    if (old.group !== undefined && old.group !== 'label') next.group = 'none'
-    if (old.layout === undefined) next.layout = 'board'
-    return { path: '/tasks', query: next }
+    return { path: '/tasks', query: boardLocation(activeProjectId, old) }
   }
   return null
+}
+
+/** An old board page (a project's, or the personal one) as All tasks filtered to that space, any status. */
+function boardLocation(space: string, old: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = { view: 'all', project: space, status: '', ...old }
+  if (old.assignee !== undefined) next.assignee = legacyAssignee(old.assignee)
+  // The old board page grouped the list by label or not at all.
+  if (old.group !== undefined && old.group !== 'label') next.group = 'none'
+  if (old.layout === undefined) next.layout = 'board'
+  return next
 }
