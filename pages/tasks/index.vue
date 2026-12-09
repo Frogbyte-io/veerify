@@ -936,7 +936,7 @@ export default {
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
       // Its projects tell which project filter in the URL still applies (a view link into it keeps its own).
       const [, projects] = await Promise.all([
-        this.loadTaskViews({ quiet: true }),
+        this.loadTaskViews({ quiet: true, reset: true }),
         $fetch('/api/tasks/list', { query: { limit: 1 } })
           .then((response) => (response?.data?.projects || []).map((project) => project.id))
           .catch(() => null),
