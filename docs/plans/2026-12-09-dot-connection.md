@@ -432,9 +432,24 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   quota; project access is re-read after the callback challenge and a lost project is neither snapshotted nor
   accepted as the filter.
 - Unsubscribing by a slug that names subscriptions in several workspaces is refused (pass the project id).
-- `inbox_changes` tells backfilled messages by `conversation_message.ingested_backfill` (migrations 0109/0110: added
-  with default true, so every existing row is marked, then default false for new rows), not by the earliest
-  `ingested_at`. Messages stored between those two migrations (seconds) are treated as backfilled.
+- `inbox_changes` tells backfilled messages by `conversation_message.ingested_backfill`, not by the earliest
+  `ingested_at`.
+
+### Security review, round 7 (behaviour that changed)
+
+- Token and subscription expiry are compared with the clock after the last lock wait, right before the write, reply,
+  handoff POST (`beforeSend`) or event POST; `requireLiveToken` also checks it after its own lock wait.
+- Event delivery locks the project the event was queued for, then the row only while it is still in that project
+  (`... and project_id = $expected for share`): a row that moved is never locked and the event is dropped. Inbox
+  writes do the same with the project the tool checked.
+- The task guard runs first after the task-space lock (before the epic and conversation locks), so the project is
+  locked before any row of it. With a guard, task settings (and the project's key) are created inside the
+  transaction after it, so a refused creation leaves nothing behind.
+- Subscribe re-checks project access after the renewal waits: each candidate project's memberships are share-locked
+  in id order and the role re-resolved; a filtered subscription also needs its tool on.
+- Migrations: all of this branch's schema is one generated migration (0110 after main's 0109), which adds
+  `ingested_at` and `ingested_backfill` (default true) together; 0111 makes the default false for new rows. A message
+  stored between the two (seconds during the deploy) counts as backfilled.
 
 ### All projects
 

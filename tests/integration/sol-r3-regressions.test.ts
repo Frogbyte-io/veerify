@@ -21,7 +21,7 @@ const { feedback, product, project } = await import('../../server/database/schem
 const { member } = await import('../../server/database/schema/auth')
 const schema = await import('../../server/database/schema/oauth')
 const support = await import('../../server/database/schema/support')
-const { task } = await import('../../server/database/schema/tasks')
+const { task, taskProjectSettings } = await import('../../server/database/schema/tasks')
 const { runConnectionTool } = await import('../../server/mcp/connection/server')
 const { connectionTools } = await import('../../server/mcp/connection/tools')
 const { encodeCursor, setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
@@ -1037,6 +1037,105 @@ describe('security review round 3 regressions (real Postgres)', () => {
         )
       )
     }
+  })
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+  /** Holds the member's workspace membership row so a final authorization waits for it after its token check. */
+  const holdMembership = async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
+    await tx.execute(
+      sql`select 1 from ${member} where ${member.organizationId} = ${f.orgId} and ${member.userId} = ${f.memberId} for update`
+    )
+  }
+
+  it('r7-1: a task write whose token expires during the final lock waits is refused', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    await db
+      .update(schema.oauthToken)
+      .set({ expiresAt: new Date(Date.now() + 1500) })
+      .where(eq(schema.oauthToken.id, ctx.tokenId!))
+    const outcome = await settleBlockedBehind(
+      holdMembership,
+      () => call(ctx, 'create_task', { project: f.proj.id, title: 'r7-1 expired meanwhile' }),
+      () => sleep(2000)
+    )
+    expect(outcome.status).toBe('fulfilled')
+    const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+    expect(result.isError).toBe(true)
+    expect(result.body.error.code).toBe('TOKEN_RENEWED')
+    expect(await db.select({ id: task.id }).from(task).where(eq(task.title, 'r7-1 expired meanwhile'))).toHaveLength(0)
+  })
+
+  it('r7-1: an event whose subscription expires during the final lock waits is not sent', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [f.proj.id] })
+    receiver('/r7-1')
+    const { id } = await subscribeTo(ctx, 'feedback.created', '/r7-1')
+    await runMcpEvents()
+    await events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      return { status: 500, body: '' }
+    })
+    await db
+      .insert(feedback)
+      .values({ id: randomUUID(), projectId: f.proj.id, productId: f.productIds.proj, title: 'r7-1 late idea' })
+    await runMcpEvents()
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, id))
+    await db
+      .update(schema.oauthEventSubscription)
+      .set({ refreshBefore: new Date(Date.now() + 1500) })
+      .where(eq(schema.oauthEventSubscription.id, id))
+    const sink = receiver('/r7-1')
+    const outcome = await settleBlockedBehind(
+      holdMembership,
+      () => deliverMcpEvents(),
+      () => sleep(2000)
+    )
+    expect(outcome.status).toBe('fulfilled')
+    expect((outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof deliverMcpEvents>>>).value).toMatchObject({
+      delivered: 0,
+      dropped: 1,
+    })
+    expect(sink).toHaveLength(0)
+  })
+
+  it('r7-5: a task creation refused by the final check leaves no task settings (or key) behind', async () => {
+    const fresh = await extraProject('keyless')
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [fresh.id] })
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [projectSpace(fresh.id)])
+        await tx.update(schema.oauthGrant).set({ revokedAt: new Date() }).where(eq(schema.oauthGrant.id, ctx.grant.id))
+      },
+      () => call(ctx, 'create_task', { project: fresh.id, title: 'r7-5 never' })
+    )
+    expect((outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.body.error.code).toBe('REVOKED')
+    expect(await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, fresh.id))).toHaveLength(
+      0
+    )
+  })
+
+  it('r7-4: a project lost while a renewal waits for its subscription is not snapshotted', async () => {
+    const fading = await extraProject('fading')
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
+    receiver('/r7-4')
+    const { id } = await subscribeTo(ctx, 'feedback.created', '/r7-4')
+    const row = async () =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!
+    expect((await row()).projectIds).toContain(fading.id)
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(
+          sql`select 1 from ${schema.oauthEventSubscription} where ${schema.oauthEventSubscription.id} = ${id} for update`
+        )
+        await tx.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, fading.id))
+      },
+      () => subscribeTo(ctx, 'feedback.created', '/r7-4')
+    )
+    expect(outcome.status, JSON.stringify(outcome)).toBe('fulfilled')
+    expect((await row()).projectIds).not.toContain(fading.id)
   })
 
   it('r6-4: a project the user loses during the callback challenge is not snapshotted', async () => {
