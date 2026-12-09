@@ -37,7 +37,9 @@ export function withSaveDeadline<T>(
       reject(new TaskSaveTimeoutError())
     }, timeoutMs)
   })
-  return Promise.race([run(controller.signal), deadline]).finally(() => clearTimeout(timer))
+  // `run` is called inside a promise, so a synchronous throw goes through the same cleanup as a rejection.
+  const running = Promise.resolve().then(() => run(controller.signal))
+  return Promise.race([running, deadline]).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -60,4 +62,15 @@ export function queueTaskSave<T>(
       release()
     }
   })()
+}
+
+/**
+ * Sent with every queued task PATCH: the server refuses the save (409 `SAVE_EXPIRED`) when it only gets the task lock
+ * after the client gave it up, so a timed-out save never lands after a newer one.
+ */
+export const TASK_SAVE_HEADERS = { 'x-veerify-save-timeout': String(TASK_SAVE_TIMEOUT_MS) }
+
+/** A save that timed out on the client: the server may or may not have applied it, so the task is read again. */
+export function isUnknownSaveOutcome(err: unknown): boolean {
+  return err instanceof TaskSaveTimeoutError
 }

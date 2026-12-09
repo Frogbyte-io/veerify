@@ -26,7 +26,7 @@ import {
   resolveProjectRole,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import { configsForReader, labelsAmong, visibleTaskProjectIds, withFittingEpic } from './view-scope'
+import { configsForReader, labelsAmong, visibleTaskProjectIds, withFittingEpic, type ScopeExecutor } from './view-scope'
 
 /** Views one owner may keep in one workspace. */
 export const TASK_VIEWS_PER_OWNER = 50
@@ -92,10 +92,14 @@ async function storedConfig(
 }
 
 /** Only labels of projects in `visible` stay in the config. */
-async function keepOpenableLabels(config: TaskViewConfig, visible: string[]): Promise<TaskViewConfig> {
+async function keepOpenableLabels(
+  config: TaskViewConfig,
+  visible: string[],
+  executor: ScopeExecutor = db
+): Promise<TaskViewConfig> {
   const ids = splitViewSet(config.filters.labels)
   if (!ids.length || ids[0] === 'none') return config
-  const keep = await labelsAmong(ids, visible)
+  const keep = await labelsAmong(ids, visible, executor)
   return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
 }
 
@@ -104,14 +108,14 @@ async function keepOpenableLabels(config: TaskViewConfig, visible: string[]): Pr
  * no longer exist in the workspace's Tasks projects are dropped. It is not narrowed to what the person renaming can
  * open (an admin renaming a shared view keeps its filters).
  */
-async function recanonicalized(row: TaskViewRow): Promise<TaskViewConfig> {
+async function recanonicalized(row: TaskViewRow, executor: ScopeExecutor): Promise<TaskViewConfig> {
   const config = parseViewConfig(row.config)
-  const projects = await db
+  const projects = await executor
     .select({ id: project.id })
     .from(project)
     .where(eq(project.organizationId, row.organizationId))
   const ids = projects.map((item) => item.id)
-  return keepOpenableLabels(await withFittingEpic(config, ids), ids)
+  return keepOpenableLabels(await withFittingEpic(config, ids, executor), ids, executor)
 }
 
 /**
@@ -314,7 +318,7 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
       if (!locked) return undefined
       const [updated] = await tx
         .update(taskView)
-        .set({ ...values, config: await recanonicalized(locked) })
+        .set({ ...values, config: await recanonicalized(locked, tx) })
         .where(eq(taskView.id, locked.id))
         .returning()
       return updated

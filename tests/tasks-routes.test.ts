@@ -159,6 +159,21 @@ describe('task routes', () => {
     expect(mocks.listTasks).toHaveBeenCalledWith('p1', 'u1', { board: '1' })
   })
 
+  it('patch with the client save timeout refuses to apply after that deadline (minus a margin)', async () => {
+    state.body = { title: 'Later' }
+    mocks.getTask.mockResolvedValue(dto)
+    mocks.updateTask.mockResolvedValue({ task: dto, addedAssigneeIds: [], mentionedUserIds: [], changed: {} })
+    const handler = await route('projects/[projectId]/[taskRef]/index.patch')
+    const before = Date.now()
+    await handler({ node: { req: { headers: { 'x-veerify-save-timeout': '20000' } } } } as never)
+    const options = mocks.updateTask.mock.calls.at(-1)?.[4] as { notAfter: number }
+    expect(options.notAfter).toBeGreaterThanOrEqual(before + 18_000)
+    expect(options.notAfter).toBeLessThanOrEqual(Date.now() + 18_000)
+    // Without it (API clients), no deadline.
+    await handler(event)
+    expect(mocks.updateTask.mock.calls.at(-1)).toHaveLength(4)
+  })
+
   it('patch with new assignees notifies only the added ids', async () => {
     state.body = { assigneeIds: ['u2', 'u3'] }
     mocks.getTask.mockResolvedValue(dto)

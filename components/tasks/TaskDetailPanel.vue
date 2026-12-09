@@ -122,7 +122,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
@@ -293,12 +293,16 @@ export default {
       const url = this.taskApi
       // In the shared save queue, so a later save from the task page lands after this one.
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { status }, signal }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body: { status }, signal, headers: TASK_SAVE_HEADERS })
+        )
         if (this.task?.id === task.id) this.task = response.data
         this.$emit('changed', response.data)
         if (status === 'done') toast.success(`${task.key} is done`)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
+        // It may have been applied after all: show what the server has.
+        if (isUnknownSaveOutcome(err) && this.task?.id === task.id) this.load()
       } finally {
         this.saving = false
       }
