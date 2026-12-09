@@ -1023,7 +1023,9 @@ export default {
         // that reads this task next waits for both (never only for the first).
         const url = this.tasksApi(`/${this.task.id}`)
         const key = this.task.key
-        queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: queued, signal })).catch((err) => {
+        queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body: queued, signal, headers: TASK_SAVE_HEADERS })
+        ).catch((err) => {
           toast.error(apiErrorMessage(err, `Could not save ${key}`))
         })
       }
