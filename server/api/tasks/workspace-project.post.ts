@@ -23,7 +23,7 @@
  *               organizationId: { type: string, description: "A workspace the caller is a member of (default: the active one)" }
  *     responses:
  *       200: { description: "`{ id, name, key, organizationId }`" }
- *       400: { description: Invalid body }
+ *       400: { description: "The body is not a JSON object, or `organizationId` is not a workspace id" }
  *       401: { description: Not authenticated }
  *       403: { description: Not a member of that workspace }
  *       409: { description: No workspace yet }
@@ -35,8 +35,24 @@ import { requireAuthWithOrganization } from '~/server/utils/project-context'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
-  const body = (await readBody(event).catch(() => null)) as { organizationId?: unknown } | null
-  const wanted = body && typeof body === 'object' ? body.organizationId : undefined
+  // An empty body means the active workspace; a body that is not a JSON object is refused (never read as "none").
+  const read = await readBody(event).then(
+    (value: unknown) => ({ ok: true as const, value }),
+    () => ({ ok: false as const, value: undefined })
+  )
+  const body = read.value
+  if (
+    !read.ok ||
+    (body !== undefined && body !== null && body !== '' && (typeof body !== 'object' || Array.isArray(body)))
+  ) {
+    await requireAuth(event)
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'The body must be a JSON object'),
+    })
+  }
+  const wanted = body && typeof body === 'object' ? (body as { organizationId?: unknown }).organizationId : undefined
   if (wanted === undefined || wanted === null) {
     const { session, organizationId } = await requireAuthWithOrganization(event)
     return createSuccessResponse(

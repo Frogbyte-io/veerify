@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
   requireProjectRole: vi.fn(),
+  requireOrganizationMember: vi.fn(),
   requireAuthWithOrganization: vi.fn(),
   listTaskViews: vi.fn(),
   createTaskView: vi.fn(),
@@ -28,7 +29,10 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
 )
 
 vi.mock('~/server/utils/auth-middleware', () => ({ requireAuth: mocks.requireAuth }))
-vi.mock('~/server/utils/project-access', () => ({ requireProjectRole: mocks.requireProjectRole }))
+vi.mock('~/server/utils/project-access', () => ({
+  requireProjectRole: mocks.requireProjectRole,
+  requireOrganizationMember: mocks.requireOrganizationMember,
+}))
 vi.mock('~/server/utils/project-context', () => ({ requireAuthWithOrganization: mocks.requireAuthWithOrganization }))
 vi.mock('~/server/services/tasks/views', () => ({
   listTaskViews: mocks.listTaskViews,
@@ -67,6 +71,7 @@ beforeEach(() => {
   state.status = 200
   mocks.requireAuth.mockResolvedValue(session)
   mocks.requireProjectRole.mockResolvedValue({ project, role: 'member' })
+  mocks.requireOrganizationMember.mockResolvedValue({ role: 'member' })
   mocks.requireAuthWithOrganization.mockResolvedValue({ session, organizationId: 'o1', organizationRole: 'member' })
 })
 
@@ -90,6 +95,26 @@ describe('task view routes', () => {
       config: { filters: { priority: 'urgent' } },
     })
     expect(result).toMatchObject({ data: view })
+  })
+
+  it('creates a view in the workspace the page names, after checking membership there', async () => {
+    state.body = { organizationId: 'o2', name: 'Theirs', visibility: 'private', config: {} }
+    mocks.createTaskView.mockResolvedValue(view)
+    await (
+      await route('index.post')
+    )(event)
+    expect(mocks.requireAuthWithOrganization).not.toHaveBeenCalled()
+    expect(mocks.requireOrganizationMember).toHaveBeenCalledWith('o2', 'u1')
+    expect(mocks.createTaskView).toHaveBeenCalledWith('u1', 'o2', { name: 'Theirs', visibility: 'private', config: {} })
+  })
+
+  it('refuses a named workspace the caller is not a member of', async () => {
+    state.body = { organizationId: 'o9', name: 'Nope', visibility: 'private', config: {} }
+    mocks.requireOrganizationMember.mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { statusCode: 403, statusMessage: 'Forbidden' })
+    )
+    expect((await rejection((await route('index.post'))(event))).statusCode).toBe(403)
+    expect(mocks.createTaskView).not.toHaveBeenCalled()
   })
 
   it('answers 404 for a view the caller cannot see', async () => {
