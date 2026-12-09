@@ -299,9 +299,15 @@ test.describe('on a phone', () => {
     // A stand-in visual viewport the test can shrink like the on-screen keyboard does.
     await page.addInitScript(() => {
       const listeners: Array<() => void> = []
+      // Everything floating-ui reads too (menus position against the visual viewport).
       const fake = {
         height: window.innerHeight,
+        width: window.innerWidth,
         offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+        scale: 1,
         addEventListener: (_: string, listener: () => void) => listeners.push(listener),
         removeEventListener: () => {},
         fire: () => listeners.forEach((listener) => listener()),
