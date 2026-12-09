@@ -403,7 +403,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   `read_failures`, `comments_full_read_at`; added here so the two stacked branches share one migration); to
   `task_github_comment` the post attempt (`post_attempt_at` / `_by` / `_id`) and the `deleting` state; to
   `github_sync_op` `revision`, `last_status` and `lease_token`; to `github_repo_connection` `visibility_revision`.
-  **No `pending_nonce`:** a comment echo is adopted by its attempt marker and login (review rounds 2 and later), the
+  **No `pending_nonce`:** a comment echo is adopted by its attempt marker and writer (review rounds 2 and later), the
   worker's write-back links by GitHub's comment id.
 - **Ops are deleted when done.** Coalescing bumps `revision`; the worker deletes an op only at the revision it claimed,
   so a change made while it was being sent runs it again. Ops of paused links wait 15 minutes without counting an
@@ -551,6 +551,19 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   locks another workspace's link (it only reads that one exists, S13). Relink locks the lifecycle row and the
   installation row before the membership (S17). The transfer-vs-move test strands the destination connection so the
   move adopts it (S23).
+
+## 07B review-thread fixes, Sol check (2026-12-09)
+
+- **Writer by id (W1):** an attempt made with a person's token records their GitHub user id (`id:<n>`, from
+  `user.github_id`), not their login, so a rename while it is in flight does not hide our own echo; the App's bot and
+  people without a known id are still matched by login.
+- **Only objects created after the attempt (W2):** adoption (webhook or recovery) also needs the object to be created
+  after the attempt (a minute of clock skew allowed), so an older issue or comment someone edited the marker into is
+  never taken; recovery that finds more than one marked object waits instead of choosing.
+- **Mentions kept when editing a conflict (W3):** Veerify mentions already in an edited description are kept exactly;
+  only `@login` outside them is converted.
+- **GitHub's named deadline (W4):** a `Retry-After` (any status) holds for a change queued while the attempt was in
+  flight, and a 503's deadline, like a rate limit's, is not moved earlier by an edit queued afterwards.
 
 ## 07B review round 5 (Sol, 2026-12-08; last round, fixed after it)
 

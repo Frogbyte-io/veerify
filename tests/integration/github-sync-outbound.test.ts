@@ -1583,6 +1583,81 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(row!.description).toBe(`Ask @[Mara Member](user:${fx.memberId})`)
     })
 
+    it('W1: an attempt made as a person is recognised by their GitHub user id after they rename', async () => {
+      await db
+        .update(user)
+        .set({ githubId: String(gh.owner.id) })
+        .where(eq(user.id, fx.ownerId))
+      try {
+        tokens.set(fx.ownerId, 'ghu_owner-gh')
+        const created = await createTask(fx.proj, fx.ownerId, { title: 'Renamed writer' })
+        await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
+        github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 0, {
+          apply: true,
+        })
+        await runWorker()
+        expect((await linkOfTask(created.id)).createAttemptBy).toBe(`id:${gh.owner.id}`)
+        const ours = [...repo.issues.values()].find((item) => item.title === 'Renamed writer')!
+        ours.user = { id: gh.owner.id, login: 'owner-renamed' }
+        await deliver('issues', { action: 'opened', issue: ours })
+        expect(await linkOfTask(created.id)).toMatchObject({ state: 'linked', issueNodeId: ours.node_id })
+      } finally {
+        await db.update(user).set({ githubId: null }).where(eq(user.id, fx.ownerId))
+      }
+    })
+
+    it('W2: an older issue its author edited the marker into is not adopted', async () => {
+      const created = await createTask(fx.proj, fx.ownerId, { title: 'Older lookalike' })
+      await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
+      github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/issues`, 0, {
+        apply: true,
+      })
+      await runWorker()
+      const ours = [...repo.issues.values()].find((item) => item.title === 'Older lookalike')!
+      const older = github.addIssue(repo, { title: 'Something else', body: ours.body, user: ours.user })
+      older.created_at = new Date(Date.now() - 24 * 60 * 60_000).toISOString()
+      await deliver('issues', { action: 'edited', issue: older })
+      expect(await linkOfTask(created.id)).toMatchObject({ state: 'pending_create' })
+      await deliver('issues', { action: 'opened', issue: ours })
+      expect(await linkOfTask(created.id)).toMatchObject({ state: 'linked', issueNodeId: ours.node_id })
+    })
+
+    it('W3: an edited description keeps Veerify mentions exactly, even with a login in the name', async () => {
+      const { taskId } = await linkedTask()
+      await db
+        .update(task)
+        .set({
+          conflict: {
+            fields: { description: { veerify: 'Mine', github: 'Theirs', detectedAt: new Date().toISOString() } },
+          },
+        })
+        .where(eq(task.id, taskId))
+      const kept = `@[Olive @member-gh](user:${fx.ownerId})`
+      await resolveTaskConflict({
+        projectId: fx.proj.id,
+        taskId,
+        actorUserId: fx.ownerId,
+        resolutions: { description: { choice: 'edit', value: `Ask ${kept} and @member-gh` } },
+      })
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row!.description).toBe(`Ask ${kept} and @[Mara Member](user:${fx.memberId})`)
+    })
+
+    it('W4: a deadline GitHub named (Retry-After on a 503) holds for a change queued meanwhile', async () => {
+      const { taskId } = await linkedTask()
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+      await enqueueSyncOp(db, { kind: 'issue_push', taskId, now: new Date(Date.now() - 5_000) })
+      const [claimed] = (await claimDueOps(5, new Date(Date.now() + 10_000))).filter((op) => op.taskId === taskId)
+      await enqueueSyncOp(db, { kind: 'issue_push', taskId })
+      const deadline = new Date(Date.now() + 10 * 60_000)
+      await failOp(claimed!, { message: 'GitHub is unavailable', status: 503, at: deadline, rateLimited: true })
+      expect((await opsOf(taskId))[0]!.notBefore.getTime()).toBe(deadline.getTime())
+      // And an edit after the failure does not move it earlier either.
+      await enqueueSyncOp(db, { kind: 'issue_push', taskId })
+      expect((await opsOf(taskId))[0]!.notBefore.getTime()).toBe(deadline.getTime())
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+    })
+
     it('a label GitHub refuses to create (422, not there afterwards) fails the push', async () => {
       const { taskId, issue } = await linkedTask()
       github.failNext((call) => call.method === 'POST' && call.path === `/repositories/${repoId}/labels`, 422)

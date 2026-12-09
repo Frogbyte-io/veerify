@@ -53,7 +53,8 @@ export interface EnqueueInput {
 
 /**
  * Adds an op, or folds it into the pending one of the same kind and subject: the newest actor, the newest due time
- * (unless the pending op waits for a rate limit, whose reset it keeps) and a new revision, so a worker sending it right
+ * (unless the pending op waits for a rate limit or for GitHub to come back (403, 429, 503), whose deadline it keeps)
+ * and a new revision, so a worker sending it right
  * now sends it once more afterwards.
  */
 export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Promise<void> {
@@ -71,7 +72,7 @@ export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Pr
       revision = github_sync_op.revision + 1,
       actor_user_id = coalesce(excluded.actor_user_id, github_sync_op.actor_user_id),
       github_comment_id = coalesce(excluded.github_comment_id, github_sync_op.github_comment_id),
-      not_before = case when github_sync_op.last_status in (403, 429)
+      not_before = case when github_sync_op.last_status in (403, 429, 503)
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
   `)
@@ -302,7 +303,8 @@ export async function failOp(
     .set({
       attempts: op.attempts + 1,
       // A change queued while this attempt was in flight (a newer revision) keeps its own, earlier due time, unless
-      // GitHub asked to wait (a rate limit): the backoff is for this attempt, not for the edit made meanwhile.
+      // GitHub asked to wait (a rate limit or `Retry-After`): the backoff is for this attempt, not for the edit made
+      // meanwhile.
       notBefore: input.rateLimited
         ? input.at
         : sql`case when ${githubSyncOp.revision} = ${op.revision} then ${input.at}::timestamp else least(${input.at}::timestamp, ${githubSyncOp.notBefore}) end`,
@@ -351,7 +353,7 @@ export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?
       coalesce(connection_id, ''))
     do update set
       revision = github_sync_op.revision + 1,
-      not_before = case when github_sync_op.last_status in (403, 429)
+      not_before = case when github_sync_op.last_status in (403, 429, 503)
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
   `)
