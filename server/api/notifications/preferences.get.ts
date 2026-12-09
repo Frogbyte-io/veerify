@@ -11,7 +11,7 @@
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)" }
+ *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)" }
  *       401: { description: "Not authenticated" }
  */
 import { eq } from 'drizzle-orm'
@@ -41,6 +41,8 @@ const DEFAULT_PREFERENCES = {
   taskFollowing: true,
   // A reminder on the due date of tasks assigned to the user, unassigned tasks they follow and their personal tasks.
   taskDueReminders: true,
+  // GitHub issues imported as tasks for the user, and sync conflicts on their tasks (Stage 07).
+  githubSync: true,
   // The local hour (0-23) due-date reminders are sent at, in `taskReminderTimeZone` (UTC until a browser sets it).
   taskReminderHour: 9,
   taskReminderTimeZone: null as string | null,

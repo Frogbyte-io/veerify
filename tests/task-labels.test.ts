@@ -85,6 +85,10 @@ describe('lib/task-labels', () => {
       'alpha 2',
       'beta',
     ])
+    // Names equal but for accents or case still sort the same way whatever the input order.
+    expect(sortLabels([{ name: 'Cafe' }, { name: 'Café' }]).map((l) => l.name)).toEqual(
+      sortLabels([{ name: 'Café' }, { name: 'Cafe' }]).map((l) => l.name)
+    )
   })
 
   it('describes label activity with names', () => {
@@ -97,7 +101,10 @@ describe('lib/task-labels', () => {
     )
     expect(
       describeTaskActivity({ kind: 'moved_to_personal', data: { to: 'ME-3', droppedLabels: ['bug'] } }, name)
-    ).toBe('moved it to personal tasks as ME-3, dropping the labels "bug"')
+    ).toBe('moved it to personal tasks as ME-3, dropping the label "bug"')
+    expect(
+      describeTaskActivity({ kind: 'moved_to_project', data: { to: 'WEB-4', droppedLabels: ['a', 'b'] } }, name)
+    ).toBe('moved it to WEB-4, dropping the labels "a" and "b"')
   })
 
   it('matches labels by name ignoring case when a task moves, once per target label', () => {
@@ -147,6 +154,7 @@ describe('label input', () => {
   it('takes labelIds or addLabelIds / removeLabelIds on update, not both', () => {
     expect(updateTaskSchema.safeParse({ addLabelIds: ['a'], removeLabelIds: ['b'] }).success).toBe(true)
     expect(updateTaskSchema.safeParse({ labelIds: ['a'], addLabelIds: ['b'] }).success).toBe(false)
+    expect(updateTaskSchema.safeParse({ addLabelIds: ['a'], removeLabelIds: ['a'] }).success).toBe(false)
     expect(updatePersonalTaskSchema.parse({ addLabelIds: ['a'] }).addLabelIds).toEqual(['a'])
   })
 
@@ -187,9 +195,10 @@ describe('label routes', () => {
   it('any member creates a label: 201 and tasks.changed', async () => {
     state.body = { name: 'bug' }
     mocks.createLabel.mockResolvedValue({ id: 'l2', name: 'bug' })
-    await (
-      await route('index.post')
-    )(event)
+    await expect((await route('index.post'))(event)).resolves.toEqual({
+      success: true,
+      data: { id: 'l2', name: 'bug' },
+    })
     expect(mocks.requireTasksAccess).toHaveBeenCalledWith(event)
     expect(mocks.createLabel).toHaveBeenCalledWith('p1', 'u1', { name: 'bug' })
     expect(state.status).toBe(201)
@@ -199,9 +208,7 @@ describe('label routes', () => {
   it('rename / recolour and delete require a project admin and publish', async () => {
     state.body = { color: '#000000' }
     mocks.updateLabel.mockResolvedValue({ id: 'l1' })
-    await (
-      await route('[labelId].patch')
-    )(event)
+    await expect((await route('[labelId].patch'))(event)).resolves.toEqual({ success: true, data: { id: 'l1' } })
     expect(mocks.requireTasksAccess).toHaveBeenLastCalledWith(event, { admin: true })
     expect(mocks.updateLabel).toHaveBeenCalledWith('p1', 'l1', { color: '#000000' })
 

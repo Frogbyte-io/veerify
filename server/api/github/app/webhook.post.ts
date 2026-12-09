@@ -8,9 +8,10 @@
  *       Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid
  *       `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check.
  *       Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers
- *       `duplicate`. Handles `ping`, `installation`, `installation_repositories` and `github_app_authorization`; other events answer 202 and
- *       are not stored yet. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before
- *       the signature check (invalid ones included). Called by GitHub, not by clients.
+ *       `duplicate`. Handles `ping`, `installation`, `installation_repositories`, `github_app_authorization`,
+ *       `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub);
+ *       other events answer 202 and are not stored. Bodies above 25 MiB are refused; 1000 requests a minute per
+ *       client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.
  *     operationId: githubAppWebhook
  *     parameters:
  *       - in: header
@@ -32,7 +33,7 @@
  *           schema: { type: object, description: GitHub webhook payload (varies by event) }
  *     responses:
  *       200: { description: "{ result: processed | duplicate }" }
- *       202: { description: "{ result: ignored }: an event Veerify does not handle yet" }
+ *       202: { description: "{ result: ignored }: an event Veerify does not handle" }
  *       400: { description: "Missing delivery or event header, or a body that is not JSON" }
  *       401: { description: Missing or invalid signature }
  *       413: { description: Body too large }
@@ -40,7 +41,7 @@
  *       503: { description: GitHub is not set up on this server }
  */
 import { requireGithubApp } from '~/server/services/github/config'
-import { handleWebhookDelivery, verifyWebhookSignature } from '~/server/services/github/webhooks'
+import { describeDeliveryError, handleWebhookDelivery, verifyWebhookSignature } from '~/server/services/github/webhooks'
 import { readRawBodyWithLimit } from '~/server/utils/json-body-limit'
 import { createLogger } from '~/server/utils/logger'
 import { rateLimits, requireRateLimit } from '~/server/utils/rate-limit'
@@ -94,11 +95,8 @@ export default defineEventHandler(async (event) => {
     if (result === 'ignored') setResponseStatus(event, 202)
     return createSuccessResponse({ result })
   } catch (error) {
-    logger.error('GitHub webhook delivery failed', {
-      deliveryId,
-      event: name,
-      error: error instanceof Error ? error.message : String(error),
-    })
+    // Never the error message: database errors carry bound parameters (issue and comment content).
+    logger.error('GitHub webhook delivery failed', { deliveryId, event: name, ...describeDeliveryError(error) })
     throw createError({
       statusCode: 500,
       statusMessage: 'Internal Server Error',

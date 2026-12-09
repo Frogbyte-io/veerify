@@ -164,6 +164,17 @@ describe('describeTaskActivity moves', () => {
       'moved it from Veerify (VEER-4) to Ops (OPS-12), removing the epic'
     )
   })
+
+  it('describes a GitHub issue transfer, also without a known destination', async () => {
+    const { describeTaskActivity } = await import('~/lib/task-activity')
+    const names = (id: string) => id
+    expect(
+      describeTaskActivity({ kind: 'github_issue_transferred', data: { from: 'acme/web#1', to: 'acme/api#2' } }, names)
+    ).toBe('moved the GitHub issue to acme/api#2')
+    expect(
+      describeTaskActivity({ kind: 'github_issue_transferred', data: { from: 'acme/web#1', broken: true } }, names)
+    ).toBe('moved the GitHub issue to a repository this project is not connected to')
+  })
 })
 
 describe('repeat rules in the activity log', () => {

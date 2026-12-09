@@ -59,7 +59,11 @@ export function defaultLabelColor(name: string): string {
 
 /** Labels sorted by name, ignoring case (the order chips, pickers and groups use). */
 export function sortLabels<T extends { name: string }>(labels: T[]): T[] {
-  return [...labels].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  return [...labels].sort(
+    (a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
+      (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  )
 }
 
 /**

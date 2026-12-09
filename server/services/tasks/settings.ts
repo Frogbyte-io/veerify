@@ -8,6 +8,7 @@ import { isUniqueViolation } from '~/server/utils/support-errors'
 
 const MAX_KEY_ATTEMPTS = 100
 
+/** `db`, or a transaction to read and write in (a webhook delivery's). */
 type Executor = Pick<typeof db, 'select' | 'insert'>
 
 async function findSettings(projectId: string, executor: Executor = db): Promise<TaskProjectSettingsRow | undefined> {
@@ -22,8 +23,8 @@ function candidateKey(base: string, attempt: number): string {
 }
 
 /**
- * The project's task settings, created on first use with a key derived from its name (VEER, VEER2, …). Pass a
- * transaction to create them inside it (a taken key is skipped with ON CONFLICT DO NOTHING, which never aborts it).
+ * The project's task settings, created on first use with a key derived from its name (VEER, VEER2, …). Pass the
+ * caller's transaction as `executor` when inside one.
  */
 export async function ensureTaskSettings(
   project: {

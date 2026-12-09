@@ -124,7 +124,7 @@
                 data-testid="task-labels-hex"
               />
             </div>
-            <p v-if="form.color && !colorValid" class="text-xs text-destructive">Use a #rrggbb colour.</p>
+            <p v-if="!colorValid" class="text-xs text-destructive">Use a #rrggbb colour.</p>
           </div>
           <p v-if="formError" class="text-sm text-destructive" data-testid="task-labels-form-error">{{ formError }}</p>
           <DialogFooter>
@@ -162,13 +162,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import {
-  LABEL_COLORS,
-  LABEL_NAME_MAX,
-  defaultLabelColor,
-  normalizeLabelColor,
-  normalizeLabelName,
-} from '~/lib/task-labels'
+import { LABEL_COLORS, LABEL_NAME_MAX, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 
 /**
  * Tasks settings → Labels: the project's labels with how many tasks carry each. Project admins create, rename,
@@ -224,6 +218,8 @@ export default {
     /** Also called by the page on `tasks.changed`, so labels made from a picker or another tab show up. */
     async load({ quiet = false } = {}) {
       const request = ++this.request
+      // A quiet refresh that supersedes a first load still in flight must report its failure.
+      if (this.isLoading) quiet = false
       if (!quiet) {
         this.isLoading = true
         this.error = null
@@ -261,7 +257,7 @@ export default {
       this.saving = true
       this.formError = null
       const name = normalizeLabelName(this.form.name)
-      const color = normalizeLabelColor(this.form.color) || defaultLabelColor(name)
+      const color = normalizeLabelColor(this.form.color)
       try {
         if (this.editing) {
           const body = {}

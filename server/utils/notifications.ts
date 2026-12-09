@@ -5,6 +5,7 @@ import { notification } from '~/server/database/schema/notifications'
 import { user } from '~/server/database/schema/auth'
 import { listProjectMembers } from '~/server/utils/project-summary'
 import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { publishRealtime, userChannel } from '~/server/services/realtime'
 import { sendPushToUser } from '~/server/services/push'
 
@@ -31,6 +32,10 @@ export type NotificationType =
   | 'task_due'
   /** A reminder the user set on a task (`server/services/tasks/custom-reminders.ts`); no toggle: they asked for it. */
   | 'task_reminder'
+  /** A GitHub issue assigned to the user became a task (`server/services/github/sync-inbound.ts`). */
+  | 'task_imported'
+  /** A task assigned to the user and its GitHub issue were changed differently (Stage 07B). */
+  | 'task_sync_conflict'
 
 /**
  * Which user preference key gates each notification type.
@@ -54,6 +59,9 @@ const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
   task_mention: 'taskMentions',
   task_activity: 'taskFollowing',
   task_due: 'taskDueReminders',
+  // "GitHub sync": issues imported for the user and tasks whose GitHub issue was changed differently.
+  task_imported: 'githubSync',
+  task_sync_conflict: 'githubSync',
 }
 
 /**
@@ -175,7 +183,7 @@ export async function createNotification(params: CreateNotificationParams) {
     logger.error('Failed to create notification', {
       userId: params.userId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
     return null
   }
@@ -228,7 +236,7 @@ export async function notifyProjectMembers(
     logger.error('Failed to notify project members', {
       projectId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
     return []
   }
@@ -258,7 +266,7 @@ export async function notifyUser(
     logger.error('Failed to notify user', {
       userId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
     return null
   }
@@ -305,7 +313,7 @@ export async function notifyFeedbackSubscribers(
     logger.error('Failed to notify feedback subscribers', {
       feedbackId,
       type: params.type,
-      error: err instanceof Error ? err.message : err,
+      ...safeErrorFields(err),
     })
   }
 }

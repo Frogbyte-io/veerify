@@ -9,7 +9,7 @@ import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
 import { addTaskFollowers } from './followers'
 
-const MAX_MENTIONS = 50
+export const MAX_MENTIONS = 50
 
 function badRequest(message: string): never {
   throw createError({

@@ -10,6 +10,8 @@ import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { liveTaskIn, lockLiveTask, toSpace, type SpaceRef } from './space'
+import { enqueueCommentSync, markMirrorDeleting } from '~/server/services/github/outbox'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 
 export type TaskCommentDto = {
   id: string
@@ -92,7 +94,7 @@ export async function createTaskComment(
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
   const space = toSpace(spaceRef)
   if (space.kind === 'personal') assertNoNewMentions('', input.body)
-  const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+  const { row, mentionedUserIds, queued } = await db.transaction(async (tx) => {
     await lockLiveTask(tx, space, taskId)
     const [inserted] = await tx
       .insert(taskComment)
@@ -113,8 +115,14 @@ export async function createTaskComment(
             body: input.body,
           })
         : []
-    return { row: inserted!, mentionedUserIds: mentioned }
+    // Public comments of a linked task go to its issue (07B); internal ones never do.
+    const queued =
+      space.kind === 'project' && !inserted!.internal
+        ? await enqueueCommentSync(tx, { taskId, taskCommentId: inserted!.id, actorUserId })
+        : false
+    return { row: inserted!, mentionedUserIds: mentioned, queued }
   })
+  if (queued) kickSyncOps()
   return { comment: await toDto(row), mentionedUserIds }
 }
 
@@ -127,7 +135,7 @@ export async function updateTaskComment(
   patch: UpdateTaskCommentInput
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
   const space = toSpace(spaceRef)
-  const { row, mentionedUserIds } = await db.transaction(async (tx) => {
+  const { row, mentionedUserIds, queued } = await db.transaction(async (tx) => {
     // Checked after the lock: a request that raced a transfer gets 404, never a verdict about the moved task.
     await lockLiveTask(tx, space, taskId)
     const existing = await liveComment(tx, taskId, commentId)
@@ -149,20 +157,35 @@ export async function updateTaskComment(
             body: patch.body,
             previousBody: existing.body,
           })
-    return { row: updated, mentionedUserIds: mentioned }
+    // A text change or a switch between internal and public reaches the issue: edited, deleted when it became
+    // internal, created when it became public (07B). An internal comment's edits never leave.
+    const visible = !existing.internal || !updated.internal
+    // Its GitHub copy is going away from now on: a delete delivered before the worker gets to it leaves the comment.
+    if (updated.internal && !existing.internal) await markMirrorDeleting(tx, commentId)
+    const queued =
+      space.kind === 'project' && visible && (updated.body !== existing.body || updated.internal !== existing.internal)
+        ? await enqueueCommentSync(tx, {
+            taskId,
+            taskCommentId: commentId,
+            actorUserId,
+            remove: updated.internal,
+          })
+        : false
+    return { row: updated, mentionedUserIds: mentioned, queued }
   })
+  if (queued) kickSyncOps()
   return { comment: await toDto(row), mentionedUserIds }
 }
 
 /** Soft-deletes a comment: the author's own, or any comment for a project admin (`canManage`). */
 export async function deleteTaskComment(
-  space: SpaceRef,
+  spaceRef: SpaceRef,
   taskId: string,
   commentId: string,
   actor: { id: string; canManage: boolean }
 ): Promise<void> {
-  await db.transaction(async (tx) => {
-    await lockLiveTask(tx, space, taskId)
+  const queued = await db.transaction(async (tx) => {
+    await lockLiveTask(tx, spaceRef, taskId)
     const existing = await liveComment(tx, taskId, commentId)
     if (existing.authorUserId !== actor.id && !actor.canManage) fail(403, 'You can only delete your own comments')
     const deleted = await tx
@@ -173,5 +196,11 @@ export async function deleteTaskComment(
     if (!deleted.length) fail(404, 'Comment not found')
     await tx.delete(taskMention).where(eq(taskMention.commentId, commentId))
     await recordTaskActivity(tx, taskId, actor.id, [{ kind: 'comment_deleted', data: { commentId } }])
+    const space = toSpace(spaceRef)
+    await markMirrorDeleting(tx, commentId)
+    return space.kind === 'project' && !existing.internal
+      ? enqueueCommentSync(tx, { taskId, taskCommentId: commentId, actorUserId: actor.id, remove: true })
+      : false
   })
+  if (queued) kickSyncOps()
 }

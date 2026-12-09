@@ -3,6 +3,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
+import { taskGithubIssue } from '../../server/database/schema/github'
 import { member, organization, user } from '../../server/database/schema/auth'
 import { feedback, product, project, projectMember } from '../../server/database/schema/feedback'
 import {
@@ -563,5 +564,22 @@ describe('moving tasks between projects (real Postgres)', () => {
     expect(await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, fresh.id))).toHaveLength(
       1
     )
+  })
+
+  it('a task linked to a GitHub issue is refused (409) by both the preview and the move', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Linked to GitHub' })
+    const issueId = Math.floor(Math.random() * 2 ** 40) + 1
+    await db.insert(taskGithubIssue).values({
+      id: randomUUID(),
+      taskId: t.id,
+      repoId: issueId,
+      repoFullName: 'acme/web',
+      issueNumber: 1,
+      issueId,
+      issueNodeId: `I_${issueId}`,
+    })
+    await expect(previewProjectMove(f.proj.id, t.id, f.other, f.ownerId)).rejects.toMatchObject(refused(409))
+    await expect(transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)).rejects.toMatchObject(refused(409))
+    expect(await taskRow(t.id)).toMatchObject({ projectId: f.proj.id, number: t.number })
   })
 })

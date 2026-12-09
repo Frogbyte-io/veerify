@@ -118,6 +118,7 @@
           :can-manage="isAdmin"
           :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
           :mention-note="mentionNote"
+          :github-issue="githubIssueRef"
         />
         <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
@@ -251,6 +252,14 @@
             <span v-if="!assigneeChoices.length" class="text-xs text-muted-foreground">No members to assign</span>
           </div>
         </div>
+        <TaskGithubIssue v-if="task.github" :github="task.github" :api="taskApi" @changed="fetchTask()" />
+        <TaskGithubCreate
+          v-else-if="!isPersonal"
+          :project-id="project.id"
+          :api="taskApi"
+          :disabled="busy"
+          @created="fetchTask()"
+        />
         <TaskInboxConversation v-if="task.inboxConversationId" :conversation-id="task.inboxConversationId" />
         <p v-if="isPersonal" class="text-xs text-muted-foreground" data-testid="task-personal-note">
           Personal: only you can see this task.
@@ -267,6 +276,9 @@
         <DialogHeader>
           <DialogTitle class="text-destructive">Delete task</DialogTitle>
           <DialogDescription>Delete {{ deleteTarget?.key }} "{{ deleteTarget?.title }}"?</DialogDescription>
+          <p v-if="deleteTarget?.issue" class="text-sm text-muted-foreground" data-testid="task-delete-github">
+            This will close {{ deleteTarget.issue }} on GitHub.
+          </p>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" @click="showDelete = false">Cancel</Button>
@@ -510,6 +522,11 @@ export default {
     taskApi() {
       return this.task ? this.tasksApi(`/${this.task.id}`) : ''
     },
+    /** `acme/web#12` while the task's issue syncs, for the comment internal toggle's warning. */
+    githubIssueRef() {
+      const github = this.task?.github
+      return github && github.state === 'linked' && github.number ? `${github.repoFullName}#${github.number}` : ''
+    },
     descriptionHasMentions() {
       return parseMentions(this.task?.description || '').length > 0
     },
@@ -571,7 +588,9 @@ export default {
     },
     /** Only the creator or a project admin, and never a personal task. */
     canMove() {
-      if (!this.task || this.isPersonal) return false
+      // A task linked to a GitHub issue stays in its project (personal tasks never sync; project moves wait for a
+      // later stage).
+      if (!this.task || this.isPersonal || this.task.github) return false
       return this.isAdmin || (Boolean(this.me?.id) && this.task.createdByUserId === this.me.id)
     },
     /**
@@ -989,7 +1008,8 @@ export default {
 
     openDelete() {
       if (!this.task) return
-      this.deleteTarget = { id: this.task.id, key: this.task.key, title: this.task.title }
+      const issue = this.githubIssueRef || null
+      this.deleteTarget = { id: this.task.id, key: this.task.key, title: this.task.title, issue }
       this.showDelete = true
     },
 

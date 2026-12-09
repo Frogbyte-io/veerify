@@ -35,7 +35,7 @@ who may move), `stage-08-labels.md` (labels follow by name on a move). Base: the
   its members and projects, so the two wait for each other instead of deadlocking. Nothing is read again later, so a grant that appears after the lock is not used, and a
   revocation of a row that was used either committed first (and was read) or waits until the move has committed.
 - **Linked to GitHub:** refused with 409 "Moves of tasks linked to GitHub are not supported yet" through
-  `taskHasGithubLink` (the 03A hook, still `false` on this branch). Stage 07 fills it in; a later stage may allow the
+  `taskHasGithubLink` (the 03A hook, which Stage 07 now answers from `task_github_issue`); the Move button is hidden on linked tasks; a later stage may allow the
   move (re-route the issue to the target's repository or unlink it), see open question 3.
 - `to` equal to the task's own project is 400 "The task is already in this project".
 
