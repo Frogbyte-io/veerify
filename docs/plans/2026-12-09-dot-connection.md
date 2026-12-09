@@ -349,9 +349,8 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   checks use the transaction.
 - Deny also honours the current redirect policy. Ambiguous task keys only consider tasks that are in a granted
   project now. `task_changes` leaves out deleted tasks and describes `created` without data.
-- **Residual, accepted:** a task write checks the grant immediately before calling the task service; the service's
-  own lock wait (milliseconds) is not covered, because the task services are not changed by this work. A permission
-  removed in that window takes effect on the next call.
+- Task writes check the grant immediately before calling the task service, and again inside its transaction after
+  its locks (round 6, below).
 
 ### Security review, round 3 (behaviour that changed)
 
@@ -411,14 +410,31 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - Unsubscribe resolves the subscription from the grant's own projects (by id or slug) without needing current
   access to the project, then locks grant, subscription, token and checks the token last.
 - A renewal that widens the subscription's snapshot (a project or Personal back in) starts a new generation.
-- `inbox_changes`: only rows that carry the migration's backfill stamp (the earliest `ingested_at`) are filtered by
-  message time on a fresh feed; a recently stored message with an old date is included.
+- `inbox_changes`: only backfilled rows are filtered by message time on a fresh feed (since round 6 marked by
+  `ingested_backfill`); a recently stored message with an old date is included.
 - A finished capped sweep whose range ended before the current late window hands the stretch up to the watermark
   to the next sweep, so sweep coverage stays continuous.
 - An unqualified task key is only followed from granted projects the user can open with Tasks on (the same rule as
   `project`), so the ambiguity error only names projects a retry accepts.
 - Residual: a reply racing a contact merge or deletion that also touches the conversation can still abort with a
   database deadlock error (nothing is sent; retry).
+
+### Security review, round 6 (behaviour that changed)
+
+- Task writes (create, update, comment, reminder, task from a conversation) pass a guard to the task services
+  (`options.guard`, `TaskWriteGuard` in `server/services/tasks/counter.ts`), run inside their transaction after their
+  locks and access checks: grant, token and the user's membership are share-locked and re-checked there; a task from
+  a conversation also locks the conversation and re-checks Inbox access. Lock order after the task locks: (conversation,)
+  grant, token, membership, inbox membership.
+- Event delivery, the handoff send and Inbox replies share-lock the project before the task, conversation or feedback
+  row (a project deletion's order), re-reading a row that moved meanwhile, so they cannot deadlock with a deletion.
+- A project-filtered subscription snapshots only that project (never Personal); renewals do not count against the
+  quota; project access is re-read after the callback challenge and a lost project is neither snapshotted nor
+  accepted as the filter.
+- Unsubscribing by a slug that names subscriptions in several workspaces is refused (pass the project id).
+- `inbox_changes` tells backfilled messages by `conversation_message.ingested_backfill` (migrations 0109/0110: added
+  with default true, so every existing row is marked, then default false for new rows), not by the earliest
+  `ingested_at`. Messages stored between those two migrations (seconds) are treated as backfilled.
 
 ### All projects
 

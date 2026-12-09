@@ -224,7 +224,8 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   `/.well-known/oauth-*` in `server/routes/`, tables in `server/database/schema/oauth.ts`). `vfy_oat_` access tokens are
   accepted only by `/mcp`, which then serves the small tool set in `server/mcp/connection/` (never `call_api`);
   `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
-  current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers.
+  current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers;
+  task writes pass `options.guard` (`TaskWriteGuard`) so the grant, token and membership are re-checked under the task lock.
   Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
   (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
   also behind the messages route) and mark messages with `metadata.sentVia`.
