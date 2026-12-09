@@ -483,29 +483,20 @@ async function sweepRepository(
 ): Promise<number> {
   let looked = 0
   const checkpoint = connections[0]!.sinceSweptAt
-  // What made these connections eligible, as of now: a settings change during the walk (auto-import off and on again,
-  // Tasks switched, a confirmation withdrawn) may have made the import rule skip issues for them, so their checkpoint
-  // then stays (U3).
-  const projectStamps = new Map(
-    (
-      await db
-        .select({ id: project.id, updatedAt: project.updatedAt })
-        .from(project)
-        .where(
-          inArray(
-            project.id,
-            connections.map((item) => item.projectId)
-          )
-        )
-    ).map((row) => [row.id, row.updatedAt.getTime()])
-  )
-  const connectionStamps = new Map(connections.map((item) => [item.id, item.updatedAt.getTime()]))
+  // What decides where an issue goes and whether it is imported, as of now: every connection of the repository through
+  // this installation (not only these: an older one may take the routing while its project briefly has Tasks on) and
+  // their projects. A change to any of them during the walk (auto-import off and on again, Tasks switched, a
+  // confirmation withdrawn, a connection added or removed) may have made the import rule skip issues, so the checkpoint
+  // then stays (U3, V3).
+  const routingAtStart = await routingStamp(db, installation.id, repoId)
   // The cursor: everything updated before it was processed. Pages are asked from one second before it (GitHub's `since`
   // may leave the exact second out, and an issue edited during the walk can land in the cursor's own second).
   let cursor = checkpoint ?? new Date(now.getTime() - FIRST_SINCE_MS)
   let requestSince = new Date(cursor.getTime() - SINCE_OVERLAP_MS)
   let page = 1
   let tie = false
+  // The first page after a tied second, asked from that second itself (V1).
+  let afterTie = false
   let keysetPages = 0
   let tiePages = 0
   let visibility = before.visibility
@@ -588,6 +579,15 @@ async function sweepRepository(
     }
     const { batch } = read
     const newest = batch.reduce((max, issue) => Math.max(max, Date.parse(issue.updated_at) || 0), 0)
+    if (afterTie) {
+      afterTie = false
+      if (batch.length === ISSUE_PAGE_SIZE && newest <= cursor.getTime()) {
+        // GitHub listed the tied second again (its `since` includes the second asked for), so the next second is asked
+        // for by itself and includes everything after the tied one.
+        requestSince = new Date(cursor.getTime() + SINCE_OVERLAP_MS)
+        continue
+      }
+    }
     if (tie && (newest > cursor.getTime() || batch.length < ISSUE_PAGE_SIZE)) {
       // The end of a tied second: its pages are read again until nothing shifted; then everything after it is listed
       // again from its start (an edit during it may also have pushed a later issue back onto a page already read).
@@ -600,9 +600,12 @@ async function sweepRepository(
       processedUpTo = cursor
       // Still moving: the next sweep reads the tied second again from its checkpoint.
       if (!settled) break
+      // Everything after it is asked from the tied second itself: whether GitHub's `since` includes that second or not,
+      // the next one is never left out (V1).
       tie = false
+      afterTie = true
       page = 1
-      requestSince = new Date(cursor.getTime() + SINCE_OVERLAP_MS)
+      requestSince = cursor
       continue
     }
     if (batch.length < ISSUE_PAGE_SIZE) {
@@ -636,7 +639,7 @@ async function sweepRepository(
     // on, and allowed to share the content as listed. Any other keeps its checkpoint, so what it skipped is listed
     // again for it.
     const current = await tx
-      .select({ connection: githubRepoConnection, settings: project.settings, projectUpdatedAt: project.updatedAt })
+      .select({ connection: githubRepoConnection, settings: project.settings })
       .from(githubRepoConnection)
       .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
       .where(
@@ -646,14 +649,13 @@ async function sweepRepository(
         )
       )
       .for('update', { of: githubRepoConnection })
+    // Routing unchanged since the walk started (see `routingAtStart`).
+    if ((await routingStamp(tx, installation.id, repoId)) !== routingAtStart) return
     const eligible = current
       .filter(
-        ({ connection, settings, projectUpdatedAt }) =>
+        ({ connection, settings }) =>
           connection.installationRowId === installation.id &&
           (connection.sinceSweptAt?.getTime() ?? null) === (checkpoint?.getTime() ?? null) &&
-          // Unchanged since the walk started (its settings and its project's): see `connectionStamps` above.
-          connection.updatedAt.getTime() === connectionStamps.get(connection.id) &&
-          projectUpdatedAt?.getTime() === projectStamps.get(connection.projectId) &&
           !connection.accessLostAt &&
           connection.autoImport === true &&
           isModuleEnabled(settings as Record<string, unknown> | null, 'tasksEnabled') &&
@@ -667,6 +669,24 @@ async function sweepRepository(
       .where(inArray(githubRepoConnection.id, eligible))
   })
   return looked
+}
+
+/**
+ * Every connection of the repository through the installation with its and its project's last change, as one string:
+ * equal strings mean nothing that routes or admits its issues changed in between.
+ */
+async function routingStamp(executor: Pick<typeof db, 'select'>, installationRowId: string, repoId: number) {
+  const rows = await executor
+    .select({
+      id: githubRepoConnection.id,
+      updatedAt: githubRepoConnection.updatedAt,
+      projectUpdatedAt: project.updatedAt,
+    })
+    .from(githubRepoConnection)
+    .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
+    .where(and(eq(githubRepoConnection.installationRowId, installationRowId), eq(githubRepoConnection.repoId, repoId)))
+    .orderBy(githubRepoConnection.id)
+  return rows.map((row) => `${row.id}:${row.updatedAt.getTime()}:${row.projectUpdatedAt.getTime()}`).join(',')
 }
 
 /** The repository's name and visibility from GitHub (unknown counts as private); null when it cannot be read now. */

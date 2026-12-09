@@ -87,7 +87,12 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   /** Comment ids left out of comment listings (as if a concurrent delete shifted them out of a page). */
   const hiddenFromListing = new Set<number>()
   /** GitHub drops labels and assignees of issues created by people without push access. */
-  const options2 = { dropForUsers: false, omitRepositoryList: false }
+  const options2 = {
+    dropForUsers: false,
+    omitRepositoryList: false,
+    /** The issue listing's `since` leaves the second asked for out (`>` instead of `>=`). */
+    exclusiveSince: false,
+  }
 
   const tick = () => new Date((clock += 1000)).toISOString()
 
@@ -287,7 +292,9 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       const page = Number(call.query.get('page') || 1)
       const perPage = Number(call.query.get('per_page') || 30)
       const list = [...repo.issues.values()]
-        .filter((issue) => Date.parse(issue.updated_at) >= since)
+        .filter((issue) =>
+          options2.exclusiveSince ? Date.parse(issue.updated_at) > since : Date.parse(issue.updated_at) >= since
+        )
         .filter((issue) => call.query.get('state') !== 'open' || issue.state === 'open')
         .sort((a, b) =>
           call.query.get('direction') === 'asc'

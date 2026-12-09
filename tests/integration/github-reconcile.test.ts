@@ -815,6 +815,69 @@ describe('GitHub reconcile (real Postgres)', () => {
       ).toHaveLength(1)
     }, 60_000)
 
+    for (const exclusiveSince of [false, true]) {
+      it(`V1: the second after a tied second is read in full (since ${exclusiveSince ? 'exclusive' : 'inclusive'})`, async () => {
+        github.options.exclusiveSince = exclusiveSince
+        const tied = at(10)
+        const next = at(11)
+        for (let index = 0; index < 100; index++) github.addIssue(repo, { title: `Tie ${index}`, updated_at: tied })
+        for (let index = 0; index < 100; index++) github.addIssue(repo, { title: `Next ${index}`, updated_at: next })
+        const watched = github.addIssue(repo, {
+          title: 'Last of the next second',
+          updated_at: next,
+          assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+        })
+        github.addIssue(repo, { title: 'Later', updated_at: at(12) })
+        await db
+          .update(githubRepoConnection)
+          .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+          .where(eq(githubRepoConnection.id, connectionId))
+        try {
+          await reconcileSweep()
+          expect(
+            await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, watched.node_id))
+          ).toHaveLength(1)
+        } finally {
+          github.options.exclusiveSince = false
+        }
+      }, 90_000)
+    }
+
+    it('V3: a connection of the repository added during the walk keeps every checkpoint', async () => {
+      const before = new Date(Date.now() - 60 * 60_000)
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: before })
+        .where(eq(githubRepoConnection.id, connectionId))
+      github.addIssue(repo, { title: 'Any', updated_at: at(1) })
+      const otherConnection = randomUUID()
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues`,
+        async () => {
+          // An older-ranked connection that does not import automatically joins while the issues are listed.
+          await db.insert(githubRepoConnection).values({
+            id: otherConnection,
+            projectId: fx.other.id,
+            installationRowId: rowId,
+            repoId,
+            repoFullName: 'acme/web',
+            autoImport: false,
+            repoVisibility: 'public',
+          })
+        }
+      )
+      try {
+        await reconcileSweep()
+        const [connection] = await db
+          .select()
+          .from(githubRepoConnection)
+          .where(eq(githubRepoConnection.id, connectionId))
+        expect(connection!.sinceSweptAt!.getTime()).toBe(before.getTime())
+      } finally {
+        await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, otherConnection))
+      }
+    })
+
     it('U3: a connection whose settings changed during the walk keeps its checkpoint', async () => {
       const before = new Date(Date.now() - 60 * 60_000)
       await db

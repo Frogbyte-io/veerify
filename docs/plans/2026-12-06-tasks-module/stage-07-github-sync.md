@@ -446,12 +446,17 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   pages are read again until one pass finds nothing new (at most three passes); an issue closed or edited while they
   were read can shift another one onto a page already read. Still shifting: the checkpoint stays at the tied second and
   the next sweep reads it again.
-- **Settings changed during a walk (U3):** a connection moves its checkpoint only when neither it nor its project changed
-  (`updated_at`) since the walk started: an import rule that skipped issues while auto-import was briefly off, or Tasks
-  briefly switched, is listed again.
+- **After a tied second (V1, final check 5):** the next page is asked from the tied second itself, not the one after: if
+  GitHub lists the tied second again (its `since` includes the second asked for), the next second is asked for by
+  itself. Either way the second after a tie is never left out.
+- **Settings changed during a walk (U3, V3):** checkpoints move only when no connection of the repository through the
+  installation (not only the walked ones: an older one can take the routing while its project briefly has Tasks on) and
+  none of their projects changed (`updated_at`), and none was added or removed, since the walk started: an import rule
+  that skipped issues meanwhile is listed again.
 - **Migrations (U4):** `0096` is kept as first pushed (`since_swept_at`, `since_cursor`) and `0097` drops
   `since_cursor`, so a database migrated at any pushed 07B2 tip upgrades. Only agent databases applied the regenerated
-  `0096` of `47b230e2`; they are rebuilt.
+  `0096` of `47b230e2`; `0097` drops the column only if it exists (V4), so those upgrade too (Drizzle skips the older
+  restored `0096` there, whose column they already have).
 
 ## 07B2 since sweep by keyset (extra Sol check, 2026-12-08)
 
