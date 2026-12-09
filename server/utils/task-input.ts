@@ -323,7 +323,11 @@ export const taskListQuerySchema = z
       .max(200)
       .optional()
       .transform((value) => value || undefined),
-    status: z.enum(['open', 'any', 'done', ...TASK_STATUSES.filter((s) => s !== 'done')]).default('open'),
+    // Omitted: open; `''`: any status (as a view's URL clears it).
+    status: z.preprocess(
+      (value) => (value === '' ? 'any' : value),
+      z.enum(['open', 'any', 'done', ...TASK_STATUSES.filter((s) => s !== 'done')]).default('open')
+    ),
     labels: z
       .string()
       .max(2000)
@@ -338,9 +342,9 @@ export const taskListQuerySchema = z
         if (ids.length > VIEW_LABELS_MAX) ctx.addIssue({ code: 'custom', message: 'Too many labels' })
         return ids
       }),
-    type: z.enum(TASK_TYPES).optional(),
-    priority: z.enum(TASK_PRIORITIES).optional(),
-    due: z.enum(DUE_FILTERS).optional(),
+    type: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_TYPES).optional()),
+    priority: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_PRIORITIES).optional()),
+    due: z.preprocess((value) => (value === '' ? undefined : value), z.enum(DUE_FILTERS).optional()),
     today: calendarDate.optional(),
     epic: z
       .string()

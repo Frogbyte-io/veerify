@@ -68,7 +68,10 @@ async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, u
   }
 }
 
-/** People a move may assign at once (as `assigneeIds` on create). */
+/** Assignees a task may have at once (as on create and update). */
+const ASSIGNEES_MAX = 20
+
+/** People a move may assign at once. */
 export const MOVE_ASSIGNEES_MAX = 10
 
 /**
@@ -100,6 +103,13 @@ async function assignAfterMove(
   )
   const added = assigneeIds.filter((id) => !current.has(id))
   if (!added.length) return []
+  if (current.size + added.length > ASSIGNEES_MAX) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, `A task can have at most ${ASSIGNEES_MAX} assignees`),
+    })
+  }
   await tx
     .insert(taskAssignee)
     .values(added.map((userId) => ({ taskId, userId })))

@@ -36,6 +36,7 @@ import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { lockAccessSnapshot, roleIn } from './access-lock'
+import { isModuleEnabled } from '~/lib/modules'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import type { TaskLabelRef } from '~/lib/task-labels'
@@ -614,15 +615,25 @@ export async function updateTask(
         ? [...new Set([...current, ...(addAssigneeIds ?? [])])].filter((id) => !removeAssigneeIds?.includes(id))
         : undefined)
     if (assigneeIds && assigneeIds.length > ASSIGNEES_MAX) badRequest(`At most ${ASSIGNEES_MAX} assignees`)
-    if (projectId && assigneeIds) {
-      // Who is added is decided on share-locked access rows, so a revocation waits for this write instead of
-      // landing between the check and the insert (and the assignment notification). People who stay are not checked
-      // again: an edit of another field must not fail because a current assignee lost access.
-      const adding = assigneeIds.filter((id) => !current.includes(id))
-      if (adding.length) {
-        const access = await lockAccessSnapshot(tx, [projectId], adding)
-        if (adding.some((id) => !roleIn(access, projectId, id))) badRequest('Assignee cannot open this project')
+    if (projectId) {
+      // The caller's access, the Tasks setting and whoever is added are decided on share-locked rows, so a revocation
+      // that commits while this write waited for the task lock is seen here, and one that comes later waits for it.
+      // People who stay are not checked again: an edit must not fail because a current assignee lost access.
+      const adding = assigneeIds ? assigneeIds.filter((id) => !current.includes(id)) : []
+      const access = await lockAccessSnapshot(tx, [projectId], [actorUserId, ...adding])
+      const locked = access.projects.get(projectId)
+      if (
+        !locked ||
+        !roleIn(access, projectId, actorUserId) ||
+        !isModuleEnabled(locked.settings as Record<string, unknown> | null, 'tasksEnabled')
+      ) {
+        throw createError({
+          statusCode: 403,
+          statusMessage: 'Forbidden',
+          data: createErrorResponse(ErrorCode.FORBIDDEN, 'You do not have access to this project'),
+        })
       }
+      if (adding.some((id) => !roleIn(access, projectId, id))) badRequest('Assignee cannot open this project')
     }
     const [updated] = await tx
       .update(task)
@@ -933,7 +944,8 @@ function acrossConditions(params: AcrossScope): SQL | null {
     )
   const conditions: SQL[] = [or(...spaces)!, isNull(task.deletedAt)]
   if (filters.status?.length) conditions.push(inArray(task.status, filters.status))
-  else if (filters.openness === 'open') conditions.push(ne(task.status, 'done'))
+  // A board of open tasks still shows its Done column with recently done tasks (`board` applies the retention).
+  else if (filters.openness === 'open' && !filters.board) conditions.push(ne(task.status, 'done'))
   else if (filters.openness === 'done') conditions.push(eq(task.status, 'done'))
   if (filters.type) conditions.push(eq(task.type, filters.type))
   if (filters.priority) conditions.push(eq(task.priority, filters.priority))

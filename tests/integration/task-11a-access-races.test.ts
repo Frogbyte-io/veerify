@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
 import { project, projectMember } from '../../server/database/schema/feedback'
+import { task } from '../../server/database/schema/tasks'
 import { createLabel } from '../../server/services/tasks/labels'
 import { listBuiltinViews, saveBuiltinView } from '../../server/services/tasks/builtin-views'
 import { runTaskBulk } from '../../server/services/tasks/bulk'
 import { createPersonalTask, createTask, getTask, listTasksAcross, updateTask } from '../../server/services/tasks/tasks'
 import { lockTaskSpaces, personalSpace, projectSpace } from '../../server/services/tasks/space'
-import { transferToProject } from '../../server/services/tasks/transfer'
+import { transferBetweenProjects, transferToProject } from '../../server/services/tasks/transfer'
 import { ensureWorkspaceProject, workspaceProjectsWithTasks } from '../../server/services/tasks/workspace-project'
 import { bulkTasksSchema, taskListQuerySchema } from '../../server/utils/task-input'
 import { requireProjectAdmin, requireProjectRole, resolvePublicProject } from '../../server/utils/project-access'
@@ -198,5 +199,102 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     expect(await search(t.key.toLowerCase())).toContain(t.id)
     const parsed = taskListQuerySchema.parse({ project: '', assignee: '', epic: '' })
     expect([parsed.project, parsed.assignee, parsed.epic]).toEqual([undefined, undefined, undefined])
+  })
+
+  it('PATCH and bulk: a caller removed from the workspace while waiting for the task lock changes nothing', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Caller race', assigneeIds: [f.memberId] })
+    const patch = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [projectSpace(f.proj.id)])
+        await removeAnn(tx)
+      },
+      () => updateTask(f.proj.id, t.id, annId, { removeAssigneeIds: [f.memberId] })
+    )
+    expect(statusOfError(patch)).toBe(403)
+    await addAnn()
+    const input = bulkTasksSchema.parse({
+      action: 'update',
+      patch: { priority: 'high' },
+      items: [{ projectId: f.proj.id, taskId: t.id }],
+    })
+    const bulk = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [projectSpace(f.proj.id)])
+        await removeAnn(tx)
+      },
+      () => runTaskBulk({ id: annId, name: 'Ann' }, input)
+    )
+    const [result] = (bulk as PromiseFulfilledResult<Awaited<ReturnType<typeof runTaskBulk>>>).value
+    expect(result?.ok).toBe(false)
+    const after = await getTask(f.proj.id, t.id)
+    expect(after?.assignees.map((a) => a.id)).toEqual([f.memberId])
+    expect(after?.priority).toBe('none')
+  })
+
+  it('a workspace admin demoted while saving cannot change the workspace default', async () => {
+    const adminId = `task_11a_races_admin_${randomUUID()}`
+    await db.insert(user).values({ id: adminId, name: 'Admin', email: `${adminId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: adminId, role: 'admin' })
+    try {
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx
+            .update(member)
+            .set({ role: 'member' })
+            .where(and(eq(member.organizationId, f.orgId), eq(member.userId, adminId)))
+        },
+        () => saveBuiltinView(adminId, f.orgId, 'my', { layout: 'board' }, 'workspace')
+      )
+      expect(statusOfError(settled)).toBe(403)
+      expect((await listBuiltinViews(f.ownerId, f.orgId)).find((v) => v.key === 'my')!.workspaceCustomized).toBe(false)
+    } finally {
+      await db.delete(user).where(eq(user.id, adminId))
+    }
+  })
+
+  it('a move never leaves a task with more than 20 assignees', async () => {
+    const ids = Array.from({ length: 20 }, () => `task_11a_races_many_${randomUUID()}`)
+    await db.insert(user).values(ids.map((id) => ({ id, name: id, email: `${id}@example.com` })))
+    await db
+      .insert(member)
+      .values(ids.map((userId) => ({ id: randomUUID(), organizationId: f.orgId, userId, role: 'member' })))
+    try {
+      const ws = await ensureWorkspaceProject(f.orgId)
+      const t = await createTask(f.proj, f.ownerId, { title: 'Crowded', assigneeIds: ids })
+      expect(await statusOf(transferBetweenProjects(f.proj.id, t.id, ws, f.ownerId, { assigneeIds: [annId] }))).toBe(
+        400
+      )
+      expect((await getTask(f.proj.id, t.id))?.projectId).toBe(f.proj.id)
+    } finally {
+      await db.delete(user).where(inArray(user.id, ids))
+    }
+  })
+
+  it('a board of open tasks keeps recently done tasks; empty status means any', async () => {
+    const recent = await createTask(f.proj, f.ownerId, { title: 'Just done' })
+    await updateTask(f.proj.id, recent.id, f.ownerId, { status: 'done' })
+    const old = await createTask(f.proj, f.ownerId, { title: 'Long done' })
+    await updateTask(f.proj.id, old.id, f.ownerId, { status: 'done' })
+    await db
+      .update(task)
+      .set({ completedAt: new Date(Date.now() - 400 * 86400_000) })
+      .where(eq(task.id, old.id))
+    const list = async (board: boolean) =>
+      (
+        await listTasksAcross({
+          projectIds: [f.proj.id],
+          personalOwnerId: null,
+          actorUserId: f.ownerId,
+          filters: { openness: 'open', board },
+          limit: 200,
+          offset: 0,
+        })
+      ).tasks.map((x) => x.id)
+    expect(await list(true)).toContain(recent.id)
+    expect(await list(true)).not.toContain(old.id)
+    expect(await list(false)).not.toContain(recent.id)
+    const parsed = taskListQuerySchema.parse({ status: '', type: '', priority: '', due: '' })
+    expect([parsed.status, parsed.type, parsed.priority, parsed.due]).toEqual(['any', undefined, undefined, undefined])
+    expect(taskListQuerySchema.parse({}).status).toBe('open')
   })
 })

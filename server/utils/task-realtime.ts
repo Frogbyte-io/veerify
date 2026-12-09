@@ -21,9 +21,9 @@ export async function notifyTaskAssigned(params: {
   const { task, projectId, actor } = params
   for (const userId of params.assigneeIds) {
     if (userId === actor.id) continue
-    // Checked again after the write: someone who lost access since is not told the task's title.
-    if (!(await hasProjectAccess(projectId, userId))) continue
     try {
+      // Checked again after the write: someone who lost access since is not told the task's title.
+      if (!(await hasProjectAccess(projectId, userId))) continue
       await notifyUser(userId, {
         type: 'task_assigned',
         title: `${actor.name} assigned you ${task.key}`,

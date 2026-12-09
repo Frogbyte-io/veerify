@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { member } from '~/server/database/schema/auth'
 import { taskLabel, taskViewBuiltin } from '~/server/database/schema/tasks'
 import {
   BUILTIN_VIEW_KEYS,
@@ -27,6 +28,7 @@ import {
   resolveProjectRole,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import type { Tx } from './counter'
 
 export type BuiltinViewTarget = 'me' | 'workspace'
 
@@ -102,6 +104,22 @@ async function requireTargetRights(userId: string, organizationId: string, targe
 }
 
 /**
+ * The same check on the caller's membership row, share-locked inside the write: a demotion or removal that commits
+ * before it is seen here, and one that comes later waits until the write has committed.
+ */
+async function requireLockedTargetRights(tx: Tx, userId: string, organizationId: string, target: BuiltinViewTarget) {
+  const [row] = await tx
+    .select({ role: member.role })
+    .from(member)
+    .where(and(eq(member.organizationId, organizationId), eq(member.userId, userId)))
+    .for('share')
+  if (!row) refuse(403, 'You are not a member of this workspace')
+  if (target === 'workspace' && !isOrganizationAdminRole(row.role || 'member')) {
+    refuse(403, "Only workspace owners and admins change the workspace's default views")
+  }
+}
+
+/**
  * The config as stored: canonical; a workspace default has no single-project filter; a project filter must be a project of this workspace that the caller can open
  * (400 otherwise, so a default never points elsewhere); label ids that are not labels of this workspace are dropped.
  */
@@ -172,20 +190,23 @@ export async function saveBuiltinView(
   await requireTargetRights(userId, organizationId, target)
   const config = await storedConfig(userId, organizationId, rawConfig, target)
   const now = new Date()
-  await db
-    .insert(taskViewBuiltin)
-    .values({
-      id: randomUUID(),
-      organizationId,
-      builtin: key,
-      userId: target === 'me' ? userId : null,
-      config,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [taskViewBuiltin.organizationId, taskViewBuiltin.builtin, taskViewBuiltin.userId],
-      set: { config, updatedAt: now },
-    })
+  await db.transaction(async (tx) => {
+    await requireLockedTargetRights(tx, userId, organizationId, target)
+    await tx
+      .insert(taskViewBuiltin)
+      .values({
+        id: randomUUID(),
+        organizationId,
+        builtin: key,
+        userId: target === 'me' ? userId : null,
+        config,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [taskViewBuiltin.organizationId, taskViewBuiltin.builtin, taskViewBuiltin.userId],
+        set: { config, updatedAt: now },
+      })
+  })
   return (await listBuiltinViews(userId, organizationId)).find((view) => view.key === key)!
 }
 
@@ -197,14 +218,17 @@ export async function resetBuiltinView(
   target: BuiltinViewTarget
 ): Promise<BuiltinViewDto> {
   await requireTargetRights(userId, organizationId, target)
-  await db
-    .delete(taskViewBuiltin)
-    .where(
-      and(
-        eq(taskViewBuiltin.organizationId, organizationId),
-        eq(taskViewBuiltin.builtin, key),
-        target === 'me' ? eq(taskViewBuiltin.userId, userId) : isNull(taskViewBuiltin.userId)
+  await db.transaction(async (tx) => {
+    await requireLockedTargetRights(tx, userId, organizationId, target)
+    await tx
+      .delete(taskViewBuiltin)
+      .where(
+        and(
+          eq(taskViewBuiltin.organizationId, organizationId),
+          eq(taskViewBuiltin.builtin, key),
+          target === 'me' ? eq(taskViewBuiltin.userId, userId) : isNull(taskViewBuiltin.userId)
+        )
       )
-    )
+  })
   return (await listBuiltinViews(userId, organizationId)).find((view) => view.key === key)!
 }
