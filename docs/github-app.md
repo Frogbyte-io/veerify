@@ -148,11 +148,11 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
 
 `issues` and `issue_comment` deliveries sync into tasks (`server/services/github/sync-inbound.ts`):
 
-- **Import.** When connecting a repository, the admin chooses whether its issues are imported automatically
-  (connections made before this have no answer yet and import nothing; Tasks settings shows a banner to choose). An
-  open issue that routes to a project with automatic import and is assigned to someone who can open that project
-  becomes a Backlog task with its title, body, `type:*` / `priority:*` labels and those assignees. An issue assigned
-  or labeled later is imported then. One task per issue, always.
+- **Import.** Repositories connect with automatic import off; a project admin turns it on per repository in Tasks
+  settings → GitHub repositories (connections made before automatic import existed have no answer and count as off). An
+  open issue that routes to a project with automatic import and is assigned to someone who can open that project becomes
+  a Backlog task with its title, body, `type:*` / `priority:*` labels and those assignees. An issue assigned or labeled
+  later is imported then. One task per issue, always.
 - **Updates.** Title, body, open / closed (closed → Done, reopened → Todo), type, priority and assignees follow
   GitHub, merged against the last synced snapshot: a field changed on both sides is a conflict and neither side is
   overwritten. Comments sync both ways from Stage 07B; GitHub comments arrive now, never as internal comments. An issue
