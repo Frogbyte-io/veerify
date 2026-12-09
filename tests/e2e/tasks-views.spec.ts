@@ -344,6 +344,24 @@ test("Cancel while a workspace's first No project is made leaves the personal ta
   expect(page.url()).toContain(`/tasks/${task.key}`)
 })
 
+test('a view saved after another tab switched workspace is saved in the workspace shown', async ({ page }) => {
+  await login(page)
+  try {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    await page.goto('/tasks?view=all&layout=list', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('tasks-view-title')).toContainText('All tasks', { timeout: PAGE_LOAD })
+    await chooseTaskChip(page, 'priority', 'High')
+    const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: w2.orgId } })
+    expect(toW2.ok(), await toW2.text()).toBeTruthy()
+    const viewId = await saveView(page, `Stays home ${RUN}`, true)
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    const stored = await page.request.get(`/api/tasks/views/${viewId}`, { maxRetries: 1 })
+    expect((await stored.json()).data.organizationId).toBe(owner.organizationId)
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
+
 test('a link to a view this workspace does not have falls back to My tasks', async ({ page }) => {
   await login(page)
   await page.goto('/tasks?view=00000000-0000-4000-8000-000000000000', { waitUntil: 'domcontentloaded' })

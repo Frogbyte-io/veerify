@@ -162,7 +162,10 @@ export function legacyTasksLocation(
     const next: Record<string, string> = { view }
     const kept = pick(query, ['project', 'status', 'type', 'due', 'group', 'layout', 'scale', 'lanes'])
     Object.assign(next, kept)
-    if (typeof query.assignee === 'string' && query.assignee !== 'me') next.assignee = legacyAssignee(query.assignee)
+    // `me` is My tasks' own default; on a named saved view (which may show anyone) it is kept as `mine`.
+    if (typeof query.assignee === 'string' && (query.assignee !== 'me' || next.view !== 'my')) {
+      next.assignee = legacyAssignee(query.assignee)
+    }
     if (query.new === '1') next.new = '1'
     return { path: '/tasks', query: next }
   }
@@ -176,7 +179,8 @@ export function legacyTasksLocation(
     if (activeProjectId === 'all') {
       const old = pick(query, LEGACY_ALL_KEYS)
       if (!Object.keys(old).length) return null
-      const next: Record<string, string> = { view: 'all', ...old }
+      // The old All projects page showed any status.
+      const next: Record<string, string> = { view: 'all', status: '', ...old }
       if (old.assignee !== undefined) next.assignee = legacyAssignee(old.assignee)
       return { path: '/tasks', query: next }
     }

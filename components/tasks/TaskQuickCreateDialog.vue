@@ -168,7 +168,11 @@
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
-            <Button type="submit" :disabled="!finalTitle || saving || labelCreating" data-testid="task-create-submit">
+            <Button
+              type="submit"
+              :disabled="!finalTitle || saving || labelCreating || defaultsPending"
+              data-testid="task-create-submit"
+            >
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
@@ -301,6 +305,15 @@ export default {
     /** What Create sends as the title: the typed one, else the description's first sentence. */
     finalTitle() {
       return this.title.trim() || this.suggestedTitle
+    },
+    /**
+     * The page's default epic or labels are still waiting for the opening project's lists: Create waits too, so the
+     * task does not leave the view it was made in.
+     */
+    defaultsPending() {
+      const wanted = Boolean(this.defaultEpicId) || this.defaultLabelNames.length > 0
+      const loads = this.destination && this.destination !== 'personal' && this.destination !== 'none'
+      return wanted && loads && !this.usesPropLists && this.destination === this.projectId && !this.defaultsApplied
     },
     usesPropLists() {
       return Boolean(this.propsProjectId) && this.destination === this.propsProjectId
@@ -461,6 +474,8 @@ export default {
         this.dropMissingChoices()
       } catch (err) {
         if (request !== this.listsRequest || this.destination !== projectId) return
+        // No lists, no defaults: Create is not held back for them.
+        this.defaultsApplied = true
         this.loadedEpics = []
         this.loadedMembers = []
         this.loadedLabels = []
@@ -495,7 +510,7 @@ export default {
     },
     async submit() {
       const title = this.finalTitle
-      if (!title || this.saving || this.labelCreating) return
+      if (!title || this.saving || this.labelCreating || this.defaultsPending) return
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
