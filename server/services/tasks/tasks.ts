@@ -111,6 +111,15 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** Done personal tasks drop off the Personal board after this many days (projects set their own). */
 const PERSONAL_DONE_RETENTION_DAYS = 14
 
+/**
+ * A task's write time for this write: now, but always after the row's previous one, so two writes in the same
+ * millisecond (or a clock that stands still) still leave different `updatedAt` values. Undo's version check
+ * (`expectUpdatedAt`) relies on every write that changes what an Undo would put back moving it.
+ */
+function nextWriteTime(now: Date = new Date()): SQL<Date> {
+  return sql<Date>`greatest(${now.toISOString()}::timestamp, ${task.updatedAt} + interval '1 millisecond')`
+}
+
 /** 409 unless the row was last written at exactly `updatedAt` (an ISO timestamp from an earlier answer). */
 function assertUnchangedSince(row: TaskRow, updatedAt: string) {
   if (row.updatedAt.getTime() !== Date.parse(updatedAt)) {
@@ -534,7 +543,7 @@ export async function updateTask(
           : fields.status && fields.status !== existing.status
             ? { position: positionBetween(await lastPosition(tx, space, fields.status), null) }
             : {}),
-        updatedAt: new Date(),
+        updatedAt: nextWriteTime(),
       })
       .where(eq(task.id, taskId))
       .returning()
@@ -623,7 +632,8 @@ export async function moveTaskDetailed(
     if (needsRebalance(positionAt(beforeIndex), positionAt(afterIndex))) {
       for (const [index, card] of column.entries()) {
         card.position = (index + 1) * POSITION_STEP
-        await tx.update(task).set({ position: card.position }).where(eq(task.id, card.id))
+        // A renumbered card counts as written: an Undo holding its old position no longer applies.
+        await tx.update(task).set({ position: card.position, updatedAt: nextWriteTime() }).where(eq(task.id, card.id))
       }
     }
 
@@ -633,7 +643,7 @@ export async function moveTaskDetailed(
         status: input.status,
         position: positionBetween(positionAt(beforeIndex), positionAt(afterIndex)),
         completedAt: completedAtFor(input.status, existing),
-        updatedAt: new Date(),
+        updatedAt: nextWriteTime(),
       })
       .where(eq(task.id, taskId))
       .returning()
@@ -695,17 +705,17 @@ export async function softDeleteTask(
   actorUserId: string | null = null
 ): Promise<{ updatedAt: string }> {
   const space = toSpace(spaceRef)
-  const updatedAt = new Date()
-  await db.transaction(async (tx) => {
+  const updatedAt = await db.transaction(async (tx) => {
     // Same lock as create/update/move, so a delete never lands between their read and write.
     await lockTaskSpaces(tx, [space])
-    const deleted = await tx
+    const [deleted] = await tx
       .update(task)
-      .set({ deletedAt: updatedAt, updatedAt })
+      .set({ deletedAt: new Date(), updatedAt: nextWriteTime() })
       .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
-      .returning({ id: task.id })
-    if (!deleted.length) notFound()
+      .returning({ id: task.id, updatedAt: task.updatedAt })
+    if (!deleted) notFound()
     await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'deleted', data: {} }])
+    return deleted.updatedAt
   })
   return { updatedAt: updatedAt.toISOString() }
 }
@@ -736,7 +746,7 @@ export async function restoreTask(
     if (options.expectUpdatedAt !== undefined) assertUnchangedSince(deleted, options.expectUpdatedAt)
     const [restored] = await tx
       .update(task)
-      .set({ deletedAt: null, updatedAt: new Date() })
+      .set({ deletedAt: null, updatedAt: nextWriteTime() })
       .where(eq(task.id, taskId))
       .returning()
     await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'restored', data: {} }])

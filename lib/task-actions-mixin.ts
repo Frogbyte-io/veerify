@@ -1,6 +1,6 @@
 import { toast } from 'vue-sonner'
 import type { PageCommand } from '~/lib/command-palette'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import {
   bulkItem,
   bulkOutcome,
@@ -153,15 +153,28 @@ const taskActionsMixin = {
       await this.runTaskBulk('delete', tasks)
     },
 
-    /** Sends a bulk request in chunks the server accepts and returns every item's result, in order. */
+    /**
+     * Sends a bulk request in chunks the server accepts and returns every item's result, in order. A chunk whose
+     * request fails reports each of its items as failed with that error, so the chunks that did commit keep their
+     * results (and their Undo).
+     */
     async postTaskBulk(this: Host, action: BulkAction, items: BulkItem[], patch?: BulkPatch) {
       const results: BulkResult<Task>[] = []
       for (const chunk of chunkItems(items)) {
-        const response: any = await $fetch('/api/tasks/bulk', {
-          method: 'POST',
-          body: { action, items: chunk, ...(patch ? { patch } : {}) },
-        })
-        results.push(...((response?.data?.results || []) as BulkResult<Task>[]))
+        try {
+          const response: any = await $fetch('/api/tasks/bulk', {
+            method: 'POST',
+            body: { action, items: chunk, ...(patch ? { patch } : {}) },
+          })
+          results.push(...((response?.data?.results || []) as BulkResult<Task>[]))
+        } catch (err) {
+          const error = {
+            statusCode: apiErrorStatus(err) || 500,
+            code: 'REQUEST_FAILED',
+            message: apiErrorMessage(err, 'Could not change the tasks'),
+          }
+          for (const item of chunk) results.push({ projectId: item.projectId, taskId: item.taskId, ok: false, error })
+        }
       }
       return results
     },
@@ -287,12 +300,14 @@ const taskActionsMixin = {
       const claimedIds = new Set(claimed.map((task: Task) => task.id))
       const sent = wanted.filter((item) => claimedIds.has(item.taskId))
       const epoch = this.taskWriteEpoch
+      // A restore adds back only rows the list does not show (someone may have restored the task already).
+      const inserted = new Set(claimed.filter((task) => !shownNow.has(task.id)).map((task) => task.id))
       if (restore) this.taskActionsInsert(claimed)
       else this.taskActionsReplace(claimed)
       // What the list showed before the Undo, for the tasks it may have to go back to.
       const rollback = (ids: string[]) => {
         if (restore) {
-          this.taskActionsRemove(ids)
+          this.taskActionsRemove(ids.filter((id) => inserted.has(id)))
           return
         }
         const previous = ids.map((id) => shownNow.get(id)).filter(Boolean) as Task[]

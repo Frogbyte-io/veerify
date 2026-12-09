@@ -1,5 +1,5 @@
 import { and, eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { project } from '../../server/database/schema/feedback'
@@ -11,6 +11,7 @@ import {
   createTask,
   getTask,
   listTasks,
+  moveTask,
   restoreTask,
   softDeleteTask,
   updateTask,
@@ -88,6 +89,47 @@ describe('restore and bulk task changes (real Postgres)', () => {
         updateTask(f.proj.id, a.id, f.ownerId, { status: 'todo' }, { expectUpdatedAt: '2020-01-01T00:00:00.000Z' })
       ).rejects.toMatchObject({ statusCode: 409 })
       expect((await getTask(f.proj.id, a.id))?.status).toBe('in_progress')
+    })
+
+    it('every write moves updatedAt, even with the clock standing still, so an Undo never misses one', async () => {
+      const t = await createTask(f.proj, f.ownerId, { title: 'Frozen clock', status: 'todo' })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+      try {
+        const done = await updateTask(f.proj.id, t.id, f.ownerId, { status: 'done' })
+        // Someone else, in the same millisecond: back and forth to Done.
+        await updateTask(f.proj.id, t.id, f.memberId, { status: 'review' })
+        const again = await updateTask(f.proj.id, t.id, f.memberId, { status: 'done' })
+        expect(again.task.updatedAt).not.toBe(done.task.updatedAt)
+        await expect(
+          updateTask(f.proj.id, t.id, f.ownerId, { status: 'todo' }, { expectUpdatedAt: done.task.updatedAt })
+        ).rejects.toMatchObject({ statusCode: 409 })
+        const gone = await softDeleteTask(f.proj.id, t.id, f.ownerId)
+        expect(gone.updatedAt > again.task.updatedAt).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a column rebalance counts as a write: an Undo holding an old position no longer applies', async () => {
+      const a = await createTask(f.proj, f.ownerId, { title: 'Crowded A', status: 'backlog' })
+      const b = await createTask(f.proj, f.ownerId, { title: 'Crowded B', status: 'backlog' })
+      const c = await createTask(f.proj, f.ownerId, { title: 'Crowded C', status: 'todo' })
+      // B's write that an Undo would refer to.
+      const marked = await updateTask(f.proj.id, b.id, f.ownerId, { priority: 'high' })
+      // A and B too close to place a card between them: the next move renumbers the column.
+      await db.update(task).set({ position: 1 }).where(eq(task.id, a.id))
+      await db
+        .update(task)
+        .set({ position: 1 + 1e-9 })
+        .where(eq(task.id, b.id))
+      const before = await db.select({ position: task.position }).from(task).where(eq(task.id, b.id))
+      await moveTask(f.proj.id, c.id, { status: 'backlog', beforeId: a.id }, f.ownerId)
+      const after = await db.select({ position: task.position }).from(task).where(eq(task.id, b.id))
+      expect(after[0]!.position).not.toBe(before[0]!.position)
+      await expect(
+        updateTask(f.proj.id, b.id, f.ownerId, { priority: 'none' }, { expectUpdatedAt: marked.task.updatedAt })
+      ).rejects.toMatchObject({ statusCode: 409 })
     })
 
     it('equal positions list by number (a restore into a reused slot)', async () => {

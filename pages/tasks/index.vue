@@ -808,6 +808,14 @@ export default {
         return
       }
       const moved = column[index]
+      // A quick action on this card is still being written: this drop would start from values not yet saved.
+      const claimed = this.claimTasks([moved])
+      if (!claimed.length) {
+        this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+        this.runPendingRefresh()
+        return
+      }
+      const claimEpoch = this.taskWriteEpoch
       const anchors = moveAnchors(column, index)
       moved.status = toStatus
       // Reads started before the drop would put the card back: drop them and read once the move settles.
@@ -830,6 +838,7 @@ export default {
         if (epoch === this.moveEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
         failed = true
       } finally {
+        this.releaseTasks(claimed, claimEpoch)
         if (epoch === this.moveEpoch) this.movesInFlight--
       }
       // The page has moved on to another project: this move's board is gone.

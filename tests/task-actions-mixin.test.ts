@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const toast = Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() })
+vi.mock('vue-sonner', () => ({ toast }))
+
+const { default: taskActionsMixin } = await import('~/lib/task-actions-mixin')
+
+type Task = {
+  id: string
+  key: string
+  projectId: string | null
+  status: string
+  priority: string
+  position: number
+  dueDate: null
+}
+const task = (id: string, over: Partial<Task> = {}): Task => ({
+  id,
+  key: `VEER-${id}`,
+  projectId: 'p1',
+  status: 'todo',
+  priority: 'none',
+  position: 1024,
+  dueDate: null,
+  ...over,
+})
+
+/** A host list with the mixin's data and methods, recording what it shows. */
+function host(shown: Task[]) {
+  const self: Record<string, any> = {
+    ...(taskActionsMixin.data as () => Record<string, unknown>)(),
+    ...(taskActionsMixin.methods as Record<string, unknown>),
+    shown: [...shown],
+    taskActionsList() {
+      return self.shown
+    },
+    taskActionsReplace(changed: Task[]) {
+      const byId = new Map(changed.map((item) => [item.id, item]))
+      self.shown = self.shown.map((item: Task) => byId.get(item.id) || item)
+    },
+    taskActionsRemove(ids: string[]) {
+      self.shown = self.shown.filter((item: Task) => !ids.includes(item.id))
+    },
+    taskActionsInsert(items: Task[]) {
+      self.shown = [...self.shown, ...items.filter((item) => !self.shown.some((row: Task) => row.id === item.id))]
+    },
+    taskActionsRefresh: vi.fn(),
+  }
+  return self
+}
+
+describe('task actions mixin', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    toast.mockClear()
+    toast.error.mockClear()
+  })
+
+  it('a failed second chunk keeps the first chunk committed, with Undo for it', async () => {
+    const tasks = Array.from({ length: 101 }, (_, n) => task(String(n)))
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(async (_url: string, options: { body: { items: { taskId: string }[] } }) => ({
+        data: {
+          results: options.body.items.map((item) => ({ ...item, ok: true, task: null, updatedAt: 'stamp' })),
+        },
+      }))
+      .mockRejectedValueOnce(Object.assign(new Error('offline'), { statusCode: 503 }))
+    vi.stubGlobal('$fetch', fetch)
+    const self = host(tasks)
+    await self.runTaskBulk('delete', tasks)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    // The 100 deleted stay gone; the one in the failed request comes back.
+    expect(self.shown.map((item: Task) => item.id)).toEqual(['100'])
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('1 task was not changed'))
+    // Undo is offered for the 100 that were deleted.
+    expect(toast).toHaveBeenCalledWith('100 tasks deleted', expect.objectContaining({ action: expect.anything() }))
+  })
+
+  it('a refused restore removes only rows the Undo added, never one already shown', async () => {
+    const live = task('a')
+    const gone = task('b')
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async () => ({
+        data: {
+          results: ['a', 'b'].map((taskId) => ({
+            projectId: 'p1',
+            taskId,
+            ok: false,
+            error: { statusCode: 409, code: 'CONFLICT', message: 'The task changed since' },
+          })),
+        },
+      }))
+    )
+    // Someone restored A meanwhile: it is listed again. B is still deleted.
+    const self = host([live])
+    await self.undoTaskChange(
+      'delete',
+      [live, gone],
+      [
+        { projectId: 'p1', taskId: 'a', expectUpdatedAt: 'x' },
+        { projectId: 'p1', taskId: 'b', expectUpdatedAt: 'y' },
+      ]
+    )
+    expect(self.shown.map((item: Task) => item.id)).toEqual(['a'])
+    expect(toast.error).toHaveBeenCalledWith('2 tasks were changed since and left as is')
+  })
+
+  it('a task with a write in flight takes no second action', async () => {
+    let answer: (value: unknown) => void = () => {}
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    )
+    const one = task('a')
+    const self = host([one])
+    const first = self.runTaskBulk('update', [one], { status: 'done' })
+    await self.runTaskBulk('update', [self.shown[0]], { status: 'todo' })
+    expect(($fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1)
+    answer({
+      data: { results: [{ projectId: 'p1', taskId: 'a', ok: true, task: { ...one, status: 'done' }, updatedAt: 's' }] },
+    })
+    await first
+    expect(self.pendingTaskIds).toEqual([])
+  })
+
+  it('answers of writes from before a reset (another project) are dropped', async () => {
+    let answer: (value: unknown) => void = () => {}
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    )
+    const one = task('a')
+    const self = host([one])
+    const writing = self.runTaskBulk('update', [one], { status: 'done' })
+    self.resetTaskWrites()
+    self.shown = [task('other', { projectId: 'p2' })]
+    answer({
+      data: { results: [{ projectId: 'p1', taskId: 'a', ok: true, task: { ...one, status: 'done' }, updatedAt: 's' }] },
+    })
+    await writing
+    expect(self.shown.map((item: Task) => item.id)).toEqual(['other'])
+    expect(self.taskWritesInFlight).toBe(0)
+  })
+})
