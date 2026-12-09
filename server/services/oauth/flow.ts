@@ -150,6 +150,7 @@ export type ConsentProject = {
   organizationName: string
   feedbackEnabled: boolean
   tasksEnabled: boolean
+  supportEnabled: boolean
 }
 
 /** Projects a grant can include: every project the user can open now, with which tools are on. */
@@ -164,6 +165,7 @@ export async function consentProjects(userId: string): Promise<ConsentProject[]>
       organizationName: p.organizationName,
       feedbackEnabled: isModuleEnabled(settings, 'feedbackEnabled'),
       tasksEnabled: isModuleEnabled(settings, 'tasksEnabled'),
+      supportEnabled: isModuleEnabled(settings, 'supportEnabled'),
     }
   })
 }
@@ -535,4 +537,46 @@ export async function revokeConnectedApp(userId: string, grantId: string): Promi
     await revokeGrantsTx(tx, [grant.id])
     return true
   })
+}
+
+/** One live connected app of the user, with the projects they could add: for the "change" screen. */
+export async function getConnectedAppForEdit(userId: string, grantId: string) {
+  const [row] = await db
+    .select({ grant: oauthGrant, client: oauthClient })
+    .from(oauthGrant)
+    .innerJoin(oauthClient, eq(oauthClient.id, oauthGrant.clientId))
+    .where(and(eq(oauthGrant.id, grantId), eq(oauthGrant.userId, userId), isNull(oauthGrant.revokedAt)))
+    .limit(1)
+  if (!row) requestError(404, 'No such connected app')
+  return {
+    id: row.grant.id,
+    client: describeClient(row.client),
+    scopes: row.grant.scopes,
+    projectIds: row.grant.projectIds,
+    includePersonal: row.grant.includePersonal,
+    projects: await consentProjects(userId),
+  }
+}
+
+/**
+ * Changes a live connection's permissions and projects in place (the user's own choice on the consent screen; the
+ * app keeps its tokens and sees the change on its next call). Same rules as approving.
+ */
+export async function updateConnectedApp(userId: string, grantId: string, input: ApproveInput) {
+  const scopes = grantedScopes(OAUTH_SCOPES, input.scopes)
+  if (scopes.length === 0) requestError(400, 'Pick at least one permission, or disconnect the app.')
+  const includePersonal = scopes.includes('tasks:read') && input.includePersonal === true
+  const accessible = new Set((await consentProjects(userId)).map((p) => p.id))
+  const projectIds = [...new Set(input.projectIds)]
+  for (const projectId of projectIds) {
+    if (!accessible.has(projectId)) requestError(403, 'You cannot open one of the chosen projects.')
+  }
+  if (projectIds.length === 0 && !includePersonal) requestError(400, 'Pick at least one project.')
+  const updated = await db
+    .update(oauthGrant)
+    .set({ scopes, projectIds, includePersonal })
+    .where(and(eq(oauthGrant.id, grantId), eq(oauthGrant.userId, userId), isNull(oauthGrant.revokedAt)))
+    .returning({ id: oauthGrant.id })
+  if (!updated.length) requestError(404, 'No such connected app')
+  return { id: grantId, scopes, projectIds, includePersonal }
 }

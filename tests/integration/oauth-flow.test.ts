@@ -14,6 +14,8 @@ import {
   refreshAccessToken,
   resolveOAuthAccessToken,
   revokeConnectedApp,
+  getConnectedAppForEdit,
+  updateConnectedApp,
   revokeOAuthToken,
   startAuthorization,
   approveAuthorization,
@@ -358,6 +360,72 @@ describe('OAuth authorization server (real Postgres)', () => {
       expect(await revokeConnectedApp(f.memberId, ctx.grant.id)).toBe(true)
       expect(await resolveOAuthAccessToken(tokens.access_token)).toBeNull()
       expect((await listConnectedApps(f.memberId)).some((a) => a.id === ctx.grant.id)).toBe(false)
+    })
+
+    it('changes a connection in place: same tokens, new permissions and projects, same checks as approving', async () => {
+      const { ctx, tokens } = await connect(f.memberId, {
+        scopes: ['tasks:read', 'tasks:write'],
+        projectIds: [f.proj.id],
+      })
+      const edit = await getConnectedAppForEdit(f.memberId, ctx.grant.id)
+      expect(edit).toMatchObject({ scopes: ['tasks:read', 'tasks:write'], projectIds: [f.proj.id] })
+      expect(await httpStatus(getConnectedAppForEdit(f.ownerId, ctx.grant.id))).toBe(404)
+
+      await updateConnectedApp(f.memberId, ctx.grant.id, {
+        scopes: ['tasks:read', 'inbox:read', 'inbox:send', 'agents:handoff'],
+        projectIds: [f.other.id],
+        includePersonal: true,
+      })
+      const resolved = await resolveOAuthAccessToken(tokens.access_token)
+      expect(resolved?.grant).toMatchObject({
+        scopes: ['tasks:read', 'agents:handoff', 'inbox:read', 'inbox:send'],
+        projectIds: [f.other.id],
+        includePersonal: true,
+      })
+      // Prerequisites are enforced: inbox:send without inbox:read is dropped, and nothing left is refused.
+      await updateConnectedApp(f.memberId, ctx.grant.id, {
+        scopes: ['tasks:read', 'inbox:send'],
+        projectIds: [f.proj.id],
+        includePersonal: false,
+      })
+      expect((await resolveOAuthAccessToken(tokens.access_token))?.grant.scopes).toEqual(['tasks:read'])
+      expect(
+        await httpStatus(
+          updateConnectedApp(f.memberId, ctx.grant.id, {
+            scopes: ['inbox:send'],
+            projectIds: [f.proj.id],
+            includePersonal: false,
+          })
+        )
+      ).toBe(400)
+      expect(
+        await httpStatus(
+          updateConnectedApp(f.outsiderId, ctx.grant.id, {
+            scopes: ['tasks:read'],
+            projectIds: [],
+            includePersonal: true,
+          })
+        )
+      ).toBe(404)
+      expect(
+        await httpStatus(
+          updateConnectedApp(f.memberId, ctx.grant.id, {
+            scopes: ['tasks:read'],
+            projectIds: ['nope'],
+            includePersonal: false,
+          })
+        )
+      ).toBe(403)
+      await revokeConnectedApp(f.memberId, ctx.grant.id)
+      expect(
+        await httpStatus(
+          updateConnectedApp(f.memberId, ctx.grant.id, {
+            scopes: ['tasks:read'],
+            projectIds: [f.proj.id],
+            includePersonal: false,
+          })
+        )
+      ).toBe(404)
     })
 
     it('marks projects the user can no longer open', async () => {

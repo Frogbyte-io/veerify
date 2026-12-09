@@ -17,7 +17,7 @@
  *             type: object
  *             required: [scopes, projectIds]
  *             properties:
- *               scopes: { type: array, items: { type: string, enum: [feedback:read, tasks:read, tasks:write, agents:handoff] }, maxItems: 4 }
+ *               scopes: { type: array, items: { type: string, enum: [feedback:read, tasks:read, tasks:write, agents:handoff, inbox:read, inbox:draft, inbox:send] }, maxItems: 7 }
  *               projectIds: { type: array, items: { type: string }, maxItems: 200 }
  *               includePersonal: { type: boolean, description: "Also allow the caller's personal tasks (needs tasks:read)" }
  *     responses:
@@ -38,7 +38,7 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { validateBody } from '~/server/utils/validation'
 
 const bodySchema = z.object({
-  scopes: z.array(z.string().max(40)).max(4),
+  scopes: z.array(z.string().max(40)).max(7),
   projectIds: z.array(z.string().min(1).max(100)).max(200),
   includePersonal: z.boolean().optional(),
 })

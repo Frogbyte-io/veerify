@@ -7582,10 +7582,13 @@ export const openapiPaths = {
                       "feedback:read",
                       "tasks:read",
                       "tasks:write",
-                      "agents:handoff"
+                      "agents:handoff",
+                      "inbox:read",
+                      "inbox:draft",
+                      "inbox:send"
                     ]
                   },
-                  "maxItems": 4
+                  "maxItems": 7
                 },
                 "projectIds": {
                   "type": "array",
@@ -22876,6 +22879,125 @@ export const openapiPaths = {
         },
         "403": {
           "description": "Browser session only"
+        },
+        "404": {
+          "description": "No such connected app"
+        }
+      }
+    },
+    "get": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Read one connected app for changing it",
+      "description": "The app, its current permissions and projects, and every project the user could add. Browser session only (API keys get 403).",
+      "operationId": "getConnectedApp",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "grantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The connected app"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only"
+        },
+        "404": {
+          "description": "No such connected app"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Connected apps"
+      ],
+      "summary": "Change a connected app's permissions and projects",
+      "description": "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open. Browser session only, same origin.",
+      "operationId": "updateConnectedApp",
+      "security": [
+        {
+          "cookieAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "grantId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "scopes",
+                "projectIds"
+              ],
+              "properties": {
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "feedback:read",
+                      "tasks:read",
+                      "tasks:write",
+                      "agents:handoff",
+                      "inbox:read",
+                      "inbox:draft",
+                      "inbox:send"
+                    ]
+                  },
+                  "maxItems": 7
+                },
+                "projectIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 200
+                },
+                "includePersonal": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The new permissions and projects"
+        },
+        "400": {
+          "description": "No permission or no project chosen"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Browser session only, cross-site request, or a project the user cannot open"
         },
         "404": {
           "description": "No such connected app"

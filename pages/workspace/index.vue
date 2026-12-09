@@ -47,7 +47,7 @@ import WorkspaceGithub from '~/components/workspace/WorkspaceGithub.vue'
 import WorkspaceDataPrivacy from '~/components/workspace/WorkspaceDataPrivacy.vue'
 import WorkspaceBilling from '~/components/workspace/WorkspaceBilling.vue'
 import WorkspaceStatus from '~/components/workspace/WorkspaceStatus.vue'
-import WorkspaceAgents from '~/components/workspace/WorkspaceAgents.vue'
+import WorkspaceIntegrationsTab from '~/components/workspace/WorkspaceIntegrationsTab.vue'
 const baseTabs = [
   { id: 'general', label: 'General', icon: 'lucide:building-2' },
   { id: 'members', label: 'Members', icon: 'lucide:users' },
@@ -62,12 +62,11 @@ const TAB_COMPONENTS = {
   members: 'WorkspaceMembers',
   projects: 'WorkspaceProjects',
   keys: 'WorkspaceApiKeys',
-  integrations: 'WorkspaceIntegrations',
+  integrations: 'WorkspaceIntegrationsTab',
   github: 'WorkspaceGithub',
   privacy: 'WorkspaceDataPrivacy',
   billing: 'WorkspaceBilling',
   status: 'WorkspaceStatus',
-  agents: 'WorkspaceAgents',
 }
 
 export default {
@@ -84,7 +83,7 @@ export default {
     WorkspaceDataPrivacy,
     WorkspaceBilling,
     WorkspaceStatus,
-    WorkspaceAgents,
+    WorkspaceIntegrationsTab,
   },
 
   data() {
@@ -112,7 +111,8 @@ export default {
 
     // Billing is replaced by Status on self-hosted installs (old `#billing` / `?tab=billing` links).
     tabAliases() {
-      return this.isSelfHosted ? { billing: 'status' } : {}
+      // `agents`: connected apps and agent hand-off used to have their own tab.
+      return this.isSelfHosted ? { billing: 'status', agents: 'integrations' } : { agents: 'integrations' }
     },
 
     availableTabs() {
@@ -123,12 +123,6 @@ export default {
           id: 'github',
           label: 'GitHub',
           icon: 'lucide:github',
-        })
-        // Agent handoff webhook (hand_off_to_agent on OAuth connections such as ChatGPT dots).
-        tabs.splice(tabs.findIndex((tab) => tab.id === 'github') + 1, 0, {
-          id: 'agents',
-          label: 'Agents',
-          icon: 'lucide:bot',
         })
       }
       // Billing is hidden during the beta period; self-hosted installs get the owner-only Status tab instead.
@@ -165,12 +159,11 @@ export default {
         case 'projects':
           return { canCreate: this.canManage }
         case 'integrations':
+          return { canManage: this.canManage, organizationSlug: this.organization.slug }
         case 'privacy':
           return { canManage: this.canManage }
         case 'github':
           return { organizationId: this.organization.id }
-        case 'agents':
-          return { organizationSlug: this.organization.slug }
         case 'keys':
         case 'billing':
         case 'status':

@@ -1,8 +1,9 @@
 <template>
   <SettingsSection title="Security" description="Manage your account security and authentication settings.">
-    <div class="p-4">
-      <SettingsConnectedAccounts />
-    </div>
+    <p class="px-4 pt-4 text-sm text-muted-foreground" data-testid="security-connected-accounts-moved">
+      Connected accounts moved to
+      <NuxtLink to="/settings?tab=integrations" class="underline underline-offset-4">Integrations</NuxtLink>.
+    </p>
 
     <!-- Password Change Section -->
     <div class="p-4">

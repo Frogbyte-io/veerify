@@ -157,10 +157,10 @@ sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>`. Receivers reject timest
 
 ### D8. Connected apps and consent UI
 
-- Consent page `/oauth/consent` (clean layout, `AuthCard`): who is asking (name, verified host or "not verified",
+- Consent page `/oauth/consent` (clean layout, `AuthCard`; never framed): who is asking (name, verified host or "not verified",
   redirect host), one checkbox per requested scope with plain text, a project picker (Personal + projects), Allow /
   Deny. Requires sign-in (redirects through `/login` and back).
-- Settings → Connected apps: each grant with client, scopes, projects, connected/last used, Disconnect (revokes grant
+- Settings → Integrations → Connected apps: each grant with client, scopes, projects, connected/last used, Disconnect (revokes grant
   and all tokens immediately).
 
 ### D9. Fallback without MCP: dot email
@@ -179,7 +179,7 @@ connection only, as opt-in scopes. Personal API keys are unchanged.
   and messages, with links), `inbox:draft` (suggest a reply: saved as an internal note marked "Suggested reply" for a
   human to send or edit; never sent), `inbox:send` (send a reply). `inbox:draft` and `inbox:send` need `inbox:read`.
 - Workspace owners/admins can switch `inbox:send` off for the workspace or per project (`oauth_app_policy`,
-  Workspace settings → Agents). Default: allowed. Checked on every send, so switching it off takes effect at once.
+  Workspace settings → Integrations). Default: allowed. Checked on every send, so switching it off takes effect at once.
 - Sending goes through the same reply path as the dashboard: the message route's body moved into
   `server/utils/conversation-reply.ts` (`createConversationReply`) unchanged, and both call it. Same sender address,
   threading, signature, sender policy, claim, SLA timestamps, outbox, realtime and automations.
@@ -197,6 +197,22 @@ connection only, as opt-in scopes. Personal API keys are unchanged.
 - Tools: `list_inbox_conversations` (filters: `unanswered`, `assigned: me|unassigned|any`, `project`),
   `get_conversation`, `suggest_reply` (`inbox:draft`), `send_reply` (`inbox:send`) and `create_task_from_conversation`
   (`inbox:read` + `tasks:write`; reuses the 05B link between tasks and conversations).
+
+### D11. Where the settings live (user decision, 2026-12-09)
+
+- Personal settings get an **Integrations** tab (after API keys): **Connected apps** (each app's name, when it was
+  connected and last used, its permissions in plain words: read feedback, read tasks, change tasks, hand tasks to an
+  agent, read the inbox, suggest replies, reply by itself; its projects; **Change**, which opens the consent screen
+  for that connection (`/oauth/consent?grant=<id>`, `PUT /api/user/connected-apps/{id}`), and **Disconnect**) and
+  **Connected accounts** (the GitHub sign-in card, moved from Security). Security keeps a one-line pointer. Old links
+  still land on the card: `?tab=connected-apps` and `#connected-accounts` are aliases, and a GitHub linking return to
+  `?tab=security&github=…` is redirected to Integrations (new links return to Integrations).
+- Workspace things (the agent hand-off webhook and whether apps may reply by themselves, for the workspace or per
+  project) live in **Workspace settings → Integrations**, for owners and admins (`?tab=agents` is an alias). The
+  personal tab links there for workspace admins.
+- Changing a connection replaces its permissions and projects in place; the app keeps its tokens and sees the change
+  on its next call. Any permission may be chosen there (the user's own decision), with the same prerequisites and
+  project checks as on approval.
 
 ## Data model (migration via `yarn db:generate`)
 

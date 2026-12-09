@@ -170,23 +170,46 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
     await bare.dispose()
   }
 
-  // 4. Connected apps lists it; disconnecting cuts the client off.
-  await page.goto('/settings?tab=connected-apps')
+  // 4. Settings → Integrations lists it in plain words; Change narrows it in place.
+  await page.goto('/settings?tab=integrations')
   const row = page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' }).first()
   await expect(row).toBeVisible()
   await expect(row.getByTestId('connected-app-projects')).toContainText('Personal tasks, Demo Project')
+  await expect(row.getByTestId('connected-app-scopes')).toContainText('Change tasks')
+  await expect(row.getByTestId('connected-app-scopes')).not.toContainText('Reply by itself')
+  await expect(page.getByTestId('settings-connected-accounts')).toBeVisible()
+  await expect(page.getByTestId('settings-integrations-workspace')).toBeVisible()
   await page.screenshot({ path: `${SCREENSHOTS}/connected-apps.png`, fullPage: true })
-  await row.getByTestId('connected-app-disconnect').click()
+
+  await row.getByTestId('connected-app-change').click()
+  await expect(page).toHaveURL(/\/oauth\/consent\?grant=/)
+  await expect(page.getByTestId('oauth-consent-request')).toBeVisible()
+  await expect(page.getByTestId('oauth-scope-tasks:write').getByRole('checkbox')).toHaveAttribute(
+    'aria-checked',
+    'true'
+  )
+  await page.getByTestId('oauth-scope-tasks:write').getByRole('checkbox').click()
+  await page.screenshot({ path: `${SCREENSHOTS}/change-connection.png`, fullPage: true })
+  await page.getByTestId('oauth-allow').click()
+  await expect(page).toHaveURL(/tab=integrations/)
+  const narrowed = (await client.listTools()).tools.map((tool) => tool.name)
+  expect(narrowed).not.toContain('create_task')
+  expect(narrowed).toContain('list_my_tasks')
+
+  // Disconnecting cuts the client off.
+  const again = page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' }).first()
+  await expect(again.getByTestId('connected-app-scopes')).not.toContainText('Change tasks')
+  await again.getByTestId('connected-app-disconnect').click()
   await page.getByTestId('connected-app-disconnect-confirm').click()
   await expect(page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' })).toHaveCount(0)
 
   await expect(client.callTool({ name: 'list_projects', arguments: {} })).rejects.toThrow()
 
-  // Workspace settings → Agents: the connected-apps policy and the handoff webhook.
+  // Workspace settings → Integrations (old ?tab=agents links land there): app replies and the handoff webhook.
   await page.goto('/workspace?tab=agents')
   await expect(page.getByTestId('connected-apps-policy-send')).toBeVisible()
   await expect(page.getByTestId('agent-handoff-form')).toBeVisible()
-  await page.screenshot({ path: `${SCREENSHOTS}/workspace-agents.png`, fullPage: true })
+  await page.screenshot({ path: `${SCREENSHOTS}/workspace-integrations.png`, fullPage: true })
   await client.close().catch(() => {})
 })
 

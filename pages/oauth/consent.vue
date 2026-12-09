@@ -23,7 +23,9 @@
 
         <div v-else-if="leaving" class="grid gap-2 text-center" data-testid="oauth-consent-leaving">
           <Icon name="lucide:loader-2" class="mx-auto h-6 w-6 animate-spin text-muted-foreground" />
-          <p class="text-sm text-muted-foreground">Returning to {{ request.client.name }}…</p>
+          <p class="text-sm text-muted-foreground">
+            {{ grantId ? 'Saving…' : `Returning to ${request.client.name}…` }}
+          </p>
         </div>
 
         <div v-else class="grid gap-5" data-testid="oauth-consent-request">
@@ -111,15 +113,15 @@
           <div class="grid grid-cols-2 gap-3">
             <Button data-testid="oauth-allow" :disabled="!canAllow || !!isSubmitting" @click="submit('approve')">
               <Icon v-if="isSubmitting === 'approve'" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-              Allow
+              {{ grantId ? 'Save' : 'Allow' }}
             </Button>
             <Button data-testid="oauth-deny" variant="outline" :disabled="!!isSubmitting" @click="submit('deny')">
               <Icon v-if="isSubmitting === 'deny'" name="lucide:loader-2" class="h-4 w-4 animate-spin" />
-              Deny
+              {{ grantId ? 'Cancel' : 'Deny' }}
             </Button>
           </div>
           <p class="text-center text-xs text-muted-foreground">
-            You can disconnect it any time in Settings → Connected apps.
+            You can change or disconnect it any time in Settings → Integrations.
           </p>
         </div>
       </div>
@@ -129,7 +131,13 @@
 
 <script>
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
-import { OAUTH_SCOPE_INFO, OAUTH_SCOPE_REQUIRES, OAUTH_SCOPES_OFF_BY_DEFAULT, grantedScopes } from '~/lib/oauth-scopes'
+import {
+  OAUTH_SCOPE_INFO,
+  OAUTH_SCOPE_REQUIRES,
+  OAUTH_SCOPES,
+  OAUTH_SCOPES_OFF_BY_DEFAULT,
+  grantedScopes,
+} from '~/lib/oauth-scopes'
 
 const ERROR_TEXT = {
   invalid_client: 'This app is not registered with Veerify, or its registration could not be checked.',
@@ -160,8 +168,17 @@ export default {
       const value = this.$route.query.request
       return typeof value === 'string' ? value : ''
     },
+    /** Set when changing an existing connection (Settings → Integrations → Change). */
+    grantId() {
+      const value = this.$route.query.grant
+      return typeof value === 'string' && !this.requestId ? value : ''
+    },
+    returnPath() {
+      return this.grantId ? `/oauth/consent?grant=${this.grantId}` : `/oauth/consent?request=${this.requestId}`
+    },
     title() {
-      return this.request ? `Connect ${this.request.client.name}` : 'Connect an app'
+      if (!this.request) return 'Connect an app'
+      return this.grantId ? `Change ${this.request.client.name}` : `Connect ${this.request.client.name}`
     },
     effectiveScopes() {
       return this.request ? grantedScopes(this.request.scopes, this.chosenScopes) : []
@@ -199,7 +216,7 @@ export default {
         this.isLoading = false
         return
       }
-      if (!this.requestId) {
+      if (!this.requestId && !this.grantId) {
         this.fatalError = 'Start connecting from the app you want to connect (for example ChatGPT).'
         this.isLoading = false
         return
@@ -208,15 +225,25 @@ export default {
       this.fatalError = ''
       this.canRetry = false
       try {
-        const response = await $fetch(`/api/oauth/requests/${encodeURIComponent(this.requestId)}`)
-        this.request = response.data
-        this.chosenScopes = this.request.scopes.filter((scope) => !OAUTH_SCOPES_OFF_BY_DEFAULT.includes(scope))
-        this.includePersonal = false
-        this.projectIds = []
+        if (this.grantId) {
+          // Changing a connection: every permission can be chosen; the current ones start ticked.
+          const response = await $fetch(`/api/user/connected-apps/${encodeURIComponent(this.grantId)}`)
+          const app = response.data
+          this.request = { client: app.client, scopes: [...OAUTH_SCOPES], projects: app.projects }
+          this.chosenScopes = [...app.scopes]
+          this.includePersonal = app.includePersonal
+          this.projectIds = app.projectIds.filter((id) => app.projects.some((p) => p.id === id))
+        } else {
+          const response = await $fetch(`/api/oauth/requests/${encodeURIComponent(this.requestId)}`)
+          this.request = response.data
+          this.chosenScopes = this.request.scopes.filter((scope) => !OAUTH_SCOPES_OFF_BY_DEFAULT.includes(scope))
+          this.includePersonal = false
+          this.projectIds = []
+        }
       } catch (err) {
         const status = apiErrorStatus(err)
         if (status === 401) {
-          await navigateTo('/login?redirect=' + encodeURIComponent(`/oauth/consent?request=${this.requestId}`))
+          await navigateTo('/login?redirect=' + encodeURIComponent(this.returnPath))
           return
         }
         this.fatalError = apiErrorMessage(err, 'Could not load this request.')
@@ -244,12 +271,46 @@ export default {
       const on = []
       if (project.feedbackEnabled) on.push('Feedback')
       if (project.tasksEnabled) on.push('Tasks')
-      return on.length ? on.join(' · ') : 'Feedback and Tasks off'
+      if (project.supportEnabled) on.push('Inbox')
+      return on.length ? on.join(' · ') : 'Feedback, Tasks and Inbox off'
+    },
+    async saveGrant(action) {
+      try {
+        if (action === 'approve') {
+          await $fetch(`/api/user/connected-apps/${encodeURIComponent(this.grantId)}`, {
+            method: 'PUT',
+            body: {
+              scopes: this.effectiveScopes,
+              projectIds: this.projectIds,
+              includePersonal: this.usesTasks && this.includePersonal,
+            },
+          })
+        }
+        this.leaving = true
+        await navigateTo('/settings?tab=integrations')
+      } catch (err) {
+        const status = apiErrorStatus(err)
+        if (status === 401) {
+          await navigateTo('/login?redirect=' + encodeURIComponent(this.returnPath))
+          return
+        }
+        if (status === 404) {
+          this.fatalError = 'This app is no longer connected.'
+          return
+        }
+        this.actionError = apiErrorMessage(err, 'Something went wrong. Try again.')
+      } finally {
+        this.isSubmitting = null
+      }
     },
     async submit(action) {
       if (this.isSubmitting) return
       this.isSubmitting = action
       this.actionError = ''
+      if (this.grantId) {
+        await this.saveGrant(action)
+        return
+      }
       try {
         const body =
           action === 'approve'
@@ -268,7 +329,7 @@ export default {
       } catch (err) {
         const status = apiErrorStatus(err)
         if (status === 401) {
-          await navigateTo('/login?redirect=' + encodeURIComponent(`/oauth/consent?request=${this.requestId}`))
+          await navigateTo('/login?redirect=' + encodeURIComponent(this.returnPath))
           return
         }
         if (status === 404 || status === 409 || status === 410) {

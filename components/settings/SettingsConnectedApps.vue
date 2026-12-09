@@ -2,7 +2,7 @@
   <SettingsSection
     data-testid="connected-apps"
     title="Connected apps"
-    description="Apps you connected through Veerify's sign-in, such as a ChatGPT dot. Each one only sees the projects and permissions you chose. Disconnecting stops it at once."
+    description="Apps you connected to Veerify, such as a ChatGPT dot. Each one acts as you, only with the permissions and projects you chose. Change them, or disconnect to stop it at once."
   >
     <div v-if="isLoading" class="divide-y" data-testid="connected-apps-loading">
       <div v-for="i in 2" :key="i" class="space-y-1.5 px-4 py-3">
@@ -45,16 +45,24 @@
             {{ app.lastUsedAt ? formatDate(app.lastUsedAt) : 'never' }}
           </p>
         </div>
-        <Button
-          data-testid="connected-app-disconnect"
-          variant="ghost"
-          size="sm"
-          class="text-destructive hover:text-destructive"
-          @click="confirming = app"
-        >
-          <Icon name="lucide:unplug" class="h-4 w-4" />
-          Disconnect
-        </Button>
+        <div class="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" size="sm" as-child data-testid="connected-app-change">
+            <NuxtLink :to="`/oauth/consent?grant=${encodeURIComponent(app.id)}`">
+              <Icon name="lucide:sliders-horizontal" class="h-4 w-4" />
+              Change
+            </NuxtLink>
+          </Button>
+          <Button
+            data-testid="connected-app-disconnect"
+            variant="ghost"
+            size="sm"
+            class="text-destructive hover:text-destructive"
+            @click="confirming = app"
+          >
+            <Icon name="lucide:unplug" class="h-4 w-4" />
+            Disconnect
+          </Button>
+        </div>
       </div>
     </div>
 

@@ -1,0 +1,61 @@
+/**
+ * @openapi
+ * /api/user/connected-apps/{grantId}:
+ *   put:
+ *     tags: [Connected apps]
+ *     summary: Change a connected app's permissions and projects
+ *     description: "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open. Browser session only, same origin."
+ *     operationId: updateConnectedApp
+ *     security: [{ cookieAuth: [] }]
+ *     parameters:
+ *       - { name: grantId, in: path, required: true, schema: { type: string } }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [scopes, projectIds]
+ *             properties:
+ *               scopes: { type: array, items: { type: string, enum: [feedback:read, tasks:read, tasks:write, agents:handoff, inbox:read, inbox:draft, inbox:send] }, maxItems: 7 }
+ *               projectIds: { type: array, items: { type: string }, maxItems: 200 }
+ *               includePersonal: { type: boolean }
+ *     responses:
+ *       200: { description: "The new permissions and projects" }
+ *       400: { description: "No permission or no project chosen" }
+ *       401: { description: "Not authenticated" }
+ *       403: { description: "Browser session only, cross-site request, or a project the user cannot open" }
+ *       404: { description: "No such connected app" }
+ */
+import { z } from 'zod'
+import { updateConnectedApp } from '~/server/services/oauth/flow'
+import { requireInteractiveSession } from '~/server/utils/auth-middleware'
+import { requireSameOrigin } from '~/server/utils/device-http'
+import { requireRateLimit } from '~/server/utils/rate-limit'
+import { createSuccessResponse } from '~/server/utils/response'
+import { validateBody } from '~/server/utils/validation'
+
+const bodySchema = z.object({
+  scopes: z.array(z.string().max(40)).max(7),
+  projectIds: z.array(z.string().min(1).max(100)).max(200),
+  includePersonal: z.boolean().optional(),
+})
+
+export default defineEventHandler(async (event) => {
+  requireSameOrigin(event)
+  const session = await requireInteractiveSession(event)
+  await requireRateLimit(event, {
+    maxRequests: 10,
+    windowSeconds: 60,
+    identifier: 'oauth-grant-edit',
+    subject: session.user.id,
+  })
+  const body = await validateBody(event, bodySchema)
+  return createSuccessResponse(
+    await updateConnectedApp(session.user.id, getRouterParam(event, 'grantId') ?? '', {
+      scopes: body.scopes,
+      projectIds: body.projectIds,
+      includePersonal: body.includePersonal ?? false,
+    })
+  )
+})

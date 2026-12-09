@@ -26,7 +26,7 @@ export const OAUTH_SCOPE_INFO: Record<OAuthScope, { label: string; description: 
     description: 'See tasks, their comments and your reminders in the projects you pick.',
   },
   'tasks:write': {
-    label: 'Create and update tasks',
+    label: 'Change tasks',
     description: 'Create tasks, change their status, comment and set reminders, as you.',
   },
   'agents:handoff': {
@@ -34,7 +34,7 @@ export const OAUTH_SCOPE_INFO: Record<OAuthScope, { label: string; description: 
     description: "Send a task to your workspace's agent webhook (set up by a workspace admin).",
   },
   'inbox:read': {
-    label: 'Read the Inbox',
+    label: 'Read the inbox',
     description: 'See conversations and messages in the Inbox of the projects you pick, where you can work them.',
   },
   'inbox:draft': {
@@ -42,7 +42,7 @@ export const OAUTH_SCOPE_INFO: Record<OAuthScope, { label: string; description: 
     description: 'Save suggested replies as internal notes for you or your team to send. Nothing is sent.',
   },
   'inbox:send': {
-    label: 'Send replies to customers',
+    label: 'Reply by itself',
     description:
       'Reply to customers as you, on conversations that are unassigned or assigned to you. The team sees it was sent by this app.',
   },
