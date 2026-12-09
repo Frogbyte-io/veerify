@@ -818,6 +818,9 @@ export default {
       const claimEpoch = this.taskWriteEpoch
       const anchors = moveAnchors(column, index)
       moved.status = toStatus
+      // The list follows the drop at once, so a board rebuilt from it meanwhile (another drop refused) keeps the card
+      // where it was dropped.
+      this.tasks = this.tasks.map((task) => (task.id === moved.id ? { ...task, status: toStatus } : task))
       // Reads started before the drop would put the card back: drop them and read once the move settles.
       this.listRequest++
       this.refreshPending = true

@@ -17,6 +17,7 @@ import {
   updateTask,
 } from '../../server/services/tasks/tasks'
 import { bulkTasksSchema } from '../../server/utils/task-input'
+import { transferToPersonal, transferToProject } from '../../server/services/tasks/transfer'
 import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_quick')
@@ -111,6 +112,29 @@ describe('restore and bulk task changes (real Postgres)', () => {
       }
     })
 
+    it('a transfer out and back also moves updatedAt, with the clock standing still', async () => {
+      const t = await createPersonalTask(f.ownerId, { title: 'Round trip', status: 'todo' })
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2031-01-01T00:00:00.000Z'))
+      try {
+        const done = await updateTask(personalSpace(f.ownerId), t.id, f.ownerId, { status: 'done' })
+        const moved = await transferToProject(f.ownerId, t.id, f.proj)
+        const back = await transferToPersonal(f.proj.id, moved.id, { id: f.ownerId, canManage: true })
+        expect(back.updatedAt > done.task.updatedAt).toBe(true)
+        await expect(
+          updateTask(
+            personalSpace(f.ownerId),
+            t.id,
+            f.ownerId,
+            { status: 'todo' },
+            { expectUpdatedAt: done.task.updatedAt }
+          )
+        ).rejects.toMatchObject({ statusCode: 409 })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('a column rebalance counts as a write: an Undo holding an old position no longer applies', async () => {
       const a = await createTask(f.proj, f.ownerId, { title: 'Crowded A', status: 'backlog' })
       const b = await createTask(f.proj, f.ownerId, { title: 'Crowded B', status: 'backlog' })
@@ -130,6 +154,32 @@ describe('restore and bulk task changes (real Postgres)', () => {
       await expect(
         updateTask(f.proj.id, b.id, f.ownerId, { priority: 'none' }, { expectUpdatedAt: marked.task.updatedAt })
       ).rejects.toMatchObject({ statusCode: 409 })
+    })
+
+    it('a rebalance leaves a card already at its renumbered position alone (its Undo still applies)', async () => {
+      const first = await createTask(f.proj, f.ownerId, { title: 'In place', status: 'in_progress' })
+      const second = await createTask(f.proj, f.ownerId, { title: 'Crowded', status: 'in_progress' })
+      const mover = await createTask(f.proj, f.ownerId, { title: 'Mover', status: 'todo' })
+      // Only these two in the column (others from earlier tests moved out of in_progress are not here).
+      const others = (await listTasks(f.proj.id, f.ownerId, { status: ['in_progress'] })).filter(
+        (t) => ![first.id, second.id].includes(t.id)
+      )
+      for (const other of others) await updateTask(f.proj.id, other.id, f.ownerId, { status: 'review' })
+      await db.update(task).set({ position: 1024 }).where(eq(task.id, first.id))
+      const marked = await updateTask(f.proj.id, first.id, f.ownerId, { priority: 'low' })
+      await db
+        .update(task)
+        .set({ position: 1024 + 1e-9 })
+        .where(eq(task.id, second.id))
+      await moveTask(f.proj.id, mover.id, { status: 'in_progress', beforeId: first.id }, f.ownerId)
+      const undo = await updateTask(
+        f.proj.id,
+        first.id,
+        f.ownerId,
+        { priority: 'none' },
+        { expectUpdatedAt: marked.task.updatedAt }
+      )
+      expect(undo.task.priority).toBe('none')
     })
 
     it('equal positions list by number (a restore into a reused slot)', async () => {

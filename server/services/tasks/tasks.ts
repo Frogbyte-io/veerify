@@ -65,6 +65,7 @@ import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import {
   lockTaskSpaces,
+  nextWriteTime,
   personalSpace,
   spaceColumns,
   spaceWhere,
@@ -110,15 +111,6 @@ const POSITION_STEP = 1024
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Done personal tasks drop off the Personal board after this many days (projects set their own). */
 const PERSONAL_DONE_RETENTION_DAYS = 14
-
-/**
- * A task's write time for this write: now, but always after the row's previous one, so two writes in the same
- * millisecond (or a clock that stands still) still leave different `updatedAt` values. Undo's version check
- * (`expectUpdatedAt`) relies on every write that changes what an Undo would put back moving it.
- */
-function nextWriteTime(now: Date = new Date()): SQL<Date> {
-  return sql<Date>`greatest(${now.toISOString()}::timestamp, ${task.updatedAt} + interval '1 millisecond')`
-}
 
 /** 409 unless the row was last written at exactly `updatedAt` (an ISO timestamp from an earlier answer). */
 function assertUnchangedSince(row: TaskRow, updatedAt: string) {
@@ -631,9 +623,12 @@ export async function moveTaskDetailed(
     const positionAt = (index: number | null) => (index === null ? null : column[index]!.position)
     if (needsRebalance(positionAt(beforeIndex), positionAt(afterIndex))) {
       for (const [index, card] of column.entries()) {
-        card.position = (index + 1) * POSITION_STEP
-        // A renumbered card counts as written: an Undo holding its old position no longer applies.
-        await tx.update(task).set({ position: card.position, updatedAt: nextWriteTime() }).where(eq(task.id, card.id))
+        const position = (index + 1) * POSITION_STEP
+        // A card already there is left alone (its Undo still applies); a renumbered one counts as written, so an
+        // Undo holding its old position no longer applies.
+        if (card.position === position) continue
+        card.position = position
+        await tx.update(task).set({ position, updatedAt: nextWriteTime() }).where(eq(task.id, card.id))
       }
     }
 

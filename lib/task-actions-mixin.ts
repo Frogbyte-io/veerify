@@ -52,6 +52,9 @@ function focusedTaskId(): string | null {
   return holder?.dataset.taskId || null
 }
 
+/** A bulk chunk whose request got no usable answer: it may or may not have committed. */
+const UNKNOWN_OUTCOME = 'UNKNOWN_OUTCOME'
+
 const taskActionsMixin = {
   data() {
     return {
@@ -168,10 +171,16 @@ const taskActionsMixin = {
           })
           results.push(...((response?.data?.results || []) as BulkResult<Task>[]))
         } catch (err) {
+          // A refusal (4xx) changed nothing. Anything else (no answer, a server error) may have committed: its
+          // outcome is unknown, so nothing is rolled back and the list re-reads instead.
+          const status = apiErrorStatus(err) || 0
+          const refused = status >= 400 && status < 500
           const error = {
-            statusCode: apiErrorStatus(err) || 500,
-            code: 'REQUEST_FAILED',
-            message: apiErrorMessage(err, 'Could not change the tasks'),
+            statusCode: status,
+            code: refused ? 'REQUEST_FAILED' : UNKNOWN_OUTCOME,
+            message: refused
+              ? apiErrorMessage(err, 'Could not change the tasks')
+              : 'Could not confirm the change; showing the tasks as saved',
           }
           for (const item of chunk) results.push({ projectId: item.projectId, taskId: item.taskId, ok: false, error })
         }
@@ -241,11 +250,22 @@ const taskActionsMixin = {
         const outcome = bulkOutcome(results)
         const changed = outcome.ok.map((item) => item.task).filter(Boolean) as Task[]
         if (changed.length) this.taskActionsReplace(changed)
-        const failed = outcome.failed.map((item) => byId.get(item.taskId)).filter(Boolean) as Task[]
+        const unknown = new Set(
+          outcome.failed.filter((item) => item.code === UNKNOWN_OUTCOME).map((item) => item.taskId)
+        )
+        const failed = outcome.failed
+          .filter((item) => !unknown.has(item.taskId))
+          .map((item) => byId.get(item.taskId))
+          .filter(Boolean) as Task[]
         if (failed.length) {
           if (action === 'delete') this.taskActionsInsert(failed)
           else this.taskActionsReplace(failed)
           toast.error(outcome.message)
+        }
+        // Not known whether these changed: the refetch after this write shows what the server kept (no Undo).
+        if (unknown.size) {
+          this.taskRefreshWanted = true
+          if (!failed.length) toast.error(outcome.message)
         }
         const stamps = new Map<string, string>()
         for (const result of results) if (result.ok && result.updatedAt) stamps.set(result.taskId, result.updatedAt)
@@ -321,7 +341,7 @@ const taskActionsMixin = {
         const changed = outcome.ok.map((item) => item.task).filter(Boolean) as Task[]
         if (changed.length) this.taskActionsReplace(changed)
         if (outcome.failed.length) {
-          rollback(outcome.failed.map((item) => item.taskId))
+          rollback(outcome.failed.filter((item) => item.code !== UNKNOWN_OUTCOME).map((item) => item.taskId))
           const conflicts = outcome.failed.filter((item) => item.statusCode === 409).length
           toast.error(
             conflicts === outcome.failed.length

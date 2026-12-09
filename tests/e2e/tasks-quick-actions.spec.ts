@@ -112,19 +112,33 @@ test('ticking a card moves it to Done; Undo puts it back in its slot', async ({ 
   await expect.poll(() => columnKeys(page, 'todo')).toEqual([a.key, b.key, c.key])
 })
 
-test('a refused change is rolled back with an error', async ({ page }) => {
+test('a refused change is rolled back with an error; an unanswered one is re-read', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, { title: `Refused ${RUN}`, status: 'in_progress' })
   await page.goto('/tasks?layout=list', { waitUntil: 'domcontentloaded' })
   const row = page.getByTestId(`tasks-list-row-${task.key}`)
   await expect(row).toBeVisible({ timeout: PAGE_LOAD })
+  const check = row.getByTestId(`task-done-${task.key}`)
+
+  // Refused (4xx): nothing changed, so the row goes back at once.
   await page.route('**/api/tasks/bulk', (route) =>
-    route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"Boom"}}' })
+    route.fulfill({ status: 400, contentType: 'application/json', body: '{"error":{"message":"Boom"}}' })
   )
-  await page.getByTestId(`task-done-${task.key}`).click()
-  await expect(page.getByText('Could not change the tasks').or(page.getByText('Boom'))).toBeVisible()
-  await expect(page.getByTestId(`task-done-${task.key}`)).toHaveAttribute('aria-checked', 'false')
+  await check.click()
+  await expect(page.getByText('Boom').first()).toBeVisible()
+  await expect(check).toHaveAttribute('aria-checked', 'false')
   await expect(row).toContainText('In progress')
+  await page.unroute('**/api/tasks/bulk')
+
+  // No usable answer (the request may have landed): the list re-reads the task as saved.
+  await page.route('**/api/tasks/bulk', (route) => route.abort('connectionreset'))
+  const reread = page.waitForResponse(
+    (r) => r.url().includes(`/api/tasks/projects/${projectId}`) && r.request().method() === 'GET'
+  )
+  await check.click()
+  await expect(page.getByText('Could not confirm the change').first()).toBeVisible()
+  await reread
+  await expect(check).toHaveAttribute('aria-checked', 'false')
   await page.unroute('**/api/tasks/bulk')
   expect((await stored(page.request, task.id))?.status).toBe('in_progress')
 })

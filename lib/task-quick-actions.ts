@@ -122,14 +122,21 @@ export function effectiveUndoItems(items: readonly BulkItem[]): BulkItem[] {
 /** Splits per-item results into the tasks that changed and the ones that did not (with the first error message). */
 export function bulkOutcome<T>(results: readonly BulkResult<T>[]): {
   ok: { taskId: string; task: T | null }[]
-  failed: { taskId: string; statusCode: number; message: string }[]
+  failed: { taskId: string; statusCode: number; code: string; message: string }[]
   message: string
 } {
   const ok: { taskId: string; task: T | null }[] = []
-  const failed: { taskId: string; statusCode: number; message: string }[] = []
+  const failed: { taskId: string; statusCode: number; code: string; message: string }[] = []
   for (const result of results) {
     if (result.ok) ok.push({ taskId: result.taskId, task: result.task })
-    else failed.push({ taskId: result.taskId, statusCode: result.error.statusCode, message: result.error.message })
+    else {
+      failed.push({
+        taskId: result.taskId,
+        statusCode: result.error.statusCode,
+        code: result.error.code,
+        message: result.error.message,
+      })
+    }
   }
   const message = failed.length
     ? `${failed.length === 1 ? '1 task was' : `${failed.length} tasks were`} not changed: ${failed[0]!.message}`

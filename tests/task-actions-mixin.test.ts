@@ -56,25 +56,36 @@ describe('task actions mixin', () => {
     toast.error.mockClear()
   })
 
-  it('a failed second chunk keeps the first chunk committed, with Undo for it', async () => {
+  const firstChunkCommits = () =>
+    vi.fn().mockImplementationOnce(async (_url: string, options: { body: { items: { taskId: string }[] } }) => ({
+      data: {
+        results: options.body.items.map((item) => ({ ...item, ok: true, task: null, updatedAt: 'stamp' })),
+      },
+    }))
+
+  it('a refused second chunk keeps the first chunk committed, with Undo for it, and rolls back the rest', async () => {
     const tasks = Array.from({ length: 101 }, (_, n) => task(String(n)))
-    const fetch = vi
-      .fn()
-      .mockImplementationOnce(async (_url: string, options: { body: { items: { taskId: string }[] } }) => ({
-        data: {
-          results: options.body.items.map((item) => ({ ...item, ok: true, task: null, updatedAt: 'stamp' })),
-        },
-      }))
-      .mockRejectedValueOnce(Object.assign(new Error('offline'), { statusCode: 503 }))
+    const fetch = firstChunkCommits().mockRejectedValueOnce(
+      Object.assign(new Error('Bad'), { statusCode: 400, data: { error: { message: 'Bad request' } } })
+    )
     vi.stubGlobal('$fetch', fetch)
     const self = host(tasks)
     await self.runTaskBulk('delete', tasks)
     expect(fetch).toHaveBeenCalledTimes(2)
-    // The 100 deleted stay gone; the one in the failed request comes back.
+    // The 100 deleted stay gone; the one in the refused request comes back.
     expect(self.shown.map((item: Task) => item.id)).toEqual(['100'])
     expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('1 task was not changed'))
-    // Undo is offered for the 100 that were deleted.
     expect(toast).toHaveBeenCalledWith('100 tasks deleted', expect.objectContaining({ action: expect.anything() }))
+  })
+
+  it('a chunk with no usable answer is not rolled back: the list re-reads what the server kept', async () => {
+    const tasks = Array.from({ length: 101 }, (_, n) => task(String(n)))
+    vi.stubGlobal('$fetch', firstChunkCommits().mockRejectedValueOnce(new Error('network down')))
+    const self = host(tasks)
+    await self.runTaskBulk('delete', tasks)
+    expect(self.shown).toEqual([])
+    expect(self.taskActionsRefresh).toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Could not confirm'))
   })
 
   it('a refused restore removes only rows the Undo added, never one already shown', async () => {

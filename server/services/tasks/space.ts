@@ -75,6 +75,15 @@ export async function lockLiveTask(tx: Tx, ref: SpaceRef, taskId: string): Promi
   return row
 }
 
+/**
+ * A task's write time for this write: now, but always after the row's previous one, so two writes in the same
+ * millisecond (or a clock that stands still) still leave different `updatedAt` values. Undo's version check
+ * (`expectUpdatedAt`) relies on every write that changes what an Undo would put back moving it.
+ */
+export function nextWriteTime(now: Date = new Date()): SQL<Date> {
+  return sql<Date>`greatest(${now.toISOString()}::timestamp, ${task.updatedAt} + interval '1 millisecond')`
+}
+
 /** Join condition for a task's child rows: `taskId` belongs to a live task that is still in the space. */
 export function liveTaskIn(ref: SpaceRef, taskId: AnyColumn): SQL {
   return and(eq(task.id, taskId), spaceWhere(toSpace(ref)), isNull(task.deletedAt))!
