@@ -316,7 +316,7 @@
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="showMove" @update:open="!moving && (showMove = $event)">
+    <Dialog :open="showMove" @update:open="!moving && !$event && closeMoveDialogs()">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>Move {{ moveTarget?.key }}</DialogTitle>
@@ -346,6 +346,7 @@
           v-if="!moveProjectsLoading"
           :value="moveDestination"
           :class="selectClass"
+          :disabled="moving"
           aria-label="Move to"
           data-testid="task-move-destination"
           @change="chooseMoveDestination($event.target.value)"
@@ -386,7 +387,7 @@
           </p>
         </div>
         <DialogFooter>
-          <Button variant="outline" :disabled="moving" @click="showMove = false">Cancel</Button>
+          <Button variant="outline" :disabled="moving" @click="closeMoveDialogs">Cancel</Button>
           <Button :disabled="!canConfirmMove" data-testid="task-move-confirm" @click="moveTo(moveDestination)">
             <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
             {{ moveDestination === personalSpace ? 'Move to personal' : 'Move' }}
@@ -479,9 +480,12 @@ export default {
       movePreviewLoading: false,
       movePreviewError: '',
       movePreviewRequest: 0,
+      // Bumped each time the Move dialog opens or closes: answers for an earlier opening are dropped.
+      moveOpening: 0,
       moveProjects: [],
       moveProjectsLoading: false,
       moveProjectsError: '',
+      moveProjectsRequest: 0,
       moveProjectId: '',
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
@@ -1031,7 +1035,9 @@ export default {
       this.moving = false
       this.moveTarget = null
       this.movePreview = null
+      this.movePreviewLoading = false
       this.movePreviewRequest++
+      this.moveOpening++
     },
 
     async openMoveToProject() {
@@ -1043,27 +1049,29 @@ export default {
 
     /** Every project with Tasks on the caller can open, across workspaces (the list My tasks uses). */
     async loadMoveProjects() {
+      // Only the newest load writes: one from an earlier opening of the dialog must not clear a newer one's state.
+      const request = ++this.moveProjectsRequest
+      const current = () => request === this.moveProjectsRequest
       this.moveProjectsLoading = true
       this.moveProjectsError = ''
-      const epoch = this.taskEpoch
       try {
         // My tasks lists every project with Tasks on that the caller can open, across workspaces.
         const response = await $fetch('/api/tasks/mine', { query: { limit: 1 } })
-        if (epoch !== this.taskEpoch) return false
+        if (!current()) return false
         this.moveProjects = response.data.projects || []
         if (!this.moveProjects.some((option) => option.id === this.moveProjectId)) {
           this.moveProjectId = this.moveProjects[0]?.id || ''
         }
         return true
       } catch (err) {
-        if (epoch === this.taskEpoch) {
+        if (current()) {
           this.moveProjectsError = apiErrorMessage(err, 'Could not load your projects')
           // The personal task's dialog has no error slot of its own.
           if (this.showMoveToProject) toast.error(this.moveProjectsError)
         }
         return false
       } finally {
-        if (epoch === this.taskEpoch) this.moveProjectsLoading = false
+        if (current()) this.moveProjectsLoading = false
       }
     },
 
@@ -1080,9 +1088,9 @@ export default {
       this.movePreviewError = ''
       this.moveDestination = destination
       this.showMove = true
-      const epoch = this.taskEpoch
+      const opening = ++this.moveOpening
       const loaded = await this.loadMoveProjects()
-      if (epoch !== this.taskEpoch || !this.showMove) return
+      if (opening !== this.moveOpening) return
       this.pickDefaultMoveDestination(loaded)
     },
 
@@ -1101,9 +1109,9 @@ export default {
     },
 
     async retryMoveProjects() {
-      const epoch = this.taskEpoch
+      const opening = this.moveOpening
       const loaded = await this.loadMoveProjects()
-      if (epoch === this.taskEpoch && this.showMove) this.pickDefaultMoveDestination(loaded)
+      if (opening === this.moveOpening && this.showMove) this.pickDefaultMoveDestination(loaded)
     },
 
     chooseMoveDestination(destination) {
@@ -1165,6 +1173,7 @@ export default {
         if (apiErrorCode(err) === 'MOVE_PLAN_CHANGED' && this.showMove && this.moveDestination === to) {
           const plan = (err?.data?.data?.error ?? err?.data?.error)?.details?.plan
           this.movePreviewRequest++
+          this.movePreviewLoading = false
           this.movePreviewError = ''
           this.movePreview = plan || null
           if (!plan) this.loadMovePreview()

@@ -165,3 +165,64 @@ test('when the project list cannot load, the dialog says so, picks nothing and r
   await expect(page.getByTestId('task-move-keeps-all')).toBeVisible()
   await expect(page.getByTestId('task-move-confirm')).toBeEnabled()
 })
+
+test('if what the move drops changes after the preview, the dialog shows the new list and moves on the second confirm', async ({
+  page,
+}) => {
+  await login(page)
+  const api = (projectId: string, path = '') => `/api/tasks/projects/${projectId}${path}`
+  const name = `Ops ${RUN}`
+  const source = await post<{ id: string }>(page.request, api(projectA, '/labels'), { name })
+  const target = await post<{ id: string }>(page.request, api(projectB, '/labels'), { name: name.toLowerCase() })
+  const created = await post<{ id: string; key: string }>(page.request, api(projectA), {
+    title: `Changing plan ${RUN}`,
+    labelIds: [source.id],
+  })
+  await page.goto(`/tasks/${created.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-title')).toHaveValue(`Changing plan ${RUN}`, { timeout: PAGE_LOAD })
+  await page.getByTestId('task-move').click()
+  await expect(page.getByTestId('task-move-keeps-all')).toBeVisible()
+
+  // Someone deletes Beta's matching label while the dialog is open.
+  const removed = await page.request.delete(api(projectB, `/labels/${target.id}`))
+  expect(removed.ok(), await removed.text()).toBeTruthy()
+
+  await page.getByTestId('task-move-confirm').click()
+  const drops = page.getByTestId('task-move-drops')
+  await expect(drops).toContainText(`"${name}"`)
+  // Still on the old key: nothing moved yet.
+  await expect(page).toHaveURL(new RegExp(`/tasks/${created.key}`))
+  await expect(page.getByTestId('task-move-confirm')).toBeEnabled()
+  await page.getByTestId('task-move-confirm').click()
+  await expect(page).toHaveURL(new RegExp(`/tasks/[A-Z0-9]+-\\d+\\?.*project=${projectB}`), { timeout: PAGE_LOAD })
+  await expect(page.getByTestId('task-labels').getByTestId(`task-label-chip-${name}`)).toHaveCount(0)
+})
+
+test('a project list from an earlier opening of the dialog does not change a later choice', async ({ page }) => {
+  await login(page)
+  const created = await post<{ id: string; key: string }>(page.request, `/api/tasks/projects/${projectA}`, {
+    title: `Reopened ${RUN}`,
+  })
+  await page.goto(`/tasks/${created.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-title')).toHaveValue(`Reopened ${RUN}`, { timeout: PAGE_LOAD })
+  let calls = 0
+  let releaseFirst!: () => void
+  const firstHeld = new Promise<void>((resolve) => (releaseFirst = resolve))
+  await page.route('**/api/tasks/mine**', async (route) => {
+    calls += 1
+    if (calls === 1) await firstHeld
+    await route.continue()
+  })
+  await page.getByTestId('task-move').click()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('task-move').click()
+  const destination = page.getByTestId('task-move-destination')
+  await expect(destination).toHaveValue(projectB)
+  await destination.selectOption('personal')
+  releaseFirst()
+  await expect.poll(() => calls).toBeGreaterThanOrEqual(2)
+  // Let the first answer land, then check it changed nothing.
+  await page.waitForResponse((response) => response.url().includes('/api/tasks/mine')).catch(() => undefined)
+  await expect(destination).toHaveValue('personal')
+  await expect(page.getByTestId('task-move-personal-warning')).toBeVisible()
+})
