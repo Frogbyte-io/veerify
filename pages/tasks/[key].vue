@@ -988,11 +988,11 @@ export default {
         const queued = this.detachedQueues[epoch]?.[field]
         if (queued === undefined) return
         this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
-        await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body: { [field]: queued }, signal })
-        ).catch((err) => {
-          toast.error(apiErrorMessage(err, `Could not save ${key}`))
-        })
+        await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { [field]: queued }, signal })).catch(
+          (err) => {
+            toast.error(apiErrorMessage(err, `Could not save ${key}`))
+          }
+        )
         return
       }
       const next = finishFieldSave(this.fieldSaves[field])
