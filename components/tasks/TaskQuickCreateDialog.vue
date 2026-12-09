@@ -90,6 +90,30 @@
             </select>
           </label>
 
+          <div v-if="shownLabels && !isPersonal" class="space-y-1">
+            <p class="text-xs text-muted-foreground">Labels</p>
+            <div class="flex flex-wrap items-center gap-1.5" data-testid="task-create-labels">
+              <TaskLabelChip
+                v-for="label in chosenLabels"
+                :key="label.id"
+                :label="label"
+                removable
+                :disabled="saving"
+                @remove="labelIds = labelIds.filter((id) => id !== label.id)"
+              />
+              <TaskLabelPicker
+                :labels="shownLabels"
+                :selected="labelIds"
+                :api="`/api/tasks/projects/${destination}`"
+                testid="task-create-label-picker"
+                :disabled="saving"
+                @change="labelIds = $event"
+                @created="$emit('label-created', $event)"
+                @creating="labelCreating = $event"
+              />
+            </div>
+          </div>
+
           <div v-if="shownMembers.length && !isPersonal" class="space-y-1">
             <p class="text-xs text-muted-foreground">Assignees</p>
             <div class="flex flex-wrap gap-1.5">
@@ -112,11 +136,29 @@
             </div>
           </div>
 
+          <div v-if="githubConnections.length && !isPersonal" class="space-y-2" data-testid="task-create-github">
+            <label class="flex items-center gap-2 text-sm">
+              <input v-model="createIssue" type="checkbox" data-testid="task-create-github-issue" />
+              Also create GitHub issue
+            </label>
+            <select
+              v-if="createIssue && githubConnections.length > 1"
+              v-model="githubConnectionId"
+              :class="selectClass"
+              aria-label="Repository"
+              data-testid="task-create-github-repo"
+            >
+              <option v-for="item in githubConnections" :key="item.id" :value="item.id">
+                {{ item.repoFullName }}
+              </option>
+            </select>
+          </div>
+
           <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
-            <Button type="submit" :disabled="!title.trim() || saving" data-testid="task-create-submit">
+            <Button type="submit" :disabled="!title.trim() || saving || labelCreating" data-testid="task-create-submit">
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
@@ -129,7 +171,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorCode, apiErrorMessage } from '~/lib/api-error'
 import {
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -139,18 +181,21 @@ import {
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
 import { markTasksPresent } from '~/lib/tasks-presence'
+import { loadGithubConnections, rememberGithubConnection, usableGithubConnections } from '~/lib/task-github'
 import { rememberCreateProject, taskCreateChoices } from '~/lib/task-create-target'
 
 const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
- * Quick-create: title, type, priority, status, due date, repeat, epic and assignees, then POST to the project's tasks, or to the
- * caller's personal tasks when "Personal" is picked (or `projectId` is `personal`).
+ * Quick-create: title, type, priority, status, due date, repeat, epic, labels and assignees, then POST to the
+ * project's tasks, or to the caller's personal tasks when "Personal" is picked (or `projectId` is `personal`). "Also
+ * create GitHub issue" (07B) asks for an issue in one of the project's connected repositories right after.
  *
- * With `projectChoices` the dialog has a Project field: `projectId` is only the first pick. `members` and `epics`
- * belong to `listsProjectId` (default `projectId`); for any other project the dialog loads that project's epics and
- * assignable people itself, and drops an epic or assignees the newly picked project does not have.
+ * With `projectChoices` the dialog has a Project field: `projectId` is only the first pick. `members`, `epics` and
+ * `labels` belong to `listsProjectId` (default `projectId`); for any other project the dialog loads that project's
+ * epics, assignable people and labels itself, and drops choices the newly picked project does not have. The GitHub
+ * repositories always follow the picked project.
  */
 export default {
   name: 'TaskQuickCreateDialog',
@@ -160,6 +205,10 @@ export default {
     members: { type: Array, default: () => [] },
     defaultStatus: { type: String, default: 'backlog' },
     epics: { type: Array, default: () => [] },
+    /** The project's labels; null hides the Labels field (pages that do not load them). */
+    labels: { type: Array, default: null },
+    /** Labels a new task starts with (e.g. the board's label filter). */
+    defaultLabelIds: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
@@ -173,10 +222,10 @@ export default {
     inboxConversationId: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
-    /** The project `members` and `epics` belong to; null means `projectId`, '' means none. */
+    /** The project `members`, `epics` and `labels` belong to; null means `projectId`, '' means none. */
     listsProjectId: { type: String, default: null },
   },
-  emits: ['update:open', 'created'],
+  emits: ['update:open', 'created', 'label-created'],
   data() {
     return {
       title: '',
@@ -184,18 +233,26 @@ export default {
       priority: 'none',
       status: this.defaultStatus,
       assigneeIds: [],
+      labelIds: [],
+      // A label is being created from the picker: the task waits for it.
+      labelCreating: false,
       epicId: '',
       dueDate: '',
       repeat: '',
       destination: this.projectId,
-      // Epics and assignable people of a picked project other than `listsProjectId`.
+      // Epics, assignable people and labels of a picked project other than `listsProjectId`.
       loadedEpics: [],
       loadedMembers: [],
+      loadedLabels: [],
       listsFor: '',
       listsRequest: 0,
       listsError: '',
+      githubRequest: 0,
       saving: false,
       error: null,
+      githubConnections: [],
+      githubConnectionId: '',
+      createIssue: false,
       selectClass: SELECT_CLASS,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
@@ -231,8 +288,23 @@ export default {
       if (this.isPersonal) return []
       return this.usesPropLists ? this.members : this.listsFor === this.destination ? this.loadedMembers : []
     },
+    /** The picked project's labels; null hides the field (a page that does not load them, or still loading). */
+    shownLabels() {
+      if (this.isPersonal) return null
+      if (this.usesPropLists) return this.labels
+      return this.listsFor === this.destination ? this.loadedLabels : null
+    },
+    chosenLabels() {
+      return (this.shownLabels || []).filter((label) => this.labelIds.includes(label.id))
+    },
   },
   watch: {
+    // A label deleted meanwhile (the list refreshes on tasks.changed) leaves the selection instead of failing the create.
+    shownLabels(list) {
+      if (!list) return
+      const known = new Set(list.map((label) => label.id))
+      if (this.labelIds.some((id) => !known.has(id))) this.labelIds = this.labelIds.filter((id) => known.has(id))
+    },
     destination(value, previous) {
       if (previous !== undefined && value !== previous) this.onProjectChanged()
       const offered = this.personalTitle.slice(0, 300)
@@ -243,6 +315,7 @@ export default {
     open(value) {
       if (!value) {
         this.listsRequest++
+        this.githubRequest++
         return
       }
       this.destination = this.projectId
@@ -251,33 +324,48 @@ export default {
       this.priority = 'none'
       this.status = this.defaultStatus
       this.assigneeIds = []
+      // Default labels and epic belong to the page's own project.
+      this.labelIds = this.usesPropLists ? [...this.defaultLabelIds] : []
+      this.labelCreating = false
       this.dueDate = ''
       this.repeat = ''
       this.epicId =
         this.usesPropLists && this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
       this.error = null
+      this.createIssue = false
+      this.loadGithub()
       this.loadLists()
       this.$nextTick(() => this.$refs.title?.$el?.focus?.())
     },
   },
   methods: {
-    /** The dialog stays open while a create is in flight, so its result always lands in this dialog. */
-    onOpenChange(value) {
-      if (!value && this.saving) return
-      this.$emit('update:open', value)
+    /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
+    async loadGithub() {
+      const projectId = this.destination
+      const request = ++this.githubRequest
+      this.githubConnections = []
+      if (!projectId || projectId === 'personal') return
+      const usable = usableGithubConnections(await loadGithubConnections(projectId))
+      if (request !== this.githubRequest || projectId !== this.destination) return
+      this.githubConnections = usable
+      this.githubConnectionId = rememberGithubConnection(projectId, usable)
     },
-    /** Another project was picked: its own epics and people load, and choices it does not have are dropped. */
+    /** Another project was picked: its own lists and repositories load, and choices it does not have are dropped. */
     onProjectChanged() {
+      this.createIssue = false
+      this.loadGithub()
       this.loadLists()
       this.dropMissingChoices()
     },
     dropMissingChoices() {
       if (this.isPersonal) return
       // Lists still loading: dropped once they arrive (loadLists calls this again).
-      if (!this.usesPropLists && this.listsFor !== this.destination) return
+      if (!this.listsReady) return
       if (this.epicId && !this.shownEpics.some((epic) => epic.id === this.epicId)) this.epicId = ''
       const people = new Set(this.shownMembers.map((person) => person.userId))
       this.assigneeIds = this.assigneeIds.filter((id) => people.has(id))
+      const labels = new Set((this.shownLabels || []).map((label) => label.id))
+      this.labelIds = this.labelIds.filter((id) => labels.has(id))
     },
     async loadLists(force = false) {
       const projectId = this.destination
@@ -289,21 +377,45 @@ export default {
       this.listsFor = ''
       try {
         const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
-        const [epics, people] = await Promise.all([$fetch(`${base}/epics`), $fetch(`${base}/assignees`)])
+        const [epics, people, labels] = await Promise.all([
+          $fetch(`${base}/epics`),
+          $fetch(`${base}/assignees`),
+          $fetch(`${base}/labels`),
+        ])
         if (request !== this.listsRequest || this.destination !== projectId) return
         this.loadedEpics = epics?.data || []
         this.loadedMembers = people?.data || []
+        this.loadedLabels = labels?.data || []
         this.listsFor = projectId
         this.dropMissingChoices()
       } catch (err) {
         if (request !== this.listsRequest || this.destination !== projectId) return
         this.loadedEpics = []
         this.loadedMembers = []
+        this.loadedLabels = []
         // Without the lists nothing project-specific is sent.
         this.epicId = ''
         this.assigneeIds = []
-        this.listsError = apiErrorMessage(err, 'Could not load the project’s epics and people.')
+        this.labelIds = []
+        this.listsError = apiErrorMessage(err, 'Could not load the project’s epics, people and labels.')
       }
+    },
+    /** The task exists; its issue is asked for separately, so a refusal there never loses the task. */
+    async requestIssue(task, destination, connectionId) {
+      try {
+        await $fetch(`/api/tasks/projects/${destination}/${task.id}/github/issue`, {
+          method: 'POST',
+          body: { connectionId },
+        })
+        rememberGithubConnection(destination, this.githubConnections, connectionId)
+      } catch (err) {
+        toast.error(apiErrorMessage(err, `${task.key} was created, but its GitHub issue was not`))
+      }
+    },
+    /** The dialog stays open while a create is in flight, so its result always lands in this dialog. */
+    onOpenChange(value) {
+      if (!value && this.saving) return
+      this.$emit('update:open', value)
     },
     toggleAssignee(userId) {
       this.assigneeIds = this.assigneeIds.includes(userId)
@@ -311,12 +423,15 @@ export default {
         : [...this.assigneeIds, userId]
     },
     async submit() {
-      if (!this.title.trim() || this.saving) return
+      if (!this.title.trim() || this.saving || this.labelCreating) return
       this.saving = true
       this.error = null
+      // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
+      const destination = this.destination
+      const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
       try {
-        // Personal tasks have no assignees or epic.
-        const response = await $fetch(`/api/tasks/projects/${this.destination}`, {
+        // Personal tasks have no assignees, labels or epic.
+        const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',
           body: {
             title: this.title.trim(),
@@ -328,19 +443,33 @@ export default {
             ...(this.inboxConversationId ? { inboxConversationId: this.inboxConversationId } : {}),
             // Only choices of the picked project (its lists may still be loading after a switch).
             ...(this.isPersonal || !this.listsReady ? {} : { assigneeIds: this.assigneeIds }),
+            ...(this.isPersonal || !this.listsReady || !this.labelIds.length ? {} : { labelIds: this.labelIds }),
             ...(this.epicId && !this.isPersonal && this.listsReady ? { epicId: this.epicId } : {}),
           },
         })
         toast.success(`Created ${response.data.key}`)
+        if (issueConnectionId) await this.requestIssue(response.data, destination, issueConnectionId)
         // A first personal task makes My tasks and Personal tasks worth showing in the sidebar.
         if (this.isPersonal) markTasksPresent()
-        else if (this.projectOptions.length) rememberCreateProject(this.destination)
+        else if (this.projectOptions.length) rememberCreateProject(destination)
         this.$emit('created', response.data)
         this.$emit('update:open', false)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not create the task')
+        if (apiErrorCode(err) === 'UNKNOWN_LABEL') await this.pruneDeletedLabels()
       } finally {
         this.saving = false
+      }
+    },
+    /** A label was deleted meanwhile: drop it from the selection (the rest of the draft stays) so a retry works. */
+    async pruneDeletedLabels() {
+      try {
+        const response = await $fetch(`/api/tasks/projects/${this.destination}/labels`)
+        const known = new Set((response.data || []).map((label) => label.id))
+        this.labelIds = this.labelIds.filter((id) => known.has(id))
+        this.error = 'A label was deleted meanwhile and has been removed. Create the task again.'
+      } catch {
+        // Keep the error shown; the user can remove the label by hand.
       }
     },
   },

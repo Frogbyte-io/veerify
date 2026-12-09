@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { isModuleEnabled } from '~/lib/modules'
-import { and, asc, count, eq, isNull, max, or, type SQL } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, max, or, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { taskView, type TaskViewRow } from '~/server/database/schema/tasks'
-import { parseViewConfig, type TaskViewConfig, type TaskViewScope, type TaskViewVisibility } from '~/lib/task-views'
+import { taskLabel, taskView, type TaskViewRow } from '~/server/database/schema/tasks'
+import {
+  parseViewConfig,
+  splitViewSet,
+  type TaskViewConfig,
+  type TaskViewScope,
+  type TaskViewVisibility,
+} from '~/lib/task-views'
 import {
   getOrganizationRole,
   getProjectById,
@@ -14,6 +20,7 @@ import {
   type ProjectRow,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import type { Tx } from './counter'
 
 /** Views one owner may keep in one tab set (a project's Tasks page, All projects or My tasks of a workspace). */
 export const TASK_VIEWS_PER_OWNER = 50
@@ -40,6 +47,27 @@ export type TaskViewTarget = { project: ProjectRow } | { organizationId: string;
 
 export type TaskViewInput = { name: string; visibility: TaskViewVisibility; config: unknown }
 export type TaskViewPatch = Partial<TaskViewInput>
+
+/**
+ * A project view's config as stored: `parseViewConfig`, then its `labels` filter keeps only labels the project still
+ * has (a deleted label drops out the next time the view is saved; reads ignore it meanwhile).
+ */
+async function storedConfig(
+  scope: TaskViewScope,
+  projectId: string | null,
+  raw: unknown,
+  executor: Tx | typeof db = db
+): Promise<TaskViewConfig> {
+  const config = parseViewConfig(scope, raw)
+  const ids = splitViewSet(config.filters.labels)
+  if (scope !== 'project' || !projectId || !ids.length || ids[0] === 'none') return config
+  const known = await executor
+    .select({ id: taskLabel.id })
+    .from(taskLabel)
+    .where(and(eq(taskLabel.projectId, projectId), inArray(taskLabel.id, ids)))
+  const keep = new Set(known.map((row) => row.id))
+  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
+}
 
 function viewNotFound(): never {
   throw createError({
@@ -168,7 +196,7 @@ export async function createTaskView(
       ownerUserId: userId,
       visibility: input.visibility,
       name: input.name,
-      config: parseViewConfig(tab.scope, input.config),
+      config: await storedConfig(tab.scope, tab.projectId, input.config),
       position: (last?.position ?? 0) + 1,
       createdAt: now,
       updatedAt: now,
@@ -211,9 +239,27 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
   const values: Partial<typeof taskView.$inferInsert> = { updatedAt: new Date() }
   if (patch.name !== undefined) values.name = patch.name
   if (patch.visibility !== undefined) values.visibility = patch.visibility
-  if (patch.config !== undefined) values.config = parseViewConfig(found.row.scope as TaskViewScope, patch.config)
-  const [row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
-  if (!row) viewNotFound()
+  const scope = found.row.scope as TaskViewScope
+  const row = await db.transaction(async (tx) => {
+    // Every save stores a canonical config: a rename or re-share also drops labels deleted since. Without a new
+    // config, the stored one is read under a row lock, so a concurrent config save is never written back over.
+    const [locked] = await tx
+      .select({ config: taskView.config })
+      .from(taskView)
+      .where(authorizedRowWhere(found.row, userId))
+      .for('update')
+    if (!locked) viewNotFound()
+    values.config = await storedConfig(
+      scope,
+      found.row.projectId,
+      patch.config !== undefined ? patch.config : locked.config,
+      // The transaction's own connection: a second one while holding the row lock could starve the pool.
+      tx
+    )
+    const [updated] = await tx.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
+    if (!updated) viewNotFound()
+    return updated
+  })
   // Re-shared as private by an admin: it is the owner's alone from now on.
   const organizationRole = await getOrganizationRole(row.organizationId, userId)
   return toDto(row, found.ownerName, canEditView(row, userId, organizationRole))

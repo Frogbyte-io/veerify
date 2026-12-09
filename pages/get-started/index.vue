@@ -64,6 +64,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'Get started' })
+  },
   async mounted() {
     await this.checkAuth()
   },

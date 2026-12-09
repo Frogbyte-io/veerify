@@ -18,6 +18,8 @@ describe('defaultViewState', () => {
       priority: '',
       epic: '',
       due: '',
+      labels: '',
+      group: 'none',
       scale: 'week',
       lanes: 'epic',
     })
@@ -57,7 +59,7 @@ describe('parseViewConfig', () => {
     ).toEqual({
       layout: 'board',
       grouping: 'none',
-      filters: { assignee: 'me', type: '', priority: '', epic: 'e1', due: '' },
+      filters: { assignee: 'me', type: '', priority: '', epic: 'e1', due: '', labels: '' },
       properties: ['key'],
       timeline: { scale: 'week', lanes: 'assignee' },
     })
@@ -105,6 +107,8 @@ describe('parseViewConfig', () => {
       priority: 'high',
       epic: 'none',
       due: 'today',
+      labels: 'a,b',
+      group: 'label',
       scale: 'month',
       lanes: 'assignee',
     }
@@ -132,6 +136,8 @@ describe('applyViewQuery', () => {
     priority: '',
     epic: '',
     due: '',
+    labels: '',
+    group: 'none',
     scale: 'week',
     lanes: 'epic',
   }
@@ -169,6 +175,8 @@ describe('changedViewKeys and viewQuery', () => {
     priority: '',
     epic: '',
     due: '',
+    labels: '',
+    group: 'none',
     scale: 'week',
     lanes: 'epic',
   }
@@ -192,5 +200,53 @@ describe('changedViewKeys and viewQuery', () => {
   it('omits the view key on the default tab', () => {
     const defaults = defaultViewState('mine')
     expect(viewQuery('mine', { ...defaults, group: 'status' }, defaults, null)).toEqual({ group: 'status' })
+  })
+})
+
+describe('labels filter and group by label (project scope)', () => {
+  const base = defaultViewState('project')
+
+  it('canonicalises a label set: trimmed, unique, sorted; none only alone', () => {
+    expect(applyViewQuery('project', base, { labels: 'b, a,a' }).labels).toBe('a,b')
+    expect(applyViewQuery('project', base, { labels: 'none' }).labels).toBe('none')
+    // Invalid values keep the base.
+    expect(applyViewQuery('project', { ...base, labels: 'x' }, { labels: 'none,a' }).labels).toBe('x')
+    const many = Array.from({ length: 21 }, (_, i) => `l${i}`).join(',')
+    expect(applyViewQuery('project', base, { labels: many }).labels).toBe('')
+    const twenty = Array.from({ length: 20 }, (_, i) => `l${String(i).padStart(2, '0')}`)
+    expect(applyViewQuery('project', base, { labels: twenty.join(',') }).labels).toBe(twenty.join(','))
+  })
+
+  it('the same set is the same config and the same URL', () => {
+    const one = viewConfigFromState('project', { ...base, labels: 'b,a' })
+    const two = viewConfigFromState('project', { ...base, labels: 'a,b,b' })
+    expect(one).toEqual(two)
+    expect(one.filters.labels).toBe('a,b')
+    const view = viewStateFromConfig('project', one)
+    expect(viewQuery('project', applyViewQuery('project', view, { labels: 'b,a' }), view, 'v1')).toEqual({ view: 'v1' })
+  })
+
+  it("'' in the URL clears the view's label filter", () => {
+    const view = { ...base, labels: 'a' }
+    expect(applyViewQuery('project', view, { labels: '' }).labels).toBe('')
+    expect(viewQuery('project', { ...view, labels: '' }, view, 'v1')).toEqual({ view: 'v1', labels: '' })
+  })
+
+  it('stores group by label as the grouping; unknown groupings take none', () => {
+    expect(viewConfigFromState('project', { ...base, layout: 'list', group: 'label' }).grouping).toBe('label')
+    expect(parseViewConfig('project', { grouping: 'label' }).grouping).toBe('label')
+    expect(parseViewConfig('project', { grouping: 'status' }).grouping).toBe('none')
+    expect(parseViewConfig('mine', { grouping: 'label' }).grouping).toBe('project')
+    expect(parseViewConfig('all', { filters: { labels: 'a' } }).filters).not.toHaveProperty('labels')
+  })
+
+  it('loads a saved view without labels or group unchanged', () => {
+    const old = { layout: 'list', grouping: 'none', filters: { type: 'bug' }, properties: [], timeline: {} }
+    expect(viewStateFromConfig('project', old)).toMatchObject({
+      layout: 'list',
+      type: 'bug',
+      labels: '',
+      group: 'none',
+    })
   })
 })

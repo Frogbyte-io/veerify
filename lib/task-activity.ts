@@ -18,6 +18,11 @@ export const TASK_ACTIVITY_KINDS = [
   'moved_to_project',
   'moved_to_personal',
   'inbox_unlinked',
+  'labels_changed',
+  'github_issue_deleted',
+  'github_issue_transferred',
+  'github_issue_requested',
+  'github_conflict_resolved',
   'deleted',
   'restored',
 ] as const
@@ -107,6 +112,18 @@ function label(labels: Record<string, string>, value: unknown): string {
   return labels[String(value)] ?? String(value)
 }
 
+function names(value: unknown): string {
+  const list = (Array.isArray(value) ? value : []).map((item) => `"${String(item)}"`)
+  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
+}
+
+/** `, dropping the label "a"` / `, dropping the labels "a" and "b"`, or nothing. */
+function droppedText(value: unknown): string {
+  const dropped = names(value)
+  if (!dropped) return ''
+  return `, dropping the ${Array.isArray(value) && value.length > 1 ? 'labels' : 'label'} ${dropped}`
+}
+
 function people(ids: unknown, name: (userId: string) => string): string {
   const list = (Array.isArray(ids) ? ids : []).map((id) => name(String(id)))
   return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
@@ -117,6 +134,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
   const { from, to, title } = entry.data
   switch (entry.kind) {
     case 'created':
+      if (entry.data.source === 'github' && entry.data.issue) return `imported it from ${String(entry.data.issue)}`
       return from ? `created it as the next occurrence of ${String(from)}` : 'created the task'
     case 'status_changed':
       return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`
@@ -147,12 +165,37 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `unlinked feedback "${String(title ?? '')}"`
     case 'comment_deleted':
       return 'deleted a comment'
-    case 'moved_to_project':
-      return `moved it to ${String(to)}`
-    case 'moved_to_personal':
-      return `moved it to personal tasks as ${String(to)}`
+    case 'moved_to_project': {
+      return `moved it to ${String(to)}${droppedText(entry.data.droppedLabels)}`
+    }
+    case 'moved_to_personal': {
+      return `moved it to personal tasks as ${String(to)}${droppedText(entry.data.droppedLabels)}`
+    }
+    case 'labels_changed': {
+      const added = names(entry.data.added)
+      const removed = names(entry.data.removed)
+      const count = (value: unknown) => (Array.isArray(value) ? value.length : 0)
+      return [
+        added && `added the ${count(entry.data.added) > 1 ? 'labels' : 'label'} ${added}`,
+        removed && `removed the ${count(entry.data.removed) > 1 ? 'labels' : 'label'} ${removed}`,
+      ]
+        .filter(Boolean)
+        .join(' and ')
+    }
     case 'inbox_unlinked':
       return 'unlinked its Inbox conversation when it moved into this project'
+    case 'github_issue_deleted':
+      return `deleted the GitHub issue ${String(entry.data.issue ?? '')}`.trim()
+    case 'github_issue_transferred':
+      // A broken transfer may not know where the issue went.
+      if (!to) return 'moved the GitHub issue to a repository this project is not connected to'
+      return entry.data.broken
+        ? `moved the GitHub issue to ${String(to)}, a repository this project is not connected to`
+        : `moved the GitHub issue to ${String(to)}`
+    case 'github_issue_requested':
+      return `requested a GitHub issue in ${String(entry.data.repo ?? '')}`.trim()
+    case 'github_conflict_resolved':
+      return 'resolved a GitHub sync conflict'
     case 'deleted':
       return 'deleted the task'
     case 'restored':

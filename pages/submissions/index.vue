@@ -148,6 +148,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'My submissions' })
+  },
   async mounted() {
     await this.loadSubmissions()
   },

@@ -96,10 +96,11 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   await login(page)
 
   // Tasks settings only shows the status and links to Workspace settings → GitHub.
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('task-github-status-text')).toContainText(`GitHub connected: ${ACCOUNT}`, {
-    timeout: 90_000,
-  })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
+  // Other GitHub specs may have their own installation in the seeded workspace at the same time (two workers): only
+  // this spec's account is checked, wherever it is in the list.
+  await expect(page.getByTestId('task-github-status-text')).toContainText('GitHub connected:', { timeout: 90_000 })
+  await expect(page.getByTestId('task-github-status-text')).toContainText(ACCOUNT)
   // The card lists the workspace it shows (by id), not whatever the session's active workspace is.
   const listRequest = page.waitForRequest((request) => request.url().includes('/api/workspace/github?'))
   await page.getByTestId('task-github-manage').click()
@@ -230,7 +231,7 @@ test('a workspace member sees the GitHub status in Tasks settings but cannot man
     const list = await page.request.get(`/api/workspace/github?organizationId=${encodeURIComponent(organizationId)}`)
     expect(list.status()).toBe(403)
 
-    await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+    await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('task-github-status-text')).toContainText(`${ACCOUNT}-two`, { timeout: 90_000 })
 
     await page.goto('/workspace', { waitUntil: 'domcontentloaded' })
@@ -263,7 +264,12 @@ test('the webhook route checks signatures and acknowledges deliveries', async ({
   const ping = await post('ping', sign(body))
   expect(ping.status(), await ping.text()).toBe(200)
   expect((await ping.json()).data.result).toBe('processed')
+  // Issues are handled since Stage 07 (this one names no installation Veerify knows, so it changes nothing).
   const issue = await post('issues', sign(body))
-  expect(issue.status()).toBe(202)
-  expect((await issue.json()).data.result).toBe('ignored')
+  expect(issue.status(), await issue.text()).toBe(200)
+  expect((await issue.json()).data.result).toBe('processed')
+  // An event Veerify does not handle is acknowledged and not stored.
+  const ignored = await post('pull_request', sign(body))
+  expect(ignored.status()).toBe(202)
+  expect((await ignored.json()).data.result).toBe('ignored')
 })

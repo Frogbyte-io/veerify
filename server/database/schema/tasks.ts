@@ -72,6 +72,14 @@ export const taskPersonalCounter = pgTable('task_personal_counter', {
   nextNumber: integer('next_number').notNull().default(1),
 })
 
+/** A task field synced with GitHub (`server/services/github/merge.ts`). */
+export type TaskSyncField = 'title' | 'description' | 'assignees' | 'type' | 'priority' | 'open'
+
+/** `task.conflict`: per field, both sides' values (in GitHub form) and when the conflict was seen. */
+export type TaskConflict = {
+  fields: Partial<Record<TaskSyncField, { veerify: unknown; github: unknown; detectedAt: string }>>
+}
+
 /**
  * A task lives in a project (`projectId`) or in its owner's personal space (`ownerUserId`), never both.
  * Personal tasks are private to their owner, including from workspace owners and admins.
@@ -103,6 +111,8 @@ export const task = pgTable(
     previousTaskId: text('previous_task_id').references((): AnyPgColumn => task.id, { onDelete: 'set null' }),
     // The Inbox conversation the task was created from.
     inboxConversationId: text('inbox_conversation_id').references(() => conversation.id, { onDelete: 'set null' }),
+    // Fields where the task and its GitHub issue changed differently since the last sync (Stage 07); null when clean.
+    conflict: jsonb('conflict').$type<TaskConflict | null>(),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -151,6 +161,55 @@ export const taskAssignee = pgTable(
   (table) => ({
     pk: primaryKey({ columns: [table.taskId, table.userId] }),
     userIdx: index('task_assignee_user_idx').on(table.userId),
+  })
+)
+
+/**
+ * A project's task labels (Stage 08A): a name, unique in the project ignoring case, and a `#rrggbb` colour. Members
+ * create them from the picker; project admins rename, recolour and delete them (`server/services/tasks/labels.ts`).
+ * Personal tasks carry no labels.
+ */
+export const taskLabel = pgTable(
+  'task_label',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectNameIdx: uniqueIndex('task_label_project_name_idx').on(table.projectId, sql`lower(${table.name})`),
+    colorCheck: check('task_label_color_check', sql`${table.color} ~ '^#[0-9a-f]{6}$'`),
+    nameCheck: check('task_label_name_check', sql`char_length(${table.name}) between 1 and 50`),
+  })
+)
+
+/** A label on a task. The task and the label are always of the same project (checked under the task space lock). */
+export const taskLabelAssignment = pgTable(
+  'task_label_assignment',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    labelId: text('label_id')
+      .notNull()
+      .references(() => taskLabel.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.labelId] }),
+    labelIdx: index('task_label_assignment_label_idx').on(table.labelId),
   })
 )
 
@@ -432,5 +491,6 @@ export type EpicRow = typeof epic.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
+export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect

@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-4" data-testid="task-groups">
     <Card v-for="group in groups" :key="group.id" :data-testid="`task-group-${group.id}`">
-      <CardContent class="p-0">
+      <CardContent class="overflow-x-auto p-0">
         <div class="flex items-center justify-between border-b px-4 py-2">
           <h3 class="text-sm font-semibold">{{ group.label }}</h3>
           <Badge variant="secondary" class="font-mono">{{ group.tasks.length }}</Badge>
@@ -36,6 +36,9 @@
               :data-testid="`task-row-link-${task.key}`"
               >{{ task.title }}</NuxtLink
             >
+            <span v-if="showLabels && task.labels?.length" class="hidden shrink-0 flex-wrap gap-1 sm:flex">
+              <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
+            </span>
             <span v-if="showProject" class="hidden shrink-0 whitespace-nowrap text-muted-foreground sm:inline">
               {{ projectLabel(task) }}
             </span>
@@ -69,6 +72,8 @@ export default {
     quickDone: { type: Boolean, default: false },
     selectMode: { type: Boolean, default: false },
     selectedIds: { type: Array, default: () => [] },
+    // Each row's label chips (the project list grouped by label).
+    showLabels: { type: Boolean, default: false },
   },
   emits: ['toggle-done', 'select'],
   methods: {

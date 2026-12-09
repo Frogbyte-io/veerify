@@ -1,6 +1,7 @@
 import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
+import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
 import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
 import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
@@ -9,6 +10,12 @@ const assigneeIds = z
   .array(z.string().min(1))
   .max(20)
   .refine((ids) => new Set(ids).size === ids.length, 'Assignees must be unique')
+
+/** The full set of a task's labels (ids of labels of its project; the service checks them). */
+const labelIds = z
+  .array(z.string().min(1).max(100))
+  .max(LABELS_PER_TASK, `A task can have up to ${LABELS_PER_TASK} labels`)
+  .refine((ids) => new Set(ids).size === ids.length, 'Labels must be unique')
 
 /** A calendar date `YYYY-MM-DD` that exists. */
 const calendarDate = z
@@ -36,6 +43,7 @@ const taskFields = {
   status: z.enum(TASK_STATUSES),
   priority: z.enum(TASK_PRIORITIES),
   assigneeIds,
+  labelIds,
   epicId: z.string().min(1).nullable(),
   startDate: calendarDate.nullable(),
   dueDate: calendarDate.nullable(),
@@ -51,6 +59,26 @@ function datesInOrder(value: { startDate?: string | null; dueDate?: string | nul
   }
 }
 
+/** Labels by delta: added to / removed from the set as it is when the write runs (not with `labelIds`). */
+const labelDelta = {
+  addLabelIds: labelIds.optional(),
+  removeLabelIds: labelIds.optional(),
+}
+
+function labelsOneWay(
+  value: { labelIds?: unknown; addLabelIds?: unknown; removeLabelIds?: unknown },
+  ctx: z.RefinementCtx
+) {
+  if (value.labelIds !== undefined && (value.addLabelIds !== undefined || value.removeLabelIds !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['labelIds'], message: 'Send labelIds, or addLabelIds / removeLabelIds' })
+  }
+  const added = Array.isArray(value.addLabelIds) ? value.addLabelIds : []
+  const removed = new Set(Array.isArray(value.removeLabelIds) ? value.removeLabelIds : [])
+  if (added.some((id) => removed.has(id))) {
+    ctx.addIssue({ code: 'custom', path: ['removeLabelIds'], message: 'A label cannot be added and removed at once' })
+  }
+}
+
 function notEmpty(value: object, ctx: z.RefinementCtx) {
   if (Object.keys(value).length === 0) ctx.addIssue({ code: 'custom', message: 'Nothing to update' })
 }
@@ -62,6 +90,7 @@ const createTaskObject = z.object({
   status: taskFields.status.optional(),
   priority: taskFields.priority.optional(),
   assigneeIds: taskFields.assigneeIds.optional(),
+  labelIds: taskFields.labelIds.optional(),
   epicId: taskFields.epicId.optional(),
   startDate: taskFields.startDate.optional(),
   dueDate: taskFields.dueDate.optional(),
@@ -78,9 +107,13 @@ export const updateTaskSchema = createTaskObject
   .omit({ feedbackId: true, inboxConversationId: true })
   .partial()
   // Linking is its own endpoint: refuse instead of silently dropping it.
-  .extend({ feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional() })
+  .extend({
+    feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
+    ...labelDelta,
+  })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
+  .superRefine(labelsOneWay)
 
 /**
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
@@ -89,8 +122,10 @@ export const updateTaskSchema = createTaskObject
 export const updatePersonalTaskSchema = createTaskObject
   .omit({ inboxConversationId: true })
   .partial()
+  .extend(labelDelta)
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
+  .superRefine(labelsOneWay)
 
 export const moveTaskSchema = z.object({
   status: z.enum(TASK_STATUSES),
@@ -186,6 +221,21 @@ export const listTasksQuerySchema = z.object({
   epic: z.string().min(1).optional(),
   // Tasks linked to this feedback post
   feedback: z.string().min(1).optional(),
+  // 'none' (no labels) or comma-separated label ids: tasks with any of them
+  labels: z
+    .string()
+    .max(2000)
+    .transform((value) => [
+      ...new Set(
+        value
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      ),
+    ])
+    .refine((ids) => ids.length <= LABELS_PER_TASK, `Filter by up to ${LABELS_PER_TASK} labels`)
+    .refine((ids) => !ids.includes('none') || ids.length === 1, "'none' cannot be combined with labels")
+    .optional(),
   ...dueQuery,
 })
 
@@ -205,13 +255,45 @@ export const myTasksQuerySchema = z.object({
 })
 
 /** All projects: the project board filters (no epic or feedback, which belong to one project) and paging. */
-export const allTasksQuerySchema = listTasksQuerySchema.omit({ epic: true, feedback: true }).extend(paging)
+export const allTasksQuerySchema = listTasksQuerySchema
+  .omit({ epic: true, feedback: true, labels: true })
+  .extend(paging)
 
 export const updateTaskSettingsSchema = z
   .object({
     key: z.string().optional(),
     doneRetentionDays: z.number().int().min(1).max(365).optional(),
   })
+  .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+const labelFields = {
+  name: z
+    .string()
+    .transform(normalizeLabelName)
+    .pipe(
+      z
+        .string()
+        .min(1, 'Name the label')
+        .max(LABEL_NAME_MAX, `Label names must be ${LABEL_NAME_MAX} characters or fewer`)
+    ),
+  color: z.string().transform((value, ctx) => {
+    const color = normalizeLabelColor(value)
+    if (!color) {
+      ctx.addIssue({ code: 'custom', message: 'Use a #rrggbb colour' })
+      return z.NEVER
+    }
+    return color
+  }),
+}
+
+/** A new label; without a colour the server picks one of the presets. */
+export const createTaskLabelSchema = z.object({
+  name: labelFields.name,
+  color: labelFields.color.optional(),
+})
+
+export const updateTaskLabelSchema = createTaskLabelSchema
+  .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
 
 const epicFields = {
@@ -290,7 +372,8 @@ const viewConfig = z.object({
   layout: z.string().max(20).optional(),
   grouping: z.string().max(20).optional(),
   filters: z
-    .record(z.string().max(40), z.string().max(200))
+    // A `labels` filter holds up to 20 comma-separated ids.
+    .record(z.string().max(40), z.string().max(2000))
     .refine((filters) => Object.keys(filters).length <= 20, 'Too many filters')
     .optional(),
   properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),

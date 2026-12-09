@@ -20,7 +20,7 @@ export type TaskViewVisibility = (typeof TASK_VIEW_VISIBILITIES)[number]
 export const TASK_VIEW_LAYOUTS = ['board', 'list', 'timeline'] as const
 export type TaskViewLayout = (typeof TASK_VIEW_LAYOUTS)[number]
 
-export const TASK_VIEW_GROUPINGS = ['none', 'project', 'status', 'due'] as const
+export const TASK_VIEW_GROUPINGS = ['none', 'project', 'status', 'due', 'label'] as const
 export type TaskViewGrouping = (typeof TASK_VIEW_GROUPINGS)[number]
 
 /** Properties a view may list as shown. Stored for later layouts; no picker yet. */
@@ -59,9 +59,26 @@ type Field = {
   values?: readonly string[]
   /** Whether `''` (no filter) is allowed. */
   empty?: boolean
+  /**
+   * A set of ids, comma separated: split, trimmed, de-duplicated and sorted (the same set is the same config and the
+   * same URL), at most `max` of them; `exclusive` (e.g. `none`) is only valid alone.
+   */
+  multi?: { max: number; exclusive?: string }
 }
 
+/** Ids a `labels` filter may hold at once. */
+export const TASK_VIEW_LABELS_MAX = 20
+
 type ScopeSpec = { layout: TaskViewLayout; grouping: TaskViewGrouping; fields: Field[] }
+
+/** `''`, `none` (tasks without labels) or label ids of the project: tasks with any of them. */
+const labelsField: Field = {
+  key: 'labels',
+  kind: 'filter',
+  default: '',
+  empty: true,
+  multi: { max: TASK_VIEW_LABELS_MAX, exclusive: 'none' },
+}
 
 const typeField: Field = { key: 'type', kind: 'filter', default: '', values: TASK_TYPES, empty: true }
 const freeAssignee: Field = { key: 'assignee', kind: 'filter', default: '', empty: true }
@@ -81,6 +98,9 @@ const SCOPES: Record<TaskViewScope, ScopeSpec> = {
       { key: 'priority', kind: 'filter', default: '', values: TASK_PRIORITIES, empty: true },
       { key: 'epic', kind: 'filter', default: '', empty: true },
       dueField,
+      labelsField,
+      // The list layout groups by label; the board keeps its status columns and the timeline its lanes.
+      { key: 'group', kind: 'grouping', default: 'none', values: ['none', 'label'] },
       scaleField,
       { key: 'lanes', kind: 'timeline', default: 'epic', values: ['epic', 'assignee'] },
     ],
@@ -119,12 +139,29 @@ export function isTaskViewScope(value: unknown): value is TaskViewScope {
   return typeof value === 'string' && (TASK_VIEW_SCOPES as readonly string[]).includes(value)
 }
 
+/** A set field's canonical value (sorted, unique ids), or null when it is not one the field accepts. */
+function normalizeSet(multi: NonNullable<Field['multi']>, raw: string): string | null {
+  const ids = [...new Set(raw.split(',').map((id) => id.trim()))].filter(Boolean).sort()
+  if (ids.length > multi.max || ids.some((id) => id.length > 100)) return null
+  if (multi.exclusive && ids.includes(multi.exclusive) && ids.length > 1) return null
+  return ids.join(',')
+}
+
 /** A field's value, or null when `raw` is not one it accepts. */
 function normalize(field: Field, raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   if (raw === '') return field.empty ? '' : null
+  if (field.multi) {
+    const value = normalizeSet(field.multi, raw)
+    return value === '' && !field.empty ? null : value
+  }
   if (field.values) return field.values.includes(raw) ? raw : null
   return raw.slice(0, 200)
+}
+
+/** The ids of a set value (`''` → none). */
+export function splitViewSet(value: string | undefined): string[] {
+  return value ? value.split(',') : []
 }
 
 export function defaultViewState(scope: TaskViewScope): ViewState {

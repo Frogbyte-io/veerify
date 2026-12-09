@@ -63,6 +63,11 @@ export default defineNuxtConfig({
   app: {
     head: {
       htmlAttrs: { lang: 'en' },
+      link: [
+        { rel: 'icon', href: '/favicon.ico', sizes: '48x48' },
+        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
+      ],
     },
   },
   compatibilityDate: '2025-05-15',
@@ -73,6 +78,12 @@ export default defineNuxtConfig({
   devtools: { enabled: process.env.NUXT_DEVTOOLS_ENABLED !== 'false' },
   nitro: {
     output: { dir: process.env.NITRO_OUTPUT_DIR || '.output' },
+    // Test-only: the Better-Auth rate-limit bypass for Playwright (lib/e2e-auth-rate-limit.ts) exists only in a server
+    // built with E2E_AUTH_RATE_LIMIT_BYPASS_BUILD=1, a build-only variable that only Playwright's webServer env and the
+    // CI Build job's env set. It is separate from the runtime flag, so setting the runtime flag alone never compiles it in.
+    replace: {
+      __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__: JSON.stringify(process.env.E2E_AUTH_RATE_LIMIT_BYPASS_BUILD === '1'),
+    },
     // The self-hosted runtime image already carries the installed dependency
     // tree. Nitro tracing can recreate nested Yarn dependency symlinks with
     // invalid relative targets and recurse until ELOOP during packaging. Cloud
@@ -94,6 +105,7 @@ export default defineNuxtConfig({
         'marketing:visibility-advance',
         'imports:advance',
         'status:checks',
+        'tasks:github-sync',
       ],
       '*/5 * * * *': [
         'marketing:mentions-poll',
@@ -106,7 +118,7 @@ export default defineNuxtConfig({
         'tasks:due-reminders',
       ],
       // Marketing Hub (docs/plans/2026-10-09-marketing-hub)
-      '*/10 * * * *': ['marketing:competitors-check', 'domains:status-refresh'],
+      '*/10 * * * *': ['marketing:competitors-check', 'domains:status-refresh', 'tasks:github-reconcile'],
       '*/15 * * * *': ['example:ping', 'device-login:cleanup'],
       '0 * * * *': ['marketing:visibility-schedule'],
       '45 * * * *': ['support:trash-purge'],
@@ -116,7 +128,7 @@ export default defineNuxtConfig({
       '20 * * * *': ['marketing:search-sync'],
       '0 7-11 * * *': ['marketing:mentions-digest'],
       '30 3 * * *': ['marketing:retention'],
-      '40 3 * * *': ['newsletter:retention'],
+      '40 3 * * *': ['newsletter:retention', 'tasks:github-deliveries-prune'],
     },
   },
   devServer: {

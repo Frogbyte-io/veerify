@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyPendingMoves,
+  groupTasksByLabel,
   groupBoardColumns,
   isQuickCreateKey,
   finishFieldSave,
@@ -25,6 +26,8 @@ const DEFAULTS = {
   priority: '',
   epic: '',
   due: '',
+  labels: '',
+  group: 'none',
   scale: 'week',
   lanes: 'epic',
 }
@@ -70,6 +73,11 @@ describe('taskListParams', () => {
       today: '2026-12-07',
     })
     expect(taskListParams(parseTaskFilters({ layout: 'list' }), '2026-12-07')).toEqual({})
+  })
+
+  it('sends the label filter as sorted ids or none', () => {
+    expect(taskListParams(parseTaskFilters({ layout: 'list', labels: 'b,a' }))).toEqual({ labels: 'a,b' })
+    expect(taskListParams(parseTaskFilters({ layout: 'list', labels: 'none' }))).toEqual({ labels: 'none' })
   })
 })
 
@@ -451,5 +459,26 @@ describe('applyPendingMoves', () => {
     const base = columns()
     expect(applyPendingMoves(base, {})).toBe(base)
     expect(applyPendingMoves(base, { gone: { status: 'todo', beforeId: null, afterId: null } }).todo).toHaveLength(2)
+  })
+})
+
+describe('groupTasksByLabel', () => {
+  const bug = { id: 'l1', name: 'bug', color: '#ef4444' }
+  const api = { id: 'l2', name: 'API', color: '#3b82f6' }
+  it('lists a task under each of its labels, groups by name, No label last', () => {
+    const tasks = [
+      { id: 't1', labels: [bug, api] },
+      { id: 't2', labels: [] },
+      { id: 't3', labels: [bug] },
+    ]
+    expect(groupTasksByLabel(tasks).map((g) => [g.label, g.tasks.map((t) => t.id)])).toEqual([
+      ['API', ['t1']],
+      ['bug', ['t1', 't3']],
+      ['No label', ['t2']],
+    ])
+  })
+  it('has no No label group when every task has a label, and nothing for no tasks', () => {
+    expect(groupTasksByLabel([{ id: 't1', labels: [bug] }]).map((g) => g.id)).toEqual(['l1'])
+    expect(groupTasksByLabel([])).toEqual([])
   })
 })

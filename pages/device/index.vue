@@ -156,6 +156,9 @@ export default {
       return `${minutes}:${seconds}`
     },
   },
+  created() {
+    useHead({ title: 'Connect an agent' })
+  },
   mounted() {
     const raw = this.$route.query.code
     const code = formatUserCode(typeof raw === 'string' ? raw : '')

@@ -2,7 +2,7 @@
   <PageContainer width="narrow" data-testid="tasks-settings-page">
     <PageHeader
       title="Tasks settings"
-      description="Task keys, how long Done tasks stay on the board, and GitHub"
+      description="Task keys, Done retention, labels and GitHub"
       back-to="/tasks"
       back-label="Back to tasks"
     />
@@ -19,71 +19,87 @@
       @retry="bootstrap()"
     />
 
-    <div v-else class="space-y-6">
-      <Card>
-        <CardContent class="space-y-6 p-6">
-          <p
-            v-if="!isAdmin"
-            class="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
-            data-testid="tasks-settings-readonly"
-          >
-            Only project admins can change task settings.
-          </p>
-
-          <form class="space-y-6" @submit.prevent="save">
-            <div class="space-y-1">
-              <Label for="tasks-settings-key">Task key</Label>
-              <Input
-                id="tasks-settings-key"
-                :model-value="form.key"
-                class="max-w-[200px] font-mono uppercase"
-                maxlength="10"
-                :readonly="!isAdmin || saving"
-                data-testid="tasks-settings-key"
-                @update:model-value="form.key = String($event).toUpperCase()"
-              />
-              <p class="text-xs text-muted-foreground">
-                Tasks are numbered {{ form.key || 'KEY' }}-1, {{ form.key || 'KEY' }}-2, … Two to ten letters or digits,
-                starting with a letter, unique in the workspace. Changing it renames every task's key; old links stop
-                working.
+    <SettingsTabs
+      v-else
+      :tabs="tabs"
+      default-tab="general"
+      test-id-prefix="tasks-settings"
+      :aliases="{ repos: 'github' }"
+    >
+      <template #default="{ active, warm }">
+        <div v-if="warm.includes('general')" v-show="active === 'general'" class="space-y-6">
+          <SettingsSection title="General" description="Task keys and how long Done tasks stay on the board." padded>
+            <form class="space-y-6" @submit.prevent="save">
+              <p
+                v-if="!isAdmin"
+                class="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
+                data-testid="tasks-settings-readonly"
+              >
+                Only project admins can change task settings.
               </p>
-              <p v-if="form.key && !keyValid" class="text-xs text-destructive">
-                Use 2 to 10 capital letters or digits, starting with a letter.
-              </p>
-            </div>
 
-            <div class="space-y-1">
-              <Label for="tasks-settings-retention">Keep Done tasks on the board for</Label>
-              <div class="flex items-center gap-2">
+              <div class="space-y-1">
+                <Label for="tasks-settings-key">Task key</Label>
                 <Input
-                  id="tasks-settings-retention"
-                  v-model.number="form.doneRetentionDays"
-                  type="number"
-                  min="1"
-                  max="365"
-                  class="max-w-[120px]"
+                  id="tasks-settings-key"
+                  :model-value="form.key"
+                  class="max-w-[200px] font-mono uppercase"
+                  maxlength="10"
                   :readonly="!isAdmin || saving"
-                  data-testid="tasks-settings-retention"
+                  data-testid="tasks-settings-key"
+                  @update:model-value="form.key = String($event).toUpperCase()"
                 />
-                <span class="text-sm text-muted-foreground">days</span>
+                <p class="text-xs text-muted-foreground">
+                  Tasks are numbered {{ form.key || 'KEY' }}-1, {{ form.key || 'KEY' }}-2, … Two to ten letters or
+                  digits, starting with a letter, unique in the workspace. Changing it renames every task's key; old
+                  links stop working.
+                </p>
+                <p v-if="form.key && !keyValid" class="text-xs text-destructive">
+                  Use 2 to 10 capital letters or digits, starting with a letter.
+                </p>
               </div>
-              <p class="text-xs text-muted-foreground">The List view always shows every Done task.</p>
-              <p v-if="!retentionValid" class="text-xs text-destructive">Pick a number of days from 1 to 365.</p>
-            </div>
 
-            <div v-if="isAdmin" class="flex justify-end">
-              <Button type="submit" :disabled="!canSave" data-testid="tasks-settings-save">
-                <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-                Save
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+              <div class="space-y-1">
+                <Label for="tasks-settings-retention">Keep Done tasks on the board for</Label>
+                <div class="flex items-center gap-2">
+                  <Input
+                    id="tasks-settings-retention"
+                    v-model.number="form.doneRetentionDays"
+                    type="number"
+                    min="1"
+                    max="365"
+                    class="max-w-[120px]"
+                    :readonly="!isAdmin || saving"
+                    data-testid="tasks-settings-retention"
+                  />
+                  <span class="text-sm text-muted-foreground">days</span>
+                </div>
+                <p class="text-xs text-muted-foreground">The List view always shows every Done task.</p>
+                <p v-if="!retentionValid" class="text-xs text-destructive">Pick a number of days from 1 to 365.</p>
+              </div>
 
-      <TaskGithubStatus :project-id="project.id" />
-      <TaskGithubRepos :project-id="project.id" />
-    </div>
+              <div v-if="isAdmin" class="flex justify-end">
+                <Button type="submit" :disabled="!canSave" data-testid="tasks-settings-save">
+                  <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+                  Save
+                </Button>
+              </div>
+            </form>
+          </SettingsSection>
+        </div>
+        <TaskLabelsSettings
+          v-if="warm.includes('labels')"
+          v-show="active === 'labels'"
+          ref="labels"
+          :project-id="project.id"
+          :is-admin="isAdmin"
+        />
+        <div v-if="warm.includes('github')" v-show="active === 'github'" class="space-y-6">
+          <TaskGithubStatus :project-id="project.id" />
+          <TaskGithubRepos :project-id="project.id" />
+        </div>
+      </template>
+    </SettingsTabs>
   </PageContainer>
 </template>
 
@@ -102,6 +118,11 @@ export default {
       settings: null,
       form: { key: '', doneRetentionDays: 14 },
       saving: false,
+      tabs: [
+        { id: 'general', label: 'General', icon: 'lucide:settings' },
+        { id: 'labels', label: 'Labels', icon: 'lucide:tags' },
+        { id: 'github', label: 'GitHub', icon: 'lucide:github' },
+      ],
     }
   },
 
@@ -132,6 +153,11 @@ export default {
       const run = this.bootstrapRun
       const response = await $fetch(this.tasksApi('/settings'))
       if (run === this.bootstrapRun) this.apply(response.data)
+    },
+
+    /** Labels made from a picker or changed in another tab show up in the Labels tab. */
+    onTasksRealtimeChange() {
+      this.$refs.labels?.load({ quiet: true })
     },
 
     apply(settings) {
