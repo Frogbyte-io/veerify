@@ -6,7 +6,7 @@ import { task, taskFollower } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
 import { hasProjectAccess } from '~/server/utils/project-access'
 import type { Tx } from './counter'
-import { lockLiveTask, type SpaceRef } from './space'
+import { liveTaskIn, lockLiveTask, type SpaceRef } from './space'
 
 export type TaskFollowState = {
   following: boolean
@@ -29,11 +29,15 @@ export async function keepOnlyFollower(tx: Tx, taskId: string, keepUserId: strin
   await addTaskFollowers(tx, taskId, [keepUserId])
 }
 
-/** Who follows the task, by name, and whether `userId` is one of them. */
-export async function getTaskFollowState(taskId: string, userId: string): Promise<TaskFollowState> {
+/**
+ * Who follows the task, by name, and whether `userId` is one of them; empty unless the task is still live in the space
+ * the caller was authorized for (a task that moved away in between shows nothing of its new project).
+ */
+export async function getTaskFollowState(spaceRef: SpaceRef, taskId: string, userId: string): Promise<TaskFollowState> {
   const followers = await db
     .select({ id: user.id, name: user.name, image: user.image })
     .from(taskFollower)
+    .innerJoin(task, liveTaskIn(spaceRef, taskFollower.taskId))
     .innerJoin(user, eq(user.id, taskFollower.userId))
     .where(eq(taskFollower.taskId, taskId))
     .orderBy(asc(user.name))
@@ -52,7 +56,7 @@ export async function setTaskFollowing(
     if (following) await addTaskFollowers(tx, taskId, [userId])
     else await tx.delete(taskFollower).where(and(eq(taskFollower.taskId, taskId), eq(taskFollower.userId, userId)))
   })
-  return getTaskFollowState(taskId, userId)
+  return getTaskFollowState(spaceRef, taskId, userId)
 }
 
 /**
