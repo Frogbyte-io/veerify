@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiErrorMessage } from '../lib/api-error'
-import { queueTaskSave, taskSaveQueue, TaskSaveTimeoutError, withSaveDeadline } from '../lib/task-save-queue'
+import {
+  isUnknownSaveOutcome,
+  queueTaskSave,
+  taskSaveQueue,
+  TaskSaveTimeoutError,
+  withSaveDeadline,
+} from '../lib/task-save-queue'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -25,8 +31,7 @@ describe('task save queue', () => {
       order.push('second')
       return 'b'
     })
-    await Promise.resolve()
-    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(order).toEqual(['first:start'])
     finishFirst()
     await expect(first).resolves.toBe('a')
@@ -66,5 +71,20 @@ describe('task save queue', () => {
     vi.useFakeTimers()
     await expect(withSaveDeadline(async () => 1, 50)).resolves.toBe(1)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a save that throws synchronously still moves the queue on and clears its deadline', async () => {
+    vi.useFakeTimers()
+    const failed = queueTaskSave(() => {
+      throw new Error('sync')
+    })
+    await expect(failed).rejects.toThrow('sync')
+    expect(vi.getTimerCount()).toBe(0)
+    await expect(queueTaskSave(async () => 'next')).resolves.toBe('next')
+  })
+
+  it('only a client timeout leaves the outcome unknown', () => {
+    expect(isUnknownSaveOutcome(new TaskSaveTimeoutError())).toBe(true)
+    expect(isUnknownSaveOutcome(new Error('400'))).toBe(false)
   })
 })

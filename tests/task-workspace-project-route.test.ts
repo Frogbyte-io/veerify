@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ body: undefined as unknown, bodyError: null as Error | null }))
+const state = vi.hoisted(() => ({ raw: '' }))
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
   requireAuthWithOrganization: vi.fn(),
@@ -10,10 +10,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
-vi.stubGlobal('readBody', async () => {
-  if (state.bodyError) throw state.bodyError
-  return state.body
-})
+vi.mock('~/server/utils/json-body-limit', () => ({
+  readRawBodyWithLimit: async () => Buffer.from(state.raw, 'utf8'),
+}))
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
   Object.assign(new Error(input.statusMessage), input)
 )
@@ -40,8 +39,7 @@ async function statusOf(promise: Promise<unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  state.body = undefined
-  state.bodyError = null
+  state.raw = ''
   mocks.requireAuth.mockResolvedValue(session)
   mocks.requireAuthWithOrganization.mockResolvedValue({ session, organizationId: 'o1' })
   mocks.ensureWorkspaceProject.mockResolvedValue({ id: 'ws' })
@@ -55,22 +53,22 @@ describe('POST /api/tasks/workspace-project', () => {
   })
 
   it('answers 400 for a body that does not parse, never falling back to the active workspace', async () => {
-    state.bodyError = new Error('Invalid JSON body')
-    expect(await statusOf((await handler())({}))).toBe(400)
+    for (const raw of ['{nope', 'undefined', 'NULL', 'null', '42', '"o2"']) {
+      state.raw = raw
+      expect(await statusOf((await handler())({}))).toBe(400)
+    }
     expect(mocks.requireAuth).toHaveBeenCalled()
     expect(mocks.ensureWorkspaceProject).not.toHaveBeenCalled()
   })
 
   it('answers 400 for a body that is not an object', async () => {
-    state.body = ['o2']
-    expect(await statusOf((await handler())({}))).toBe(400)
-    state.body = 'o2'
+    state.raw = '["o2"]'
     expect(await statusOf((await handler())({}))).toBe(400)
     expect(mocks.ensureWorkspaceProject).not.toHaveBeenCalled()
   })
 
   it('checks membership of a named workspace', async () => {
-    state.body = { organizationId: 'o2' }
+    state.raw = JSON.stringify({ organizationId: 'o2' })
     expect(await statusOf((await handler())({}))).toBe(200)
     expect(mocks.requireOrganizationMember).toHaveBeenCalledWith('o2', 'u1')
     expect(mocks.ensureWorkspaceProject).toHaveBeenCalledWith('o2', 'u1')

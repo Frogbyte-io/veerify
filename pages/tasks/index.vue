@@ -542,7 +542,7 @@ import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
-import { queueTaskSave } from '~/lib/task-save-queue'
+import { queueTaskSave, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
 import {
@@ -897,9 +897,10 @@ export default {
     // A saved view of another workspace: switch there first, then load that workspace's views.
     if (!this.isBuiltinKey(this.activeViewKey)) await this.followViewWorkspace()
     if (this.left) return
-    const views = this.loadTaskViews()
-    // A saved view named in the URL decides the first load.
-    if (!this.isBuiltinKey(this.activeViewKey)) await views
+    // A saved view named in the URL decides the first load: wait for the saved views (not the built-in ones).
+    const savedFirst = !this.isBuiltinKey(this.activeViewKey)
+    const views = this.loadTaskViews({ wait: 'saved' })
+    if (savedFirst) await views
     if (this.left) return
     this.state = this.viewStateFromRoute()
     this.started = true
@@ -1007,7 +1008,12 @@ export default {
       const context = await loadActiveProject({ force: true }).catch(() => null)
       if (stale()) return
       const organizationId = context?.organization?.id || ''
-      if (organizationId && organizationId === this.listOrganizationId) return
+      if (organizationId && organizationId === this.listOrganizationId) {
+        // Back to the workspace the list shows (A → B → A) while B's views were loading: those answers are for B,
+        // so this workspace's views are read again (the newer load wins).
+        if (this.taskViewsLoading) await this.loadTaskViews({ quiet: true })
+        return
+      }
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
@@ -1335,7 +1341,12 @@ export default {
       const space = task.projectId || PERSONAL_SPACE
       // Queued (lib/task-save-queue.ts): drags of the same bar land in the order made, and a stuck save times out.
       const response = await queueTaskSave((signal) =>
-        $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, { method: 'PATCH', body: dates, signal })
+        $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
+          method: 'PATCH',
+          body: dates,
+          signal,
+          headers: TASK_SAVE_HEADERS,
+        })
       )
       const updated = response.data
       if (this.left) return
@@ -1405,6 +1416,7 @@ export default {
               ...(remove.length ? { removeAssigneeIds: remove } : {}),
             },
             signal,
+            headers: TASK_SAVE_HEADERS,
           })
         )
         this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))
@@ -1452,9 +1464,12 @@ export default {
 
     /** The Move dialog for these tasks (the sheet, the bulk bar, the panel), with `initial` chosen. */
     openMoveDialog(tasks, initial = '') {
-      const list = (tasks || [])
-        .filter(Boolean)
-        .map((task) => ({ id: task.id, key: task.key, projectId: task.projectId }))
+      const list = (tasks || []).filter(Boolean).map((task) => ({
+        id: task.id,
+        key: task.key,
+        projectId: task.projectId,
+        inboxConversationId: task.inboxConversationId || null,
+      }))
       if (!list.length) return
       this.moveInitial = initial
       this.moveTasks = list
@@ -1483,7 +1498,12 @@ export default {
 
     /** A change made in the panel (Mark done) shows in the list at once; the refresh confirms it. */
     onPanelChanged(task) {
-      this.tasks = this.tasks.map((item) => (item.id === task.id ? { ...item, ...task } : item))
+      // A late answer for a task that has since moved (another project) or changed again is not laid over the row.
+      const fits = (item) =>
+        item.id === task.id &&
+        (item.projectId || null) === (task.projectId || null) &&
+        !(item.updatedAt && task.updatedAt && Date.parse(item.updatedAt) > Date.parse(task.updatedAt))
+      this.tasks = this.tasks.map((item) => (fits(item) ? { ...item, ...task } : item))
       this.refresh()
     },
   },

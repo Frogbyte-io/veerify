@@ -485,7 +485,7 @@ import {
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
 import { hasTaskImages, insertOnOwnLine, TASK_IMAGE_ACCEPT, taskImageProblem } from '~/lib/task-images'
-import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
 
@@ -952,7 +952,9 @@ export default {
       // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body, signal }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+        )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
@@ -963,6 +965,8 @@ export default {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
         // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
+        // A save that timed out may still have been applied: read the task again once saves settle.
+        if (isUnknownSaveOutcome(err)) this.refreshPending = true
         return false
       } finally {
         if (epoch === this.taskEpoch) {

@@ -4,7 +4,13 @@
     <dd>
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
-          <button type="button" :class="chipClass" :disabled="disabled" data-testid="task-detail-status">
+          <button
+            type="button"
+            :class="chipClass"
+            :disabled="disabled || busy.status"
+            :aria-label="`Status: ${statusLabel(task.status)}`"
+            data-testid="task-detail-status"
+          >
             <TaskStatusIcon :status="task.status" :size="14" />
             {{ statusLabel(task.status) }}
           </button>
@@ -29,7 +35,13 @@
       <dd>
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
-            <button type="button" :class="chipClass" :disabled="disabled" data-testid="task-detail-assignees">
+            <button
+              type="button"
+              :class="chipClass"
+              :disabled="disabled || busy.assignees"
+              :aria-label="`Assignees: ${assigneesText}`"
+              data-testid="task-detail-assignees"
+            >
               <template v-if="task.assignees?.length">
                 <TaskAssignees :assignees="task.assignees" />
                 <span class="truncate">{{ task.assignees.map((person) => person.name).join(', ') }}</span>
@@ -57,7 +69,13 @@
     <dd>
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
-          <button type="button" :class="chipClass" :disabled="disabled" data-testid="task-detail-priority">
+          <button
+            type="button"
+            :class="chipClass"
+            :disabled="disabled || busy.priority"
+            :aria-label="`Priority: ${priorityLabel(task.priority)}`"
+            data-testid="task-detail-priority"
+          >
             {{ priorityLabel(task.priority) }}
           </button>
         </DropdownMenuTrigger>
@@ -81,7 +99,7 @@
         type="date"
         :value="task.dueDate || ''"
         :min="task.startDate || undefined"
-        :disabled="disabled"
+        :disabled="disabled || busy.due"
         aria-label="Due date"
         class="h-7 rounded-md border border-transparent bg-transparent px-1.5 text-sm hover:border-input focus-visible:border-input focus-visible:outline-none"
         data-testid="task-detail-due"
@@ -109,14 +127,14 @@
           :key="label.id"
           :label="label"
           removable
-          :disabled="disabled"
+          :disabled="disabled || busy.labels"
           @remove="$emit('save', { removeLabelIds: [label.id] })"
         />
         <TaskLabelPicker
           :labels="labels"
           :selected="(task.labels || []).map((label) => label.id)"
           :api="api"
-          :disabled="disabled"
+          :disabled="disabled || busy.labels"
           testid="task-detail-labels"
           @change="(_ids, delta) => saveLabels(delta)"
           @created="$emit('label-created', $event)"
@@ -127,7 +145,13 @@
       <dd>
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
-            <button type="button" :class="chipClass" :disabled="disabled" data-testid="task-detail-epic">
+            <button
+              type="button"
+              :class="chipClass"
+              :disabled="disabled || busy.epic"
+              :aria-label="`Epic: ${task.epic ? task.epic.title : 'No epic'}`"
+              data-testid="task-detail-epic"
+            >
               <span v-if="task.epic" class="truncate">{{ task.epic.title }}</span>
               <span v-else class="text-muted-foreground">No epic</span>
             </button>
@@ -180,12 +204,17 @@ export default {
     /** The project's Tasks API base (label creation). */
     api: { type: String, default: '' },
     disabled: { type: Boolean, default: false },
+    /** Fields with a save in flight (`{ status: true }`): disabled until it settles. */
+    busy: { type: Object, default: () => ({}) },
   },
   emits: ['save', 'label-created'],
   data() {
     return { statuses: TASK_STATUSES, priorities: TASK_PRIORITIES }
   },
   computed: {
+    assigneesText() {
+      return this.task.assignees?.length ? this.task.assignees.map((person) => person.name).join(', ') : 'Nobody'
+    },
     chipClass() {
       return 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60'
     },

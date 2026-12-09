@@ -193,6 +193,26 @@ describe('callOrgLlm', () => {
     expect(state.extract).not.toHaveBeenCalled()
   })
 
+  it('uses only the providers the caller allows (a Perplexity-only workspace has no key for them)', async () => {
+    state.credentials = [{ provider: 'perplexity', status: 'valid' }]
+    state.keys = { perplexity: key() }
+    await expect(
+      callOrgLlm('t1', { ...request, providers: ['anthropic', 'openai', 'gemini'] }, messages)
+    ).rejects.toMatchObject({ statusCode: 409 })
+    expect(state.calledWith).toEqual([])
+    expect(state.extract).not.toHaveBeenCalled()
+  })
+
+  it('reserves and sends nothing when the caller already gave up', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(callOrgLlm('t1', { ...request, signal: controller.signal }, messages)).rejects.toMatchObject({
+      statusCode: 502,
+    })
+    expect(state.budgetCalls).toEqual([])
+    expect(state.extract).not.toHaveBeenCalled()
+  })
+
   it('stops at the monthly budget without calling the provider', async () => {
     state.keys.anthropic = key('abcd', 100)
     state.usage = { 'llm:anthropic:cost_usd_micros': 1_000_000 }

@@ -55,7 +55,12 @@ async function login(page: Page) {
     })
     expect(saved.ok(), await saved.text()).toBeTruthy()
     const status = (await saved.json()).data?.status
-    test.skip(status !== 'valid', 'The server under test does not use the fake LLM (ANTHROPIC_API_BASE_URL)')
+    // A server Playwright started runs with the fake: an invalid key there is a broken fixture, not a skip.
+    if (process.env.PLAYWRIGHT_BASE_URL) {
+      test.skip(status !== 'valid', 'The server under test does not use the fake LLM (ANTHROPIC_API_BASE_URL)')
+    } else {
+      expect(status).toBe('valid')
+    }
     keyReady = true
   }
 }
@@ -71,20 +76,34 @@ async function openNewTask(page: Page, phone = false) {
   return description
 }
 
-test('the AI suggests the title from the description; Create uses it', async ({ page }) => {
+const messages = () => fake.requests.filter((request) => request.path === '/v1/messages')
+
+test('typing never asks the AI; a typed title is kept and Cancel sends nothing', async ({ page }) => {
+  await login(page)
+  const before = messages().length
+  const description = await openNewTask(page)
+  await description.fill(`Quiet ${DESCRIPTION}`)
+  await expect(page.getByTestId('task-create-title-hint')).toContainText('first sentence')
+  await page.waitForTimeout(1500)
+  await page.getByTestId('task-create-title').fill('My own title')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('task-create-dialog')).toBeHidden()
+  expect(messages().length).toBe(before)
+})
+
+test('Write title asks the AI; Create uses its title', async ({ page }) => {
   await login(page)
   fake.answer = { title: `Ask supplier ${RUN} for a discount`, delayMs: 0 }
   const description = await openNewTask(page)
   await description.fill(DESCRIPTION)
+  await page.getByTestId('task-create-write-title').click()
   await expect(page.getByTestId('task-create-title')).toHaveAttribute(
     'placeholder',
     `Ask supplier ${RUN} for a discount`,
     { timeout: PAGE_LOAD }
   )
-  await expect(page.getByTestId('task-create-title-hint')).toContainText('suggested by AI')
-  expect(fake.requests.some((r) => r.path === '/v1/messages' && JSON.stringify(r.body).includes(`room ${RUN}`))).toBe(
-    true
-  )
+  await expect(page.getByTestId('task-create-title-hint')).toContainText('written by AI')
+  expect(messages().some((r) => JSON.stringify(r.body).includes(`room ${RUN}`))).toBe(true)
   const created = page.waitForResponse(
     (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST'
   )
@@ -94,21 +113,20 @@ test('the AI suggests the title from the description; Create uses it', async ({ 
   expect(task.description).toBe(DESCRIPTION)
 })
 
-test('a slow AI falls back to the first sentence', async ({ page }) => {
+test('Create with an empty title asks once; a slow AI falls back to the first sentence', async ({ page }) => {
   await login(page)
   fake.answer = { title: 'Too late', delayMs: 4_500 }
+  const before = messages().length
   const description = await openNewTask(page)
   await description.fill(`Slow ${DESCRIPTION}`)
-  await expect(page.getByTestId('task-create-title-hint')).toContainText('first sentence', { timeout: PAGE_LOAD })
-  await expect(page.getByTestId('task-create-title')).toHaveAttribute(
-    'placeholder',
-    `Slow Chairs for room ${RUN} came late twice`
+  const created = page.waitForResponse(
+    (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST',
+    { timeout: 30_000 }
   )
-  await expect(page.getByTestId('task-create-title-hint')).not.toContainText('Suggesting', { timeout: 10_000 })
-  await expect(page.getByTestId('task-create-title')).toHaveAttribute(
-    'placeholder',
-    `Slow Chairs for room ${RUN} came late twice`
-  )
+  await page.getByTestId('task-create-submit').click()
+  const task = (await (await created).json()).data as { title: string }
+  expect(task.title).toBe(`Slow Chairs for room ${RUN} came late twice`)
+  expect(messages().length).toBe(before + 1)
 })
 
 test.describe('on a phone', () => {
@@ -119,6 +137,7 @@ test.describe('on a phone', () => {
     fake.answer = { title: `Phone title ${RUN}`, delayMs: 0 }
     const description = await openNewTask(page, true)
     await description.fill(`Phone ${DESCRIPTION}`)
+    await page.getByTestId('task-create-write-title').tap()
     await expect(page.getByTestId('task-create-title')).toHaveAttribute('placeholder', `Phone title ${RUN}`, {
       timeout: PAGE_LOAD,
     })
