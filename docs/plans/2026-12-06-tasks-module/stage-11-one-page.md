@@ -11,12 +11,14 @@ the workspace's AI). A built-in **No project** holds team work that fits no proj
 **Architecture:** four stacked PRs (the user suggested three; the UI is over the ~3000-line limit, so it is split in
 two):
 
-- **11A — Server** (`agent/TASKS-11A-views-server`): one view kind (migration of every saved view), built-in views with
-  per-user and workspace defaults, one task list endpoint for the page, counts, the No project workspace project,
-  assignee deltas (`addAssigneeIds` / `removeAssigneeIds`), move-and-assign in one step.
-- **11B — The page** (`agent/TASKS-11B-one-page`): `/tasks` rebuilt on 11A: views sidebar (desktop) and views sheet
-  (phone), filter chips, "Save as view", List / Board / Timeline over the one endpoint, old URLs redirected, sidebar
-  navigation reduced to one Tasks item, swipe left = Assign.
+- **11A — Server** (`agent/TASKS-11A-views-server`): the one view config (pure), built-in views with per-user and
+  workspace defaults, one task list endpoint for the page, counts, the No project workspace project, assignee deltas
+  (`addAssigneeIds` / `removeAssigneeIds`), move-and-assign in one step. **Additive only**: the current pages keep
+  working on it unchanged, so 11A can merge on its own.
+- **11B — The page** (`agent/TASKS-11B-one-page`): the migration of every saved view to the one kind (it changes the
+  views API the old pages read, so it ships with the page that replaces them), `/tasks` rebuilt on 11A: views sidebar
+  (desktop) and views sheet (phone), filter chips, "Save as view", List / Board / Timeline over the one endpoint, old
+  URLs redirected, sidebar navigation reduced to one Tasks item, swipe left = Assign.
 - **11C — People board and task detail** (`agent/TASKS-11C-people-detail`): the People board layout, the Assign sheet,
   personal → someone (project pick, then move and assign), and the task detail panel / full-screen view with Mark done
   and a pinned comment composer, extracted from `/tasks/[key]`.
@@ -291,7 +293,7 @@ hasMore }`:
 ## Review Focus
 
 1. **No saved view is lost or widened** by the migration: every row survives with its id, owner, visibility and
-   project access; a project view stays invisible to people who cannot open the project → 11A Task 1.
+   project access; a project view stays invisible to people who cannot open the project → 11B Task 0.
 2. **No project never leaks into project lists** (switcher, public site, Marketing, Newsletter, Inbox, Status, GitHub,
    limits) and can never become the active project, while Tasks reaches it by id → 11A Task 3.
 3. **The list endpoint shows exactly what the caller may open:** restricted projects, other people's personal tasks,
@@ -307,24 +309,16 @@ hasMore }`:
 
 # Part 11A — Server (`agent/TASKS-11A-views-server`)
 
-### Task 1: One view kind and the migration
+### Task 1: The one view config
 
-**Files:** `lib/task-views.ts` (one field list, `defaultViewState()`, `viewStateFromConfig`, `viewConfigFromState`,
-`parseViewConfig`, `applyViewQuery`, `changedViewKeys`, `viewQuery` without a scope argument;
-`migrateLegacyViewConfig(scope, projectId, config)`; `BUILTIN_VIEWS`), `server/database/schema/tasks.ts` (`taskView`
-without `scope`; index `(organization_id, position)`), custom migration `yarn db:generate --custom` (config rewrite and
-renumbering in SQL), generated migration (drop `scope` and its checks), `server/services/tasks/views.ts` (no tab sets;
-`projectId` from the filter on write; `storedConfig` drops unknown labels across the workspace), routes
-`server/api/tasks/views/*` (no `scope`; `GET` lists the workspace's built-ins and views), tests
-`tests/task-views.test.ts`, `tests/integration/task-views.test.ts`, `tests/integration/task-views-migration.test.ts`.
+**Files:** `lib/task-view-config.ts` (new, pure: the field list of the table above, `defaultViewState()`,
+`viewStateFromConfig`, `viewConfigFromState`, `parseViewConfig`, `applyViewQuery`, `changedViewKeys`, `viewQuery`
+without a scope; `BUILTIN_VIEWS` with the code defaults; `migrateLegacyViewConfig(scope, projectId, config)`), tests
+`tests/task-view-config.test.ts`. `lib/task-views.ts` (the three scopes) stays as it is until 11B removes it.
 
-- [ ] Tests: the case table above, both through `migrateLegacyViewConfig` and through the SQL on seeded rows of every
-      old scope (ids, owners, visibility, positions kept; `projectId` set for project views); a shared project view is
-      still hidden from someone who cannot open the project; a new view with a project filter gets `projectId`, without
-      one gets null; `?view=<old id>` loads the migrated view; canonical config (same state, same config and URL);
-      `epic` ignored without one project; unknown values fall back to defaults.
-- [ ] Implement; `yarn db:generate --custom` then `yarn db:generate`; `yarn openapi:generate`; commit
-      `feat(tasks): one kind of saved view, migrated from the three scopes`.
+- [ ] Tests: the migration case table through `migrateLegacyViewConfig`; canonical config (same state, same config and
+      URL); `epic` ignored without one project; unknown values fall back to defaults; built-in defaults.
+- [ ] Implement; commit `feat(tasks): one view config for the Tasks page`.
 
 ### Task 2: Built-in views
 
@@ -404,6 +398,23 @@ with `assigneeIds`), `server/services/tasks/tasks.ts` (`applyAssigneeDelta` unde
       `yarn openapi:check`, `yarn harness:docs`, drizzle no drift, unit + tasks integration tests.
 
 # Part 11B — The page (`agent/TASKS-11B-one-page`)
+
+### Task 0: Migrate saved views to the one kind
+
+**Files:** `lib/task-views.ts` (removed; everything uses 11A's `lib/task-view-config.ts`), `server/database/schema/tasks.ts` (`taskView`
+without `scope`; index `(organization_id, position)`), custom migration `yarn db:generate --custom` (config rewrite and
+renumbering in SQL), generated migration (drop `scope` and its checks), `server/services/tasks/views.ts` (no tab sets;
+`projectId` from the filter on write; `storedConfig` drops unknown labels across the workspace), routes
+`server/api/tasks/views/*` (no `scope`; `GET` lists the workspace's built-ins and views), tests
+`tests/integration/task-views.test.ts`, `tests/integration/task-views-migration.test.ts`.
+
+- [ ] Tests: the case table above through the SQL on seeded rows of every
+      old scope (ids, owners, visibility, positions kept; `projectId` set for project views); a shared project view is
+      still hidden from someone who cannot open the project; a new view with a project filter gets `projectId`, without
+      one gets null; `?view=<old id>` loads the migrated view; canonical config (same state, same config and URL);
+      `epic` ignored without one project; unknown values fall back to defaults.
+- [ ] Implement; `yarn db:generate --custom` then `yarn db:generate`; `yarn openapi:generate`; commit
+      `feat(tasks): one kind of saved view, migrated from the three scopes`.
 
 ### Task 1: Page shell, views and filters
 
