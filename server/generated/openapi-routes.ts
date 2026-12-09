@@ -10183,7 +10183,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "mode, connectionId, autoCreate, tasksEnabled, connection, connections[], canManage"
+          "description": "mode, connectionId, autoCreate, appConfigured, tasksEnabled, connection, connections[], canManage"
         },
         "401": {
           "description": "Not authenticated"

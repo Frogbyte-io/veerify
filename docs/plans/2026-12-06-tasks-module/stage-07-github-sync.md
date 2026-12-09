@@ -448,6 +448,29 @@ decides that the sections above left open:
 - **Dialog:** saves only what changed since it opened; Make default is part of the same save. The internal-comment
   confirmation says the GitHub copy stays in one-way.
 
+## Decisions made while building 07C2 (2026-12-09)
+
+- **Settings table:** `feedback_github_settings` (own table in `schema/github.ts`) instead of columns on
+  `task_project_settings`, which needs a task key and would make the two schema files import each other.
+- **"Issue only" needs no sharing confirmation:** it shows nothing of the repository in the project (only the open /
+  closed state of issues filed from feedback), so a private repository can take feedback issues without the admin's
+  confirmation; "Task + GitHub issue" needs it like any task link. One-way repositories take no feedback issues.
+- **Auto-create** is written in the post's own transaction behind a savepoint: a repository that cannot take issues now
+  never fails the post (it is logged and the post stays without an issue; the list action files it later).
+- **Manual action** is on the feedback list's GitHub column ("Create task + issue" / "Create GitHub issue") and
+  `POST /api/feedback/[id]/github-issue`; anyone who can open the project (Tasks on for a task).
+- **In progress:** a "task + issue" post moves to in progress when its task's issue is created or adopted (only while
+  the project files feedback that way); an "issue only" post when its issue is linked.
+- **Reconcile** reads open "issue only" links' state by node id (`issueStates`, batches of 25, at most 500 per
+  installation per sweep) and applies missed closes.
+- **Legacy migration:** issues of old links are read by REST (`GET /repositories/{id}/issues/{n}`), not GraphQL batches
+  (projects have few, and the fake / ETag cache already cover it); outcomes are kept on the old row's
+  `settings.appMigration` (no new table). The connection is made without a person (`system`), automatic import left
+  unanswered (`null`). Feedback settings shows the old integration only while a project still has one (or the App is
+  not set up), with a "Move" row.
+- **07D notes stay as planned;** in addition it removes `components/feedback/settings/FeedbackSettingsGithub.vue`'s old
+  section and `WorkspaceGithubLegacy.vue`, and `yarn github:legacy-migrate`.
+
 ## Open questions for 07C (recommendations)
 
 1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the

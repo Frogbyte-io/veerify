@@ -103,6 +103,8 @@ export interface FeedbackGithubConnectionDto {
 }
 
 export interface FeedbackGithubView extends FeedbackGithubSettings {
+  /** The GitHub App is set up on this server (otherwise only the old integration can be used). */
+  appConfigured: boolean
   tasksEnabled: boolean
   /** The chosen connection, or null (none chosen, or it was disconnected). */
   connection: FeedbackGithubConnectionDto | null
@@ -134,6 +136,7 @@ export async function feedbackGithubView(
   const connections = await projectConnections(proj.id, settings.mode)
   return {
     ...settings,
+    appConfigured: readGithubAppConfig() !== null,
     tasksEnabled: isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled'),
     connection: connections.find((item) => item.id === settings.connectionId) ?? null,
     connections: canManage ? connections : [],

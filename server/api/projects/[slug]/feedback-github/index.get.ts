@@ -20,7 +20,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: "mode, connectionId, autoCreate, tasksEnabled, connection, connections[], canManage" }
+ *       200: { description: "mode, connectionId, autoCreate, appConfigured, tasksEnabled, connection, connections[], canManage" }
  *       401: { description: Not authenticated }
  *       403: { description: No access to this project }
  *       404: { description: Project not found }

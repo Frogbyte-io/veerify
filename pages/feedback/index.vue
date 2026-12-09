@@ -547,7 +547,7 @@
                         class="h-7 text-xs px-2"
                         :disabled="isCreatingGithubIssue(item.id)"
                         :data-testid="`feedback-table-create-issue-${item.id}`"
-                        @click="createGithubIssue(item)"
+                        @click.stop="createGithubIssue(item)"
                       >
                         <Icon
                           v-if="isCreatingGithubIssue(item.id)"
@@ -555,8 +555,14 @@
                           class="w-3 h-3 mr-1.5 animate-spin"
                         />
                         <Icon v-else name="lucide:plus" class="w-3 h-3 mr-1.5" />
-                        Create Issue
+                        {{ githubActionLabel(item) }}
                       </Button>
+                      <span
+                        v-else-if="item.githubPending"
+                        class="text-muted-foreground text-xs"
+                        :data-testid="`feedback-table-issue-pending-${item.id}`"
+                        >Creating on GitHub…</span
+                      >
                       <span v-else class="text-muted-foreground text-xs">-</span>
                     </td>
                     <td class="px-3 py-2.5 align-top text-muted-foreground text-xs whitespace-nowrap">
@@ -812,6 +818,7 @@
 
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
+import { toast } from 'vue-sonner'
 import { cn } from '~/lib/utils'
 import { cachedActiveProject, loadActiveProject } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
@@ -856,6 +863,9 @@ export default {
       scopeReady: false,
       selectedProjectIds: [],
       githubIntegrations: {},
+      // Feedback on the GitHub App per project (07C2): `{ mode, connection, appConfigured }`.
+      githubApps: {},
+      githubApp: null,
       feedbackRequestId: 0,
       kanbanNotice: '',
 
@@ -995,8 +1005,9 @@ export default {
       return Boolean(this.project) && this.products.length > 0
     },
     showGithubIssueColumn() {
-      if (this.isAll) return this.viewProjectIds.some((id) => this.hasGithubIntegration({ project: { id } }))
-      return this.hasGithubIntegration()
+      const has = (item) => this.hasGithubIntegration(item) || Boolean(this.githubAppFor(item))
+      if (this.isAll) return this.viewProjectIds.some((id) => has({ project: { id } }))
+      return has()
     },
     selectedFeedbackType() {
       return this.feedbackTypeOptions.find((type) => type.value === this.createForm.feedbackType) || null
@@ -1232,6 +1243,7 @@ export default {
         this.feedbackItems = (response?.data?.items || []).map((item) => ({
           ...item,
           githubIssue: item.githubIssue || null,
+          githubPending: false,
         }))
         this.pagination = response?.data?.pagination || this.pagination
         this.buildKanbanData()
@@ -1260,7 +1272,26 @@ export default {
       }
     },
 
+    async loadGithubApp() {
+      const load = async (slug) => {
+        try {
+          const response = await $fetch(`/api/projects/${slug}/feedback-github`)
+          return response?.data || null
+        } catch {
+          return null
+        }
+      }
+      if (this.isAll) {
+        this.githubApp = null
+        const entries = await Promise.all(this.scopeProjectList.map(async (p) => [p.id, await load(p.slug)]))
+        this.githubApps = Object.fromEntries(entries)
+        return
+      }
+      this.githubApp = this.project?.slug ? await load(this.project.slug) : null
+    },
+
     async loadGithubIntegration() {
+      void this.loadGithubApp()
       if (this.isAll) {
         // One integration per project; "Create Issue" uses the item's own project's repository
         this.githubIntegration = null
@@ -1395,8 +1426,21 @@ export default {
       return Boolean(integration?.repoFullName && integration?.hasAccessToken)
     },
 
+    /** The project's feedback → GitHub on the App when it files posts (07C2); it takes over from the old integration. */
+    githubAppFor(item) {
+      const app = this.isAll ? this.githubApps[item?.project?.id] : this.githubApp
+      return app && app.appConfigured && app.mode !== 'off' && app.connection ? app : null
+    },
+
+    githubActionLabel(item) {
+      const app = this.githubAppFor(item)
+      if (!app) return 'Create Issue'
+      return app.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
+    },
+
     canCreateGithubIssue(item) {
-      return !item.githubIssue && this.hasGithubIntegration(item)
+      if (item.githubIssue || item.githubPending) return false
+      return Boolean(this.githubAppFor(item)) || this.hasGithubIntegration(item)
     },
 
     isCreatingGithubIssue(feedbackId) {
@@ -1405,6 +1449,7 @@ export default {
 
     async createGithubIssue(item) {
       if (!this.canCreateGithubIssue(item) || this.isCreatingGithubIssue(item.id)) return
+      if (this.githubAppFor(item)) return this.fileOnGithubApp(item)
 
       const repo = this.githubIntegrationFor(item)?.repoFullName
       if (!repo) return
@@ -1442,6 +1487,24 @@ export default {
         this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter(
           (feedbackId) => feedbackId !== item.id
         )
+      }
+    },
+
+    /** Files the post on the App (07C2): the issue is created in the background; the list shows it once it exists. */
+    async fileOnGithubApp(item) {
+      this.creatingGithubIssueFeedbackIds = [...this.creatingGithubIssueFeedbackIds, item.id]
+      try {
+        const response = await $fetch(`/api/feedback/${item.id}/github-issue`, { method: 'POST' })
+        item.githubPending = true
+        toast.success(
+          response?.data?.kind === 'task'
+            ? `Created ${response.data.key}; its GitHub issue follows`
+            : 'Creating the GitHub issue'
+        )
+      } catch (err) {
+        toast.error(err?.data?.error?.message || 'Could not send the post to GitHub')
+      } finally {
+        this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter((id) => id !== item.id)
       }
     },
 

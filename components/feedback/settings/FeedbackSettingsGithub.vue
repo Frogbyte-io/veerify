@@ -1,81 +1,102 @@
 <template>
-  <SettingsSection
-    title="GitHub Integration"
-    description="Connect your GitHub account, pick a repository, and sync feedback with issues."
-  >
-    <div v-if="isLoading" class="space-y-3 p-4">
-      <Skeleton class="h-8 w-full" />
-      <Skeleton class="h-8 w-full" />
-      <Skeleton class="h-8 w-full" />
-    </div>
+  <div class="space-y-6">
+    <FeedbackSettingsGithubApp :project="project" @loaded="appView = $event" />
+    <SettingsSection
+      v-if="showLegacy"
+      title="Old GitHub integration"
+      description="The per-project OAuth integration. It keeps working until the project moves to the GitHub app."
+      data-testid="feedback-github-legacy"
+    >
+      <div v-if="isLoading" class="space-y-3 p-4">
+        <Skeleton class="h-8 w-full" />
+        <Skeleton class="h-8 w-full" />
+        <Skeleton class="h-8 w-full" />
+      </div>
 
-    <div v-else-if="displayError" class="p-4">
-      <p class="text-sm text-destructive">{{ displayError }}</p>
-      <Button variant="outline" size="sm" class="mt-3" @click="retryLoadIntegration"> Try Again </Button>
-    </div>
+      <div v-else-if="displayError" class="p-4">
+        <p class="text-sm text-destructive">{{ displayError }}</p>
+        <Button variant="outline" size="sm" class="mt-3" @click="retryLoadIntegration"> Try Again </Button>
+      </div>
 
-    <div v-else class="divide-y">
-      <SettingsRow
-        icon="lucide:github"
-        label="GitHub account connection"
-        description="Use OAuth to authorize repository access for this project."
-      >
-        <Button variant="outline" data-testid="github-connect" :disabled="isConnecting" @click="connectGithub">
-          <Icon v-if="isConnecting" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-          <Icon v-else-if="isGithubConnected" name="lucide:check" class="mr-2 h-4 w-4 text-success" />
-          <Icon v-else name="lucide:link" class="mr-2 h-4 w-4" />
-          {{ githubConnectLabel }}
-        </Button>
-      </SettingsRow>
-
-      <SettingsRow
-        label="Repository"
-        label-for="github-repo-select"
-        description="Pick the repository where Veerify should create and sync issues."
-        stack
-      >
-        <select
-          id="github-repo-select"
-          v-model="form.repoFullName"
-          data-testid="github-repo-select"
-          class="flex h-8 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-72"
-          :disabled="isLoadingRepos || repos.length === 0"
+      <div v-else class="divide-y">
+        <SettingsRow
+          v-if="appView && appView.appConfigured && hasLegacy"
+          icon="lucide:arrow-right-left"
+          label="Move to the GitHub app"
+          :description="migrationText"
         >
-          <option value="" disabled>
-            {{ repoPlaceholder }}
-          </option>
-          <option v-for="repo in repos" :key="repo.id" :value="repo.fullName">
-            {{ repo.fullName }}
-          </option>
-        </select>
-      </SettingsRow>
+          <Button
+            variant="outline"
+            :disabled="isMigrating || migrated"
+            data-testid="feedback-github-migrate"
+            @click="migrate"
+          >
+            <Icon v-if="isMigrating" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            {{ migrated ? 'Moved' : 'Move' }}
+          </Button>
+        </SettingsRow>
+        <SettingsRow
+          icon="lucide:github"
+          label="GitHub account connection"
+          description="Use OAuth to authorize repository access for this project."
+        >
+          <Button variant="outline" data-testid="github-connect" :disabled="isConnecting" @click="connectGithub">
+            <Icon v-if="isConnecting" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            <Icon v-else-if="isGithubConnected" name="lucide:check" class="mr-2 h-4 w-4 text-success" />
+            <Icon v-else name="lucide:link" class="mr-2 h-4 w-4" />
+            {{ githubConnectLabel }}
+          </Button>
+        </SettingsRow>
 
-      <SettingsRow label="Sync enabled" description="Enable GitHub synchronization features.">
-        <Switch v-model="form.syncEnabled" data-testid="github-sync-enabled" aria-label="Sync enabled" />
-      </SettingsRow>
-      <SettingsRow label="Auto-create issues" description="Create GitHub issues automatically for new feedback.">
-        <Switch
-          v-model="form.autoCreateIssues"
-          data-testid="github-auto-create-issues"
-          aria-label="Auto-create issues"
-        />
-      </SettingsRow>
-      <SettingsRow label="Auto-sync issue status" description="Use webhook updates to sync feedback status.">
-        <Switch
-          v-model="form.autoSyncStatus"
-          data-testid="github-auto-sync-status"
-          aria-label="Auto-sync issue status"
-        />
-      </SettingsRow>
-    </div>
+        <SettingsRow
+          label="Repository"
+          label-for="github-repo-select"
+          description="Pick the repository where Veerify should create and sync issues."
+          stack
+        >
+          <select
+            id="github-repo-select"
+            v-model="form.repoFullName"
+            data-testid="github-repo-select"
+            class="flex h-8 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-72"
+            :disabled="isLoadingRepos || repos.length === 0"
+          >
+            <option value="" disabled>
+              {{ repoPlaceholder }}
+            </option>
+            <option v-for="repo in repos" :key="repo.id" :value="repo.fullName">
+              {{ repo.fullName }}
+            </option>
+          </select>
+        </SettingsRow>
 
-    <template v-if="!isLoading && !displayError" #footer>
-      <Button :disabled="isSaving || !canSave || !hasChanges" data-testid="github-save-settings" @click="save">
-        <Icon v-if="isSaving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-        Save GitHub Settings
-      </Button>
-    </template>
-  </SettingsSection>
+        <SettingsRow label="Sync enabled" description="Enable GitHub synchronization features.">
+          <Switch v-model="form.syncEnabled" data-testid="github-sync-enabled" aria-label="Sync enabled" />
+        </SettingsRow>
+        <SettingsRow label="Auto-create issues" description="Create GitHub issues automatically for new feedback.">
+          <Switch
+            v-model="form.autoCreateIssues"
+            data-testid="github-auto-create-issues"
+            aria-label="Auto-create issues"
+          />
+        </SettingsRow>
+        <SettingsRow label="Auto-sync issue status" description="Use webhook updates to sync feedback status.">
+          <Switch
+            v-model="form.autoSyncStatus"
+            data-testid="github-auto-sync-status"
+            aria-label="Auto-sync issue status"
+          />
+        </SettingsRow>
+      </div>
+
+      <template v-if="!isLoading && !displayError" #footer>
+        <Button :disabled="isSaving || !canSave || !hasChanges" data-testid="github-save-settings" @click="save">
+          <Icon v-if="isSaving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+          Save GitHub Settings
+        </Button>
+      </template>
+    </SettingsSection>
+  </div>
 </template>
 
 <script>
@@ -120,6 +141,10 @@ export default {
   emits: ['github-integration-updated', 'github-repos-invalidated'],
   data() {
     return {
+      /** The App section's view (07C2): decides whether this old section shows and offers the move. */
+      appView: null,
+      isMigrating: false,
+      migration: null,
       isSaving: false,
       isConnecting: false,
       form: {
@@ -131,6 +156,30 @@ export default {
     }
   },
   computed: {
+    hasLegacy() {
+      const current = this.integration
+      return Boolean(current && (current.repoFullName || current.hasAccessToken))
+    },
+    /** Shown while the App is not set up, or while an old integration still exists (07C2). */
+    showLegacy() {
+      if (!this.appView) return false
+      return !this.appView.appConfigured || this.hasLegacy
+    },
+    migrated() {
+      return this.migration?.status === 'migrated'
+    },
+    migrationText() {
+      const reasons = {
+        no_installation: 'Connect a GitHub account in Workspace settings → GitHub first.',
+        repo_not_reachable: 'Give the Veerify app access to this repository on GitHub first.',
+        github_unavailable: 'GitHub could not be reached. Try again.',
+      }
+      if (this.migration?.status === 'migrated') {
+        return `Moved: ${this.migration.linked} linked issues${this.migration.missing ? `, ${this.migration.missing} no longer on GitHub` : ''}.`
+      }
+      if (this.migration?.reason) return reasons[this.migration.reason] || 'Not moved yet.'
+      return 'Files feedback as “GitHub issue only” on the app, keeps your auto-create choice and existing links, and stops this integration.'
+    },
     integration() {
       return this.integrationResourceState?.data || null
     },
@@ -208,6 +257,21 @@ export default {
     this.$router.replace({ query, hash: '#github' })
   },
   methods: {
+    async migrate() {
+      this.isMigrating = true
+      try {
+        const response = await $fetch(`/api/projects/${this.project.slug}/feedback-github/migrate`, { method: 'POST' })
+        this.migration = response.data
+        if (this.migration.status === 'migrated') {
+          toast.success('Moved to the GitHub app')
+          this.refreshIntegration?.()
+        } else toast.error('Not moved yet: see the note')
+      } catch (err) {
+        toast.error(err?.data?.error?.message || 'Could not move to the GitHub app')
+      } finally {
+        this.isMigrating = false
+      }
+    },
     populateForm(integration) {
       this.form.repoFullName = integration?.repoFullName || ''
       this.form.syncEnabled = integration?.syncEnabled !== false

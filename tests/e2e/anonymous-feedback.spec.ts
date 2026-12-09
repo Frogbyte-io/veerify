@@ -794,22 +794,28 @@ test.describe('Anonymous feedback sessions', () => {
     }
   })
 
-  test('feedback settings GitHub settings shows connect flow controls', async ({ page }) => {
+  test('feedback settings GitHub shows the GitHub app settings, and the old integration only for projects using it', async ({
+    page,
+  }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     await page.goto('/feedback/settings?tab=github')
-    await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
-
-    await expect(page.locator('[data-testid="github-connect"]')).toBeVisible()
-    await expect(page.locator('[data-testid="github-repo-select"]')).toBeVisible()
+    await expect(page.getByTestId('feedback-github-app')).toBeVisible()
+    const appReady = page.getByTestId('feedback-github-mode')
+    const appOff = page.getByTestId('feedback-github-app-off')
+    await expect(appReady.or(appOff)).toBeVisible()
+    if (await appOff.isVisible()) {
+      // No GitHub app on this server: the old integration stays the way to GitHub.
+      await expect(page.locator('[data-testid="github-connect"]')).toBeVisible()
+    } else {
+      // The demo project never used the old OAuth integration (07C2: offered only while a project still uses it).
+      await expect(page.getByTestId('feedback-github-legacy')).toHaveCount(0)
+    }
   })
 
   test('feedback settings GitHub connect flow uses callback under Better Auth GitHub path', async ({ page }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
-    await page.goto('/feedback/settings?tab=github')
-    await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
-
     const response = await page.request.get('/api/projects/demo/github/connect')
     expect(response.ok()).toBe(true)
 

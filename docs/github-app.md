@@ -204,6 +204,26 @@ issue whose `opened` or `assigned` delivery was lost is still imported; and appl
 repositories moved between installations of the workspace from the installation's repository list. Opening a task also
 reads its issue (at most once a minute). Below 10% of an installation's rate limit it waits for the reset.
 
+## Feedback on the App
+
+Feedback settings → GitHub (project admins) chooses how posts reach GitHub: **Task + GitHub issue** (a Backlog task
+linked to the post, whose issue syncs with the task; needs Tasks) or **GitHub issue only** (an issue with the post's
+text and a link back; only its open / closed state syncs; works with Tasks off), the repository (a two-way connection;
+it can be connected from there too) and whether every new post is filed automatically. The feedback list offers
+"Create task + issue" / "Create GitHub issue" per post. Issues are created in the background with the installation
+token; the post moves from open to in progress once the issue exists, and closing the issue completes the post (not
+planned closes it). A project on the App no longer uses the old integration, so a post never gets two issues.
+
+## Moving from the old GitHub integration
+
+Projects that used the old per-project OAuth integration (`github_integration`) move to the App once one of the
+workspace's GitHub accounts (Workspace settings → GitHub) reaches their repository: right after an installation is
+linked, whenever repositories are added to one, with "Move" in Feedback settings → GitHub, or with
+`yarn github:legacy-migrate` (all projects; `--report` only prints where each stands). A moved project files feedback
+as "GitHub issue only" with its old auto-create choice, keeps its feedback ↔ issue links, and its old row stops creating
+issues and forgets its stored token. Workspace settings → GitHub lists the projects that have not moved yet, with the
+reason. The old integration is removed in Stage 07D once nothing is left on it.
+
 ## Local development
 
 Register a separate dev App with `http://localhost:3000/...` callback and setup URLs, and forward webhooks to your
