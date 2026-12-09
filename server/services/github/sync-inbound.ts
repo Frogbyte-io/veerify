@@ -1246,6 +1246,99 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   })
 }
 
+export type PickedImportOutcome =
+  | { outcome: 'imported'; taskId: string; key: string }
+  | { outcome: 'already_linked'; taskId: string | null }
+  | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' }
+
+/**
+ * The pick-and-import page (07C): a project member imports an issue they picked. `ctx.payload` carries the issue and
+ * the repository as just read from GitHub with the installation token (`applyAsInstallation`), so the same locks and
+ * checks as a delivery apply: the repository lock, the connections, the issue lock, then the link (one task per issue,
+ * also against a webhook importing it at the same moment) and the reservations of transferred issues. Unlike
+ * auto-import an unassigned or unrouted issue is imported; an issue the routing sends to another project is not. The
+ * person importing creates the task.
+ */
+export async function importPickedIssue(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: {
+    projectId: string
+    connectionId: string
+    user: { id: string; name: string; githubId: number | null; githubLogin: string | null }
+  }
+): Promise<PickedImportOutcome> {
+  const issue = parseIssue(ctx.payload.issue)
+  const repo = parseRepository(ctx.payload.repository)
+  if (!issue || !repo || issue.pull_request) return { outcome: 'not_found' }
+  if (ctx.installation.suspendedAt) return { outcome: 'not_syncing' }
+  const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
+  publishProjectsAfter(
+    ctx,
+    await applyDeliveredVisibility(
+      tx,
+      locked.filter((connection) => connection.repoId === repo.id),
+      repo.visibility
+    )
+  )
+  publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
+  await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
+  const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
+  if (found === 'foreign') return { outcome: 'already_linked', taskId: null }
+  if (found) return { outcome: 'already_linked', taskId: found.taskId }
+  // An issue Veerify is creating right now (07B) is its task's already.
+  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read')
+  if (adopted === 'held') return { outcome: 'already_linked', taskId: null }
+  if (adopted) return { outcome: 'already_linked', taskId: adopted.taskId }
+  if (issue.state === 'closed') return { outcome: 'closed' }
+  // A transferred issue whose task stayed elsewhere, or a close seen after this read.
+  if (!(await mayCreateFromDelivery(tx, issue, repo))) return { outcome: 'already_linked', taskId: null }
+
+  const [connection] = await tx
+    .select({
+      projectId: githubRepoConnection.projectId,
+      installationRowId: githubRepoConnection.installationRowId,
+      accessLostAt: githubRepoConnection.accessLostAt,
+      repoVisibility: githubRepoConnection.repoVisibility,
+      contentSharedAt: githubRepoConnection.contentSharedAt,
+      defaultType: githubRepoConnection.defaultType,
+      defaultPriority: githubRepoConnection.defaultPriority,
+      organizationId: project.organizationId,
+      name: project.name,
+      settings: project.settings,
+    })
+    .from(githubRepoConnection)
+    .innerJoin(project, eq(project.id, githubRepoConnection.projectId))
+    .where(eq(githubRepoConnection.id, input.connectionId))
+    .for('share', { of: githubRepoConnection })
+  if (
+    !connection ||
+    connection.projectId !== input.projectId ||
+    connection.installationRowId !== ctx.installation.id ||
+    connection.organizationId !== ctx.installation.organizationId ||
+    connection.accessLostAt ||
+    !isModuleEnabled(connection.settings as Record<string, unknown> | null, 'tasksEnabled') ||
+    // Private or internal content reaches the project only after an admin confirmed sharing it (S1).
+    !deliverySharesContent(connection, repo.visibility)
+  ) {
+    return { outcome: 'not_syncing' }
+  }
+  const route = await resolveIssueProject(ctx.installation.installationId, repo.id, labelNames(issue), tx)
+  if (route.connection && route.connection.projectId !== input.projectId) return { outcome: 'routed_elsewhere' }
+  const mapped = await projectUsersByGithubId(tx, input.projectId, issueToFields(issue).assignees)
+  const created = await createTaskFromIssue(tx, ctx, {
+    issue,
+    repo,
+    projectId: input.projectId,
+    connection,
+    creatorId: input.user.id,
+    notifyAs: { id: input.user.id, name: input.user.name },
+    sender: { id: input.user.githubId, login: input.user.githubLogin ?? input.user.name },
+    assigneeIds: [...new Set([...mapped.values()].map((user) => user.id))],
+  })
+  return { outcome: 'imported', taskId: created.id, key: created.key }
+}
+
 /**
  * Creates the task for an unlinked issue and links it (auto-import, and the pick-and-import page, 07C): Backlog, the
  * issue's title and description, type and priority from its labels (else the connection's defaults, which the snapshot

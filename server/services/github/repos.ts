@@ -51,7 +51,7 @@ function fail(statusCode: number, code: string, message: string): never {
 }
 
 /** GitHub could not be reached or refused us: 502 `GITHUB_UNAVAILABLE`, nothing written. */
-async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
+export async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call()
   } catch (error) {
