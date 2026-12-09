@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { organization } from '../../server/database/schema/auth'
+import { member, organization } from '../../server/database/schema/auth'
 import { project } from '../../server/database/schema/feedback'
 import { migrateLegacyViewConfig, parseViewConfig, type LegacyViewScope } from '../../lib/task-view-config'
 import { taskFixture } from './task-fixtures'
@@ -28,6 +28,7 @@ type Row = {
   position: number
   config: object
   visibility?: 'private' | 'workspace'
+  owner?: string
 }
 
 const legacy = (layout: string, grouping: string, filters: Record<string, string>, lanes = 'project') => ({
@@ -51,6 +52,10 @@ describe('saved views migrate to one kind (real Postgres)', () => {
       slug: `else-p-${suffix}`,
       settings: { tasksEnabled: true },
     })
+    // The owner of the views is in the other workspace too (the member is not).
+    await db
+      .insert(member)
+      .values({ id: randomUUID(), organizationId: elsewhereOrg, userId: f.ownerId, role: 'member' })
     await db.execute(sql.raw(`create table "${table}" (like "task_view" including defaults)`))
     await db.execute(sql.raw(`alter table "${table}" add column "scope" text not null default 'project'`))
     rows = [
@@ -115,6 +120,16 @@ describe('saved views migrate to one kind (real Postgres)', () => {
         visibility: 'workspace',
         config: legacy('list', 'project', { assignee: 'me', project: elsewhereProject }),
       },
+      // Its owner can no longer open the other workspace's project: it stays, showing any project.
+      {
+        id: 'mine-lost',
+        org: f.orgId,
+        projectId: null,
+        scope: 'mine',
+        position: 5,
+        owner: f.memberId,
+        config: legacy('list', 'project', { assignee: 'me', project: elsewhereProject }),
+      },
       {
         id: 'mine-gone',
         org: f.orgId,
@@ -145,7 +160,7 @@ describe('saved views migrate to one kind (real Postgres)', () => {
       await db.execute(
         sql.raw(
           `insert into "${table}" (id, organization_id, project_id, scope, owner_user_id, visibility, name, config, position, created_at, updated_at)
-           values ('${row.id}', '${row.org}', ${row.projectId ? `'${row.projectId}'` : 'null'}, '${row.scope}', '${f.ownerId}',
+           values ('${row.id}', '${row.org}', ${row.projectId ? `'${row.projectId}'` : 'null'}, '${row.scope}', '${row.owner ?? f.ownerId}',
              '${row.visibility ?? 'private'}', '${row.id}', '${JSON.stringify(row.config)}'::jsonb, ${row.position}, now(), now())`
         )
       )
@@ -180,7 +195,7 @@ describe('saved views migrate to one kind (real Postgres)', () => {
     const after = await migrated()
     expect([...after.keys()].sort()).toEqual(rows.map((r) => r.id).sort())
     for (const row of rows) {
-      if (row.id === 'mine-gone' || row.id === 'mine-else') continue
+      if (row.id === 'mine-gone' || row.id === 'mine-else' || row.id === 'mine-lost') continue
       expect(parseViewConfig(after.get(row.id)!.config), row.id).toEqual(
         migrateLegacyViewConfig(row.scope, row.projectId, row.config)
       )
@@ -200,6 +215,12 @@ describe('saved views migrate to one kind (real Postgres)', () => {
     expect(after.get('mine-1')!.project_id).toBeNull()
     expect(after.get('mine-else')).toMatchObject({ project_id: elsewhereProject, organization_id: elsewhereOrg })
     expect(parseViewConfig(after.get('mine-gone')!.config).filters).toMatchObject({ project: '', assignee: 'none' })
+  })
+
+  it("a view whose owner cannot open the other workspace's project stays in its workspace", async () => {
+    const after = await migrated()
+    expect(after.get('mine-lost')).toMatchObject({ organization_id: f.orgId, project_id: null })
+    expect(parseViewConfig(after.get('mine-lost')!.config).filters).toMatchObject({ project: '', assignee: 'mine' })
   })
 
   it('a shared view that moves to another workspace becomes private; one that stays keeps its sharing', async () => {
@@ -227,6 +248,7 @@ describe('saved views migrate to one kind (real Postgres)', () => {
       'mine-1',
       'mine-2',
       'mine-gone',
+      'mine-lost',
       'all-1',
       'all-bad',
       'p-other',

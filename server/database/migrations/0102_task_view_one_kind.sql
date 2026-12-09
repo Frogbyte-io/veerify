@@ -36,13 +36,26 @@ FROM (
 WHERE s."id" = v."id";
 --> statement-breakpoint
 -- One that moves to another workspace becomes private: its old audience (workspace A) is not the new one (B), so only
--- its owner sees it until they share it again.
+-- its owner sees it until they share it again. It moves only when its owner can open that project (a member of its
+-- workspace, and of the project when it is restricted, or a workspace owner/admin); otherwise it stays where it is
+-- and shows any project (next statement), so its owner never loses it.
 UPDATE "task_view" AS v SET
   "project_id" = p."id",
   "organization_id" = p."organization_id",
   "visibility" = CASE WHEN v."organization_id" <> p."organization_id" THEN 'private' ELSE v."visibility" END
 FROM "project" AS p
-WHERE v."scope" = 'mine' AND p."id" = v."config"->'filters'->>'project';
+WHERE v."scope" = 'mine' AND p."id" = v."config"->'filters'->>'project'
+  AND EXISTS (
+    SELECT 1 FROM "member" AS m
+    WHERE m."organization_id" = p."organization_id" AND m."user_id" = v."owner_user_id"
+      AND (
+        p."access_mode" = 'workspace'
+        OR m."role" IN ('owner', 'admin')
+        OR EXISTS (
+          SELECT 1 FROM "project_member" AS pm WHERE pm."project_id" = p."id" AND pm."user_id" = v."owner_user_id"
+        )
+      )
+  );
 --> statement-breakpoint
 -- A My tasks view filtered to a project that no longer exists shows any project, as reading it would anyway.
 UPDATE "task_view" SET "config" = jsonb_set("config", '{filters,project}', '""'::jsonb)
