@@ -31,7 +31,8 @@ who may move), `stage-08-labels.md` (labels follow by name on a move). Base: the
   between the route's check and the move still refuses it (403, nothing changed). Every access decision of the move
   (the mover's, and whether each assignee, follower, mentioned person and reminder owner can open the target) is made
   from one set of share-locked rows: both project rows and the workspace and project memberships of those people
-  (`lockAccessSnapshot`). Nothing is read again later, so a grant that appears after the lock is not used, and a
+  (`lockAccessSnapshot`). The workspace row is share-locked before them, as a workspace deletion locks it before
+  its members and projects, so the two wait for each other instead of deadlocking. Nothing is read again later, so a grant that appears after the lock is not used, and a
   revocation of a row that was used either committed first (and was read) or waits until the move has committed.
 - **Linked to GitHub:** refused with 409 "Moves of tasks linked to GitHub are not supported yet" through
   `taskHasGithubLink` (the 03A hook, still `false` on this branch). Stage 07 fills it in; a later stage may allow the
@@ -89,8 +90,11 @@ Nothing is created in the target (no labels, no epics). People who keep access k
   Text: `moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Ann, removing the epic and dropping the labels "ui"`.
 - History stays, but feedback entries (`feedback_linked` / `feedback_unlinked`) about a post of another project are
   returned as `{ otherProject: true }` in the activity of a project task ("linked a feedback post of another
-  project"), so people of the new project do not read the titles of posts they may not be able to open. Comments
+  project"), and in a personal task for posts of projects its owner cannot open (a task can reach Personal from a
+  project it was moved into), so people of the new project do not read the titles of posts they may not be able to open. Comments
   stay as written (decided: they are the task's history).
+- The follower list of a task is read through the space the caller was authorized for, like comments and activity,
+  so a request that raced a move shows nothing of the new project.
 - Realtime `tasks.changed` on both projects.
 - **Nobody is notified** by a move. People who lose access lose it silently (as with moves to personal); people who keep
   it see the move in the activity log and the board. See open question 2.
@@ -103,7 +107,8 @@ Nothing is created in the target (no labels, no epics). People who keep access k
 - `GET /api/tasks/projects/{projectId}/{taskRef}/transfer?to=<projectId>`: the same checks, then
   `{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees: [{ id, name }],
 droppedFollowers: [{ id, name }], keptLabels: string[], droppedLabels: string[], droppedFeedback: [{ id, title }],
-inboxUnlinked: boolean, planToken }`. Nothing is written but the target's task settings on first use. Personal tasks and `to: personal` are 400 here (their dialogs already
+inboxUnlinked: boolean, droppedMentions: number, droppedReminders: number, planToken }`. Mentions and reminders
+  are counts (reminder owners and times are private); the token covers whose and which. Nothing is written but the target's task settings on first use. Personal tasks and `to: personal` are 400 here (their dialogs already
   state the fixed rules).
 
 ### UI

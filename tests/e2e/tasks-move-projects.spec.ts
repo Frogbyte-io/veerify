@@ -219,10 +219,10 @@ test('a project list from an earlier opening of the dialog does not change a lat
   const destination = page.getByTestId('task-move-destination')
   await expect(destination).toHaveValue(projectB)
   await destination.selectOption('personal')
+  // Wait for the held first answer itself, registered before it is let go.
+  const firstAnswer = page.waitForResponse((response) => response.url().includes('/api/tasks/mine'))
   releaseFirst()
-  await expect.poll(() => calls).toBeGreaterThanOrEqual(2)
-  // Let the first answer land, then check it changed nothing.
-  await page.waitForResponse((response) => response.url().includes('/api/tasks/mine')).catch(() => undefined)
+  await firstAnswer
   await expect(destination).toHaveValue('personal')
   await expect(page.getByTestId('task-move-personal-warning')).toBeVisible()
 })
