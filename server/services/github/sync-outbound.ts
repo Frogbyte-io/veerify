@@ -61,6 +61,7 @@ import { lockWorkspaceRepositories } from './repo-lock'
 import {
   attemptListingSince,
   attemptMarkerOf,
+  createdAfterAttempt,
   stripAttemptMarker,
   withAttemptMarker,
   writtenByAttempt,
@@ -273,10 +274,17 @@ export async function withWriteAuth<T>(
   }
 }
 
-/** The GitHub login a write appears as: the person's own login, or the App's bot. */
-async function writerLogin(config: GithubAppConfig, as: WriteAuth['as'], userId: string | null): Promise<string> {
+/**
+ * Who a write appears as on GitHub (see `writtenByAttempt`): the person's GitHub user id (`id:<n>`, which survives a
+ * rename of their account), their login when the id is not known, or the App's bot login.
+ */
+async function writerOf(config: GithubAppConfig, as: WriteAuth['as'], userId: string | null): Promise<string> {
   if (as === 'user' && userId) {
-    const [row] = await db.select({ login: user.githubLogin }).from(user).where(eq(user.id, userId))
+    const [row] = await db
+      .select({ githubId: user.githubId, login: user.githubLogin })
+      .from(user)
+      .where(eq(user.id, userId))
+    if (row?.githubId) return `id:${row.githubId}`
     if (row?.login) return row.login
   }
   return `${config.slug}[bot]`
@@ -742,9 +750,12 @@ async function recoverEarlierCreate(
     attemptListingSince(link.createAttemptAt!)
   )
   const candidates = issues.filter((item) => !item.pull_request)
-  const ours = candidates.find(
+  const matches = candidates.filter(
     (item) => attemptMarkerOf(item.body) === link.createAttemptId && writtenByAttempt(item, link.createAttemptBy)
   )
+  // More than one carries the marker (someone copied it): which one is ours cannot be told, so the create waits.
+  if (matches.length > 1) return 'unknown'
+  const ours = matches[0]
   if (ours) {
     // Its visibility again, after the listing: content listed after a change to private is never applied.
     const confirmed = await verifyRepository(config, sync)
@@ -759,10 +770,7 @@ async function recoverEarlierCreate(
   // as): posting again could duplicate it, so the create waits and says so.
   // Issues already linked to a task are someone's attempt that was recognised, never this one.
   const lookalikes = candidates.filter(
-    (item) =>
-      item.title === link.snapTitle &&
-      typeof item.user?.login === 'string' &&
-      item.user.login.toLowerCase() === (link.createAttemptBy ?? '').toLowerCase()
+    (item) => item.title === link.snapTitle && writtenByAttempt(item, link.createAttemptBy)
   )
   if (lookalikes.length) {
     const linked = await db
@@ -824,7 +832,7 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     // The attempt, written before the POST: only an issue carrying its marker is ever adopted (its echo, or after a
     // lost answer).
     const attemptId = randomUUID()
-    const writer = await writerLogin(config, as, op.actorUserId)
+    const writer = await writerOf(config, as, op.actorUserId)
     const marked = await db.transaction(async (tx) => {
       const rows = await tx
         .update(taskGithubIssue)
@@ -1003,10 +1011,16 @@ async function findPostedComment(
     link.issueNumber!,
     attemptListingSince(row.postAttemptAt)
   )
-  const found = comments.find(
-    (item) => attemptMarkerOf(item.body) === row.postAttemptId && writtenByAttempt(item, row.postAttemptBy)
+  const matches = comments.filter(
+    (item) =>
+      attemptMarkerOf(item.body) === row.postAttemptId &&
+      writtenByAttempt(item, row.postAttemptBy) &&
+      createdAfterAttempt(item, row.postAttemptAt)
   )
-  if (found) return found
+  // More than one carries the marker (someone copied it): which one is ours cannot be told, so nothing is posted again
+  // and nothing is adopted until a person looks.
+  if (matches.length > 1) return 'unknown'
+  if (matches[0]) return matches[0]
   return complete ? 'absent' : 'unknown'
 }
 
@@ -1133,7 +1147,7 @@ async function postComment(
       githubCommentId: null,
       snapBody: text,
       postAttemptAt: new Date(),
-      postAttemptBy: await writerLogin(config, as, comment.authorUserId),
+      postAttemptBy: await writerOf(config, as, comment.authorUserId),
       postAttemptId: attemptId,
       updatedAt: new Date(),
     }

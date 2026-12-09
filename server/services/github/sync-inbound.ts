@@ -68,7 +68,7 @@ import {
   type GithubIssuePayload,
   type IssueFields,
 } from './mapping'
-import { attemptMarkerOf, stripAttemptMarker, writtenByAttempt } from './attempts'
+import { attemptMarkerOf, createdAfterAttempt, stripAttemptMarker, writtenByAttempt } from './attempts'
 import { mergeComment, mergeIssue, type MergeResult } from './merge'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
@@ -563,7 +563,12 @@ export async function adoptPendingCreate(
   // Only the attempt that made this issue: its body carries that attempt's marker.
   const marker = attemptMarkerOf(issue.body)
   const pending = marker
-    ? candidates.find(({ link }) => link.createAttemptId === marker && writtenByAttempt(issue, link.createAttemptBy))
+    ? candidates.find(
+        ({ link }) =>
+          link.createAttemptId === marker &&
+          writtenByAttempt(issue, link.createAttemptBy) &&
+          createdAfterAttempt(issue, link.createAttemptAt)
+      )
     : undefined
   if (!pending) return null
   const labels = labelNames(issue)
@@ -1368,6 +1373,7 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
           taskCommentId: taskGithubComment.taskCommentId,
           state: taskGithubComment.state,
           postAttemptBy: taskGithubComment.postAttemptBy,
+          postAttemptAt: taskGithubComment.postAttemptAt,
         })
         .from(taskGithubComment)
         .where(
@@ -1380,8 +1386,13 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
         )
         .for('update')
     : []
-  // ... and only when the login that attempt posted as wrote it (the marker alone is readable by anyone).
-  if (pending && writtenByAttempt(comment, pending.postAttemptBy)) {
+  // ... and only when whom that attempt posted as wrote it, after the attempt (the marker alone is readable by anyone,
+  // and an older comment someone edited it into is not the one posted).
+  if (
+    pending &&
+    writtenByAttempt(comment, pending.postAttemptBy) &&
+    createdAfterAttempt(comment, pending.postAttemptAt)
+  ) {
     // Ours, posted by 07B's worker: link it, create nothing and tell no one. One hidden meanwhile stays `deleting`, and
     // its delete is queued, so the copy goes from GitHub again.
     const hidden = pending.state === 'deleting'
