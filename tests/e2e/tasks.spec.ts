@@ -9,6 +9,7 @@ import {
   testUserOrganizationIds,
   type TasksTestUser,
   openProjectTasks,
+  openTaskFullPage,
 } from './helpers/tasks-user'
 
 /**
@@ -158,11 +159,11 @@ test('a card dragged to another column stays there after reload', async ({ page 
     timeout: PAGE_LOAD,
   })
 
-  // The card's title is a link too, so the board works from the keyboard.
+  // The card's title is a link too, so the board works from the keyboard: it opens the detail panel (Stage 11C).
   await page.getByTestId(`task-card-link-${task.key}`).focus()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}`))
-  await expect(page.getByTestId('task-title')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${task.key}`))
+  await expect(page.getByTestId('task-detail-title')).toBeVisible({ timeout: PAGE_LOAD })
 })
 
 test('a task opened from a filtered list is renamed and Back keeps the filters', async ({ page }) => {
@@ -172,6 +173,7 @@ test('a task opened from a filtered list is renamed and Back keeps the filters',
   // Keyboard users open a task through its link.
   await page.getByTestId(`task-row-link-${key}`).focus({ timeout: PAGE_LOAD })
   await page.keyboard.press('Enter')
+  await openTaskFullPage(page)
 
   await expect(page).toHaveURL(new RegExp(`/tasks/${key}`))
   await expect(page.getByTestId('task-page')).toBeVisible({ timeout: PAGE_LOAD })
@@ -193,6 +195,7 @@ test('a task reopened while its save is pending is read only after that save', a
   const task = await createTask(page, { title: 'Before reopen' })
   await openProjectTasks(page, projectId)
   await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 90_000 })
+  await openTaskFullPage(page)
   await expect(page.getByTestId('task-title')).toHaveValue('Before reopen', { timeout: 30_000 })
 
   let release = () => {}
@@ -209,18 +212,14 @@ test('a task reopened while its save is pending is read only after that save', a
   await page.getByTestId('task-title').fill('After reopen')
   await page.getByTestId('task-title').press('Enter')
 
-  // Leave and reopen in the app while the save is held: the reopened page must not read the task yet.
+  // Leave and reopen in the app while the save is held: the reopened panel must not read the task yet.
   await page.getByRole('link', { name: 'Back to tasks' }).click()
-  // The link names the task's project: the page looks the key up there, then reads the task once saves settle.
-  const resolved = page.waitForResponse(
-    (r) => r.url().includes(`/${task.key}`) && r.url().includes('/api/tasks/') && r.request().method() === 'GET'
-  )
   await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 30_000 })
-  await resolved
+  await expect(page.getByTestId('task-detail-loading')).toBeVisible()
   await page.waitForTimeout(1000)
   released = true
   release()
-  await expect(page.getByTestId('task-title')).toHaveValue('After reopen', { timeout: 30_000 })
+  await expect(page.getByTestId('task-detail-title')).toContainText('After reopen', { timeout: 30_000 })
   expect(earlyReads).toBe(0)
   await page.unroute(`**/api/tasks/projects/*/${task.id}`)
 })
@@ -242,6 +241,7 @@ test('a description typed and left without blurring is still saved', async ({ pa
   const task = await createTask(page, { title: 'Unsaved edits' })
   await openProjectTasks(page, projectId)
   await page.getByTestId(`task-card-${task.key}`).click({ timeout: PAGE_LOAD })
+  await openTaskFullPage(page)
   await expect(page.getByTestId('task-description')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('task-description').fill('Typed, then browser Back')
   const saved = page.waitForResponse(

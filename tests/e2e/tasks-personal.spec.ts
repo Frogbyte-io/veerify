@@ -14,6 +14,7 @@ import {
   testUserOrganizationIds,
   type TasksTestUser,
   chooseTaskChip,
+  openTaskFullPage,
   openProjectTasks,
 } from './helpers/tasks-user'
 
@@ -205,10 +206,10 @@ test('My tasks starts on assigned to me and filters by assignee, project and sta
   await expect(page.getByTestId('task-group-todo')).toBeVisible()
   await expect(page.getByTestId('task-group-assigned')).toHaveCount(0)
 
-  // A row opens the task in its own project.
+  // A row opens the task's detail panel over the list (Stage 11C), read from its own project.
   await page.getByTestId(`task-row-link-${unassigned.key}`).click()
-  await expect(page).toHaveURL(new RegExp(`/tasks/${unassigned.key}\\?`))
-  await expect(page.getByTestId('task-title')).toHaveValue(`Unassigned ${RUN}`, { timeout: PAGE_LOAD })
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${unassigned.key}`))
+  await expect(page.getByTestId('task-detail-title')).toContainText(`Unassigned ${RUN}`, { timeout: PAGE_LOAD })
 })
 
 test('All tasks shows the tasks of every project grouped by project, and my personal tasks', async ({ page }) => {
@@ -222,8 +223,9 @@ test('All tasks shows the tasks of every project grouped by project, and my pers
   await expect(page.getByTestId(`task-group-${projectB}`).getByTestId(`task-row-${inB.key}`)).toBeVisible()
   await expect(page.getByTestId('task-group-personal')).toContainText(`Fix the server ${RUN}`)
 
-  // Back from a task returns to the same view.
+  // Back from a task (its full page, through the panel) returns to the same view.
   await page.getByTestId(`task-row-link-${inB.key}`).click()
+  await openTaskFullPage(page)
   await expect(page.getByTestId('task-title')).toHaveValue(`In B ${RUN}`, { timeout: PAGE_LOAD })
   await page.getByRole('link', { name: 'Back to tasks' }).click()
   await expect(page).toHaveURL(/\/tasks\?view=all$/)
