@@ -56,6 +56,7 @@
         />
       </SidebarInset>
       <MobileMoreSheet v-if="isCompact" />
+      <MobileTabPicker v-if="isCompact" />
       <!-- ⌘K / Ctrl+K on every dashboard page; the triggers above and in the phone top bar open it too. -->
       <ClientOnly>
         <CommandPalette />

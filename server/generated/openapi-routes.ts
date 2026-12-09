@@ -21985,6 +21985,87 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/user/navigation": {
+    "get": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Get navigation preferences",
+      "description": "Returns which dashboard menu entries the caller hides and which pages they pinned to the phone tab bar. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getNavigationPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "hidden: entry keys (page URLs, `group:marketing` for the Marketing group); mobileTabs: up to 6 page URLs in order, or null for the automatic tabs"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Update navigation preferences",
+      "description": "Replaces the given fields of the caller's menu preferences; omitted fields keep their value. Unknown entries are dropped, Settings (`/settings`) cannot be hidden, and only the first 6 tabs are kept. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateNavigationPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "hidden": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Entries to hide from the sidebar and the phone menu: page URLs such as /dashboard/roadmap, or group:marketing"
+                },
+                "mobileTabs": {
+                  "type": "array",
+                  "nullable": true,
+                  "maxItems": 6,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Page URLs for the phone tab bar, in order; null restores the automatic tabs"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The stored preferences after the update"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
   "/api/user/profile": {
     "put": {
       "tags": [

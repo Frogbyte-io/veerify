@@ -9,7 +9,10 @@ import {
 } from '~/lib/active-project'
 import { SIDEBAR_NAV_GROUPS, getVisibleNavGroups, showProductSubItems } from '~/lib/sidebar-nav'
 import { isAllProjects as isAllProjectsContext } from '~/lib/project-scope'
-import { navVisibilityContext } from '~/lib/mobile-shell'
+import { mobileShell, navVisibilityContext } from '~/lib/mobile-shell'
+import { toast } from 'vue-sonner'
+import { LOCKED_NAV_KEYS, applyNavPreferences, groupNavKey, toggleHiddenKey } from '~/lib/nav-preferences'
+import { ensureNavPreferences, saveNavPreferences, useNavPreferences } from '~/lib/nav-preferences-client'
 import { loadTasksPresence, tasksPresence } from '~/lib/tasks-presence'
 
 interface SidebarProps {
@@ -28,7 +31,7 @@ const DEFAULT_SIDEBAR_WIDTH = 256
 const MIN_SIDEBAR_WIDTH = 224
 const MAX_SIDEBAR_WIDTH = 420
 
-const { state } = useSidebar()
+const { state, setOpen: setSidebarOpen } = useSidebar()
 const sidebarWidth = ref(DEFAULT_SIDEBAR_WIDTH)
 const isResizingSidebar = ref(false)
 const resizeStartX = ref(0)
@@ -112,6 +115,7 @@ onMounted(() => {
   restoreSidebarWidth()
   void loadActiveProject()
   void loadTasksPresence()
+  void ensureNavPreferences(navPrefs)
 
   if (import.meta.client) {
     // Tools are switched per project, so both a project switch and a Tools-tab
@@ -164,8 +168,35 @@ const visibilityContext = computed(() =>
   navVisibilityContext(lastContext.value, hasActiveOrganization.value, tasksPresence.anywhere)
 )
 
-// One rule decides every group and item; see lib/sidebar-nav.ts.
-const visibleGroups = computed(() => getVisibleNavGroups(SIDEBAR_NAV_GROUPS, visibilityContext.value))
+// One rule decides every group and item (lib/sidebar-nav.ts); the user's hidden entries go after
+// (lib/nav-preferences.ts). While editing, hidden entries stay listed, dimmed, so they can come back.
+const navPrefs = useNavPreferences()
+const editing = computed(() => mobileShell.navEditing)
+const allowedGroups = computed(() => getVisibleNavGroups(SIDEBAR_NAV_GROUPS, visibilityContext.value))
+const visibleGroups = computed(() =>
+  editing.value ? allowedGroups.value : applyNavPreferences(allowedGroups.value, navPrefs.value)
+)
+
+function isHidden(key: string) {
+  return Boolean(navPrefs.value?.hidden?.includes(key))
+}
+
+function isLocked(key: string) {
+  return LOCKED_NAV_KEYS.includes(key)
+}
+
+async function toggleHidden(key: string) {
+  try {
+    await saveNavPreferences(navPrefs, { hidden: toggleHiddenKey(navPrefs.value?.hidden || [], key) })
+  } catch {
+    toast.error('Could not save the menu')
+  }
+}
+
+// The eye buttons need the labels: an icon-only sidebar opens while editing.
+watch(editing, (value) => {
+  if (value && state.value === 'collapsed') setSidebarOpen(true)
+})
 const hasProductSubItems = computed(() => showProductSubItems(visibilityContext.value))
 
 function productUrl(base: string, product: ProductSummary) {
@@ -182,6 +213,14 @@ function productUrl(base: string, product: ProductSummary) {
     <SidebarContent
       class="pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%-1.5rem),transparent)] group-data-[collapsible=icon]:[mask-image:none]"
     >
+      <div
+        v-if="editing"
+        data-testid="sidebar-edit-banner"
+        class="mx-2 mt-2 flex items-center gap-2 rounded-md bg-sidebar-accent/60 py-1.5 pr-1.5 pl-2.5 group-data-[collapsible=icon]:hidden"
+      >
+        <p class="min-w-0 flex-1 text-xs text-muted-foreground">Show or hide pages in your menu.</p>
+        <Button size="sm" data-testid="sidebar-edit-done" @click="mobileShell.navEditing = false">Done</Button>
+      </div>
       <template v-for="group in visibleGroups" :key="group.id">
         <p
           v-if="isAllProjects && group.id === 'workspace'"
@@ -200,6 +239,7 @@ function productUrl(base: string, product: ProductSummary) {
                   :tooltip="group.label"
                   :aria-expanded="marketingOpen"
                   class="group-data-[collapsible=icon]:mx-auto"
+                  :class="editing && isHidden(groupNavKey(group)) ? 'opacity-50' : ''"
                   @click="marketingOpen = !marketingOpen"
                 >
                   <Icon :name="group.icon || 'lucide:folder'" class="size-4 shrink-0" />
@@ -207,10 +247,17 @@ function productUrl(base: string, product: ProductSummary) {
                   <Icon
                     name="lucide:chevron-right"
                     class="ml-auto size-4 transition-transform group-data-[collapsible=icon]:hidden"
-                    :class="marketingOpen ? 'rotate-90' : ''"
+                    :class="[marketingOpen ? 'rotate-90' : '', editing ? 'mr-8' : '']"
                   />
                 </SidebarMenuButton>
-                <SidebarMenuSub v-if="marketingOpen">
+                <NavVisibilityToggle
+                  v-if="editing"
+                  class="absolute top-0 right-0"
+                  :hidden="isHidden(groupNavKey(group))"
+                  :label="group.label"
+                  @toggle="toggleHidden(groupNavKey(group))"
+                />
+                <SidebarMenuSub v-if="marketingOpen && !editing">
                   <SidebarMenuSubItem v-for="item in group.items" :key="item.url">
                     <SidebarMenuSubButton as-child>
                       <NuxtLink :to="item.url" prefetch-on="interaction">
@@ -228,13 +275,25 @@ function productUrl(base: string, product: ProductSummary) {
             <SidebarGroupContent>
               <SidebarMenu>
                 <SidebarMenuItem v-for="item in group.items" :key="item.url">
-                  <SidebarMenuButton as-child :tooltip="item.title" class="group-data-[collapsible=icon]:mx-auto">
+                  <SidebarMenuButton
+                    as-child
+                    :tooltip="item.title"
+                    class="group-data-[collapsible=icon]:mx-auto"
+                    :class="editing ? ['pr-9', isHidden(item.url) ? 'opacity-50' : ''] : ''"
+                  >
                     <NuxtLink :to="item.url" prefetch-on="interaction">
                       <Icon :name="item.icon" class="size-4 shrink-0" />
                       <span class="group-data-[collapsible=icon]:hidden">{{ item.title }}</span>
                     </NuxtLink>
                   </SidebarMenuButton>
-                  <SidebarMenuSub v-if="item.subItems?.length">
+                  <NavVisibilityToggle
+                    v-if="editing && !isLocked(item.url)"
+                    class="absolute top-0 right-0"
+                    :hidden="isHidden(item.url)"
+                    :label="item.title"
+                    @toggle="toggleHidden(item.url)"
+                  />
+                  <SidebarMenuSub v-if="item.subItems?.length && !editing">
                     <SidebarMenuSubItem v-for="sub in item.subItems" :key="sub.url">
                       <SidebarMenuSubButton as-child>
                         <NuxtLink :to="sub.url" prefetch-on="interaction">
@@ -244,7 +303,7 @@ function productUrl(base: string, product: ProductSummary) {
                     </SidebarMenuSubItem>
                   </SidebarMenuSub>
                   <!-- Per-product boards: only when the project has more than one product -->
-                  <SidebarMenuSub v-if="item.productSubItems && hasProductSubItems">
+                  <SidebarMenuSub v-if="item.productSubItems && hasProductSubItems && !editing">
                     <SidebarMenuSubItem v-for="product in products" :key="product.id">
                       <SidebarMenuSubButton as-child>
                         <NuxtLink :to="productUrl(item.url, product)" prefetch-on="interaction">

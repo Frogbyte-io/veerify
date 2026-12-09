@@ -667,6 +667,11 @@ Veerify wins. Agent guide: `docs/mcp.md`.
   underline tabs on phones). Each tab renders `SettingsSection`s, never cards inside cards. That includes every tool's
   settings page (see Multi-Tenant Data Isolation). A tool that is off shows `ToolSwitchedOff`.
 - Pages that work in the active project read it from `lib/active-project.ts` (`loadActiveProject`), not a raw fetch.
+- Users customise the menu (`lib/nav-preferences.ts`, stored in `user.settings.navigation`, `/api/user/navigation`):
+  hide entries (eye buttons from NavUser → Customize menu, or Edit in the phone More sheet; Settings cannot be
+  hidden; Marketing is hidden as one `group:marketing`) and hold a phone tab to edit the bar in place (`MobileTabBar`: delete badges, drag to reorder, Add tile opens
+  `MobileTabPicker`). Hiding
+  applies after `getVisibleNavGroups`, never shows what the project or role does not allow, and not in the ⌘K palette.
 - The public site is one persistent `PublicProjectShell` (`PublicProjectSite`); tab data goes through
   `lib/public-cache.ts`.
 
