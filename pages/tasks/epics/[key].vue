@@ -1,6 +1,10 @@
 <template>
   <PageContainer width="narrow" data-testid="epic-page">
-    <PageHeader :title="epic ? epic.key : routeKey" back-to="/tasks/epics" back-label="Back to epics">
+    <PageHeader
+      :title="epic ? epic.key : routeKey"
+      :back-to="{ path: '/tasks/epics', query: projectQuery }"
+      back-label="Back to epics"
+    >
       <template #actions>
         <Button
           variant="outline"
@@ -23,7 +27,9 @@
     <Card v-else-if="notFound" data-testid="epic-not-found">
       <CardContent class="space-y-3 py-10 text-center">
         <p class="font-medium">Epic not found</p>
-        <Button as-child variant="outline"><NuxtLink to="/tasks/epics">Go to epics</NuxtLink></Button>
+        <Button as-child variant="outline"
+          ><NuxtLink :to="{ path: '/tasks/epics', query: projectQuery }">Go to epics</NuxtLink></Button
+        >
       </CardContent>
     </Card>
 
@@ -80,7 +86,7 @@
           <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
           <!-- Stretched over the row, so the whole row opens the task; the checkbox sits above it. -->
           <NuxtLink
-            :to="{ path: `/tasks/${task.key}`, query: { from: `/tasks?epic=${epic.id}` } }"
+            :to="{ path: `/tasks/${task.key}`, query: { ...projectQuery, from: epicTasksFrom } }"
             class="truncate after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
             :data-testid="`epic-task-${task.key}`"
             >{{ task.title }}</NuxtLink
@@ -146,6 +152,12 @@ export default {
     }
   },
   computed: {
+    /** Back from a task of this epic: the project's tasks filtered to the epic. */
+    epicTasksFrom() {
+      const location = this.projectTasksLocation
+      const query = new URLSearchParams({ ...location.query, epic: this.epic?.id || '' })
+      return `${location.path}?${query}`
+    },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
     },
@@ -270,7 +282,7 @@ export default {
       try {
         await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'DELETE' })
         this.showDelete = false
-        await navigateTo('/tasks/epics')
+        await navigateTo({ path: '/tasks/epics', query: this.projectQuery })
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not delete the epic'))
       } finally {
@@ -280,7 +292,7 @@ export default {
     /** Another project was picked: this epic belongs to the old one. */
     async onTasksProjectChanged() {
       if (this.ignoreProjectEvent) return
-      await navigateTo('/tasks/epics')
+      await navigateTo({ path: '/tasks/epics', query: this.projectQuery })
     },
   },
 }

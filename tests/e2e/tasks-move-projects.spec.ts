@@ -92,9 +92,9 @@ test('a task moves to another project after a confirm that lists what is dropped
   await page.getByTestId('task-move').click()
   const destination = page.getByTestId('task-move-destination')
   await expect(destination).toBeVisible()
-  // The other project of the workspace comes first; Personal tasks is still offered.
+  // The other project of the workspace comes first; No project (made on first use) and Personal tasks follow.
   await expect(destination).toHaveValue(projectB)
-  await expect(destination.locator('option')).toHaveText([`Move Beta ${RUN}`, 'Personal tasks'])
+  await expect(destination.locator('option')).toHaveText([`Move Beta ${RUN}`, 'No project', 'Personal tasks'])
   const drops = page.getByTestId('task-move-drops')
   await expect(drops).toContainText(`The epic "Launch ${RUN}" is removed`)
   await expect(drops).toContainText('cannot open')

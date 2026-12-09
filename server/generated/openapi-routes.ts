@@ -22827,8 +22827,8 @@ export const openapiPaths = {
       "tags": [
         "Tasks"
       ],
-      "summary": "Create No project of the active workspace",
-      "description": "Returns the active workspace's \"No project\" (team tasks that fit no project), creating it on first use with its own task key (`TEAM`, or the next free one). Idempotent. Any member of the workspace may call it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "summary": "Create No project of a workspace",
+      "description": "Returns a workspace's \"No project\" (team tasks that fit no project), creating it on first use with its own task key (`TEAM`, or the next free one). Idempotent. The active workspace unless `organizationId` names another workspace the caller is a member of. Any member of the workspace may call it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "ensureWorkspaceTaskProject",
       "security": [
         {
@@ -22838,12 +22838,34 @@ export const openapiPaths = {
           "userApiKeyAuth": []
         }
       ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "A workspace the caller is a member of (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "`{ id, name, key, organizationId }`"
         },
+        "400": {
+          "description": "Invalid body"
+        },
         "401": {
           "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of that workspace"
         },
         "409": {
           "description": "No workspace yet"

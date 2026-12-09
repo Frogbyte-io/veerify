@@ -145,6 +145,36 @@ test('desktop rows show Assign on hover, which opens the action sheet with the p
   })
 })
 
+test('Move to personal from the sheet opens the task page Move dialog with Personal chosen', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, projectId, { title: `Sheet move ${RUN}` })
+  await page.goto(`/tasks?view=all&project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  const row = page.getByTestId(`task-row-${task.key}`)
+  await expect(row).toBeVisible({ timeout: PAGE_LOAD })
+  await row.hover()
+  await page.getByTestId(`task-assign-${task.key}`).click()
+  await page.getByTestId('task-actions-move-personal').click()
+  await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}\\b`), { timeout: PAGE_LOAD })
+  await expect(page.getByTestId('task-move-destination')).toHaveValue('personal', { timeout: PAGE_LOAD })
+  await expect(page.getByTestId('task-move-personal-warning')).toBeVisible()
+  await expect.poll(() => params(page).move).toBeUndefined()
+})
+
+test('a task page link with move=none moves the task to No project after the preview', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, projectId, { title: `To No project ${RUN}` })
+  const ws = await page.request.post('/api/tasks/workspace-project')
+  expect(ws.ok(), await ws.text()).toBeTruthy()
+  const workspaceProjectId = (await ws.json()).data.id as string
+  await page.goto(`/tasks/${task.key}?project=${projectId}&move=none`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-move-destination')).toHaveValue(workspaceProjectId, { timeout: PAGE_LOAD })
+  await expect(page.getByTestId('task-move-keeps-all').or(page.getByTestId('task-move-drops'))).toBeVisible({
+    timeout: PAGE_LOAD,
+  })
+  await page.getByTestId('task-move-confirm').click()
+  await expect(page).toHaveURL(/\/tasks\/TEAM\d*-\d+/, { timeout: PAGE_LOAD })
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 

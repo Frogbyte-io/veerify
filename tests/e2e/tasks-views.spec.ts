@@ -212,6 +212,48 @@ test('built-in views: a member adjusts My tasks for themselves; an admin sets th
   }
 })
 
+test('a link to a saved view of another of my workspaces switches there and opens it', async ({ page }) => {
+  test.slow()
+  await login(page)
+  const org = await page.request.post('/api/orgs', {
+    data: { name: `E2E Views W2 ${RUN}`, slug: `e2e-views-w2-${RUN}` },
+  })
+  expect(org.status(), await org.text()).toBe(201)
+  const orgId = (await org.json()).data.id as string
+  try {
+    const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
+    expect(toW2.ok(), await toW2.text()).toBeTruthy()
+    const w2 = await page.request.post('/api/projects', {
+      data: { name: `E2E W2 ${RUN}`, slug: `e2e-views-w2p-${RUN}` },
+    })
+    expect(w2.status(), await w2.text()).toBe(201)
+    const w2Id = (await w2.json()).data.project.id as string
+    const on = await page.request.put(`/api/projects/e2e-views-w2p-${RUN}`, {
+      data: { settings: { tasksEnabled: true } },
+    })
+    expect(on.ok(), await on.text()).toBeTruthy()
+    const inW2 = await createTask(page.request, w2Id, { title: `In W2 ${RUN}`, priority: 'urgent' })
+    const created = await page.request.post('/api/tasks/views', {
+      data: { name: `W2 urgent ${RUN}`, config: { filters: { priority: 'urgent' } } },
+    })
+    expect(created.status(), await created.text()).toBe(201)
+    const viewId = (await created.json()).data.id as string
+
+    // Back in the first workspace, the link moves to W2 with the view open instead of dropping it.
+    const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(back.ok(), await back.text()).toBeTruthy()
+    await page.goto(`/tasks?view=${viewId}`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('tasks-view-title')).toContainText(`W2 urgent ${RUN}`, { timeout: PAGE_LOAD })
+    await expect(page.getByTestId(`task-view-${viewId}`)).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByTestId(`task-row-${inW2.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+    expect(params(page)).toEqual({ view: viewId })
+    const active = (await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()).data
+    expect(active.organization.id).toBe(orgId)
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
+
 test('a link to a view this workspace does not have falls back to My tasks', async ({ page }) => {
   await login(page)
   await page.goto('/tasks?view=00000000-0000-4000-8000-000000000000', { waitUntil: 'domcontentloaded' })

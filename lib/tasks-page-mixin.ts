@@ -67,6 +67,17 @@ const tasksPageMixin = {
     isPersonal(this: Host): boolean {
       return this.project?.id === PERSONAL_SPACE
     },
+    /** `?project=` for links between Tasks pages of this project (it need not be the active one, Stage 11). */
+    projectQuery(this: Host): Record<string, string> {
+      const id = this.project?.id
+      return id && id !== PERSONAL_SPACE ? { project: id } : {}
+    },
+    /** The one Tasks page filtered to this project (No project is `none` there). */
+    projectTasksLocation(this: Host): { path: string; query: Record<string, string> } {
+      const id = this.project?.id
+      if (!id || id === PERSONAL_SPACE) return { path: '/tasks', query: {} }
+      return { path: '/tasks', query: { view: 'all', project: this.project.isWorkspace ? 'none' : id } }
+    },
     ready(this: Host): boolean {
       return !this.isLoading && !!this.project && this.gate === null && !this.error
     },

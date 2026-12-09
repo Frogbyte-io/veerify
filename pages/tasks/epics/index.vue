@@ -3,7 +3,7 @@
     <PageHeader
       title="Epics"
       description="Group tasks and follow their progress"
-      back-to="/tasks"
+      :back-to="projectTasksLocation"
       back-label="Back to tasks"
     />
 
@@ -35,7 +35,7 @@
       <NuxtLink
         v-for="epic in epics"
         :key="epic.id"
-        :to="`/tasks/epics/${epic.key}`"
+        :to="{ path: `/tasks/epics/${epic.key}`, query: projectQuery }"
         class="block rounded-xl border bg-card p-4 transition-colors hover:border-primary/50"
         :data-testid="`epic-row-${epic.key}`"
       >

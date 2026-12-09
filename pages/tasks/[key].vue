@@ -367,6 +367,7 @@
           <option v-for="option in workspaceMoveProjects" :key="option.id" :value="option.id">
             {{ option.name }}
           </option>
+          <option v-if="offerNoProject" :value="noProject">No project</option>
           <option :value="personalSpace">Personal tasks</option>
         </select>
         <p
@@ -428,6 +429,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { describeMoveLosses } from '~/lib/task-move'
+import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
@@ -554,6 +556,15 @@ export default {
       return this.moveProjects.filter(
         (option) => option.organizationId === here.organizationId && option.id !== here.id
       )
+    },
+    noProject() {
+      return PROJECT_FILTER_NONE
+    },
+    /** No project is offered before it exists (it is made on first use); once it does, it is one of the projects. */
+    offerNoProject() {
+      const here = this.moveProjects.find((option) => option.id === this.task?.projectId)
+      if (!here || here.isWorkspace) return false
+      return !this.moveProjects.some((option) => option.isWorkspace && option.organizationId === here.organizationId)
     },
     /** What the previewed move between projects leaves behind, one sentence each. */
     moveDrops() {
@@ -771,8 +782,11 @@ export default {
     async loadTasksData() {
       if (this.notFound || this.redirecting) return
       // Who is looking decides whether "Move to personal" shows; the page works without it.
-      if (!this.isPersonal) this.loadMe().catch(() => {})
+      const me = this.isPersonal ? Promise.resolve() : this.loadMe().catch(() => {})
       await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels()])
+      // `?move=` waits for the task and for who is looking (which decides whether Move is offered).
+      await me
+      this.openMoveFromLink()
     },
 
     async fetchTask() {
@@ -808,7 +822,6 @@ export default {
       if (!this.task) {
         this.draft = { title: task.title, description: task.description }
         this.task = task
-        this.openMoveFromLink()
         return
       }
       const draft = { ...this.draft }
@@ -822,16 +835,18 @@ export default {
       this.task = task
     },
 
-    /** `?move=1` (the Tasks page's Move on a project task): opens the Move dialog once the task is shown. */
+    /**
+     * `?move=<destination>` (the Tasks page's Move on a project task): opens the Move dialog once the task is shown
+     * with that destination (a project id, `none` for No project, `personal`) chosen; `1` chooses nothing.
+     */
     openMoveFromLink() {
-      if (this.$route.query.move !== '1') return
+      const wanted = this.$route.query.move
+      if (typeof wanted !== 'string' || !wanted || !this.task) return
       const query = { ...this.$route.query }
       delete query.move
       this.$router.replace({ query })
-      this.$nextTick(() => {
-        if (this.canMove) this.openMove()
-        else if (this.isPersonal) this.openMoveToProject()
-      })
+      if (this.canMove) this.openMove(wanted === '1' ? '' : wanted)
+      else if (this.isPersonal) this.openMoveToProject()
     },
 
     isEditingText() {
@@ -1116,6 +1131,10 @@ export default {
     pickDefaultMoveDestination(loaded) {
       const chosen = this.moveDestination
       if (chosen === PERSONAL_SPACE) return
+      if (chosen === PROJECT_FILTER_NONE) {
+        if (loaded) this.chooseNoProject()
+        return
+      }
       if (chosen && this.workspaceMoveProjects.some((option) => option.id === chosen)) {
         if (!this.movePreview && !this.movePreviewLoading) this.loadMovePreview()
         return
@@ -1130,11 +1149,57 @@ export default {
     },
 
     chooseMoveDestination(destination) {
+      if (destination === PROJECT_FILTER_NONE) {
+        this.chooseNoProject()
+        return
+      }
       this.moveDestination = destination
       this.movePreview = null
       this.movePreviewError = ''
       this.movePreviewRequest++
       if (destination && destination !== PERSONAL_SPACE) this.loadMovePreview()
+    },
+
+    /** No project of the task's workspace, made on first use, then previewed like any project. */
+    async chooseNoProject() {
+      const here = this.moveProjects.find((option) => option.id === this.task?.projectId)
+      if (!here || here.isWorkspace) {
+        this.chooseMoveDestination('')
+        return
+      }
+      const opening = this.moveOpening
+      this.moveDestination = PROJECT_FILTER_NONE
+      this.movePreview = null
+      this.movePreviewError = ''
+      this.movePreviewLoading = true
+      const request = ++this.movePreviewRequest
+      try {
+        const response = await $fetch('/api/tasks/workspace-project', {
+          method: 'POST',
+          body: { organizationId: here.organizationId },
+        })
+        if (opening !== this.moveOpening || request !== this.movePreviewRequest) return
+        const created = response.data
+        if (!this.moveProjects.some((option) => option.id === created.id)) {
+          this.moveProjects = [
+            ...this.moveProjects,
+            {
+              id: created.id,
+              name: created.name,
+              key: created.key,
+              organizationId: here.organizationId,
+              organizationName: here.organizationName,
+              isWorkspace: true,
+            },
+          ]
+        }
+        this.movePreviewLoading = false
+        this.chooseMoveDestination(created.id)
+      } catch (err) {
+        if (opening !== this.moveOpening || request !== this.movePreviewRequest) return
+        this.movePreviewLoading = false
+        this.movePreviewError = apiErrorMessage(err, 'Could not open No project')
+      }
     },
 
     /** What moving to the chosen project would drop, from the server's own planning (nothing is written). */
