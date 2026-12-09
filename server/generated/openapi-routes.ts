@@ -22391,6 +22391,72 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/title-suggestion": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggest a task title from a description",
+      "description": "Writes a short title for a new task from its description with the workspace's own AI key and monthly budget (Workspace settings → AI keys). When the workspace has no usable key, its budget is reached, the provider fails or does not answer within 3 seconds, the title is the description's first sentence instead (`source: description`), so there is always an answer. The description is sent to the provider and is not stored or logged. `projectId` is the project the task is being made in (the caller must open it with Tasks on; its workspace's key is used); without it, or for `personal` / `none`, the active workspace (or `organizationId`, a workspace the caller is a member of). Rate limited to 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "suggestTaskTitle",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "description"
+              ],
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000
+                },
+                "projectId": {
+                  "type": "string",
+                  "description": "The project the task is made in, or personal / none"
+                },
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ title, source }`; `source` is `ai` or `description` (the first sentence)"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project or workspace",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many suggestions"
+        }
+      }
+    }
+  },
   "/api/tasks/views": {
     "get": {
       "tags": [
