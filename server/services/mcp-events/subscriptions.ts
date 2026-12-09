@@ -11,7 +11,12 @@ import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oau
 import type { ModuleKey } from '~/lib/modules'
 import { resolveTarget, safeHttpRequest } from '~/server/services/status/net'
 import { decryptSecret, encryptSecret } from '~/server/utils/secrets'
-import { requireGrantProject, requireLiveGrant, type ConnectionContext } from '~/server/mcp/connection/context'
+import {
+  requireGrantProject,
+  requireLiveGrant,
+  requireLiveToken,
+  type ConnectionContext,
+} from '~/server/mcp/connection/context'
 import { canonicalJson, findMcpEvent, MCP_EVENTS, type McpEventDefinition } from './catalog'
 import { decodeWebhookSecret, signatureHeader } from './signing'
 
@@ -271,8 +276,15 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
       .limit(1)
       .for('share')
-    if (!grant)
+    if (!grant) {
       throw new McpEventError(EVENT_ERRORS.forbidden, 'This connection was disconnected', { reason: 'revoked' })
+    }
+    // The token this request was made with must still be live: a grant widened during the challenge ended it.
+    await requireLiveToken(ctx, tx).catch(() => {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', {
+        reason: 'token_renewed',
+      })
+    })
     if (!grant.scopes.includes(definition.scope)) {
       throw new McpEventError(EVENT_ERRORS.forbidden, `This connection was not granted ${definition.scope}`, {
         reason: 'missing_scope',
@@ -345,8 +357,8 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       grantId: grant.id,
       ...(restart ? { activeSince: now, generation: (existing?.generation ?? 0) + 1 } : {}),
       // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
-      projectIds: grant.projectIds,
-      includePersonal: grant.includePersonal,
+      projectIds: grant.projectIds.filter((projectId) => ctx.grant.projectIds.includes(projectId)),
+      includePersonal: grant.includePersonal && ctx.grant.includePersonal,
       encryptedSecret: encryptEventSecret(id, secret),
       ...previous,
       refreshBefore,
@@ -386,8 +398,11 @@ export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParam
   }
   const id = subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args })
   // Only this connection's own subscription (a request from a replaced grant leaves the new one alone).
+  // Deactivated, not deleted: the row keeps its generation, so a later re-subscribe starts a newer one and nothing
+  // queued for this activation can be sent under it.
   await db
-    .delete(oauthEventSubscription)
+    .update(oauthEventSubscription)
+    .set({ active: false, disabledReason: 'unsubscribed', updatedAt: new Date() })
     .where(
       and(
         eq(oauthEventSubscription.id, id),

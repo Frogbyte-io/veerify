@@ -295,6 +295,8 @@ export const oauthEventWatermark = pgTable('oauth_event_watermark', {
   source: text('source').primaryKey(),
   position: timestamp('position').notNull(),
   ids: jsonb('ids').$type<string[]>().notNull().default([]),
+  // Where the late-commit sweep stopped when a pass hit its page cap: the next pass resumes there.
+  sweep: jsonb('sweep').$type<{ t: string; id: string } | null>(),
   updatedAt: timestamp('updated_at')
     .$defaultFn(() => new Date())
     .notNull(),

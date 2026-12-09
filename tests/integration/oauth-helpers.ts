@@ -80,6 +80,7 @@ export async function connect(
   const ctx: ConnectionContext = {
     user: { id: resolved.owner.id, name: resolved.owner.name, email: resolved.owner.email },
     grant: resolved.grant,
+    tokenId: resolved.tokenId,
     baseUrl: 'https://veerify.test',
   }
   return { clientId: client, tokens, ctx }

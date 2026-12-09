@@ -420,7 +420,13 @@ describe('MCP Events (real Postgres)', () => {
     expect(deliveriesOf('inbox.message.received')).toHaveLength(0)
     const subs = await db.select().from(oauthEventSubscription).where(eq(oauthEventSubscription.grantId, ctx.grant.id))
     expect(subs.length).toBeGreaterThan(0)
-    expect(subs.every((s) => !s.active && s.disabledReason === 'revoked')).toBe(true)
+    expect(subs.every((s) => !s.active)).toBe(true)
+    // Unsubscribed ones keep their row (and generation) as `unsubscribed`; the rest were ended by the revoke.
+    expect(
+      subs.every(
+        (s) => s.disabledReason === 'revoked' || (s.name === 'feedback.created' && s.disabledReason === 'unsubscribed')
+      )
+    ).toBe(true)
     expect((await rpc(client, 'events/subscribe', subscribeParams('task.created'))).error?.code).toBe(-32024)
   })
 })

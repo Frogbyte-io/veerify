@@ -352,6 +352,26 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   own lock wait (milliseconds) is not covered, because the task services are not changed by this work. A permission
   removed in that window takes effect on the next call.
 
+### Security review, round 3 (behaviour that changed)
+
+- The connection context carries the request's access token; every write and every subscribe re-checks that token
+  is still live (a widened grant ends older tokens), and a subscription's project snapshot never exceeds what the
+  token was issued with.
+- The event worker has one authorization point right before each POST: in one transaction it still owns the claim,
+  the subscription is still this generation of this grant and the grant is live; the lease restarts there.
+- An app reply is re-verified under its lock: recipient, CC, sender address and threading must still be what the
+  reply was built from (`CONVERSATION_CHANGED` otherwise). `send_reply` no longer resolves conversations (that ran
+  after the commit, outside the authorization); resolving stays with the team.
+- Unsubscribe deactivates instead of deleting, so a later subscribe always starts a newer generation.
+- `inbox_changes` cursors are versioned per feed (v3); older ones are refused. A first call without a cursor also
+  filters by message time, so rows stored before `ingested_at` existed (all stamped with the migration's time) are
+  not reported as new. `ingested_at` has millisecond precision; keysets compare raw columns.
+- The late-commit sweep saves where it stopped when a pass hits its cap, and the next pass resumes there.
+- Handoffs also re-check the Tasks switch after their locks and build the key, project name and links from the rows
+  read there. A stored http webhook URL is refused at send time once `AGENT_WEBHOOK_ALLOW_PRIVATE` is off.
+- App-suggested replies write no `message_created` automation event (they must not run workspace rules).
+- A project key that now leads to the user's personal task resolves when Personal is shared.
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),

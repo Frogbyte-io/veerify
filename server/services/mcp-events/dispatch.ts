@@ -5,7 +5,7 @@
  * Producers read with a keyset watermark per source, so nothing is delivered twice and history is never replayed.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, inArray, isNull, lte, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { feedback, project } from '~/server/database/schema/feedback'
@@ -213,14 +213,26 @@ async function withWatermark<R extends { id: string; at: Date }>(
     row.at.getTime() < mark.position.getTime() ||
     (row.at.getTime() === mark.position.getTime() && row.id <= position.id)
   let queued = 0
-  // The whole late window, page by page (deliveries are unique, so rows already handled cost a lookup only).
-  let cursor: Position = { t: new Date(mark.position.getTime() - LATE_WINDOW_MS), id: '' }
-  for (let pages = 0; pages < 20; pages++) {
-    const page = (await read(cursor)).filter(behind)
+  // The whole late window, page by page (deliveries are unique, so rows already handled cost a lookup only). A
+  // pass is capped; when it stops early, the next pass resumes where it stopped instead of starting over.
+  const windowStart = new Date(mark.position.getTime() - LATE_WINDOW_MS)
+  const resume = mark.sweep && Date.parse(mark.sweep.t) >= windowStart.getTime() ? mark.sweep : null
+  let cursor: Position = resume ? { t: new Date(resume.t), id: resume.id } : { t: windowStart, id: '' }
+  let sweep: { t: string; id: string } | null = null
+  for (let pages = 0; ; pages++) {
+    const raw = await read(cursor)
+    const page = raw.filter(behind)
     for (const row of page) queued += await enqueue(await handle(row))
-    if (page.length < PAGE) break
-    const tail = page[page.length - 1]!
+    if (raw.length < PAGE || page.length < raw.length) break
+    const tail = raw[raw.length - 1]!
     cursor = { t: tail.at, id: tail.id }
+    if (pages >= 19) {
+      sweep = { t: tail.at.toISOString(), id: tail.id }
+      break
+    }
+  }
+  if (sweep || mark.sweep) {
+    await db.update(oauthEventWatermark).set({ sweep }).where(eq(oauthEventWatermark.source, source))
   }
   const fresh = await read(position)
   for (const row of fresh) queued += await enqueue(await handle(row))
@@ -239,8 +251,7 @@ async function withWatermark<R extends { id: string; at: Date }>(
 
 /** Keyset: (createdAt, id) strictly after the position. */
 function after(column: AnyColumn, idColumn: AnyColumn, position: Position): SQL {
-  // Milliseconds, like the stored position (database-clock columns carry microseconds).
-  return sql`(date_trunc('milliseconds', ${column}), ${idColumn}) > (${position.t.toISOString()}::timestamp, ${position.id})`
+  return sql`(${column}, ${idColumn}) > (${position.t.toISOString()}::timestamp, ${position.id})`
 }
 
 function conversationLink(conversationId: string, inboxId: string) {
@@ -268,7 +279,7 @@ async function produceInboxMessages(): Promise<number> {
               after(conversationMessage.ingestedAt, conversationMessage.id, position)
             )
           )
-          .orderBy(asc(sql`date_trunc('milliseconds', ${conversationMessage.ingestedAt})`), asc(conversationMessage.id))
+          .orderBy(asc(conversationMessage.ingestedAt), asc(conversationMessage.id))
           .limit(PAGE)
       ).map((row) => ({ ...row, id: row.message.id, at: row.message.ingestedAt })),
     async ({ message, conv, projectName, sender }) => {
@@ -326,7 +337,7 @@ async function produceConversationAssignments(): Promise<number> {
               after(conversationMessage.ingestedAt, conversationMessage.id, position)
             )
           )
-          .orderBy(asc(sql`date_trunc('milliseconds', ${conversationMessage.ingestedAt})`), asc(conversationMessage.id))
+          .orderBy(asc(conversationMessage.ingestedAt), asc(conversationMessage.id))
           .limit(PAGE)
       ).map((row) => ({ ...row, id: row.message.id, at: row.message.ingestedAt })),
     async ({ message, conv, projectName }) => {
@@ -682,6 +693,52 @@ export async function deliverMcpEvents(): Promise<{
     })
     if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
       await finish({ status: 'dropped', lastError: 'payload too large' })
+      result.dropped++
+      continue
+    }
+    // The authorization point: right before the POST, in one transaction, this worker still owns the claim, the
+    // subscription is still this activation of this grant, and the grant is live. The lease restarts here, so the
+    // bounded request (DNS 5 s + 10 s) always ends inside it.
+    const go = await db.transaction(async (tx) => {
+      const [claim] = await tx
+        .select({ id: oauthEventDelivery.id })
+        .from(oauthEventDelivery)
+        .where(
+          and(
+            eq(oauthEventDelivery.id, row.id),
+            eq(oauthEventDelivery.claimToken, claimToken),
+            eq(oauthEventDelivery.status, 'pending')
+          )
+        )
+        .limit(1)
+        .for('update')
+      if (!claim) return 'lost' as const
+      const [still] = await tx
+        .select({ id: oauthEventSubscription.id })
+        .from(oauthEventSubscription)
+        .innerJoin(oauthGrant, eq(oauthGrant.id, oauthEventSubscription.grantId))
+        .where(
+          and(
+            eq(oauthEventSubscription.id, sub.id),
+            eq(oauthEventSubscription.active, true),
+            eq(oauthEventSubscription.generation, row.generation),
+            eq(oauthEventSubscription.grantId, found.grant.id),
+            gt(oauthEventSubscription.refreshBefore, new Date()),
+            isNull(oauthGrant.revokedAt)
+          )
+        )
+        .limit(1)
+        .for('share')
+      if (!still) return 'stale' as const
+      await tx
+        .update(oauthEventDelivery)
+        .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
+        .where(eq(oauthEventDelivery.id, row.id))
+      return 'send' as const
+    })
+    if (go === 'lost') continue
+    if (go === 'stale') {
+      await finish({ status: 'dropped', lastError: 'subscription changed' })
       result.dropped++
       continue
     }

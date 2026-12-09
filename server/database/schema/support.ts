@@ -636,7 +636,8 @@ export const conversationMessage = pgTable(
       .notNull(),
     // When Veerify stored the row (database clock, never a sender's Date header): the position for change feeds
     // and MCP event producers (docs/plans/2026-12-09-dot-connection.md).
-    ingestedAt: timestamp('ingested_at').defaultNow().notNull(),
+    // Millisecond precision, like the cursors and watermarks that page by it.
+    ingestedAt: timestamp('ingested_at', { precision: 3 }).defaultNow().notNull(),
   },
   (table) => ({
     ingestedIdx: index('conversation_message_ingested_idx').on(table.ingestedAt, table.id),

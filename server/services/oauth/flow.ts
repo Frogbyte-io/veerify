@@ -508,7 +508,7 @@ export async function resolveOAuthAccessToken(token: string) {
     projectIds: row.grant.projectIds,
     includePersonal: row.grant.includePersonal,
   }
-  return { grant, owner: row.owner }
+  return { grant, owner: row.owner, tokenId: row.token.id }
 }
 
 /** Whether the grant is still live (checked again before each write, so a revoke mid-call stops later steps). */

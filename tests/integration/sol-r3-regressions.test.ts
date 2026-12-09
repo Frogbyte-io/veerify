@@ -1,0 +1,346 @@
+/**
+ * Regressions for the third security review of the dot connection: deterministic races for the blockers.
+ */
+import { randomBytes, randomUUID } from 'node:crypto'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { ConnectionContext } from '../../server/mcp/connection/context'
+
+vi.mock('../../server/utils/outbound-delivery', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runOutboundDeliveryWorker: vi.fn(async () => undefined),
+}))
+const triggerAutomationEvent = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
+vi.mock('../../server/utils/automation-engine', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  triggerAutomationEvent,
+}))
+
+const { db } = await import('../../server/database/drizzle')
+const { project } = await import('../../server/database/schema/feedback')
+const schema = await import('../../server/database/schema/oauth')
+const support = await import('../../server/database/schema/support')
+const { task } = await import('../../server/database/schema/tasks')
+const { runConnectionTool } = await import('../../server/mcp/connection/server')
+const { connectionTools } = await import('../../server/mcp/connection/tools')
+const { encodeCursor, setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
+const flow = await import('../../server/services/oauth/flow')
+const events = await import('../../server/services/mcp-events/subscriptions')
+const { runMcpEvents, deliverMcpEvents } = await import('../../server/services/mcp-events/dispatch')
+const handoff = await import('../../server/services/agent-handoff')
+const { createTask } = await import('../../server/services/tasks/tasks')
+const { transferToPersonal } = await import('../../server/services/tasks/transfer')
+const { taskFixture, settleBlockedBehind } = await import('./task-fixtures')
+const { cleanupClients, connect } = await import('./oauth-helpers')
+
+const f = taskFixture('sol_r3')
+const ids = {
+  inbox: `sol_r3_inbox_${randomUUID()}`,
+  contact: `sol_r3_contact_${randomUUID()}`,
+  conv: `sol_r3_conv_${randomUUID()}`,
+}
+const ALL = ['feedback:read', 'tasks:read', 'tasks:write', 'agents:handoff', 'inbox:read', 'inbox:draft', 'inbox:send']
+const SECRET = `whsec_${randomBytes(32).toString('base64')}`
+
+async function call(ctx: ConnectionContext, name: string, args: Record<string, unknown> = {}) {
+  const tool = connectionTools.find((t) => t.name === name)!
+  const { z } = await import('zod')
+  const result = await runConnectionTool(tool, ctx, z.object(tool.inputSchema).parse(args))
+  return { isError: Boolean(result.isError), body: JSON.parse((result.content[0] as { text: string }).text) }
+}
+
+function receiver(path: string, onEvent?: () => Promise<void>) {
+  const got: Array<{ name: string; data: Record<string, unknown> }> = []
+  events.setCallbackCheckForTests(async (raw) => String(raw))
+  events.setEventSenderForTests(async (url, init) => {
+    const parsed = JSON.parse(init.body) as {
+      type?: string
+      challenge?: string
+      name: string
+      data: Record<string, unknown>
+    }
+    if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+    if (url.endsWith(path)) {
+      got.push(parsed)
+      await onEvent?.()
+    }
+    return { status: 200, body: '' }
+  })
+  return got
+}
+
+async function incoming(body: string, extra: Record<string, unknown> = {}) {
+  const id = randomUUID()
+  await db.insert(support.conversationMessage).values({
+    id,
+    conversationId: ids.conv,
+    kind: 'incoming',
+    body,
+    senderKind: 'contact',
+    senderContactId: ids.contact,
+    channelMessageId: `<${id}@example.org>`,
+    deliveryStatus: 'delivered',
+    ...extra,
+  })
+  return id
+}
+
+const subscribeTo = (ctx: ConnectionContext, name: string, path: string) =>
+  events.subscribe(ctx, {
+    name,
+    arguments: {},
+    delivery: { mode: 'webhook', url: `https://receiver.example.test${path}`, secret: SECRET },
+  })
+
+describe('security review round 3 regressions (real Postgres)', () => {
+  beforeAll(async () => {
+    setFeedSettleMsForTests(0)
+    await f.setup()
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: true, supportEnabled: true, feedbackEnabled: true } })
+      .where(inArray(project.id, [f.proj.id, f.other.id]))
+    await db.insert(support.supportInbox).values({
+      id: ids.inbox,
+      projectId: f.proj.id,
+      name: 'Support',
+      slug: `r3-${randomUUID().slice(0, 8)}`,
+      emailAddress: `support-${randomUUID()}@example.com`,
+    })
+    await db
+      .insert(support.supportInboxMember)
+      .values({ id: randomUUID(), inboxId: ids.inbox, userId: f.memberId, role: 'agent' })
+    await db
+      .insert(support.contact)
+      .values({ id: ids.contact, projectId: f.proj.id, name: 'Cust', email: 'old@example.org' })
+    await db.insert(support.conversation).values({
+      id: ids.conv,
+      inboxId: ids.inbox,
+      projectId: f.proj.id,
+      contactId: ids.contact,
+      displayId: 1,
+      subject: 'Order',
+      status: 'open',
+    })
+    await incoming('Hello')
+  })
+
+  afterEach(() => {
+    events.setEventSenderForTests(null)
+    events.setCallbackCheckForTests(null)
+    handoff.setHandoffSenderForTests(null)
+    delete process.env.AGENT_WEBHOOK_ALLOW_PRIVATE
+  })
+
+  afterAll(async () => {
+    setFeedSettleMsForTests(null)
+    await db.delete(task).where(inArray(task.projectId, [f.proj.id, f.other.id]))
+    await db.delete(task).where(inArray(task.ownerUserId, [f.memberId, f.ownerId]))
+    await db.delete(support.conversation).where(eq(support.conversation.projectId, f.proj.id))
+    await db.delete(support.supportInbox).where(eq(support.supportInbox.projectId, f.proj.id))
+    await db.delete(schema.agentWebhook).where(eq(schema.agentWebhook.organizationId, f.orgId))
+    await f.teardown()
+    await cleanupClients()
+  })
+
+  it('1: a grant widened during the challenge ends the subscribe (and a snapshot never exceeds the token)', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [f.proj.id] })
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { challenge?: string }
+      await flow.updateConnectedApp(f.memberId, ctx.grant.id, {
+        scopes: ['feedback:read'],
+        projectIds: [f.proj.id, f.other.id],
+        includePersonal: false,
+      })
+      return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+    })
+    await expect(subscribeTo(ctx, 'feedback.created', '/r3-1')).rejects.toMatchObject({
+      code: -32024,
+      data: { reason: 'token_renewed' },
+    })
+    expect(
+      await db
+        .select()
+        .from(schema.oauthEventSubscription)
+        .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    ).toHaveLength(0)
+  })
+
+  it('2: a disconnect while the worker is about to send stops the POST', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    const got = receiver('/r3-2')
+    await subscribeTo(ctx, 'inbox.message.received', '/r3-2')
+    await runMcpEvents()
+    await events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      got.push(parsed as never)
+      return { status: 500, body: '' }
+    })
+    await incoming('Queue me')
+    await runMcpEvents()
+    got.length = 0
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
+    receiver('/r3-2')
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(
+          sql`select 1 from ${schema.oauthEventSubscription} where ${schema.oauthEventSubscription.id} = ${sub!.id} for update`
+        )
+        await tx.update(schema.oauthGrant).set({ revokedAt: new Date() }).where(eq(schema.oauthGrant.id, ctx.grant.id))
+      },
+      () => deliverMcpEvents()
+    )
+    expect(outcome.status).toBe('fulfilled')
+    expect(got).toHaveLength(0)
+  })
+
+  it('3: a contact email changed while the reply waits for its lock stops the reply', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`oauth-outgoing:${ctx.grant.id}`}, 0))`)
+        await tx.update(support.contact).set({ email: 'new@example.org' }).where(eq(support.contact.id, ids.contact))
+      },
+      () => call(ctx, 'send_reply', { id: ids.conv, body: 'To whom?' })
+    )
+    const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+    expect(result.body.error.code).toBe('CONVERSATION_CHANGED')
+    const sent = await db
+      .select()
+      .from(support.conversationMessage)
+      .where(
+        and(eq(support.conversationMessage.conversationId, ids.conv), eq(support.conversationMessage.body, 'To whom?'))
+      )
+    expect(sent).toHaveLength(0)
+    // Retrying with the current state works, to the new address.
+    const retry = await call(ctx, 'send_reply', { id: ids.conv, body: 'Now to the new address' })
+    expect(retry.isError, JSON.stringify(retry.body)).toBe(false)
+    const [delivery] = await db
+      .select()
+      .from(support.supportOutboundDelivery)
+      .where(eq(support.supportOutboundDelivery.messageId, retry.body.messageId))
+    expect(delivery!.payload.to).toBe('new@example.org')
+  })
+
+  it('4: unsubscribe and subscribe again never sends the earlier activation queued events', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    let status = 500
+    const got: string[] = []
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string; eventId?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      if (url.endsWith('/r3-4')) got.push(parsed.eventId!)
+      return { status, body: '' }
+    })
+    await subscribeTo(ctx, 'inbox.message.received', '/r3-4')
+    await runMcpEvents()
+    await incoming('Old activation')
+    await runMcpEvents()
+    await events.unsubscribe(ctx, {
+      name: 'inbox.message.received',
+      arguments: {},
+      delivery: { mode: 'webhook', url: 'https://receiver.example.test/r3-4' },
+    })
+    await subscribeTo(ctx, 'inbox.message.received', '/r3-4')
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    expect(sub!.generation).toBeGreaterThan(1)
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
+    status = 200
+    got.length = 0
+    await deliverMcpEvents()
+    expect(got).toHaveLength(0)
+  })
+
+  it('5: inbox_changes refuses cursors of older versions or other feeds, and a first call skips history', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read', 'tasks:read'], projectIds: [f.proj.id] })
+    const v2 = Buffer.from(JSON.stringify({ v: 2, t: Date.now(), id: '' })).toString('base64url')
+    expect((await call(ctx, 'inbox_changes', { cursor: v2 })).body.error.code).toBe('INVALID_CURSOR')
+    const tasksCursor = encodeCursor({ t: Date.now(), id: '' }, 'tasks')
+    expect((await call(ctx, 'inbox_changes', { cursor: tasksCursor })).body.error.code).toBe('INVALID_CURSOR')
+    // A message from long ago that was only stored now (like every row from before ingested_at existed).
+    await incoming('Ancient history', { createdAt: new Date(Date.now() - 30 * 24 * 3600_000) })
+    const first = await call(ctx, 'inbox_changes', {})
+    expect(JSON.stringify(first.body)).not.toContain('Ancient history')
+  })
+
+  it('7: a handoff waiting on its lock stops when Tasks is switched off', async () => {
+    await handoff.saveAgentWebhook(f.orgId, f.ownerId, { name: 'Agent', url: 'https://agent.example.test/r3' })
+    let calls = 0
+    handoff.setHandoffSenderForTests(async () => {
+      calls++
+      return { status: 202 }
+    })
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const target = await createTask(f.proj, f.ownerId, { title: 'Tasks off soon' })
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`agent-handoff:task:${target.id}`}, 0))`)
+        await tx
+          .update(project)
+          .set({ settings: { supportEnabled: true, feedbackEnabled: true } })
+          .where(eq(project.id, f.proj.id))
+      },
+      () => call(ctx, 'hand_off_to_agent', { key: target.key })
+    )
+    const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+    expect(result.isError).toBe(true)
+    expect(calls).toBe(0)
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: true, supportEnabled: true, feedbackEnabled: true } })
+      .where(eq(project.id, f.proj.id))
+  })
+
+  it('8: a suggested reply runs no automation rules', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    triggerAutomationEvent.mockClear()
+    const result = await call(ctx, 'suggest_reply', { id: ids.conv, body: 'Maybe say this' })
+    expect(result.isError, JSON.stringify(result.body)).toBe(false)
+    expect(triggerAutomationEvent).not.toHaveBeenCalled()
+  })
+
+  it('9: a project key that now points at the user personal task resolves when Personal is shared', async () => {
+    const moved = await createTask(f.proj, f.memberId, { title: 'Going personal' })
+    await transferToPersonal(f.proj.id, moved.id, { id: f.memberId, canManage: true })
+    const shared = (
+      await connect(f.memberId, { scopes: ['tasks:read'], projectIds: [f.proj.id], includePersonal: true })
+    ).ctx
+    const got = await call(shared, 'get_task', { key: moved.key })
+    expect(got.isError, JSON.stringify(got.body)).toBe(false)
+    expect(got.body.title).toBe('Going personal')
+    const notShared = (await connect(f.memberId, { scopes: ['tasks:read'], projectIds: [f.proj.id] })).ctx
+    expect((await call(notShared, 'get_task', { key: moved.key })).body.error.code).toBe('TASK_NOT_FOUND')
+  })
+
+  it('10: an http webhook saved under AGENT_WEBHOOK_ALLOW_PRIVATE stops once the opt-in is gone', async () => {
+    process.env.AGENT_WEBHOOK_ALLOW_PRIVATE = 'true'
+    await handoff.saveAgentWebhook(f.orgId, f.ownerId, { url: 'http://agent.example.test/plain' })
+    delete process.env.AGENT_WEBHOOK_ALLOW_PRIVATE
+    let calls = 0
+    handoff.setHandoffSenderForTests(async () => {
+      calls++
+      return { status: 202 }
+    })
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const target = await createTask(f.proj, f.ownerId, { title: 'Plaintext' })
+    const result = await call(ctx, 'hand_off_to_agent', { key: target.key })
+    expect(result.body.error.code).toBe('DELIVERY_FAILED')
+    expect(calls).toBe(0)
+  })
+})

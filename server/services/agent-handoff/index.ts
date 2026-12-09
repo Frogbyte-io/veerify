@@ -10,7 +10,9 @@ import { db } from '~/server/database/drizzle'
 import { agentHandoff, agentWebhook, type AgentWebhookRow } from '~/server/database/schema/oauth'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { lockLiveTask } from '~/server/services/tasks/space'
-import { task } from '~/server/database/schema/tasks'
+import { task, taskProjectSettings } from '~/server/database/schema/tasks'
+import { isModuleEnabled } from '~/lib/modules'
+import { formatTaskKey } from '~/lib/tasks'
 import { project } from '~/server/database/schema/feedback'
 import { resolveProjectRole } from '~/server/utils/project-access'
 import { safeHttpRequest } from '~/server/services/status/net'
@@ -278,6 +280,9 @@ export async function deliverToWebhook(
   } catch {
     return { ok: false, status: null, error: 'The webhook could not be decrypted; save it again' }
   }
+  // The scheme rule as it is now (http only while AGENT_WEBHOOK_ALLOW_PRIVATE is on), not as it was when saved.
+  const problem = agentWebhookUrlProblem(url)
+  if (problem) return { ok: false, status: null, error: problem }
   const body = JSON.stringify(payload)
   const timestamp = String(Math.floor(Date.now() / 1000))
   let outcome: { ok: boolean; status: number | null; error: string | null }
@@ -363,10 +368,17 @@ export async function handOffTask(params: {
     if (
       !proj ||
       proj.organizationId !== params.organizationId ||
+      !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled') ||
       !(await resolveProjectRole(proj, params.userId, tx))
     ) {
       throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
     }
+    const [settings] = await tx
+      .select({ key: taskProjectSettings.key })
+      .from(taskProjectSettings)
+      .where(eq(taskProjectSettings.projectId, proj.id))
+      .limit(1)
+    if (!settings) throw new HandoffError('TASK_NOT_FOUND', 'The task is no longer available.')
     const [hook] = await tx
       .select()
       .from(agentWebhook)
@@ -401,20 +413,25 @@ export async function handOffTask(params: {
       grantId: params.grantId,
       status: 'sending',
     })
-    return { webhook: hook, task: taskRow }
+    const key = formatTaskKey(settings.key, taskRow.number)
+    const checked: HandoffTask = {
+      id: taskRow.id,
+      key,
+      title: taskRow.title,
+      description: taskRow.description,
+      status: taskRow.status,
+      priority: taskRow.priority,
+      dueDate: taskRow.dueDate ?? null,
+      url: `${params.baseUrl}/tasks/${encodeURIComponent(key)}?project=${encodeURIComponent(proj.id)}`,
+      project: { id: proj.id, name: proj.name },
+    }
+    return { webhook: hook, task: checked }
   })
 
   // The payload is built from the rows checked above, not from what the caller read before waiting.
   const payload = buildHandoffPayload({
     deliveryId,
-    task: {
-      ...params.task,
-      title: current.title,
-      description: current.description,
-      status: current.status,
-      priority: current.priority,
-      dueDate: current.dueDate ?? null,
-    },
+    task: current,
     note: params.note,
     requestedBy: { id: params.userId, name: params.userName },
     baseUrl: params.baseUrl,

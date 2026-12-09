@@ -99,6 +99,7 @@ async function oauthConnectionServer(event: H3Event, token: string): Promise<Mcp
   return createConnectionMcpServer({
     user: { id: resolved.owner.id, name: resolved.owner.name, email: resolved.owner.email },
     grant: resolved.grant,
+    tokenId: resolved.tokenId,
     baseUrl: oauthIssuer(),
   })
 }

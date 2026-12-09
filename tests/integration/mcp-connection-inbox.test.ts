@@ -255,7 +255,7 @@ describe('OAuth connection Inbox tools (real Postgres)', () => {
 
     // The tool has no way to add recipients or attachments.
     const send = connectionTools.find((t) => t.name === 'send_reply')!
-    expect(Object.keys(send.inputSchema).sort()).toEqual(['body', 'id', 'resolve'])
+    expect(Object.keys(send.inputSchema).sort()).toEqual(['body', 'id'])
   })
 
   it('limits sends per grant', async () => {

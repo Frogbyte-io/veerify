@@ -7,7 +7,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, or, sql, isNotNull } from 'dri
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { contact, conversation, conversationMessage } from '~/server/database/schema/support'
+import { contact, conversation, conversationMessage, conversationParticipant } from '~/server/database/schema/support'
 import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
@@ -232,6 +232,7 @@ const suggestReply = defineTool({
       body: { kind: 'note', body: input.body },
       sentVia: { grantId: ctx.grant.id, appName: ctx.grant.clientName },
       metadata: { suggestedReply: true },
+      skipAutomation: true,
       beforeMessage: async (tx) => {
         await lockAndCountSends(tx, ctx.grant.id, 'note')
         await assertStillAllowed(tx, ctx, 'inbox:draft', row.id)
@@ -292,6 +293,61 @@ async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthSc
   return conv
 }
 
+/**
+ * The reply was built (recipient, CC, sender address, threading) before the lock; under it, those inputs must still
+ * be what they were, or the reply is not sent (the app can try again with the current state).
+ */
+async function assertRecipientsUnchanged(
+  tx: Tx,
+  fresh: typeof conversation.$inferSelect,
+  before: typeof conversation.$inferSelect,
+  outgoing: { inReplyTo: string | null; deliveryPayload: { to: string | string[]; cc?: string[] } } | null
+) {
+  const changed = () =>
+    new ConnectionToolError('CONVERSATION_CHANGED', 'The conversation changed while sending. Read it again and retry.')
+  if (!outgoing) throw changed()
+  if (
+    fresh.contactId !== before.contactId ||
+    fresh.inboxId !== before.inboxId ||
+    fresh.mailAddressId !== before.mailAddressId
+  ) {
+    throw changed()
+  }
+  const [customer] = await tx
+    .select({ email: contact.email })
+    .from(contact)
+    .where(eq(contact.id, fresh.contactId))
+    .limit(1)
+  const to = outgoing.deliveryPayload.to
+  if (!customer?.email || (Array.isArray(to) ? to.length !== 1 || to[0] !== customer.email : to !== customer.email)) {
+    throw changed()
+  }
+  const ccRows = await tx
+    .select({ email: contact.email })
+    .from(conversationParticipant)
+    .innerJoin(contact, eq(contact.id, conversationParticipant.contactId))
+    .where(and(eq(conversationParticipant.conversationId, fresh.id), eq(conversationParticipant.role, 'cc')))
+  const cc = ccRows
+    .map((r) => r.email)
+    .filter((e): e is string => Boolean(e))
+    .sort()
+  if (JSON.stringify(cc) !== JSON.stringify([...(outgoing.deliveryPayload.cc ?? [])].sort())) throw changed()
+  const [previous] = await tx
+    .select({ channelMessageId: conversationMessage.channelMessageId })
+    .from(conversationMessage)
+    .where(
+      and(
+        eq(conversationMessage.conversationId, fresh.id),
+        inArray(conversationMessage.kind, ['incoming', 'outgoing']),
+        isNotNull(conversationMessage.channelMessageId)
+      )
+    )
+    .orderBy(desc(conversationMessage.createdAt))
+    .limit(1)
+  const strip = (value: string | null | undefined) => (value ?? '').replace(/^<|>$/g, '')
+  if (strip(previous?.channelMessageId) !== strip(outgoing.inReplyTo)) throw changed()
+}
+
 /** Serializes sends of one grant and enforces the per-grant send limits. */
 async function lockAndCountSends(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
@@ -327,12 +383,11 @@ const sendReply = defineTool({
   name: 'send_reply',
   title: 'Send a reply',
   description:
-    "Sends a reply to the customer by email, as you, from the conversation's usual address and thread, to the customer and the conversation's existing CC only (no new recipients, no attachments). Only on conversations that are unassigned (they become yours) or assigned to you. The team sees it was sent by this app. Optionally resolve the conversation.",
+    "Sends a reply to the customer by email, as you, from the conversation's usual address and thread, to the customer and the conversation's existing CC only (no new recipients, no attachments). Only on conversations that are unassigned (they become yours) or assigned to you. The team sees it was sent by this app. Resolving the conversation stays with the team in Veerify.",
   scopes: ['inbox:send'],
   inputSchema: {
     id: z.string().min(1).max(100),
     body: z.string().min(1).max(20_000),
-    resolve: z.boolean().optional(),
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   async handler(ctx, input) {
@@ -353,12 +408,12 @@ const sendReply = defineTool({
     await requireLiveGrant(ctx, ['inbox:send'], { projectId: row.projectId })
     const userId = ctx.user.id
     try {
-      const { message, resolved } = await createConversationReply({
+      const { message } = await createConversationReply({
         existing: row,
         actor: actorOf(ctx),
-        body: { kind: 'outgoing', body: input.body, ...(input.resolve ? { resolve: true } : {}) },
+        body: { kind: 'outgoing', body: input.body },
         sentVia: { grantId: ctx.grant.id, appName: ctx.grant.clientName },
-        beforeMessage: async (tx) => {
+        beforeMessage: async (tx, outgoing) => {
           await lockAndCountSends(tx, ctx.grant.id)
           // Re-checked under the row lock: a teammate may have taken it meanwhile.
           // Re-checked under the row lock: a teammate may have taken it, or access may have changed, meanwhile.
@@ -369,9 +424,10 @@ const sendReply = defineTool({
               'This conversation was just assigned to a teammate.'
             )
           }
+          await assertRecipientsUnchanged(tx, fresh, row, outgoing)
         },
       })
-      return { sent: true, messageId: message.id, resolved, url: conversationUrl(ctx, row) }
+      return { sent: true, messageId: message.id, url: conversationUrl(ctx, row) }
     } catch (error) {
       if (error instanceof ConnectionToolError) throw error
       const failure = error as { statusCode?: number; data?: { error?: { code?: string; message?: string } } }

@@ -3,14 +3,14 @@
  * the scope was granted, the project is in the grant, then the user's current access to the project and the tool
  * switch. Plan: docs/plans/2026-12-09-dot-connection.md (D4).
  */
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import { isModuleEnabled, type ModuleKey } from '~/lib/modules'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import type { OAuthScope } from '~/lib/oauth-scopes'
 import type { OAuthPrincipalGrant } from '~/server/services/oauth/flow'
-import { oauthGrant } from '~/server/database/schema/oauth'
+import { oauthGrant, oauthToken } from '~/server/database/schema/oauth'
 import { mcpWwwAuthenticate } from '~/server/services/oauth/protocol'
 import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { resolveTaskKey, type ResolvedTaskKey } from '~/server/services/tasks/resolve'
@@ -22,6 +22,11 @@ export type ConnectionUser = { id: string; name: string; email: string }
 export interface ConnectionContext {
   user: ConnectionUser
   grant: OAuthPrincipalGrant
+  /**
+   * The access token of this request. Writes check it is still live: widening a grant ends earlier tokens, and a
+   * request made with one must not act with what was added after it was issued.
+   */
+  tokenId?: string
   /** The app's base URL, for links back to Veerify. */
   baseUrl: string
 }
@@ -51,6 +56,19 @@ export function insufficientScopeMeta(scope: OAuthScope): Record<string, unknown
   }
 }
 
+/** The request's access token is still live (not revoked by a Disconnect or a widened grant, not expired). */
+export async function requireLiveToken(ctx: ConnectionContext, executor: Pick<typeof db, 'select'> = db) {
+  if (!ctx.tokenId) return
+  const [token] = await executor
+    .select({ id: oauthToken.id })
+    .from(oauthToken)
+    .where(and(eq(oauthToken.id, ctx.tokenId), isNull(oauthToken.revokedAt), gt(oauthToken.expiresAt, new Date())))
+    .limit(1)
+  if (!token) {
+    throw new ConnectionToolError('TOKEN_RENEWED', 'This access token is no longer valid. Refresh it and try again.')
+  }
+}
+
 /** Where a write lands: a project, or the user's personal tasks. */
 export type GrantPlace = { projectId: string } | { personal: true }
 
@@ -69,6 +87,7 @@ export async function requireLiveGrant(
     .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
     .limit(1)
   if (!row) throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+  await requireLiveToken(ctx)
   ctx.grant = {
     ...ctx.grant,
     scopes: row.scopes.filter((scope): scope is OAuthScope => ctx.grant.scopes.includes(scope as OAuthScope)),
@@ -180,7 +199,12 @@ export async function requireGrantTask(
       const match = await resolveTaskKey(ctx.user.id, null, value, { projectId })
       // Only tasks that are in a granted project now count: a key that led to a task moved elsewhere is neither
       // a match nor named in the ambiguity error.
-      if (match && ctx.grant.projectIds.includes(match.projectId)) found.set(match.taskId, match)
+      const allowed =
+        match &&
+        (match.projectId === PERSONAL_SPACE
+          ? ctx.grant.includePersonal
+          : ctx.grant.projectIds.includes(match.projectId))
+      if (match && allowed) found.set(match.taskId, match)
     }
     if (found.size > 1) {
       throw new ConnectionToolError(

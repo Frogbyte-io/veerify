@@ -114,7 +114,9 @@ export interface CreateConversationReplyParams {
   /** Extra message metadata (merged under `sentVia`). */
   metadata?: Record<string, unknown>
   /** Runs first in the commit transaction; throwing aborts the message (nothing is sent). */
-  beforeMessage?: (tx: Tx) => Promise<void>
+  beforeMessage?: (tx: Tx, outgoing: ReturnType<typeof buildOutgoingReply> | null) => Promise<void>
+  /** Write no `message_created` automation event (a connected app's suggested reply must not run workspace rules). */
+  skipAutomation?: boolean
 }
 
 async function recordAppMessageActivity(
@@ -303,7 +305,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
     existingConversation: existing,
     outgoing,
     beforeMessage: async (tx) => {
-      await params.beforeMessage?.(tx)
+      await params.beforeMessage?.(tx, outgoing)
       if (behaviourSwitch) {
         await applyBehaviourSwitch(tx, existing, behaviourSwitch as BehaviourSwitchPlan, session.user.id, switchTime)
       }
@@ -335,11 +337,13 @@ export async function createConversationReply(params: CreateConversationReplyPar
     messageId: created.id,
   })
   if (behaviourSwitch && !body.resolve) await announceConversationUpdated(existing, session.user.id)
-  await triggerAutomationEvent({
-    conversationId,
-    trigger: 'message_created',
-    actorUserId: session.user.id,
-  })
+  if (!params.skipAutomation) {
+    await triggerAutomationEvent({
+      conversationId,
+      trigger: 'message_created',
+      actorUserId: session.user.id,
+    })
+  }
 
   // Resolve after the reply is committed, through the same path as a PATCH. The
   // reply is already sent, so a failure here is logged rather than turned into
