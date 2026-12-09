@@ -14,7 +14,9 @@ import {
 } from '../../server/database/schema/github'
 import { task } from '../../server/database/schema/tasks'
 import { setUserTokenSource } from '../../server/services/github/actor-token'
+import { stripAttemptMarker } from '../../server/services/github/attempts'
 import { requestGithubIssue } from '../../server/services/github/issue-create'
+import { enqueueSyncOp } from '../../server/services/github/outbox'
 import { clearEtagCache } from '../../server/services/github/issues-api'
 import { resetQuotas } from '../../server/services/github/quota'
 import { listConnections, updateConnection } from '../../server/services/github/repos'
@@ -329,6 +331,81 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(row!.priority).toBe('urgent')
     const kinds = (await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, row!.id))).map((op) => op.kind)
     expect(kinds).toContain('issue_push')
+  })
+
+  it('round 3: a comment op keeps its direction revision when a later enqueue carries none', async () => {
+    const { taskId } = await linkedTask()
+    const commentId = randomUUID()
+    await enqueueSyncOp(db, { kind: 'comment_delete', taskId, taskCommentId: commentId, directionRevision: 0 })
+    await enqueueSyncOp(db, { kind: 'comment_delete', taskId, taskCommentId: commentId })
+    const [op] = await db
+      .select()
+      .from(githubSyncOp)
+      .where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comment_delete')))
+    expect(op!.directionRevision).toBe(0)
+    await db.delete(githubSyncOp).where(eq(githubSyncOp.id, op!.id))
+  })
+
+  it('round 3: a comment queued while its issue is created ends at once in one-way instead of waiting', async () => {
+    const created = await createTask(fx.proj, fx.ownerId, { title: 'Pending create' })
+    await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
+    await createTaskComment(fx.proj.id, created.id, fx.ownerId, { body: 'While creating' })
+    await setDirection('from_github')
+    // Due now (a comment on an issue being created waits a minute first).
+    await db
+      .update(githubSyncOp)
+      .set({ notBefore: new Date(0) })
+      .where(eq(githubSyncOp.taskId, created.id))
+    await runWorker()
+    await runWorker()
+    const left = await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, created.id))
+    expect(left.filter((op) => op.kind === 'comment_push')).toHaveLength(0)
+    expect(github.writes()).toHaveLength(0)
+  })
+
+  it('round 3: a post stopped by one-way after a lost answer is settled after switching back, once', async () => {
+    const { taskId } = await linkedTask()
+    // The first post's answer is lost (it may or may not have landed): the mirror waits in `pending`.
+    github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0)
+    const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Lost answer' })
+    await runWorker()
+    const [pending] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    expect(pending!.state).toBe('pending')
+    await setDirection('from_github')
+    await db
+      .update(githubSyncOp)
+      .set({ notBefore: new Date(0) })
+      .where(eq(githubSyncOp.taskId, taskId))
+    await runWorker()
+    expect(
+      (await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).filter((op) =>
+        op.kind.startsWith('comment')
+      )
+    ).toHaveLength(0)
+    await setDirection('both')
+    await runWorker()
+    await runWorker()
+    // The lost first attempt never landed (the recovery listing finds nothing); the switch back posts it once.
+    const bodies = [...repo.comments.values()].map((item) => stripAttemptMarker(item.body))
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toContain('Lost answer')
+    const [linked] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    expect(linked!.state).toBe('linked')
+  })
+
+  it('round 3: in one-way a marker left by a stopped push does not hide a GitHub edit', async () => {
+    const { taskId, issue } = await linkedTask('Snap A')
+    await setDirection('from_github')
+    await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Veerify C' })
+    await db
+      .update(taskGithubIssue)
+      .set({ pushInFlight: { title: 'GitHub B' } })
+      .where(eq(taskGithubIssue.taskId, taskId))
+    issue.title = 'GitHub B'
+    issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+    await deliver('issues', { action: 'edited', issue, changes: { title: { from: 'Snap A' } } })
+    const [row] = await db.select().from(task).where(eq(task.id, taskId))
+    expect(row!.title).toBe('GitHub B')
   })
 
   it('R7: an unknown priority label still takes the repository’s default', async () => {

@@ -1007,7 +1007,8 @@ async function applyIssueState(
   const result = mergeIssue(
     local,
     remote,
-    baseWithPushInFlight(link, remote),
+    // One-way (07C): nothing is being pushed, so a marker left by a stopped push must not hide a GitHub edit.
+    input.access.oneWay ? snapshotFields(link) : baseWithPushInFlight(link, remote),
     (id) => mapped.has(id) || localSet.has(id),
     { remoteWins: input.access.oneWay }
   )
@@ -1292,10 +1293,11 @@ export async function importPickedIssue(
   const repo = parseRepository(ctx.payload.repository)
   if (!issue || !repo || issue.pull_request) return { outcome: 'not_found' }
   if (ctx.installation.suspendedAt) return { outcome: 'not_syncing' }
-  const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
   // The caller may have lost the project while GitHub was read: nothing is looked up or created for them then. The
-  // rows that decide it are locked (`for share`, like a settings write), so a removal waits for this import or is seen.
+  // rows that decide it are locked (`for share`) after the repository and installation locks and before the connection
+  // rows, as settings writes do (a project delete locks the project, then cascades to its connections).
   if (!(await lockProjectAccess(tx, input.projectId, input.user.id))) return { outcome: 'no_access' }
+  const locked = await lockRepositoryConnections(tx, ctx.installation, [repo.id])
   publishProjectsAfter(
     ctx,
     await applyDeliveredVisibility(

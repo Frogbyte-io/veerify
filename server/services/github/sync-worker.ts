@@ -9,6 +9,7 @@ import { safeErrorFields } from '~/server/utils/safe-error'
 import { readGithubAppConfig, type GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import {
+  assertLeaseIn,
   BACKGROUND_KINDS,
   claimDueOps,
   deferOp,
@@ -43,6 +44,8 @@ const logger = createLogger('github')
 
 /** A run stops claiming new ops after this long (the next tick or kick continues). */
 const RUN_BUDGET_MS = 45_000
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 type Handler = (config: GithubAppConfig, op: SyncOpRow) => Promise<OpOutcome>
 
@@ -163,11 +166,26 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
  */
 async function settleStoppedOp(op: SyncOpRow) {
   if (!op.taskId) return
-  if (op.kind === 'issue_push' || op.kind === 'issue_close' || op.kind === 'issue_create') {
-    await db.update(taskGithubIssue).set({ pushInFlight: null }).where(eq(taskGithubIssue.taskId, op.taskId))
+  const taskId = op.taskId
+  try {
+    // Only while this worker still holds the op: another worker that took it over decides for itself.
+    await db.transaction(async (tx) => {
+      await assertLeaseIn(tx, op)
+      await settleStoppedOpIn(tx, op, taskId)
+    })
+  } catch (error) {
+    if (!(error instanceof LeaseLostError)) throw error
   }
+}
+
+async function settleStoppedOpIn(tx: Tx, op: SyncOpRow, taskId: string) {
+  if (op.kind === 'issue_push' || op.kind === 'issue_close' || op.kind === 'issue_create') {
+    await tx.update(taskGithubIssue).set({ pushInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
+  }
+  // A delete that may have landed (an earlier failure could have been a lost answer) keeps `deleting`; switching back
+  // to two-way queues a sync for it (`resumeTwoWay`), which settles it against GitHub.
   if (op.kind === 'comment_delete' && op.taskCommentId && op.attempts === 0 && op.lastStatus === null) {
-    await db
+    await tx
       .update(taskGithubComment)
       .set({ state: 'linked', updatedAt: new Date() })
       .where(

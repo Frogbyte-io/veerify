@@ -8,6 +8,7 @@ import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
   githubRepoConnection,
+  taskGithubComment,
   taskGithubIssue,
   type GithubInstallationRow,
   type GithubRepoConnectionRow,
@@ -497,6 +498,32 @@ async function resumeTwoWay(tx: Tx, connection: GithubRepoConnectionRow) {
     await enqueueSyncOp(tx, {
       kind: link.state === 'pending_create' ? 'issue_create' : 'issue_read',
       taskId: link.taskId,
+    })
+  }
+  // Comments whose post or delete was stopped by one-way (a mirror still `pending` or `deleting`): one op each makes the
+  // issue show the comment as it is now (posted when public, deleted when hidden), at the new direction revision.
+  const [current] = await tx
+    .select({ directionRevision: githubRepoConnection.directionRevision })
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.id, connection.id))
+  const stranded = await tx
+    .select({ taskCommentId: taskGithubComment.taskCommentId, taskId: taskGithubIssue.taskId })
+    .from(taskGithubComment)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.id, taskGithubComment.issueLinkId))
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(
+      and(
+        eq(task.projectId, connection.projectId),
+        eq(taskGithubIssue.repoId, connection.repoId),
+        inArray(taskGithubComment.state, ['pending', 'deleting'])
+      )
+    )
+  for (const mirror of stranded) {
+    await enqueueSyncOp(tx, {
+      kind: 'comment_push',
+      taskId: mirror.taskId,
+      taskCommentId: mirror.taskCommentId,
+      directionRevision: current?.directionRevision ?? null,
     })
   }
 }

@@ -227,17 +227,18 @@ export async function listPickerIssues(
   // repository or withdrew sharing meanwhile) is never shown without the confirmation.
   const after = await fromGithub(() => currentRepository(ctx, connection))
   if (after.id !== repository.id) fail(409, ErrorCode.CONFLICT, 'The repository changed on GitHub. Please try again.')
-  // After the last GitHub call: the caller can still open the project with Tasks on, and the same connection still
+  const issues = raw.filter((item) => !item.pull_request && item.state !== 'closed')
+  const described = await describeIssues(config, connection, repository.full_name, issues, input.userId)
+  // Last, right before answering: the caller can still open the project with Tasks on, and the same connection still
   // exists, reaches the repository and may share its issues at the visibility GitHub just reported.
   await requireStillAllowed(input.project.id, input.userId)
   const current = await usableConnection(input.project, input.connectionId)
   if (current.installationRowId !== connection.installationRowId || !deliverySharesContent(current, after.visibility)) {
     fail(409, ErrorCode.CONFLICT, 'A project admin must confirm sharing this repository’s issues first')
   }
-  const issues = raw.filter((item) => !item.pull_request && item.state !== 'closed')
   return {
     repository: { connectionId: connection.id, fullName: repository.full_name },
-    issues: await describeIssues(config, connection, repository.full_name, issues, input.userId),
+    issues: described,
     page: input.page,
     hasMore,
     viewerLogin: viewer.githubLogin,

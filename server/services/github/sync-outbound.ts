@@ -115,6 +115,8 @@ export interface SyncLink {
   organizationId: string
   /** The link's connection syncs GitHub → Veerify only (07C): nothing is written to GitHub for it. */
   oneWay: boolean
+  /** The connection's `direction_revision` (07C); comment ops queued at another one are never sent. */
+  directionRevision: number | null
   /**
    * Why the link may not sync now, checked for this link's own installation and repository (pending creates too):
    * Tasks off, no connection of the repository through that installation in the task's project, access lost, the
@@ -143,6 +145,7 @@ export async function loadSyncLink(taskId: string | null): Promise<SyncLink | nu
   if (!row || !row.task.projectId) return null
   let paused: PauseReason | null = null
   let oneWay = false
+  let directionRevision: number | null = null
   if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) paused = 'tasks_off'
   else if (!row.link.installationRowId || row.installationOrg !== row.organizationId) paused = 'not_connected'
   else if (row.suspendedAt) paused = 'suspended'
@@ -158,11 +161,12 @@ export async function loadSyncLink(taskId: string | null): Promise<SyncLink | nu
         )
       )
     oneWay = Boolean(connection && !writesToGithub(connection))
+    directionRevision = connection?.directionRevision ?? null
     if (!connection) paused = 'not_connected'
     else if (connection.accessLostAt) paused = 'access_lost'
     else if (!connectionSharesContent(connection)) paused = 'not_shared'
   }
-  return { link: row.link, task: row.task, organizationId: row.organizationId, paused, oneWay }
+  return { link: row.link, task: row.task, organizationId: row.organizationId, paused, oneWay, directionRevision }
 }
 
 export function readContext(config: GithubAppConfig, link: TaskGithubIssueRow): Promise<CallContext> {
@@ -1145,10 +1149,18 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   if (!op.taskCommentId) return DONE
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state === 'broken') return DONE
+  // GitHub → Veerify only, or queued before the direction last changed (07C): never sent, so it ends here, before any
+  // wait for a create or a recovery listing (`settleStoppedOp`).
+  if (
+    sync.oneWay ||
+    (op.directionRevision !== null &&
+      sync.directionRevision !== null &&
+      op.directionRevision !== sync.directionRevision)
+  ) {
+    throw new OneWayError()
+  }
   if (sync.link.state === 'pending_create') return deferFor(60_000, 'The issue is being created')
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
-  // GitHub → Veerify only (07C): comments stay in Veerify; the worker ends the op (`settleStoppedOp`).
-  if (sync.oneWay) throw new OneWayError()
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
