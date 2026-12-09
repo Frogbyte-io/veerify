@@ -785,6 +785,36 @@ describe('GitHub reconcile (real Postgres)', () => {
       ).toHaveLength(1)
     }, 60_000)
 
+    it('X2: an issue closed while a tied second is read by page number skips no other issue', async () => {
+      const tied = at(10)
+      const issues: ReturnType<typeof github.addIssue>[] = []
+      for (let index = 0; index < 100; index++)
+        issues.push(github.addIssue(repo, { title: `Burst ${index}`, updated_at: tied }))
+      const watched = github.addIssue(repo, {
+        title: 'Last of the burst',
+        updated_at: tied,
+        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+      })
+      for (let index = 0; index < 3; index++)
+        github.addIssue(repo, { title: `After ${index}`, updated_at: at(30 + index) })
+      await db
+        .update(githubRepoConnection)
+        .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+        .where(eq(githubRepoConnection.id, connectionId))
+      let listings = 0
+      github.beforeAnswer(
+        (call) => call.path === `/repositories/${repoId}/issues` && ++listings === 3,
+        () => {
+          // The tie's second page is asked for: one issue of the burst was closed meanwhile, the rest shift back.
+          issues[0]!.state = 'closed'
+        }
+      )
+      await reconcileSweep()
+      expect(
+        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, watched.node_id))
+      ).toHaveLength(1)
+    }, 60_000)
+
     it('U3: a connection whose settings changed during the walk keeps its checkpoint', async () => {
       const before = new Date(Date.now() - 60 * 60_000)
       await db

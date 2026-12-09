@@ -512,20 +512,30 @@ async function sweepRepository(
   let processedUpTo: Date | null = null
   // The same issue in the same state is applied once; a version that changed (even within the same second) again (U1).
   const seen = new Set<string>()
-  walk: for (;;) {
-    if (tie ? tiePages >= MAX_TIE_PAGES : keysetPages >= MAX_SINCE_PAGES) break
-    const batch = await listOpenIssuesPage(ctx, repoId, requestSince, page)
-    if (tie) tiePages++
-    else keysetPages++
+  /**
+   * Reads one page and applies what is new on it (a state not applied in this walk yet). `stop`: the visibility could
+   * not be read (nothing applied); `failed`: an issue could not be applied (its `updated_at` given).
+   */
+  const readPage = async (
+    since: Date,
+    pageNumber: number
+  ): Promise<
+    | { kind: 'ok'; batch: Awaited<ReturnType<typeof listOpenIssuesPage>>; fresh: number }
+    | { kind: 'stop' }
+    | { kind: 'failed'; at: Date }
+  > => {
+    const batch = await listOpenIssuesPage(ctx, repoId, since, pageNumber)
     // The visibility again, after the page: the strictest seen applies (content listed while the repository was, or
     // became, private needs the sharing confirmation; it is listed again once GitHub says public before and after).
     const after = await repositoryVisibility(ctx, repoId)
-    if (!after) break
+    if (!after) return { kind: 'stop' }
     visibility = stricter(visibility, after.visibility)
+    let fresh = 0
     for (const issue of batch) {
       const key = `${issue.id}:${issue.updated_at}:${JSON.stringify(issueStateOf(issue))}`
       if (seen.has(key)) continue
       seen.add(key)
+      fresh++
       if (issue.pull_request) continue
       looked++
       const result = await applyAsInstallation(
@@ -539,22 +549,60 @@ async function sweepRepository(
           return true
         }
       )
-      if (!result?.result) {
-        // Everything before this issue was processed; it is listed again from here.
-        const at = new Date(issue.updated_at)
-        processedUpTo = at.getTime() > cursor.getTime() ? at : cursor
+      if (!result?.result) return { kind: 'failed', at: new Date(issue.updated_at) }
+    }
+    return { kind: 'ok', batch, fresh }
+  }
+
+  /**
+   * The pages of a tied second, read by page number, are read again until one pass finds nothing new (at most 3): an
+   * issue closed or edited while they were read shifts the others back, and one may have moved onto a page already
+   * read (X2). Returns whether they settled.
+   */
+  const settleTie = async (since: Date, pages: number): Promise<boolean | { failed: Date } | 'stop'> => {
+    for (let pass = 0; pass < 3; pass++) {
+      let fresh = 0
+      for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
+        tiePages++
+        const read = await readPage(since, pageNumber)
+        if (read.kind === 'stop') return 'stop'
+        if (read.kind === 'failed') return { failed: read.at }
+        fresh += read.fresh
+        if (read.batch.length < ISSUE_PAGE_SIZE) break
+      }
+      if (!fresh) return true
+    }
+    return false
+  }
+
+  walk: for (;;) {
+    if (tie ? tiePages >= MAX_TIE_PAGES : keysetPages >= MAX_SINCE_PAGES) break
+    const read = await readPage(requestSince, page)
+    if (tie) tiePages++
+    else keysetPages++
+    if (read.kind === 'stop') break
+    if (read.kind === 'failed') {
+      // Everything before this issue was processed; it is listed again from here.
+      processedUpTo = read.at.getTime() > cursor.getTime() ? read.at : cursor
+      break
+    }
+    const { batch } = read
+    const newest = batch.reduce((max, issue) => Math.max(max, Date.parse(issue.updated_at) || 0), 0)
+    if (tie && (newest > cursor.getTime() || batch.length < ISSUE_PAGE_SIZE)) {
+      // The end of a tied second: its pages are read again until nothing shifted; then everything after it is listed
+      // again from its start (an edit during it may also have pushed a later issue back onto a page already read).
+      const settled = await settleTie(requestSince, page)
+      if (settled === 'stop') break
+      if (typeof settled === 'object') {
+        processedUpTo = settled.failed.getTime() > cursor.getTime() ? settled.failed : cursor
         break walk
       }
-    }
-    const newest = batch.reduce((max, issue) => Math.max(max, Date.parse(issue.updated_at) || 0), 0)
-    if (tie && newest > cursor.getTime()) {
-      // Leaving a tie (whether or not this page is full): an issue edited meanwhile may have shifted another one onto a
-      // page already read, so everything after the tied second is listed again from its start (the tied second itself
-      // was read in full).
+      processedUpTo = cursor
+      // Still moving: the next sweep reads the tied second again from its checkpoint.
+      if (!settled) break
       tie = false
       page = 1
       requestSince = new Date(cursor.getTime() + SINCE_OVERLAP_MS)
-      processedUpTo = cursor
       continue
     }
     if (batch.length < ISSUE_PAGE_SIZE) {

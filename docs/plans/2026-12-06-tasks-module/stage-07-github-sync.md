@@ -442,6 +442,10 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Tied seconds (U2):** pages within one tied second (more than 100 issues updated in it) do not count against the
   10-page budget (up to 100 more pages); leaving a tie, full page or not, lists everything after the tied second again
   from its start, so an issue an edit shifted onto a page already read is not skipped.
+- **Tied seconds that shift (X2, review of the PR fixes):** before a tied second is left (or the walk ends in it), its
+  pages are read again until one pass finds nothing new (at most three passes); an issue closed or edited while they
+  were read can shift another one onto a page already read. Still shifting: the checkpoint stays at the tied second and
+  the next sweep reads it again.
 - **Settings changed during a walk (U3):** a connection moves its checkpoint only when neither it nor its project changed
   (`updated_at`) since the walk started: an import rule that skipped issues while auto-import was briefly off, or Tasks
   briefly switched, is listed again.
