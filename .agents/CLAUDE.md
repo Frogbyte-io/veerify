@@ -225,7 +225,9 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   accepted only by `/mcp`, which then serves the small tool set in `server/mcp/connection/` (never `call_api`);
   `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
   current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers.
-  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed.
+  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
+  (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
+  also behind the messages route) and mark messages with `metadata.sentVia`.
 
 ### Crawlers and AI agents
 
@@ -613,6 +615,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/oauth/requests/[id]` (+ `/approve`, `/deny`)                                           | Required | Browser session only, same origin: the consent screen                                                                                                                                                                  |
 | `/api/user/connected-apps` (+ `/[grantId]`)                                                  | Required | Browser session only: list and disconnect OAuth connections                                                                                                                                                            |
 | `/api/orgs/[slug]/agent-webhook` (+ `/test`)                                                 | Required | Owners/admins, keys too: the workspace's agent handoff webhook                                                                                                                                                         |
+| `/api/orgs/[slug]/connected-apps-policy`                                                     | Required | Owners/admins, keys too: whether connected apps may send Inbox replies (workspace and per project)                                                                                                                     |
 | `POST /mcp`                                                                                  | User key | Personal key principals (full tools) or OAuth access tokens (connection tools only); cookie-only gets 401                                                                                                              |
 
 ### Newsletter

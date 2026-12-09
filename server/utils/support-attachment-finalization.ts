@@ -230,6 +230,8 @@ export interface CommitMessageWithAttachmentsInput {
     inReplyTo: string | null
     channelHeaders: Record<string, string> | null
     deliveryStatus: string
+    /** E.g. `sentVia` for a message a connected app wrote on the user's behalf. */
+    metadata?: Record<string, unknown> | null
   }
   existingConversation: typeof conversation.$inferSelect
   outgoing: OutgoingReplyResult | null

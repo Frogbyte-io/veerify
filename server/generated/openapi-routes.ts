@@ -8602,6 +8602,115 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/orgs/{slug}/connected-apps-policy": {
+    "get": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Get what connected apps may do",
+      "description": "Whether connected apps (OAuth connections such as ChatGPT dots) may send Inbox replies: the workspace default and each project's override (null = follows the workspace). Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "getConnectedAppsPolicy",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "data: { allowInboxSend, projects: [{ id, name, allowInboxSend }] }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Organizations"
+      ],
+      "summary": "Set what connected apps may do",
+      "description": "Switches Inbox sending by connected apps on or off for the workspace (allowInboxSend) and per project (projects: { <projectId>: true | false | null }, null = follow the workspace). Takes effect on the next send. Owners and admins. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).",
+      "operationId": "setConnectedAppsPolicy",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "name": "slug",
+          "in": "path",
+          "required": true,
+          "description": "Workspace slug",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "allowInboxSend": {
+                  "type": "boolean"
+                },
+                "projects": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "data: the policy"
+        },
+        "400": {
+          "description": "A project of another workspace"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin"
+        },
+        "404": {
+          "description": "Workspace not found"
+        }
+      }
+    }
+  },
   "/api/orgs/{slug}/invitations": {
     "get": {
       "tags": [

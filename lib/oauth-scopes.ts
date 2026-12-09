@@ -2,7 +2,15 @@
  * Scopes of the OAuth connection for MCP clients (ChatGPT dots and others). Shared by the consent screen,
  * Connected apps and the server. Plan: docs/plans/2026-12-09-dot-connection.md.
  */
-export const OAUTH_SCOPES = ['feedback:read', 'tasks:read', 'tasks:write', 'agents:handoff'] as const
+export const OAUTH_SCOPES = [
+  'feedback:read',
+  'tasks:read',
+  'tasks:write',
+  'agents:handoff',
+  'inbox:read',
+  'inbox:draft',
+  'inbox:send',
+] as const
 export type OAuthScope = (typeof OAUTH_SCOPES)[number]
 
 /** Accepted in requests and advertised (ChatGPT needs it to ask for refresh tokens), never stored. */
@@ -25,12 +33,30 @@ export const OAUTH_SCOPE_INFO: Record<OAuthScope, { label: string; description: 
     label: 'Hand tasks to an agent',
     description: "Send a task to your workspace's agent webhook (set up by a workspace admin).",
   },
+  'inbox:read': {
+    label: 'Read the Inbox',
+    description: 'See conversations and messages in the Inbox of the projects you pick, where you can work them.',
+  },
+  'inbox:draft': {
+    label: 'Suggest replies',
+    description: 'Save suggested replies as internal notes for you or your team to send. Nothing is sent.',
+  },
+  'inbox:send': {
+    label: 'Send replies to customers',
+    description:
+      'Reply to customers as you, on conversations that are unassigned or assigned to you. The team sees it was sent by this app.',
+  },
 }
+
+/** Scopes the consent screen leaves unticked until the user ticks them. */
+export const OAUTH_SCOPES_OFF_BY_DEFAULT: OAuthScope[] = ['inbox:send']
 
 /** Scopes that only make sense together with another one: the second must be granted too. */
 export const OAUTH_SCOPE_REQUIRES: Partial<Record<OAuthScope, OAuthScope>> = {
   'tasks:write': 'tasks:read',
   'agents:handoff': 'tasks:read',
+  'inbox:draft': 'inbox:read',
+  'inbox:send': 'inbox:read',
 }
 
 export function isOAuthScope(value: string): value is OAuthScope {

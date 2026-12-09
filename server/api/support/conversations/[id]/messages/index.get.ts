@@ -168,6 +168,9 @@ export default defineEventHandler(async (event) => {
       ...(metadata?.attachmentsRemoved === true ? { attachmentsRemoved: true } : {}),
     },
     formSubmission: item.kind === 'incoming' ? formSubmissionOf(metadata) : null,
+    // A connected app (OAuth) wrote it on the sender's behalf: only the app's name is exposed.
+    sentByApp: typeof metadata?.sentVia?.appName === 'string' ? metadata.sentVia.appName : null,
+    suggestedReply: item.kind === 'note' && metadata?.suggestedReply === true,
     senderBlocked: item.deliveryStatus === 'failed' && item.deliveryError === SENDER_DOMAIN_NOT_AUTHORIZED,
     failureReason:
       item.kind === 'outgoing' && ['failed', 'bounced', 'delayed'].includes(item.deliveryStatus)

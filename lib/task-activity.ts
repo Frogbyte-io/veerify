@@ -231,7 +231,9 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
     case 'restored':
       return 'restored the task'
     case 'handed_to_agent':
-      return entry.data.agent ? `handed the task to an agent (${String(entry.data.agent)})` : 'handed the task to an agent'
+      return entry.data.agent
+        ? `handed the task to an agent (${String(entry.data.agent)})`
+        : 'handed the task to an agent'
     default:
       return 'changed the task'
   }

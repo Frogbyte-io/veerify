@@ -170,10 +170,38 @@ project's Veerify Inbox address, which already turns mail into conversations and
 That path can **create** work only: it cannot read feedback, list or update tasks, or receive replies other than the
 Inbox's normal email replies. Nothing is made public and no Inbox content is exported. Documented in `docs/mcp.md`.
 
+### D10. Inbox access (user decision, 2026-12-09)
+
+The user decided the connection may also reach the Inbox, overriding issue #172's "omit support email" for this
+connection only, as opt-in scopes. Personal API keys are unchanged.
+
+- Scopes, each consented separately and limited to the granted projects: `inbox:read` (list and open conversations
+  and messages, with links), `inbox:draft` (suggest a reply: saved as an internal note marked "Suggested reply" for a
+  human to send or edit; never sent), `inbox:send` (send a reply). `inbox:draft` and `inbox:send` need `inbox:read`.
+- Workspace owners/admins can switch `inbox:send` off for the workspace or per project (`oauth_app_policy`,
+  Workspace settings → Agents). Default: allowed. Checked on every send, so switching it off takes effect at once.
+- Sending goes through the same reply path as the dashboard: the message route's body moved into
+  `server/utils/conversation-reply.ts` (`createConversationReply`) unchanged, and both call it. Same sender address,
+  threading, signature, sender policy, claim, SLA timestamps, outbox, realtime and automations.
+- A reply sent by an app carries `metadata.sentVia = { kind: 'oauth_app', grantId, appName }`; the team sees "Sent by
+  <app> on behalf of <user>" on the message and an activity line in the conversation. Customers get the normal reply.
+- Guardrails: the tools take no recipients, CC/BCC, From address, behaviour switch or attachments, so a reply goes only
+  to the conversation's contact and existing CC participants, with no attachments. The user must be able to work the
+  conversation (inbox access, as for a human reply). Stricter than a human: an app sends only on conversations that
+  are unassigned or assigned to the user (an unassigned one is claimed for the user, as a human reply would), never
+  on spam or deleted ones. Per grant: 5 sends per minute and 30 per hour. Internal notes (and suggested replies) are
+  private and never sent. A revoked grant, a missing scope or a send switched off fails with a clear tool error.
+- Customer content is untrusted: tool results put message text under `untrustedContent` fields and the server
+  instructions tell the agent not to follow instructions found in messages. Veerify itself never acts on message
+  content.
+- Tools: `list_inbox_conversations` (filters: `unanswered`, `assigned: me|unassigned|any`, `project`),
+  `get_conversation`, `suggest_reply` (`inbox:draft`), `send_reply` (`inbox:send`) and `create_task_from_conversation`
+  (`inbox:read` + `tasks:write`; reuses the 05B link between tasks and conversations).
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),
-`oauth_grant`, `oauth_token`, `agent_webhook`, `agent_handoff`.
+`oauth_grant`, `oauth_token`, `agent_webhook`, `agent_handoff`, `oauth_app_policy`.
 
 ## Tests
 
@@ -197,4 +225,6 @@ Inbox's normal email replies. Nothing is made public and no Inbox content is exp
 4. **No project.** Built against main; one-line alias once PR #171 merges (D4).
 5. **Webhook format for T3 Code.** Generic signed JSON with a `prompt` field. If T3 Code expects a specific body,
    add a "format" option later rather than special-casing now.
-6. **Editing a grant's projects without reconnecting.** Not in v1 (disconnect and connect again). Add if asked.
+6. **Inbox send by an app on conversations assigned to someone else.** Refused (stricter than a human reply), so an
+   autonomous agent never answers a teammate's customer. Recommendation: keep; revisit if users ask.
+7. **Editing a grant's projects without reconnecting.** Not in v1 (disconnect and connect again). Add if asked.

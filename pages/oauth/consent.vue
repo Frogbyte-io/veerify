@@ -129,7 +129,7 @@
 
 <script>
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
-import { OAUTH_SCOPE_INFO, OAUTH_SCOPE_REQUIRES, grantedScopes } from '~/lib/oauth-scopes'
+import { OAUTH_SCOPE_INFO, OAUTH_SCOPE_REQUIRES, OAUTH_SCOPES_OFF_BY_DEFAULT, grantedScopes } from '~/lib/oauth-scopes'
 
 const ERROR_TEXT = {
   invalid_client: 'This app is not registered with Veerify, or its registration could not be checked.',
@@ -210,7 +210,7 @@ export default {
       try {
         const response = await $fetch(`/api/oauth/requests/${encodeURIComponent(this.requestId)}`)
         this.request = response.data
-        this.chosenScopes = [...this.request.scopes]
+        this.chosenScopes = this.request.scopes.filter((scope) => !OAUTH_SCOPES_OFF_BY_DEFAULT.includes(scope))
         this.includePersonal = false
         this.projectIds = []
       } catch (err) {

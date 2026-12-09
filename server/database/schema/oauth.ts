@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { pgTable, text, timestamp, boolean, integer, jsonb, index, uniqueIndex } from 'drizzle-orm/pg-core'
 import { organization, user } from './auth'
 import { project } from './feedback'
@@ -171,5 +172,31 @@ export const agentHandoff = pgTable(
   (table) => ({
     taskIdx: index('agent_handoff_task_idx').on(table.taskId, table.createdAt),
     userIdx: index('agent_handoff_user_idx').on(table.userId, table.createdAt),
+  })
+)
+
+/**
+ * What connected apps (OAuth grants) may do in a workspace, set by workspace owners/admins. `projectId` null is the
+ * workspace default; a project row overrides it. No row: allowed.
+ */
+export const oauthAppPolicy = pgTable(
+  'oauth_app_policy',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => project.id, { onDelete: 'cascade' }),
+    allowInboxSend: boolean('allow_inbox_send').notNull().default(true),
+    updatedByUserId: text('updated_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    workspaceIdx: uniqueIndex('oauth_app_policy_workspace_idx')
+      .on(table.organizationId)
+      .where(sql`${table.projectId} is null`),
+    projectIdx: uniqueIndex('oauth_app_policy_project_idx').on(table.projectId),
   })
 )

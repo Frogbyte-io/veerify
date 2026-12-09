@@ -49,6 +49,7 @@ import {
   taskUrl,
   type ConnectionContext,
 } from './context'
+import { inboxTools } from './inbox-tools'
 
 export interface ConnectionTool<S extends z.ZodRawShape = z.ZodRawShape> {
   name: string
@@ -611,6 +612,7 @@ export const connectionTools: ConnectionTool[] = [
   setTaskReminder,
   suggestAgentTasks,
   handOffToAgent,
+  ...(inboxTools as unknown as ConnectionTool<z.ZodRawShape>[]),
 ] as unknown as ConnectionTool[]
 
 /** Throws unless every scope of the tool was granted. */

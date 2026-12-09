@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { inArray } from 'drizzle-orm'
+import { OAUTH_SCOPES } from '../../lib/oauth-scopes'
 import { db } from '../../server/database/drizzle'
 import { oauthClient } from '../../server/database/schema/oauth'
 import { registerDynamicClient } from '../../server/services/oauth/clients'
@@ -36,7 +37,7 @@ export async function authorizeAndApprove(
   clientId: string,
   userId: string,
   choice: { scopes: string[]; projectIds: string[]; includePersonal?: boolean },
-  requestScope = 'feedback:read tasks:read tasks:write agents:handoff offline_access'
+  requestScope = `${OAUTH_SCOPES.join(' ')} offline_access`
 ) {
   const { verifier, challenge } = pkcePair()
   const outcome = await startAuthorization({

@@ -47,7 +47,7 @@ import WorkspaceGithub from '~/components/workspace/WorkspaceGithub.vue'
 import WorkspaceDataPrivacy from '~/components/workspace/WorkspaceDataPrivacy.vue'
 import WorkspaceBilling from '~/components/workspace/WorkspaceBilling.vue'
 import WorkspaceStatus from '~/components/workspace/WorkspaceStatus.vue'
-import WorkspaceAgentHandoff from '~/components/workspace/WorkspaceAgentHandoff.vue'
+import WorkspaceAgents from '~/components/workspace/WorkspaceAgents.vue'
 const baseTabs = [
   { id: 'general', label: 'General', icon: 'lucide:building-2' },
   { id: 'members', label: 'Members', icon: 'lucide:users' },
@@ -67,7 +67,7 @@ const TAB_COMPONENTS = {
   privacy: 'WorkspaceDataPrivacy',
   billing: 'WorkspaceBilling',
   status: 'WorkspaceStatus',
-  agents: 'WorkspaceAgentHandoff',
+  agents: 'WorkspaceAgents',
 }
 
 export default {
@@ -84,7 +84,7 @@ export default {
     WorkspaceDataPrivacy,
     WorkspaceBilling,
     WorkspaceStatus,
-    WorkspaceAgentHandoff,
+    WorkspaceAgents,
   },
 
   data() {

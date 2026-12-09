@@ -98,7 +98,9 @@ describe('OAuth connection tools (real Postgres)', () => {
       await client.close()
       return listed
     }
-    expect(await tools(full)).toEqual(connectionTools.map((t) => t.name).sort())
+    const granted = connectionTools.filter((t) => t.scopes.every((scope) => ALL.includes(scope)))
+    expect(await tools(full)).toEqual(granted.map((t) => t.name).sort())
+    expect(await tools(full)).not.toContain('send_reply')
     const limited = await tools(readOnly)
     expect(limited).toContain('list_recent_feedback')
     expect(limited).toContain('list_my_tasks')
@@ -222,15 +224,13 @@ describe('OAuth connection tools (real Postgres)', () => {
 
     it('stops when the user loses access to the project, even though the grant still lists it', async () => {
       const restricted = `${f.proj.id}_lost`
-      await db
-        .insert(project)
-        .values({
-          id: restricted,
-          organizationId: f.orgId,
-          name: 'Lost',
-          slug: `lost-${randomUUID()}`,
-          settings: { tasksEnabled: true },
-        })
+      await db.insert(project).values({
+        id: restricted,
+        organizationId: f.orgId,
+        name: 'Lost',
+        slug: `lost-${randomUUID()}`,
+        settings: { tasksEnabled: true },
+      })
       const ctx = (await connect(f.memberId, { scopes: ALL, projectIds: [restricted] })).ctx
       expect((await call(ctx, 'create_task', { project: restricted, title: 'ok' })).isError).toBe(false)
       await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, restricted))
