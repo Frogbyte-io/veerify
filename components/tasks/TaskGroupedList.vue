@@ -53,11 +53,13 @@ export default {
     selectedIds: { type: Array, default: () => [] },
     // Each row's label chips (the project list grouped by label).
     showLabels: { type: Boolean, default: false },
+    /** Where a row leads (default: the task page); the Tasks page opens its detail panel instead. */
+    taskLink: { type: Function, default: null },
   },
   emits: ['assign', 'toggle-done', 'done', 'select', 'actions'],
   methods: {
     link(task) {
-      return taskHref(task, this.$route.fullPath)
+      return this.taskLink ? this.taskLink(task) : taskHref(task, this.$route.fullPath)
     },
     statusLabel(status) {
       return TASK_STATUS_LABELS[status] || status

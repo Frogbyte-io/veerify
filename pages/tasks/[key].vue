@@ -451,13 +451,13 @@ import {
   resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
+import { taskSaveQueue } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
 
-// Task PATCHes run one at a time, in the order made, across visits to the page: a save still queued
-// when the user leaves and reopens a task reaches the server before the newer one, and before the reopened
-// page reads the task.
-let patchQueue = Promise.resolve()
+// Task PATCHes run one at a time, in the order made, across visits to the page (and the Tasks page's panel): a
+// save still queued when the user leaves and reopens a task reaches the server before the newer one, and before the
+// reopened page reads the task (`lib/task-save-queue.ts`).
 
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -821,8 +821,8 @@ export default {
       const request = ++this.readRequest
       const epoch = this.taskEpoch
       try {
-        // A save still queued from an earlier visit to the page reaches the server first (see patchQueue).
-        await patchQueue
+        // A save still queued from an earlier visit to the page reaches the server first (see taskSaveQueue).
+        await taskSaveQueue.current
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
         if (request !== this.readRequest || epoch !== this.taskEpoch) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
@@ -909,11 +909,11 @@ export default {
       const epoch = this.taskEpoch
       this.savesInFlight++
       this.writeVersion++
-      // One PATCH at a time (see patchQueue): the server keeps the last choice and its response is shown last.
+      // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
-      const previous = patchQueue
+      const previous = taskSaveQueue.current
       let release
-      patchQueue = new Promise((resolve) => (release = resolve))
+      taskSaveQueue.current = new Promise((resolve) => (release = resolve))
       try {
         await previous
         const response = await $fetch(url, { method: 'PATCH', body })
