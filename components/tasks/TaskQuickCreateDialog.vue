@@ -4,28 +4,45 @@
       <div class="space-y-4" data-testid="task-create-dialog">
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Press Enter to create. N opens this from any task list.</DialogDescription>
+          <DialogDescription>Ctrl/⌘+Enter creates. N opens this from any task list.</DialogDescription>
         </DialogHeader>
 
         <form class="space-y-4" @submit.prevent="submit">
-          <Input
-            ref="title"
-            v-model="title"
-            :placeholder="suggestedTitle ? suggestedTitle : 'Task title'"
-            maxlength="300"
-            aria-label="Title"
-            data-testid="task-create-title"
-          />
+          <!-- Description first (Stage 11D): a title is suggested from it when none is typed. -->
           <Textarea
+            ref="description"
             v-model="description"
-            rows="3"
+            rows="4"
             maxlength="50000"
-            placeholder="Description (optional; Ctrl/⌘+Enter creates). Leave the title empty to use its first sentence."
+            placeholder="What needs doing? (Ctrl/⌘+Enter creates)"
             aria-label="Description"
             data-testid="task-create-description"
             @keydown.enter.meta.prevent="submit"
             @keydown.enter.ctrl.prevent="submit"
           />
+          <div class="space-y-1">
+            <Input
+              ref="title"
+              v-model="title"
+              :placeholder="suggestedTitle ? suggestedTitle : 'Title'"
+              maxlength="300"
+              aria-label="Title"
+              data-testid="task-create-title"
+            />
+            <p
+              v-if="!title.trim() && suggestedTitle"
+              class="flex items-center gap-1 text-xs text-muted-foreground"
+              data-testid="task-create-title-hint"
+            >
+              <Icon
+                :name="suggestionSource === 'ai' ? 'lucide:sparkles' : 'lucide:text'"
+                class="h-3.5 w-3.5 shrink-0"
+              />
+              <template v-if="suggesting">Suggesting a title…</template>
+              <template v-else-if="suggestionSource === 'ai'">Title suggested by AI. Type to change it.</template>
+              <template v-else>Title from the first sentence. Type to change it.</template>
+            </p>
+          </div>
 
           <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
             Project
@@ -213,6 +230,10 @@ const SELECT_CLASS =
  * epics, assignable people and labels itself, and drops choices the newly picked project does not have. The GitHub
  * repositories always follow the picked project.
  */
+/** Typing pause before a title is suggested, and the longest the dialog waits for one. */
+const SUGGEST_AFTER_MS = 700
+const SUGGEST_WAIT_MS = 5_000
+
 export default {
   name: 'TaskQuickCreateDialog',
   props: {
@@ -261,6 +282,11 @@ export default {
       repeat: '',
       destination: this.projectId,
       description: '',
+      // The title suggested for a description (`{ for, title, source }`, POST /api/tasks/title-suggestion).
+      aiSuggestion: null,
+      suggesting: false,
+      suggestTimer: null,
+      suggestRequest: 0,
       // Whether the page's default epic and labels were offered for this opening (loaded lists only).
       defaultsApplied: false,
       // Epics, assignable people and labels of a picked project other than `listsProjectId`.
@@ -299,9 +325,13 @@ export default {
     propsProjectId() {
       return this.listsProjectId === null ? this.projectId : this.listsProjectId
     },
-    /** The title the description gives when none is typed (its first sentence). */
+    /** The title the description gives when none is typed: the AI's for this exact text, else its first sentence. */
     suggestedTitle() {
+      if (this.aiSuggestion && this.aiSuggestion.for === this.description.trim()) return this.aiSuggestion.title
       return titleFromDescription(this.description)
+    },
+    suggestionSource() {
+      return this.aiSuggestion && this.aiSuggestion.for === this.description.trim() ? this.aiSuggestion.source : ''
     },
     /** What Create sends as the title: the typed one, else the description's first sentence. */
     finalTitle() {
@@ -354,12 +384,22 @@ export default {
       if (value === 'personal' && !this.title.trim()) this.title = offered
       else if (value !== 'personal' && this.title === offered) this.title = ''
     },
+    description(value) {
+      clearTimeout(this.suggestTimer)
+      if (!value.trim() || this.title.trim()) return
+      // Asked once typing pauses, not per keystroke.
+      this.suggestTimer = setTimeout(() => this.requestSuggestion(), SUGGEST_AFTER_MS)
+    },
     open(value) {
       if (!value) {
         this.listsRequest++
         this.githubRequest++
+        this.suggestRequest++
+        clearTimeout(this.suggestTimer)
         return
       }
+      this.aiSuggestion = null
+      this.suggesting = false
       this.destination = this.projectId
       this.defaultsApplied = false
       this.description = ''
@@ -382,8 +422,16 @@ export default {
       this.loadLists()
       // Lists already loaded for this project: the defaults apply now.
       if (this.listsFor === this.destination) this.applyLoadedDefaults(this.destination)
-      this.$nextTick(() => this.$refs.title?.$el?.focus?.())
+      this.$nextTick(() => {
+        // A prefilled title (an Inbox subject) keeps the title focused; otherwise writing starts with the description.
+        const field = this.title ? this.$refs.title : this.$refs.description
+        field?.$el?.focus?.()
+      })
     },
+  },
+  beforeUnmount() {
+    clearTimeout(this.suggestTimer)
+    this.suggestRequest++
   },
   methods: {
     /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
@@ -509,7 +557,47 @@ export default {
         ? this.assigneeIds.filter((id) => id !== userId)
         : [...this.assigneeIds, userId]
     },
+    /**
+     * Asks for a title for the description as it is now. Answers for an older text are dropped; a failure leaves the
+     * first sentence (the server falls back to it itself when the AI cannot answer).
+     */
+    async requestSuggestion() {
+      const text = this.description.trim()
+      if (!text || !this.open) return
+      if (this.aiSuggestion?.for === text) return
+      const request = ++this.suggestRequest
+      this.suggesting = true
+      try {
+        const response = await $fetch('/api/tasks/title-suggestion', {
+          method: 'POST',
+          body: {
+            description: text,
+            ...(this.destination ? { projectId: this.destination } : {}),
+            ...(this.workspaceId ? { organizationId: this.workspaceId } : {}),
+          },
+          timeout: SUGGEST_WAIT_MS,
+        })
+        if (request !== this.suggestRequest) return
+        const { title, source } = response.data || {}
+        if (title) this.aiSuggestion = { for: text, title, source }
+      } catch {
+        // The first sentence stays the suggestion.
+      } finally {
+        if (request === this.suggestRequest) this.suggesting = false
+      }
+    },
     async submit() {
+      if (this.saving || this.labelCreating || this.defaultsPending) return
+      // No title typed: the suggestion for exactly this description, asked now if it is not here yet.
+      if (!this.title.trim() && this.description.trim() && this.aiSuggestion?.for !== this.description.trim()) {
+        clearTimeout(this.suggestTimer)
+        this.saving = true
+        try {
+          await this.requestSuggestion()
+        } finally {
+          this.saving = false
+        }
+      }
       const title = this.finalTitle
       // What was typed when Create was pressed (the fields stay editable while No project is made).
       const description = this.description.trim()
