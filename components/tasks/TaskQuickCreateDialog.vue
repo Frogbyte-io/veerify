@@ -19,7 +19,8 @@
           <Textarea
             v-model="description"
             rows="3"
-            placeholder="Description (optional). Leave the title empty to use its first sentence."
+            maxlength="50000"
+            placeholder="Description (optional; Ctrl/⌘+Enter creates). Leave the title empty to use its first sentence."
             aria-label="Description"
             data-testid="task-create-description"
             @keydown.enter.meta.prevent="submit"
@@ -510,6 +511,8 @@ export default {
     },
     async submit() {
       const title = this.finalTitle
+      // What was typed when Create was pressed (the fields stay editable while No project is made).
+      const description = this.description.trim()
       if (!title || this.saving || this.labelCreating || this.defaultsPending) return
       this.saving = true
       this.error = null
@@ -532,7 +535,7 @@ export default {
           method: 'POST',
           body: {
             title,
-            ...(this.description.trim() ? { description: this.description.trim() } : {}),
+            ...(description ? { description } : {}),
             type: this.type,
             priority: this.priority,
             status: this.status,

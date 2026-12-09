@@ -137,6 +137,8 @@ test('People board: a personal task moved to Unassigned asks for a project first
   await expect(dialog).toBeHidden({ timeout: PAGE_LOAD })
   const personal = await page.request.get(`/api/tasks/projects/personal/${task.id}`, { maxRetries: 1 })
   expect(personal.status()).toBe(404)
+  const moved = await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`, { maxRetries: 1 })
+  expect(moved.status()).toBe(200)
 })
 
 test('New task with only a description takes its first sentence as the title', async ({ page }) => {

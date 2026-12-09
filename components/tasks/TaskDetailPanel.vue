@@ -217,6 +217,11 @@ export default {
       if (!key) return
       const request = ++this.request
       const current = () => request === this.request && this.open && this.taskKey === key
+      // Another task: nothing of the previous one stays shown or actionable while this one loads.
+      if (this.task && this.task.key !== key) {
+        this.task = null
+        this.space = ''
+      }
       this.loading = true
       this.error = ''
       try {

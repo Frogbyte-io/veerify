@@ -1269,7 +1269,10 @@ export default {
      * People board: a card dropped from one person (or Unassigned) onto another. A project task swaps just those two
      * assignees (the others stay); a personal task asks for a project first, then moves and assigns in one step.
      */
-    async assignAcross(task, from, to) {
+    async assignAcross(dropped, from, to) {
+      // The task as the list has it now (a realtime refresh during the drag may have changed it).
+      const task = this.tasks.find((item) => item.id === dropped.id)
+      if (!task) return
       if (!task.projectId) {
         if (to === this.userId) return
         const person = this.boardPeople.find((item) => item.id === to)

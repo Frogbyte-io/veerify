@@ -455,9 +455,10 @@ import { taskSaveQueue } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
 
-// Task PATCHes run one at a time, in the order made, across visits to the page (and the Tasks page's panel): a
-// save still queued when the user leaves and reopens a task reaches the server before the newer one, and before the
-// reopened page reads the task (`lib/task-save-queue.ts`).
+// This page's field saves run one PATCH at a time, in the order made, across visits to the page: a save still queued
+// when the user leaves and reopens a task reaches the server before the newer one, and before the reopened page (or
+// the Tasks page's panel) reads the task (`lib/task-save-queue.ts`). Other writers (Mark done, board moves) do not
+// queue.
 
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'

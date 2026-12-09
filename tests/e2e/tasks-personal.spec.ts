@@ -208,7 +208,7 @@ test('My tasks starts on assigned to me and filters by assignee, project and sta
 
   // A row opens the task's detail panel over the list (Stage 11C), read from its own project.
   await page.getByTestId(`task-row-link-${unassigned.key}`).click()
-  await expect(page).toHaveURL(new RegExp(`[?&]task=${unassigned.key}`))
+  await expect(page).toHaveURL(new RegExp(`[?&]task=${unassigned.key}(?:&|$)`))
   await expect(page.getByTestId('task-detail-title')).toContainText(`Unassigned ${RUN}`, { timeout: PAGE_LOAD })
 })
 

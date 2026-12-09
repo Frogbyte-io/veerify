@@ -16,6 +16,12 @@ describe('titleFromDescription', () => {
     expect(long.endsWith('…')).toBe(true)
   })
 
+  it('skips abbreviations and Markdown, and cuts at a word', () => {
+    expect(titleFromDescription('Call Dr. Smith about the invoice. Soon')).toBe('Call Dr. Smith about the invoice')
+    expect(titleFromDescription('**Fix login.** Then update docs.')).toBe('Fix login')
+    expect(titleFromDescription(`Refactor ${'a'.repeat(100)}`)).toBe('Refactor…')
+  })
+
   it('is empty without text', () => {
     expect(titleFromDescription('   \n ')).toBe('')
   })
