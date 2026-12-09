@@ -291,7 +291,8 @@ async function assertTwoWay(link: TaskGithubIssueRow, op: SyncOpRow): Promise<vo
   if (!row) throw new PausedError()
   if (!writesToGithub(row)) throw new OneWayError()
   // A comment op queued before the direction last changed (around a switch to one-way): never sent.
-  if (op.directionRevision !== null && op.directionRevision !== row.directionRevision) throw new OneWayError()
+  // Revisions only grow on a connection; a reconnected repository's new row starts again at 0 and is not a switch.
+  if (op.directionRevision !== null && op.directionRevision < row.directionRevision) throw new OneWayError()
 }
 
 /** Renews the op's lease and checks the direction: what runs right before every write to GitHub. */
@@ -1163,9 +1164,7 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   // wait for a create or a recovery listing (`settleStoppedOp`).
   if (
     sync.oneWay ||
-    (op.directionRevision !== null &&
-      sync.directionRevision !== null &&
-      op.directionRevision !== sync.directionRevision)
+    (op.directionRevision !== null && sync.directionRevision !== null && op.directionRevision < sync.directionRevision)
   ) {
     throw new OneWayError()
   }

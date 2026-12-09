@@ -126,6 +126,8 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     if (error instanceof LeaseLostError) return 'failed'
     // Switched to GitHub → Veerify only while the op ran (07C): nothing more is written, the op ends.
     if (error instanceof PausedError) {
+      // Nothing was sent: the push marker goes, as for a one-way stop.
+      if (!(await settleStoppedOp(op))) return 'failed'
       await deferOp(op, new Date(Date.now() + PAUSED_RETRY_MS), 'Not syncing')
       return { kind: 'defer', at: new Date(), reason: 'Not syncing' }
     }
@@ -168,8 +170,8 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
 /**
  * An op stopped at the write boundary because the repository syncs one-way now (07C): what it marked for a write it
  * did not send is undone. The push marker goes (an echo of a value never sent must not hide a GitHub edit; a value
- * sent earlier and echoed later is GitHub's, which one-way keeps anyway). A comment delete that never reached GitHub
- * (first attempt, no earlier failure that could have been a lost answer) leaves its mirror linked again.
+ * sent earlier and echoed later is GitHub's, which one-way keeps anyway). A stopped comment delete keeps its mirror
+ * `deleting`, so switching back to two-way removes the copy. Also run when a disconnect pauses the op before a write.
  */
 async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
   if (!op.taskId) return true

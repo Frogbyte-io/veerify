@@ -389,7 +389,7 @@ async function describeIssues(
 
 export type PickerImportOutcome =
   | { outcome: 'imported'; task: { id: string; key: string } }
-  | { outcome: 'already_linked'; task: { key: string } | null }
+  | { outcome: 'already_linked'; task: { key: string; projectId: string } | null }
   | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' | 'no_access' }
 
 export type PickerImportResult = { number: number } & PickerImportOutcome
@@ -450,5 +450,5 @@ async function toResult(result: PickedImportOutcome, viewerId: string): Promise<
     return { outcome: 'already_linked', task: null }
   }
   const key = (await spaceInfo(projectSpace(row.projectId)))?.key ?? ''
-  return { outcome: 'already_linked', task: { key: formatTaskKey(key, row.number) } }
+  return { outcome: 'already_linked', task: { key: formatTaskKey(key, row.number), projectId: row.projectId } }
 }

@@ -57,7 +57,7 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
 
 **08A has no GitHub dependency** and can be built alongside Stage 07, cut from `main` when it starts. **08B needs 07B**
-(the outbox and its `issue_labels` op kind), **07C** (the Repository settings dialog the mapping lives in) **and 08A**
+(the outbox; 08B adds the `issue_labels` op kind), **07C** (the Repository settings dialog the mapping lives in) **and 08A**
 (the labels it maps to).
 
 ## Open follow-ups
