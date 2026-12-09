@@ -72,6 +72,8 @@ const SINCE_OVERLAP_MS = 1_000
  * they do not count against `MAX_SINCE_PAGES`. More than 10,000 in one second would keep the walk on that second.
  */
 const MAX_TIE_PAGES = 100
+/** Pages a walk may read again to check that a tied second stood still (its own allowance, one pass of a full tie). */
+const MAX_SETTLE_PAGES = 100
 const FIRST_SINCE_MS = 24 * 60 * 60_000
 
 export interface ReconcileSummary {
@@ -499,10 +501,17 @@ async function sweepRepository(
   let afterTie = false
   let keysetPages = 0
   let tiePages = 0
+  let settlePages = 0
+  // The issue versions up to the cursor, in listing order, the walk read within the current tied second.
+  let tieKeys: string[] = []
   let visibility = before.visibility
   let processedUpTo: Date | null = null
   // The same issue in the same state is applied once; a version that changed (even within the same second) again (U1).
   const seen = new Set<string>()
+  const keyOf = (issue: Parameters<typeof issueStateOf>[0]) =>
+    `${issue.id}:${issue.updated_at}:${JSON.stringify(issueStateOf(issue))}`
+  const upToCursor = (batch: Awaited<ReturnType<typeof listOpenIssuesPage>>) =>
+    batch.filter((issue) => Date.parse(issue.updated_at) <= cursor.getTime()).map(keyOf)
   /**
    * Reads one page and applies what is new on it (a state not applied in this walk yet). `stop`: the visibility could
    * not be read (nothing applied); `failed`: an issue could not be applied (its `updated_at` given).
@@ -523,7 +532,7 @@ async function sweepRepository(
     visibility = stricter(visibility, after.visibility)
     let fresh = 0
     for (const issue of batch) {
-      const key = `${issue.id}:${issue.updated_at}:${JSON.stringify(issueStateOf(issue))}`
+      const key = keyOf(issue)
       if (seen.has(key)) continue
       seen.add(key)
       fresh++
@@ -546,22 +555,26 @@ async function sweepRepository(
   }
 
   /**
-   * The pages of a tied second, read by page number, are read again until one pass finds nothing new (at most 3): an
-   * issue closed or edited while they were read shifts the others back, and one may have moved onto a page already
-   * read (X2). Returns whether they settled.
+   * The pages of a tied second, read by page number, are read again (at most 3 passes, within `MAX_SETTLE_PAGES`) until
+   * a pass lists exactly the issue versions up to the tied second, in the same order, as the read before it: an issue
+   * closed or edited while they were read shifts the others back, and one may have moved onto a page already read (X2).
+   * Newer issues after the tie do not count (they may change all the time). Returns whether they stood still.
    */
   const settleTie = async (since: Date, pages: number): Promise<boolean | { failed: Date } | 'stop'> => {
+    let previous = tieKeys
     for (let pass = 0; pass < 3; pass++) {
-      let fresh = 0
+      const keys: string[] = []
       for (let pageNumber = 1; pageNumber <= pages; pageNumber++) {
-        tiePages++
+        if (settlePages >= MAX_SETTLE_PAGES) return false
+        settlePages++
         const read = await readPage(since, pageNumber)
         if (read.kind === 'stop') return 'stop'
         if (read.kind === 'failed') return { failed: read.at }
-        fresh += read.fresh
+        keys.push(...upToCursor(read.batch))
         if (read.batch.length < ISSUE_PAGE_SIZE) break
       }
-      if (!fresh) return true
+      if (keys.length === previous.length && keys.every((key, index) => key === previous[index])) return true
+      previous = keys
     }
     return false
   }
@@ -579,6 +592,7 @@ async function sweepRepository(
     }
     const { batch } = read
     const newest = batch.reduce((max, issue) => Math.max(max, Date.parse(issue.updated_at) || 0), 0)
+    if (tie) tieKeys.push(...upToCursor(batch))
     if (afterTie) {
       afterTie = false
       if (batch.length === ISSUE_PAGE_SIZE && newest <= cursor.getTime()) {
@@ -615,6 +629,7 @@ async function sweepRepository(
     if (newest <= cursor.getTime()) {
       // A whole page that ends at the cursor (many issues within the same second): the rest of it by page number.
       tie = true
+      tieKeys = upToCursor(batch)
       page++
     } else {
       cursor = new Date(newest)

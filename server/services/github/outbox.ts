@@ -352,7 +352,7 @@ export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?
       coalesce(connection_id, ''))
     do update set
       revision = github_sync_op.revision + 1,
-      not_before = case when github_sync_op.last_status in (403, 429, 503)
+      not_before = case when github_sync_op.last_status in (403, 429)
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
   `)

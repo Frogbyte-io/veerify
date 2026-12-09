@@ -442,17 +442,20 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Tied seconds (U2):** pages within one tied second (more than 100 issues updated in it) do not count against the
   10-page budget (up to 100 more pages); leaving a tie, full page or not, lists everything after the tied second again
   from its start, so an issue an edit shifted onto a page already read is not skipped.
-- **Tied seconds that shift (X2, review of the PR fixes):** before a tied second is left (or the walk ends in it), its
-  pages are read again until one pass finds nothing new (at most three passes); an issue closed or edited while they
-  were read can shift another one onto a page already read. Still shifting: the checkpoint stays at the tied second and
-  the next sweep reads it again.
+- **Tied seconds that shift (X2, review of the PR fixes; second check):** before a tied second is left (or the walk
+  ends in it), its pages are read again until a pass lists exactly the issue versions up to that second, in the same
+  order, as the read before it (at most three passes, within their own 100 pages per walk); an issue closed or edited
+  while they were read can shift another one onto a page already read, even twice. Issues after the tie do not count,
+  so one that keeps changing does not hold the tie. Still shifting, or out of pages: the checkpoint stays at the tied
+  second and the next sweep reads it again.
 - **After a tied second (V1, final check 5):** the next page is asked from the tied second itself, not the one after: if
   GitHub lists the tied second again (its `since` includes the second asked for), the next second is asked for by
   itself. Either way the second after a tie is never left out.
 - **Settings changed during a walk (U3, V3):** checkpoints move only when no connection of the repository through the
   installation (not only the walked ones: an older one can take the routing while its project briefly has Tasks on) and
   none of their projects changed (`updated_at`), and none was added or removed, since the walk started: an import rule
-  that skipped issues meanwhile is listed again.
+  that skipped issues meanwhile is listed again. Declined (second check): a connection created and
+  removed again within one walk (seconds) is not noticed; a routing revision that survives deletes is not worth it.
 - **Migrations (U4):** `0096` is kept as first pushed (`since_swept_at`, `since_cursor`) and `0097` drops
   `since_cursor`, so a database migrated at any pushed 07B2 tip upgrades. Only agent databases applied the regenerated
   `0096` of `47b230e2`; `0097` drops the column only if it exists (V4), so those upgrade too (Drizzle skips the older

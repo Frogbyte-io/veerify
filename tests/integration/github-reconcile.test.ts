@@ -785,41 +785,72 @@ describe('GitHub reconcile (real Postgres)', () => {
       ).toHaveLength(1)
     }, 60_000)
 
-    it('X2: an issue closed while a tied second is read by page number skips no other issue', async () => {
-      const tied = at(10)
-      const issues: ReturnType<typeof github.addIssue>[] = []
-      for (let index = 0; index < 100; index++)
-        issues.push(github.addIssue(repo, { title: `Burst ${index}`, updated_at: tied }))
-      const watched = github.addIssue(repo, {
-        title: 'Last of the burst',
-        updated_at: tied,
-        assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
-      })
-      for (let index = 0; index < 3; index++)
-        github.addIssue(repo, { title: `After ${index}`, updated_at: at(30 + index) })
+    for (const exclusiveSince of [false, true]) {
+      it(`X2: an issue closed while a tied second is read by page number skips no other issue (since ${exclusiveSince ? 'exclusive' : 'inclusive'})`, async () => {
+        github.options.exclusiveSince = exclusiveSince
+        const tied = at(10)
+        const issues: ReturnType<typeof github.addIssue>[] = []
+        for (let index = 0; index < 100; index++)
+          issues.push(github.addIssue(repo, { title: `Burst ${index}`, updated_at: tied }))
+        const watched = github.addIssue(repo, {
+          title: 'Last of the burst',
+          updated_at: tied,
+          assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
+        })
+        for (let index = 0; index < 3; index++)
+          github.addIssue(repo, { title: `After ${index}`, updated_at: at(30 + index) })
+        await db
+          .update(githubRepoConnection)
+          .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
+          .where(eq(githubRepoConnection.id, connectionId))
+        let listings = 0
+        github.beforeAnswer(
+          (call) => call.path === `/repositories/${repoId}/issues` && ++listings === 3,
+          () => {
+            // The tie's second page is asked for: one issue of the burst was closed meanwhile, the rest shift back.
+            issues[0]!.state = 'closed'
+          }
+        )
+        try {
+          await reconcileSweep()
+        } finally {
+          github.options.exclusiveSince = false
+        }
+        expect(
+          await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, watched.node_id))
+        ).toHaveLength(1)
+      }, 60_000)
+    }
+
+    it('Settle: an issue after a tied second that keeps changing does not keep the tie from settling', async () => {
+      const base = Date.now() - 45 * 60_000
+      const tied = new Date(base + 10_000).toISOString()
+      for (let index = 0; index < 100; index++) github.addIssue(repo, { title: `Quiet ${index}`, updated_at: tied })
+      const busy = github.addIssue(repo, { title: 'Busy bot issue', updated_at: new Date(base + 20_000).toISOString() })
       await db
         .update(githubRepoConnection)
         .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
         .where(eq(githubRepoConnection.id, connectionId))
-      let listings = 0
-      github.beforeAnswer(
-        (call) => call.path === `/repositories/${repoId}/issues` && ++listings === 3,
-        () => {
-          // The tie's second page is asked for: one issue of the burst was closed meanwhile, the rest shift back.
-          issues[0]!.state = 'closed'
-        }
-      )
+      let bumps = 0
+      const bump = () => {
+        // Updated again between every read of the tie (still before now).
+        busy.updated_at = new Date(base + 20_000 + ++bumps * 1000).toISOString()
+      }
+      for (let index = 0; index < 12; index++)
+        github.beforeAnswer((call) => call.path === `/repositories/${repoId}/issues`, bump)
       await reconcileSweep()
-      expect(
-        await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, watched.node_id))
-      ).toHaveLength(1)
+      const [connection] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
+      expect(connection!.sinceSweptAt!.getTime()).toBeGreaterThan(Date.parse(tied))
     }, 60_000)
 
     for (const exclusiveSince of [false, true]) {
       it(`V1: the second after a tied second is read in full (since ${exclusiveSince ? 'exclusive' : 'inclusive'})`, async () => {
         github.options.exclusiveSince = exclusiveSince
-        const tied = at(10)
-        const next = at(11)
+        // One base for every timestamp, so the seconds are exactly one apart.
+        const base = Date.now() - 45 * 60_000
+        const second = (offset: number) => new Date(base + offset * 1000).toISOString()
+        const tied = second(10)
+        const next = second(11)
         for (let index = 0; index < 100; index++) github.addIssue(repo, { title: `Tie ${index}`, updated_at: tied })
         for (let index = 0; index < 100; index++) github.addIssue(repo, { title: `Next ${index}`, updated_at: next })
         const watched = github.addIssue(repo, {
@@ -827,7 +858,7 @@ describe('GitHub reconcile (real Postgres)', () => {
           updated_at: next,
           assignees: [{ id: gh.member.id, login: gh.member.login, avatar_url: null }],
         })
-        github.addIssue(repo, { title: 'Later', updated_at: at(12) })
+        github.addIssue(repo, { title: 'Later', updated_at: second(12) })
         await db
           .update(githubRepoConnection)
           .set({ sinceSweptAt: new Date(Date.now() - 60 * 60_000) })
