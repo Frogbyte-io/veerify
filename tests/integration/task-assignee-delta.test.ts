@@ -114,4 +114,38 @@ describe('assignee deltas (real Postgres)', () => {
     expect(await assigneeIds(f.proj.id, a.id)).toEqual([annId, bobId].sort())
     expect(await assigneeIds(f.other.id, b.id)).toEqual([bobId])
   })
+
+  it('a People board move applies only while its source column still holds the task', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Drop', assigneeIds: [f.ownerId] })
+    const statusOf = (promise: Promise<unknown>) =>
+      promise.then(
+        () => 200,
+        (err: { statusCode?: number }) => err.statusCode ?? 500
+      )
+    // Dragged from the member's column, but the member is not assigned (someone changed it): refused.
+    expect(
+      await statusOf(
+        updateTask(f.proj.id, t.id, f.ownerId, {
+          addAssigneeIds: [f.ownerId],
+          removeAssigneeIds: [f.memberId],
+          expectAssigned: f.memberId,
+        } as never)
+      )
+    ).toBe(409)
+    // From Unassigned while someone is assigned: refused too.
+    expect(
+      await statusOf(
+        updateTask(f.proj.id, t.id, f.ownerId, { addAssigneeIds: [f.memberId], expectAssigned: 'none' } as never)
+      )
+    ).toBe(409)
+    expect((await getTask(f.proj.id, t.id))?.assignees.map((p) => p.id)).toEqual([f.ownerId])
+    // From the owner's column, where it is: applied.
+    await updateTask(f.proj.id, t.id, f.ownerId, {
+      addAssigneeIds: [f.memberId],
+      removeAssigneeIds: [f.ownerId],
+      expectAssigned: f.ownerId,
+    } as never)
+    expect((await getTask(f.proj.id, t.id))?.assignees.map((p) => p.id)).toEqual([f.memberId])
+    expect(updateTaskSchema.safeParse({ addAssigneeIds: ['x'], expectAssigned: 'none' }).success).toBe(true)
+  })
 })

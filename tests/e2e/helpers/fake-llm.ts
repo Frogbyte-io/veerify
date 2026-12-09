@@ -60,9 +60,9 @@ export async function startFakeLlm(): Promise<FakeLlm> {
     server.once('error', reject)
     server.listen(FAKE_LLM.port, '127.0.0.1', () => resolve())
   })
-  return {
-    ...fake,
+  // The same object the server reads: a spec changing `answer` changes what the fake sends.
+  return Object.assign(fake, {
     server,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  } as FakeLlm
+  }) as FakeLlm
 }

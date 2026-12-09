@@ -593,8 +593,10 @@ export async function updateTask(
     addLabelIds,
     removeLabelIds,
     feedbackId: _feedbackId,
+    expectAssigned,
+    appendToDescription,
     ...fields
-  } = patch
+  } = patch as typeof patch & { expectAssigned?: string; appendToDescription?: string }
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false, labels: false }
@@ -611,11 +613,33 @@ export async function updateTask(
     }
     const existing = await lockedTaskRow(tx, space, taskId)
     if (options.expectUpdatedAt !== undefined) assertUnchangedSince(existing, options.expectUpdatedAt)
+    // A line added to the description as it is now (under the lock), never over an edit made meanwhile.
+    if (appendToDescription !== undefined) {
+      if (fields.description !== undefined) badRequest('Send description or appendToDescription, not both')
+      const base = existing.description || ''
+      fields.description = base
+        ? `${base}${base.endsWith('\n') ? '' : '\n'}${appendToDescription}`
+        : appendToDescription
+    }
     assertDatesInOrder(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,
       fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
     )
     const current = await assigneeIdsOf(tx, taskId)
+    // A People board move whose source column no longer holds the task (someone changed it while the drop waited).
+    if (
+      expectAssigned !== undefined &&
+      (expectAssigned === 'none' ? current.length > 0 : !current.includes(expectAssigned))
+    ) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(
+          'ASSIGNEES_CHANGED',
+          'The assignees changed meanwhile. Check the task and try again.'
+        ),
+      })
+    }
     // Deltas apply to the set as it is now, under the lock.
     const assigneeIds =
       sentAssigneeIds ??

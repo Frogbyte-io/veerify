@@ -46,7 +46,7 @@
                 type="button"
                 class="ml-1 underline underline-offset-2 hover:text-foreground"
                 data-testid="task-create-write-title"
-                @click="requestSuggestion"
+                @click="requestSuggestion({ retry: true })"
               >
                 Write title
               </button>
@@ -56,6 +56,7 @@
           <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
             Project
             <select v-model="destination" :class="selectClass" :disabled="saving" data-testid="task-create-project">
+              <option v-if="!destination" value="" disabled>Choose where it goes</option>
               <option v-for="option in projectOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
               <option v-if="allowPersonal" value="personal">Personal (only you)</option>
             </select>
@@ -197,7 +198,7 @@
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
             <Button
               type="submit"
-              :disabled="!finalTitle || saving || labelCreating || defaultsPending"
+              :disabled="!finalTitle || !destination || saving || labelCreating || defaultsPending"
               data-testid="task-create-submit"
             >
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
@@ -257,6 +258,8 @@ export default {
     defaultEpicId: { type: String, default: '' },
     /** Label names to start with in a project whose lists the dialog loads itself (labels match by name). */
     defaultLabelNames: { type: Array, default: () => [] },
+    /** The page is still loading what `defaultLabelNames` / `defaultEpicId` are resolved from. */
+    defaultsLoading: { type: Boolean, default: false },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
     allowPersonal: { type: Boolean, default: false },
@@ -271,6 +274,8 @@ export default {
     projectChoices: { type: Array, default: () => [] },
     /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
     workspaceId: { type: String, default: '' },
+    /** Moves as soon as the page announces a workspace switch (before `workspaceId` follows). */
+    switchGeneration: { type: Number, default: 0 },
     /** The project `members`, `epics` and `labels` belong to; null means `projectId`, '' means none. */
     listsProjectId: { type: String, default: null },
   },
@@ -290,6 +295,11 @@ export default {
       repeat: '',
       destination: this.projectId,
       description: '',
+      // The workspace the choices were offered for when the dialog opened (No project is made there, never in one
+      // another tab switched to meanwhile).
+      openedWorkspaceId: '',
+      // The workspace changed under an open dialog: a new destination must be picked before Create.
+      destinationStale: false,
       // The title suggested for a description (`{ for, title, source }`, POST /api/tasks/title-suggestion).
       aiSuggestion: null,
       suggesting: false,
@@ -351,9 +361,12 @@ export default {
      * task does not leave the view it was made in.
      */
     defaultsPending() {
-      const wanted = Boolean(this.defaultEpicId) || this.defaultLabelNames.length > 0
       const loads = this.destination && this.destination !== 'personal' && this.destination !== 'none'
-      return wanted && loads && !this.usesPropLists && this.destination === this.projectId && !this.defaultsApplied
+      if (!loads || this.usesPropLists || this.destination !== this.projectId) return false
+      // The page is still resolving its filter's labels: Create waits for the names, not just for the lists.
+      if (this.defaultsLoading) return true
+      const wanted = Boolean(this.defaultEpicId) || this.defaultLabelNames.length > 0
+      return wanted && !this.defaultsApplied
     },
     usesPropLists() {
       return Boolean(this.propsProjectId) && this.destination === this.propsProjectId
@@ -387,22 +400,58 @@ export default {
       if (this.labelIds.some((id) => !known.has(id))) this.labelIds = this.labelIds.filter((id) => known.has(id))
     },
     destination(value, previous) {
+      // Back on the page's own project: its default labels and epic are offered again once its lists are known.
+      if (value && value !== previous && value === this.projectId) {
+        this.defaultsApplied = false
+        if (this.listsFor === value) this.$nextTick(() => this.applyLoadedDefaults(value))
+      }
+      if (value && this.destinationStale) {
+        this.destinationStale = false
+        this.error = null
+      }
       if (previous !== undefined && value !== previous) this.onProjectChanged()
       const offered = this.personalTitle.slice(0, 300)
       if (!offered) return
       if (value === 'personal' && !this.title.trim()) this.title = offered
       else if (value !== 'personal' && this.title === offered) this.title = ''
     },
+    /** Names resolved after the lists arrived are applied then (unless labels were already picked). */
+    defaultLabelNames(next, previous) {
+      if (!this.open || JSON.stringify(next) === JSON.stringify(previous)) return
+      if (this.listsFor === this.destination && this.destination === this.projectId) {
+        this.defaultsApplied = false
+        this.applyLoadedDefaults(this.destination)
+      }
+    },
+    switchGeneration() {
+      // A switch is under way: no title request runs on for the workspace being left.
+      if (this.open) this.cancelSuggestion()
+    },
+    workspaceId(value) {
+      if (!this.open || value === this.openedWorkspaceId) return
+      // The choices now belong to another workspace: nothing chosen for the old one is kept, and no title request
+      // for the old one runs on (or is charged to) the new one.
+      this.openedWorkspaceId = value
+      this.cancelSuggestion()
+      this.suggesting = false
+      this.aiSuggestion = null
+      if (this.destination !== 'personal') {
+        this.destination = ''
+        this.destinationStale = true
+        this.error = 'The workspace changed. Choose where the task goes again.'
+      }
+    },
     open(value) {
       if (!value) {
         this.listsRequest++
         this.githubRequest++
-        this.suggestRequest++
-        this.suggestPending = null
+        this.cancelSuggestion()
         return
       }
       this.aiSuggestion = null
       this.suggesting = false
+      this.openedWorkspaceId = this.workspaceId
+      this.destinationStale = false
       this.destination = this.projectId
       this.defaultsApplied = false
       this.description = ''
@@ -433,7 +482,8 @@ export default {
     },
   },
   beforeUnmount() {
-    this.suggestRequest++
+    this.gone = true
+    this.cancelSuggestion()
   },
   methods: {
     /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
@@ -564,22 +614,34 @@ export default {
      * with the title left empty), never while typing. Answers for an older text are dropped; a failure leaves the
      * first sentence (the server falls back to it itself when the AI cannot answer).
      */
-    requestSuggestion() {
+    /** Stops a title request in flight (the server then stops asking the provider) and forgets it. */
+    cancelSuggestion() {
+      this.suggestRequest++
+      this.suggestPending?.controller.abort()
+      this.suggestPending = null
+      this.suggesting = false
+    },
+    requestSuggestion(options = {}) {
       const text = this.description.trim()
-      if (!text || !this.open) return Promise.resolve()
-      if (this.aiSuggestion?.for === text) return Promise.resolve()
+      // Only for a confirmed destination: its workspace's key and budget are used.
+      if (!text || !this.open || !this.destination || this.destinationStale) return Promise.resolve()
+      // An AI title for this text is kept; Write title again after a fallback asks again.
+      const cached = this.aiSuggestion?.for === text
+      if (cached && !(options.retry && this.aiSuggestion.source !== 'ai')) return Promise.resolve()
       const key = `${this.destination}|${text}`
       if (this.suggestPending?.key === key) return this.suggestPending.promise
       const request = ++this.suggestRequest
       this.suggesting = true
+      const controller = new AbortController()
       const promise = $fetch('/api/tasks/title-suggestion', {
         method: 'POST',
         body: {
           description: text,
           ...(this.destination ? { projectId: this.destination } : {}),
-          ...(this.workspaceId ? { organizationId: this.workspaceId } : {}),
+          ...(this.openedWorkspaceId ? { organizationId: this.openedWorkspaceId } : {}),
         },
-        timeout: SUGGEST_WAIT_MS,
+        // A signal turns ofetch's own timeout off: the wait limit is part of the signal instead.
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(SUGGEST_WAIT_MS)]),
       })
         .then((response) => {
           if (request !== this.suggestRequest) return
@@ -595,7 +657,7 @@ export default {
             this.suggestPending = null
           }
         })
-      this.suggestPending = { key, promise }
+      this.suggestPending = { key, promise, controller }
       return promise
     },
     async submit() {
@@ -603,6 +665,11 @@ export default {
       // No title typed: the suggestion for exactly this description, asked now if it is not here yet. If the text
       // changes while it is written, nothing is created: the person sees the new suggestion and presses Create again.
       const asked = this.description.trim()
+      // The workspace this Create is for: a switch (even only announced) or leaving the page while it waits for a
+      // title or No project stops it.
+      const workspace = this.openedWorkspaceId
+      const generation = this.switchGeneration
+      const stillFor = () => !this.gone && this.openedWorkspaceId === workspace && this.switchGeneration === generation
       if (!this.title.trim() && asked && this.aiSuggestion?.for !== asked) {
         this.saving = true
         try {
@@ -610,12 +677,12 @@ export default {
         } finally {
           this.saving = false
         }
-        if (this.description.trim() !== asked) return
+        if (this.description.trim() !== asked || !stillFor()) return
       }
       const title = this.finalTitle
       // What was typed when Create was pressed (the fields stay editable while No project is made).
       const description = this.description.trim()
-      if (!title || this.saving || this.labelCreating || this.defaultsPending) return
+      if (!title || !this.destination || this.saving || this.labelCreating || this.defaultsPending) return
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
@@ -625,11 +692,12 @@ export default {
         // No project is created the first time a task goes there (Stage 11).
         if (destination === 'none') {
           // The workspace the choice was offered for, never whatever another tab made active since.
-          if (!this.workspaceId) throw new Error('No project is not ready yet. Try again.')
+          if (!workspace) throw new Error('No project is not ready yet. Try again.')
           const created = await $fetch('/api/tasks/workspace-project', {
             method: 'POST',
-            body: { organizationId: this.workspaceId },
+            body: { organizationId: workspace },
           })
+          if (!stillFor()) throw new Error('The workspace changed. Choose where the task goes again.')
           destination = created.data.id
         }
         // Personal tasks have no assignees, labels or epic.

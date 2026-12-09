@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, eq, isNull, ne } from 'drizzle-orm'
+import { and, eq, isNull, ne, sql } from 'drizzle-orm'
 import { isModuleEnabled } from '~/lib/modules'
 import {
   splitTaskImages,
@@ -164,22 +164,32 @@ export async function runTaskImageCleanup(): Promise<{ deleted: number; failed: 
   let deleted = 0
   let failed = 0
   for (const row of rows) {
-    // Occurrences of a recurring task share the bytes: they go only with the last row that uses them.
-    const [shared] = await db
-      .select({ id: taskImage.id })
-      .from(taskImage)
-      .where(and(eq(taskImage.storageKey, row.storageKey), ne(taskImage.id, row.id)))
-      .limit(1)
     try {
-      if (!shared) await storage.deleteObject(row.storageKey)
-    } catch (error) {
-      if (!isMissingStorageObject(error)) {
-        failed++
-        continue
-      }
+      await db.transaction(async (tx) => {
+        // One pass at a time per stored object: two passes removing two rows of shared bytes never both keep them.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`task-image:${row.storageKey}`}, 0))`)
+        const [still] = await tx.select({ id: taskImage.id }).from(taskImage).where(eq(taskImage.id, row.id))
+        if (!still) return
+        // Occurrences of a recurring task share the bytes: they go only with the last row that uses them.
+        const [shared] = await tx
+          .select({ id: taskImage.id })
+          .from(taskImage)
+          .where(and(eq(taskImage.storageKey, row.storageKey), ne(taskImage.id, row.id)))
+          .limit(1)
+        if (!shared) {
+          try {
+            await storage.deleteObject(row.storageKey)
+          } catch (error) {
+            if (!isMissingStorageObject(error)) throw error
+          }
+        }
+        await tx.delete(taskImage).where(eq(taskImage.id, row.id))
+      })
+      deleted++
+    } catch {
+      // Kept for the next pass.
+      failed++
     }
-    await db.delete(taskImage).where(eq(taskImage.id, row.id))
-    deleted++
   }
   return { deleted, failed }
 }

@@ -113,6 +113,8 @@ export default {
     organizationId: { type: String, default: '' },
     /** The destination chosen when it opens (from the action sheet), else the first one. */
     initial: { type: String, default: '' },
+    /** Moves as soon as the page announces a workspace switch (before its workspace id changes). */
+    switchGeneration: { type: Number, default: 0 },
   },
   emits: ['close', 'moved'],
   data() {
@@ -124,6 +126,7 @@ export default {
       /** No project, once made for this opening: `{ id, name }`. */
       madeNoProject: null,
       openedFor: '',
+      openedGeneration: 0,
       resolving: false,
       previews: {},
       previewLoading: false,
@@ -179,6 +182,9 @@ export default {
       if (next.length && !(previous && previous.length)) this.open()
       else if (!next.length) this.reset()
     },
+    switchGeneration() {
+      if (this.tasks.length && !this.moving) this.$emit('close')
+    },
     organizationId(value) {
       // Another workspace: nothing here applies any more (a batch under way stops before its next move).
       if (this.tasks.length && this.openedFor && value !== this.openedFor && !this.moving) this.$emit('close')
@@ -197,6 +203,7 @@ export default {
     open() {
       this.reset()
       this.openedFor = this.organizationId
+      this.openedGeneration = this.switchGeneration
       this.previews = {}
       this.previewError = ''
       this.moving = false
@@ -209,7 +216,11 @@ export default {
     },
 
     stillHere() {
-      return this.tasks.length > 0 && this.organizationId === this.openedFor
+      return (
+        this.tasks.length > 0 &&
+        this.organizationId === this.openedFor &&
+        this.switchGeneration === this.openedGeneration
+      )
     },
 
     async choose(choice) {
@@ -285,7 +296,6 @@ export default {
         return
       }
       const destination = this.destination
-      const workspace = this.openedFor
       const tasks = [...this.split.move]
       this.moving = true
       const moved = []
@@ -294,8 +304,8 @@ export default {
       let interrupted = false
       try {
         for (const task of tasks) {
-          // The page switched workspace meanwhile: the rest of the batch is not sent.
-          if (this.organizationId !== workspace) {
+          // The page switched (or started switching) workspace meanwhile: the rest of the batch is not sent.
+          if (!this.stillHere()) {
             interrupted = true
             break
           }
@@ -330,7 +340,7 @@ export default {
       if (moved.length) {
         toast.success(moved.length === 1 ? `Moved to ${moved[0].to.key}` : `Moved ${moved.length} tasks`)
         // Only a page still showing the workspace the moves were made in takes their results.
-        if (this.organizationId === workspace) this.$emit('moved', moved)
+        if (this.stillHere()) this.$emit('moved', moved)
       }
       if (interrupted) {
         toast.error('The workspace changed: the other tasks were not moved.')

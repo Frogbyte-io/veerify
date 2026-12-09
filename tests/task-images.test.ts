@@ -62,3 +62,15 @@ describe('upload placeholders', async () => {
     expect(imageUploadPlaceholder('b.png')).not.toBe(imageUploadPlaceholder('b.png'))
   })
 })
+
+describe('placeholders are never saved', async () => {
+  const { appendLine, imageUploadPlaceholder, stripUploadPlaceholders } = await import('~/lib/task-images')
+  it('strips them and appends late links on their own line', () => {
+    const placeholder = imageUploadPlaceholder('x.png')
+    expect(stripUploadPlaceholders(`a\n${placeholder}\nb`)).toBe('a\nb')
+    expect(stripUploadPlaceholders('plain')).toBe('plain')
+    expect(appendLine('a', 'L')).toBe('a\nL')
+    expect(appendLine('a\n', 'L')).toBe('a\nL')
+    expect(appendLine('', 'L')).toBe('L')
+  })
+})

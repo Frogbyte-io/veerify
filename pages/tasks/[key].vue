@@ -486,15 +486,38 @@ import {
 import { parseMentions } from '~/lib/task-mentions'
 import {
   hasTaskImages,
+  stripUploadPlaceholders,
   imageUploadPlaceholder,
   insertOnOwnLine,
   replacePlaceholder,
   TASK_IMAGE_ACCEPT,
   taskImageProblem,
 } from '~/lib/task-images'
-import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
+import {
+  isUnknownSaveOutcome,
+  noteServerClock,
+  queueTaskSave,
+  taskSaveFetchOptions,
+  taskSaveQueue,
+} from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
+
+/**
+ * An image uploaded after the page left its task: its link goes at the end of the stored description, in the task
+ * save queue (after the left task's own queued edits).
+ */
+function appendImageToStoredDescription(taskUrl, markdown, key) {
+  // Added by the server to the description as it is then (under the task lock), so no edit made meanwhile is lost.
+  queueTaskSave((signal, job) =>
+    $fetch(taskUrl, {
+      method: 'PATCH',
+      body: { appendToDescription: markdown },
+      signal,
+      ...taskSaveFetchOptions(job),
+    })
+  ).catch((err) => toast.error(apiErrorMessage(err, `Could not add the image to ${key}`)))
+}
 
 // This page's field saves run one PATCH at a time, in the order made, across visits to the page: a save still queued
 // when the user leaves and reopens a task reaches the server before the newer one, and before the reopened page (or
@@ -558,8 +581,7 @@ export default {
       pageKey: '',
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
-      // Text edits still queued behind a save when the page left their task, by that task's epoch.
-      detachedQueues: {},
+      // The title and description as typed (saved on blur; see fieldSaves). A left task's queued edits are sent by detachTask.
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -870,7 +892,7 @@ export default {
       try {
         // A save still queued from an earlier visit to the page reaches the server first (see taskSaveQueue).
         await taskSaveQueue.current
-        const response = await $fetch(this.tasksApi(`/${this.taskId}`))
+        const response = await $fetch(this.tasksApi(`/${this.taskId}`), { onResponse: noteServerClock })
         if (request !== this.readRequest || epoch !== this.taskEpoch) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
           // Read again: now if nothing is being typed or saved, else when that ends.
@@ -959,8 +981,8 @@ export default {
       // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
       try {
-        const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+        const response = await queueTaskSave((signal, job) =>
+          $fetch(url, { method: 'PATCH', body, signal, ...taskSaveFetchOptions(job) })
         )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
@@ -1015,31 +1037,32 @@ export default {
 
     /** Leaves the current task: later answers are ignored, but its queued text edits are still sent. */
     detachTask() {
-      const queued = {}
-      for (const field of TEXT_FIELDS) {
-        if (this.fieldSaves[field].queued !== null) queued[field] = this.fieldSaves[field].queued
+      if (this.task) {
+        const url = this.tasksApi(`/${this.task.id}`)
+        const key = this.task.key
+        for (const field of TEXT_FIELDS) {
+          const value = this.fieldSaves[field].queued
+          if (value === null) continue
+          // Consumed here, once: a second detach (unmount after a switch) never sends it again.
+          this.fieldSaves[field] = { ...this.fieldSaves[field], queued: null }
+          // Queued now, behind the save still in flight, one PATCH per field (an invalid one never takes a valid one
+          // down with it): the shared queue keeps them in order, and a page or panel that reads this task next waits
+          // for them all.
+          queueTaskSave((signal, job) =>
+            $fetch(url, { method: 'PATCH', body: { [field]: value }, signal, ...taskSaveFetchOptions(job) })
+          ).catch((err) => {
+            toast.error(apiErrorMessage(err, `Could not save ${key}`))
+          })
+        }
       }
-      if (Object.keys(queued).length) this.detachedQueues[this.taskEpoch] = queued
       this.taskEpoch++
     },
 
     async sendField(field, value) {
       const epoch = this.taskEpoch
-      const url = this.tasksApi(`/${this.task.id}`)
-      const key = this.task.key
       await this.patch({ [field]: value }, { [field]: value })
-      if (epoch !== this.taskEpoch) {
-        // The page moved on while this was saving: still send the newer edit to the same task; say if it fails.
-        const queued = this.detachedQueues[epoch]?.[field]
-        if (queued === undefined) return
-        this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
-        await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { [field]: queued }, signal })).catch(
-          (err) => {
-            toast.error(apiErrorMessage(err, `Could not save ${key}`))
-          }
-        )
-        return
-      }
+      // The page moved on while this was saving: its newer edit was queued when it left (detachTask).
+      if (epoch !== this.taskEpoch) return
       const next = finishFieldSave(this.fieldSaves[field])
       this.fieldSaves[field] = next.state
       if (next.send !== null) this.sendField(field, next.send)
@@ -1057,7 +1080,8 @@ export default {
     },
 
     saveDescription() {
-      this.commitField('description', this.draft.description)
+      // Images still uploading are not saved as their placeholders (each puts its link in when it is done).
+      this.commitField('description', stripUploadPlaceholders(this.draft.description))
     },
 
     /**
@@ -1067,7 +1091,9 @@ export default {
     async onDescriptionImages({ files, start, end }) {
       if (!this.task) return
       const epoch = this.taskEpoch
-      const url = this.tasksApi(`/${this.task.id}/images`)
+      const taskUrl = this.tasksApi(`/${this.task.id}`)
+      const url = `${taskUrl}/images`
+      const key = this.task.key
       const accepted = files.filter((file) => {
         const problem = taskImageProblem(file)
         if (problem) toast.error(`${file.name || 'Image'}: ${problem}`)
@@ -1098,13 +1124,19 @@ export default {
             })
             markdown = response.data.markdown
           } catch (err) {
-            if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not upload the image'))
+            toast.error(apiErrorMessage(err, 'Could not upload the image'))
           }
-          if (epoch !== this.taskEpoch) return
+          if (epoch !== this.taskEpoch) {
+            // The page left the task while it uploaded: its link still goes into the stored description.
+            if (markdown) appendImageToStoredDescription(taskUrl, markdown, key)
+            continue
+          }
           this.draft = {
             ...this.draft,
             description: replacePlaceholder(this.draft.description || '', placeholder, markdown),
           }
+          // Saved now, image by image: leaving before the others are done never loses this one.
+          if (markdown) this.saveDescription()
         }
       } finally {
         this.imageUploads--
