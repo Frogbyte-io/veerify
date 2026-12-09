@@ -39,7 +39,7 @@ import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { allocateTaskNumber } from '~/server/services/tasks/counter'
 import { completeFeedbackForGithubClose } from '~/server/services/tasks/feedback-links'
 import { addTaskFollowers } from '~/server/services/tasks/followers'
-import { syncTaskMentions } from '~/server/services/tasks/mentions'
+import { MAX_MENTIONS, syncTaskMentions } from '~/server/services/tasks/mentions'
 import { ensureTaskSettings } from '~/server/services/tasks/settings'
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import {
@@ -52,6 +52,7 @@ import {
 } from '~/server/services/tasks/tasks'
 import { lockGithubIssues } from './issue-lock'
 import {
+  escapeMentionTokens,
   fromGithubMarkdown,
   githubMentionLogins,
   issueAssignees,
@@ -352,8 +353,22 @@ function githubUsers(issue: GithubIssuePayload): GithubUserRef[] {
 }
 
 /** `@login` of people who can open the project become mentions; everyone else stays text. */
-async function toVeerifyMarkdown(tx: Tx, projectId: string, text: string): Promise<string> {
-  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(text))
+async function toVeerifyMarkdown(tx: Tx, projectId: string, rawText: string): Promise<string> {
+  // A Veerify mention token typed on GitHub is text, not a mention: it could name anyone, or push the text past the
+  // mention limit, and either would fail the delivery on every retry.
+  const text = escapeMentionTokens(rawText)
+  const logins = githubMentionLogins(text)
+  const found = await projectUsersByLogin(tx, projectId, logins)
+  // A text mentions at most MAX_MENTIONS people (`syncTaskMentions` refuses more, which would fail the delivery on
+  // every retry): the first ones in the text become mentions, the rest stay `@login` text.
+  const users = new Map<string, { id: string; name: string }>()
+  const people = new Set<string>()
+  for (const login of logins) {
+    const person = found.get(login)
+    if (!person || (!people.has(person.id) && people.size >= MAX_MENTIONS)) continue
+    people.add(person.id)
+    users.set(login, person)
+  }
   return fromGithubMarkdown(text, (login) => users.get(login) ?? null)
 }
 
@@ -748,6 +763,18 @@ function nextConflict(previous: TaskConflict | null, found: ReturnType<typeof me
   return Object.keys(fields).length ? { fields } : null
 }
 
+/** JSON with object keys sorted: jsonb stores keys in its own order, so plain `JSON.stringify` would differ. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`
+  }
+  return JSON.stringify(value ?? null)
+}
+
 /**
  * "The issue is now this": merges the delivered issue with the task against the snapshot, applies GitHub's changes to
  * the task, records conflicts, and moves the snapshot. Local changes stay for 07B's push.
@@ -791,7 +818,7 @@ async function applyIssueState(
     fields.position = positionBetween(await lastPosition(tx, space, status), null)
   }
   const conflict = nextConflict(existing.conflict ?? null, result.conflicts)
-  const conflictChanged = JSON.stringify(conflict) !== JSON.stringify(existing.conflict ?? null)
+  const conflictChanged = canonicalJson(conflict) !== canonicalJson(existing.conflict ?? null)
 
   let nextAssignees = current
   if (apply.assignees) {
@@ -1232,6 +1259,19 @@ async function editSyncedComment(
   if (synced.link.state === 'deleted' || synced.comment.deletedAt || synced.comment.internal) return
   const remoteAt = new Date(comment.updated_at)
   if (synced.link.remoteUpdatedAt && remoteAt.getTime() < synced.link.remoteUpdatedAt.getTime()) return
+  if (synced.link.remoteUpdatedAt?.getTime() === remoteAt.getTime()) {
+    // The same second as the applied edit: the same text is a redelivery. Other text applies only when the edit
+    // starts from the applied text (`changes.body.from`), and even then the order within the second is not certain
+    // (an A → B → A revert can arrive out of order), so the comments are read again either way.
+    const incoming = comment.body ?? ''
+    if (incoming === synced.link.snapBody) return
+    await tx
+      .insert(githubSyncOp)
+      .values({ id: randomUUID(), kind: 'comments_read', taskId: synced.comment.taskId })
+      .onConflictDoNothing()
+    const changes = (ctx.payload.changes ?? {}) as { body?: { from?: unknown } }
+    if (!(ctx.action === 'edited' && changes.body?.from === synced.link.snapBody)) return
+  }
   const loginOf = await githubLoginsOfUsers(
     tx,
     parseMentions(synced.comment.body).map((mention) => mention.id)

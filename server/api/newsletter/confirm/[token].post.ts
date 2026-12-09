@@ -19,7 +19,8 @@
  *       404: { description: "Unknown, used or expired link (text/html)" }
  *       429: { description: Too many requests }
  */
-import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
+import { getClientIp } from '~/server/utils/client-ip'
+import { requireRateLimit } from '~/server/utils/rate-limit'
 import { escapeHtmlText } from '~/server/utils/marketing-notice-page'
 import { confirmSubscriptions } from '~/server/services/newsletter/preferences'
 import { invalidLinkPage, namesHtml, sendPage } from '~/server/services/newsletter/pages'

@@ -1368,7 +1368,10 @@ export default {
       generalSignature: '',
       generalEmailAddress: '',
       generalFromName: '',
-      isSavingGeneral: false,
+      // Inbox id -> sequence number of its General save in flight. Kept per inbox, so switching
+      // away frees the new inbox's form while switching back still waits for that inbox's save.
+      savingGeneralInboxIds: {},
+      generalSaveSeq: 0,
 
       // canned responses
       cannedResponseShortcode: '',
@@ -1455,6 +1458,10 @@ export default {
     availableProjectMembers() {
       const memberUserIds = new Set(this.members.map((m) => m.userId))
       return this.projectMembers.filter((tm) => !memberUserIds.has(tm.userId))
+    },
+
+    isSavingGeneral() {
+      return Boolean(this.selectedInboxId && this.savingGeneralInboxIds[this.selectedInboxId])
     },
 
     generalHasChanges() {
@@ -1662,6 +1669,10 @@ export default {
       this.isLoadingSendingStatus = false
       this.isLoadingChannel = false
       this.isLoadingCannedResponses = false
+      // Member actions still in flight belong to the old context and skip their own resets. Pending
+      // General saves stay locked per inbox (`savingGeneralInboxIds`); each save clears its own entry.
+      this.isAddingMember = false
+      this.removingMemberId = null
     },
 
     async replaceInboxQuery(inboxId) {
@@ -2276,6 +2287,9 @@ export default {
 
     async handleInboxSwitch() {
       this.requestToken += 1
+      // The old inbox's member actions are now stale and skip their own resets in `finally`.
+      this.isAddingMember = false
+      this.removingMemberId = null
       this.isRecoveringInbox = false
       this.recoveryOwnerToken = null
       await this.replaceInboxQuery(this.selectedInboxId)
@@ -2360,13 +2374,15 @@ export default {
 
     async saveGeneral() {
       if (!this.selectedInbox) return
-      this.isSavingGeneral = true
       const token = this.requestToken
       const projectId = this.activeProjectId
       const inboxId = this.selectedInboxId
+      const saveSeq = ++this.generalSaveSeq
+      this.savingGeneralInboxIds = { ...this.savingGeneralInboxIds, [inboxId]: saveSeq }
+      let saved = false
 
       try {
-        await $fetch(`/api/support/inboxes/${inboxId}`, {
+        const saveResponse = await $fetch(`/api/support/inboxes/${inboxId}`, {
           method: 'PUT',
           body: {
             name: this.generalName.trim(),
@@ -2376,6 +2392,10 @@ export default {
           },
         })
 
+        saved = true
+        // The cached inbox predates this save. Patch it now, so a visit after switching away
+        // doesn't show (and later re-save) the old values.
+        if (projectId === this.activeProjectId) this.applySavedGeneral(inboxId, saveResponse?.data?.inbox)
         const inboxesResponse = await $fetch('/api/support/inboxes', { params: { projectId } })
         if (!this.isCurrentRequest(token, projectId, inboxId)) return
         this.inboxes = inboxesResponse?.data?.inboxes || []
@@ -2390,8 +2410,30 @@ export default {
         }
         toast.error(this.extractErrorMessage(err, 'Failed to save inbox settings'))
       } finally {
-        if (this.isCurrentRequest(token, projectId, inboxId)) this.isSavingGeneral = false
+        if (this.savingGeneralInboxIds[inboxId] === saveSeq) {
+          this.savingGeneralInboxIds = Object.fromEntries(
+            Object.entries(this.savingGeneralInboxIds).filter(([id]) => id !== inboxId)
+          )
+          // Switched away and back (or recovered onto this inbox) while it saved: its form stayed
+          // locked and was filled from the pre-save cache, so show what was saved before unlocking.
+          const reselected =
+            projectId === this.activeProjectId &&
+            inboxId === this.selectedInboxId &&
+            !this.isCurrentRequest(token, projectId, inboxId)
+          if (saved && reselected) {
+            this.syncGeneralForm()
+            void this.loadSendingStatus({ projectId, inboxId, token: this.requestToken })
+          }
+        }
       }
+    },
+
+    applySavedGeneral(inboxId, saved) {
+      if (!saved) return
+      const { name, signature, emailAddress, fromName } = saved
+      this.inboxes = this.inboxes.map((inbox) =>
+        inbox.id === inboxId ? { ...inbox, name, signature, emailAddress, fromName } : inbox
+      )
     },
 
     editCannedResponse(response) {

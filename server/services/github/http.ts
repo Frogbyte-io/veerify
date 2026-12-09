@@ -15,6 +15,34 @@ export class GithubApiError extends Error {
   }
 }
 
+/** Why a request never got an answer: a code such as ENOTFOUND or TimeoutError, never a message or body. */
+const NETWORK_REASONS = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'CERT_HAS_EXPIRED',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'TimeoutError',
+  'AbortError',
+  'TypeError',
+])
+function networkReason(error: unknown): string {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause
+  const code = cause && typeof cause.code === 'string' ? cause.code : error instanceof Error ? error.name : ''
+  return NETWORK_REASONS.has(code) ? code : 'unknown'
+}
+
 export const GITHUB_API_VERSION = '2022-11-28'
 const TIMEOUT_MS = 15_000
 
@@ -81,8 +109,11 @@ export async function githubRequest<T = unknown>(
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
-  } catch {
-    throw new GithubApiError(0, `GitHub could not be reached (${request.method ?? 'GET'} ${url.pathname})`)
+  } catch (error) {
+    throw new GithubApiError(
+      0,
+      `GitHub could not be reached (${request.method ?? 'GET'} ${url.pathname}): ${networkReason(error)}`
+    )
   }
 
   if (!response.ok) {

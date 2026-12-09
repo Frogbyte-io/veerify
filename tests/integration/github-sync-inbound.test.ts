@@ -3,7 +3,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
-import { account, user } from '../../server/database/schema/auth'
+import { account, member as orgMember, user } from '../../server/database/schema/auth'
 import { feedback, project } from '../../server/database/schema/feedback'
 import {
   githubInstallation,
@@ -55,6 +55,19 @@ describe('GitHub inbound sync (real Postgres)', () => {
   const deliveries: string[] = []
   let issueNumber = 1
   let clock = Date.UTC(2026, 11, 8, 9)
+
+  /** Waits until `count` sessions of this database wait for an advisory lock (a race test's ordering point). */
+  async function advisoryWaiters(count: number, what: string) {
+    const deadline = Date.now() + 10_000
+    for (;;) {
+      const waiting = await db.execute<{ n: number }>(
+        sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and wait_event = 'advisory'`
+      )
+      if ((waiting.rows[0]?.n ?? 0) >= count) return
+      if (Date.now() > deadline) throw new Error(`${what} never waited for its lock`)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
 
   function deliver(event: string, payload: Record<string, any>, installationId = inst.mine, deliveryId = randomUUID()) {
     deliveries.push(deliveryId)
@@ -467,6 +480,12 @@ describe('GitHub inbound sync (real Postgres)', () => {
         github: 'Renamed again on GitHub',
       })
       expect(current.link.snapTitle).toBe('Renamed on GitHub')
+      // A later delivery that changes nothing leaves the task (and its open conflict) untouched.
+      issue = next(issue, {})
+      await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
+      const unchanged = (await taskOf(issue))!
+      expect(unchanged.updatedAt).toEqual(current.updatedAt)
+      expect(unchanged.conflict).toEqual(current.conflict)
       // GitHub takes the Veerify title (07B's push, or by hand): the conflict clears.
       issue = next(issue, { title: 'Renamed in Veerify' })
       await deliver('issues', { action: 'edited', issue, repository: repo.web, sender: member })
@@ -1004,6 +1023,86 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect(deleted.link.state).toBe('deleted')
     })
 
+    it('an edit in the same second as the applied one applies only when it follows it, else queues a read', async () => {
+      const comment = newComment({ body: 'First' })
+      await commentEvent('created', comment)
+      const second = { ...comment, body: 'Second', updated_at: new Date((clock += 60_000)).toISOString() }
+      const third = { ...second, body: 'Third' }
+      const readOps = () =>
+        db
+          .select()
+          .from(githubSyncOp)
+          .where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comments_read')))
+      await db.delete(githubSyncOp).where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comments_read')))
+      // The later edit arrives first; the earlier one of the same second then changes nothing and asks for a read.
+      await deliver('issue_comment', {
+        action: 'edited',
+        changes: { body: { from: 'Second' } },
+        issue,
+        comment: third,
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Third')
+      await deliver('issue_comment', {
+        action: 'edited',
+        changes: { body: { from: 'First' } },
+        issue,
+        comment: second,
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Third')
+      expect(await readOps()).toHaveLength(1)
+      await db.delete(githubSyncOp).where(and(eq(githubSyncOp.taskId, taskId), eq(githubSyncOp.kind, 'comments_read')))
+
+      // An edit that follows the applied text in the same second applies.
+      const fourth = { ...second, body: 'Fourth' }
+      await deliver('issue_comment', {
+        action: 'edited',
+        changes: { body: { from: 'Third' } },
+        issue,
+        comment: fourth,
+        repository: repo.web,
+        sender: member,
+      })
+      expect((await syncedComment(comment.id))!.comment.body).toBe('Fourth')
+      // Still read again: within one second the order is not certain (a revert may arrive out of order).
+      expect(await readOps()).toHaveLength(1)
+    })
+
+    it('converts at most 50 mentions, and a login two members share stays text', async () => {
+      const ids = Array.from({ length: 53 }, () => randomUUID())
+      await db.insert(user).values(
+        ids.map((id, index) => ({
+          id,
+          name: `Many ${index}`,
+          email: `${id}@example.com`,
+          githubLogin: index < 51 ? `many-${index}` : 'twin-gh',
+        }))
+      )
+      await db
+        .insert(orgMember)
+        .values(ids.map((id) => ({ id: randomUUID(), organizationId: fx.orgId, userId: id, role: 'member' })))
+      try {
+        // The shared login comes first, so the cap cannot be what keeps it text; a typed mention token naming someone
+        // outside the project stays text too instead of failing the delivery.
+        const body = `@twin-gh @[Ghost](user:${fx.outsiderId}) ${ids
+          .slice(0, 51)
+          .map((_, index) => `@many-${index}`)
+          .join(' ')} end`
+        const comment = newComment({ body })
+        await expect(commentEvent('created', comment)).resolves.toBe('processed')
+        const synced = (await syncedComment(comment.id))!
+        expect(synced.comment.body).toContain(`@[Many 49](user:${ids[49]})`)
+        expect(synced.comment.body).toContain(' @many-50 ')
+        const prefix = `@twin-gh @\\[Ghost](user:${fx.outsiderId}) @[Many 0](user:${ids[0]})`
+        expect(synced.comment.body.slice(0, prefix.length)).toBe(prefix)
+      } finally {
+        await db.delete(user).where(inArray(user.id, ids))
+      }
+    })
+
     it('a comment deleted before its issue was imported is remembered', async () => {
       const unlinked = newIssue({ assignees: [member] })
       const comment = newComment()
@@ -1178,8 +1277,11 @@ describe('GitHub inbound sync (real Postgres)', () => {
         inst.second
       )
       // Whatever it scanned so far, the delivery decides only after this commits.
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      release()
+      try {
+        await advisoryWaiters(1, 'the delivery')
+      } finally {
+        release()
+      }
       await connecting
       await expect(adding).resolves.toBe('processed')
       const [late] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, lateId))
@@ -1218,10 +1320,15 @@ describe('GitHub inbound sync (real Postgres)', () => {
         repository: repo.web,
         sender: member,
       })
-      await new Promise((resolve) => setTimeout(resolve, 200))
-      const disconnecting = disconnectRepository({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherId)
-      await new Promise((resolve) => setTimeout(resolve, 200))
-      release()
+      let disconnecting: Promise<unknown> | undefined
+      try {
+        await advisoryWaiters(1, 'the delivery')
+        disconnecting = disconnectRepository({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherId)
+        // The disconnect waits for the delivery's repository lock.
+        await advisoryWaiters(2, 'the disconnect')
+      } finally {
+        release()
+      }
       await holder
       await expect(delivering).resolves.toBe('processed')
       await expect(disconnecting).resolves.toBeUndefined()

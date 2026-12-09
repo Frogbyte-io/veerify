@@ -23,7 +23,8 @@ import { createSuccessResponse } from '~/server/utils/response'
 
 export default defineEventHandler(async (event) => {
   const session = await requireInteractiveSession(event)
-  await requireRateLimit(event, rateLimits.standard)
+  // Named so this one-shot lookup for unverified sessions stays at 60/min, not the read bucket.
+  await requireRateLimit(event, { ...rateLimits.standard, identifier: 'onboarding-joinable-workspace' })
 
   return createSuccessResponse({ workspace: await findJoinableWorkspace(session.user.id) })
 })

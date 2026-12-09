@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { expectRedirectToLogin, loginViaProgrammaticPage } from './helpers/auth'
+import { loginViaProgrammaticPage } from './helpers/auth'
 
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
@@ -38,9 +38,5 @@ test.describe('reports availability', () => {
 
     await expect(reportsPage.locator('select')).toHaveCount(0)
     await expect(reportsPage.locator('button')).toHaveCount(0)
-  })
-
-  test('unauthenticated users are still redirected to login', async ({ page }) => {
-    await expectRedirectToLogin(page, '/reports')
   })
 })

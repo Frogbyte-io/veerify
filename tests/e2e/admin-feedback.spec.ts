@@ -160,7 +160,7 @@ test.describe('Admin feedback workflow', () => {
     await expect(page).toHaveURL(/\/feedback/)
 
     // Verify page title and Add Feedback button
-    await expect(page.getByRole('heading', { name: 'Feedback' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Feedback', exact: true })).toBeVisible()
     await expect(page.locator(selectors.feedbackAddButton)).toBeVisible()
     await expect(page.locator(selectors.feedbackAddButton)).toBeEnabled({ timeout: 20_000 })
 
