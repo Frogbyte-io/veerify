@@ -450,6 +450,10 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
       await db.update(project).set({ settings: before.settings }).where(eq(project.id, f.proj.id))
     }
     expect(await notify(t.id)).toBe(true)
+    // A task that moved to another project since the assignment: nothing stored for the old project.
+    const moved = await createTask(f.proj, f.ownerId, { title: 'Moved away' })
+    await db.update(task).set({ projectId: f.other.id, number: 900000 }).where(eq(task.id, moved.id))
+    expect(await notify(moved.id)).toBe(false)
   })
 
   it("move-and-assign and the assignee's account deletion never deadlock", async () => {

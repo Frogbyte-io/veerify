@@ -266,8 +266,8 @@ Tasks has one list for a workspace, filtered like the Tasks page's views (`searc
    its id (creating it the first time); use that id with the project task routes.
 3. To hand a personal task to someone, move and assign in one step: `POST
 /api/tasks/projects/personal/{taskKey}/transfer` with `{ "to": "<No project id>", "assigneeIds": ["<userId>"] }`.
-   The task must be your own personal task, you must be able to open the destination with Tasks on, and so must
-   every assignee (400 otherwise). `GET /api/tasks/list?people=1&project=none` lists who can be assigned there.
+   The task must be your own personal task, and you must be able to open the destination with Tasks on (404 or 403
+   otherwise); each assignee must also be able to open it (400 otherwise). `GET /api/tasks/list?people=1&project=none` lists who can be assigned there.
 4. To swap one assignee without touching the others: `PATCH /api/tasks/projects/{projectId}/{taskKey}` with `{
 "removeAssigneeIds": [...], "addAssigneeIds": [...] }`.
 

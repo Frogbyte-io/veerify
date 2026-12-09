@@ -136,7 +136,8 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
   the view's project filter when that is a real project (null for any / Personal / No project). Visibility rules stay:
   private views are the owner's; shared views are seen by members of the workspace who can open `projectId` when set.
   Edit rights stay: owner, or workspace owners / admins for shared views.
-- **One config shape** (`lib/task-views.ts`, rewritten; one field list instead of three scopes):
+- **One config shape** (`lib/task-view-config.ts`, new; one field list instead of three scopes; `lib/task-views.ts`
+  stays until 11B):
 
   | Key                               | Kind     | Values                                                                                       | Default (new view) |
   | --------------------------------- | -------- | -------------------------------------------------------------------------------------------- | ------------------ |
