@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { ConnectionContext } from '../../server/mcp/connection/context'
 
 // The outbox row is what we check; no mail leaves the test.
 vi.mock('../../server/utils/outbound-delivery', async (importOriginal) => ({
@@ -20,7 +21,6 @@ const { setAppPolicy } = await import('../../server/services/oauth/app-policy')
 const { revokeConnectedApp } = await import('../../server/services/oauth/flow')
 const { taskFixture } = await import('./task-fixtures')
 const { cleanupClients, connect } = await import('./oauth-helpers')
-import type { ConnectionContext } from '../../server/mcp/connection/context'
 
 const f = taskFixture('mcp_inbox')
 const ids = {
