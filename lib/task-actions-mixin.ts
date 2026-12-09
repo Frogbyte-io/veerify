@@ -588,7 +588,10 @@ const taskActionsMixin = {
           method: 'POST',
           body: { status, ...anchors },
         })
-        if (epoch === this.taskWriteEpoch && response?.data) this.taskActionsReplace([response.data])
+        if (epoch !== this.taskWriteEpoch) return
+        // An answer without the moved task says nothing about where it is: read back like an unanswered move.
+        if (response?.data?.id === task.id) this.taskActionsReplace([response.data])
+        else this.markUncertain([before])
       } catch (err) {
         if (epoch !== this.taskWriteEpoch) return
         const status = apiErrorStatus(err) || 0

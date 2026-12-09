@@ -206,6 +206,37 @@ describe('task actions mixin', () => {
     })
   })
 
+  it('a cross-project board move with an empty answer or a 5xx stays locked and is read back', async () => {
+    for (const failure of [
+      async () => ({}),
+      async () => Promise.reject(Object.assign(new Error('Bad'), { statusCode: 502 })),
+    ]) {
+      vi.stubGlobal(
+        '$fetch',
+        vi
+          .fn()
+          .mockImplementationOnce(failure)
+          .mockImplementation(() => new Promise(() => {}))
+      )
+      const one = task('a')
+      const self = host([one])
+      await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+      expect(self.pendingTaskIds).toEqual(['a'])
+      expect(self.uncertainTasks.a).toBeTruthy()
+      // Not rolled back: it may have moved.
+      expect(self.shown[0].status).toBe('done')
+    }
+  })
+
+  it('a refused cross-project board move goes back', async () => {
+    vi.stubGlobal('$fetch', vi.fn().mockRejectedValueOnce(Object.assign(new Error('No'), { statusCode: 403 })))
+    const one = task('a')
+    const self = host([one])
+    await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+    expect(self.shown[0].status).toBe('todo')
+    expect(self.pendingTaskIds).toEqual([])
+  })
+
   it('a refused restore removes only rows the Undo added, never one already shown', async () => {
     const live = task('a')
     const gone = task('b')
