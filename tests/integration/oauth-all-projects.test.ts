@@ -11,6 +11,8 @@ import type { ConnectionContext } from '../../server/mcp/connection/context'
 import { listConnectedApps, resolveOAuthAccessToken, updateConnectedApp } from '../../server/services/oauth/flow'
 import { cleanupClients, connect, registerClient, authorizeAndApprove } from './oauth-helpers'
 import { taskFixture } from './task-fixtures'
+import { ensureWorkspaceProject } from '../../server/services/tasks/workspace-project'
+import { createTask } from '../../server/services/tasks/tasks'
 
 const f = taskFixture('oauth_all')
 const SCOPES = ['feedback:read', 'tasks:read', 'tasks:write']
@@ -91,6 +93,21 @@ describe('OAuth connection: All projects (real Postgres)', () => {
     const stale = await call(next, 'create_task', { project: later.id, title: 'Should not land either' })
     expect(stale.isError).toBe(true)
     await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, later.id))
+  })
+
+  it('covers the workspace No project with All projects, and only then', async () => {
+    const team = await ensureWorkspaceProject(f.orgId, f.ownerId)
+    const created = await createTask(team, f.ownerId, { title: 'Team chore without a project' })
+    const all = (await connect(f.memberId, { scopes: SCOPES, projectIds: [], allProjects: true })).ctx
+    expect(all.grant.projectIds).toContain(team.id)
+    const listed = await call(all, 'list_projects')
+    expect(listed.body.projects.find((p: { id: string }) => p.id === team.id)?.name).toBe('No project')
+    const got = await call(all, 'get_task', { key: created.key, project: team.id })
+    expect(got.isError, JSON.stringify(got.body)).toBe(false)
+
+    const picked = (await connect(f.memberId, { scopes: SCOPES, projectIds: [f.proj.id] })).ctx
+    const refused = await call(picked, 'get_task', { key: created.key, project: team.id })
+    expect(refused.isError).toBe(true)
   })
 
   it('allows "All projects" alone, but still needs a project, All projects or Personal', async () => {

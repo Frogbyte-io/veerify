@@ -12,8 +12,11 @@ export function grantCoversProject(grant: GrantProjects, projectId: string): boo
   return grant.allProjects || grant.projectIds.includes(projectId)
 }
 
-/** The grant's projects as ids: for "All projects", the projects `userId` can open now. */
+/**
+ * The grant's projects as ids: for "All projects", every project `userId` can open now in any workspace, including
+ * each workspace's hidden No project (team tasks without a project), which the consent screen never lists on its own.
+ */
 export async function expandGrantProjects(grant: GrantProjects, userId: string): Promise<string[]> {
   if (!grant.allProjects) return grant.projectIds
-  return (await listAccessibleProjectsForUser(userId)).map((p) => p.id)
+  return (await listAccessibleProjectsForUser(userId, { includeWorkspace: true })).map((p) => p.id)
 }

@@ -95,11 +95,12 @@ Metadata: `response_types_supported: [code]`, `grant_types_supported: [authoriza
 - **Scopes**, each a separate checkbox on the consent screen (unchecked ones are not granted even if requested):
   `feedback:read`, `tasks:read`, `tasks:write` (implies the task must also be readable: it needs `tasks:read` too),
   `agents:handoff`. `offline_access` is accepted and ignored (refresh tokens are always issued).
-- **Projects:** the user ticks projects they can open now (any workspace). `includePersonal` adds their personal
-  tasks. A project later added to the workspace is not included until the user reconnects.
-- **No project** (PR #171, not on main yet) is a hidden project per workspace. When it lands, it is one more project
-  in the picker and in `projectIds`; tools take `project: "none"` as an alias. No schema change is needed. Built
-  against main; noted as a follow-up.
+- **Projects:** All projects (the default; see "All projects" below) or projects the user ticks that they can open
+  now (any workspace). `includePersonal` adds their personal tasks. With a ticked list, a project added later is not
+  included until the user changes the connection.
+- **No project** (PR #171, merged) is a hidden project per workspace. All projects covers it; it appears in
+  `list_projects` as "No project" (key `TEAM`) once the workspace has one, and tools take its id. An app cannot
+  create it: it exists after someone files a No-project task in Veerify. A `project: "none"` alias is a follow-up.
 - Every tool call checks, in order: grant live (not revoked, user exists), scope, project in the grant, then the
   user's **current** project access and the tool switch (`feedbackEnabled` / `tasksEnabled`). Losing access in
   Veerify therefore cuts the connection off too, without touching the grant.
@@ -425,6 +426,8 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   open, including ones they join or create later. The project list is expanded when each access token is used
   (`server/services/oauth/grant-projects.ts`); row checks under lock use `grantCoversProject`. It is never access by
   itself: every tool and event still checks the user's current access and the tool switch.
+- All projects also covers each workspace's hidden No project (Stage 11, `kind = 'workspace'`, key `TEAM`); an
+  explicit list never does, since the consent screen does not list it.
 - Switching a grant to All projects is a widening (earlier access tokens end); switching back to a list narrows.
 - Event subscriptions keep their project snapshot: with All projects it is the projects the user could open at the
   (re)subscribe, so a new project joins at the next renewal (which starts a new generation, like any widening).
@@ -457,7 +460,8 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 3. **Open DCR.** Anyone can register a client; the risk is a consent phishing link. Mitigated by showing the
    verified host / "not verified" and the redirect host, and by `OAUTH_REDIRECT_HOSTS`. Recommendation: leave open by
    default, set `OAUTH_REDIRECT_HOSTS=chatgpt.com,claude.ai` in production if only those are wanted.
-4. **No project.** Built against main; one-line alias once PR #171 merges (D4).
+4. **No project.** Covered by All projects only; a `project: "none"` alias (creating the workspace's No project on
+   first use) is a follow-up.
 5. **Webhook format for T3 Code.** Generic signed JSON with a `prompt` field. If T3 Code expects a specific body,
    add a "format" option later rather than special-casing now.
 6. **Inbox send by an app on conversations assigned to someone else.** Refused (stricter than a human reply), so an

@@ -446,7 +446,8 @@ Try it in your dot with the checklist below; if it is not offered, use the email
   `tasks:write`, `agents:handoff`, `inbox:read`, `inbox:draft`, `inbox:send`, each separately; the three Inbox
   ones start unticked) and the projects (plus "My personal tasks"). Projects are picked in a dropdown with checkboxes; **All
   projects** (the default) covers every project you can open in every workspace, including projects and workspaces
-  you join or create later. Untick it to choose projects.
+  you join or create later, and each workspace's No project (team tasks without a project). Untick it to choose
+  projects; No project is only covered by All projects.
 - Access tokens (`vfy_oat_`) last 1 hour; refresh tokens rotate, and reusing an old one disconnects the app. Tokens
   are stored as hashes only. They work only on `/mcp`, never on `/api/`.
 - Settings → Integrations → Connected apps lists each app with its permissions (in plain words) and projects.
