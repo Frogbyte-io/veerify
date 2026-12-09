@@ -375,7 +375,8 @@
           data-testid="task-move-personal-warning"
         >
           Only you will see {{ moveTarget?.key }} afterwards: people in {{ project?.name }} lose access to it. Its
-          assignees, epic and feedback links are removed; comments stay.
+          assignees, other followers, labels, epic, feedback links, mentions and other people's reminders are removed;
+          comments stay.
         </p>
         <div v-else-if="moveDestination && !moveProjectsLoading" class="text-sm" data-testid="task-move-preview">
           <div v-if="movePreviewLoading" class="space-y-2">
@@ -563,12 +564,16 @@ export default {
       const target = plan.to.name
       const assignees = plan.droppedAssignees.map((person) => person.name)
       const assigneeIds = new Set(plan.droppedAssignees.map((person) => person.id))
+      const followerIds = new Set(plan.droppedFollowers.map((person) => person.id))
+      // Assignees who also follow lose both; say so in their line rather than naming them twice.
+      const alsoFollow = plan.droppedAssignees.some((person) => followerIds.has(person.id))
       const followers = plan.droppedFollowers
         .filter((person) => !assigneeIds.has(person.id))
         .map((person) => person.name)
       return [
         plan.epic && `The epic "${plan.epic.title}" is removed: epics belong to one project.`,
-        assignees.length && `${list(assignees)} cannot open ${target} and will be unassigned.`,
+        assignees.length &&
+          `${list(assignees)} cannot open ${target} and will be unassigned${alsoFollow ? ' and stop following it' : ''}.`,
         followers.length && `${list(followers)} cannot open ${target} and will stop following it.`,
         plan.droppedLabels.length &&
           `${target} has no ${plan.droppedLabels.length > 1 ? 'labels' : 'label'} ${quoted(plan.droppedLabels)}: dropped.`,
