@@ -70,12 +70,16 @@ if (!betterAuthSecret) {
 }
 
 // End-to-end runs only (lib/e2e-auth-rate-limit.ts): Playwright signs everyone in from 127.0.0.1, which Better-Auth's
-// sign-in limit (3 per 10 s per IP) refuses from the third login on. Needs the flag, a loopback http app URL and, in a
-// production build, CI=1.
+// sign-in limit (3 per 10 s per IP) refuses from the third login on. Needs an E2E build, the flag, a loopback http app
+// URL and, in a production build, CI=1 or true.
 const authRateLimitDisabledForE2e = isAuthRateLimitDisabledForE2e()
 if (authRateLimitDisabledForE2e) {
   logger.warn(
     'E2E_DISABLE_AUTH_RATE_LIMIT is active: Better-Auth rate limiting is OFF for requests sent straight to a loopback address. This must only happen in an end-to-end test run.'
+  )
+} else if (process.env.E2E_DISABLE_AUTH_RATE_LIMIT) {
+  logger.warn(
+    'E2E_DISABLE_AUTH_RATE_LIMIT is set but ignored here (not an end-to-end build or setup); Better-Auth rate limiting stays on. Remove it from this environment.'
   )
 }
 

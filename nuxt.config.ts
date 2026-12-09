@@ -74,8 +74,8 @@ export default defineNuxtConfig({
   nitro: {
     output: { dir: process.env.NITRO_OUTPUT_DIR || '.output' },
     // Test-only: the Better-Auth rate-limit bypass for Playwright (lib/e2e-auth-rate-limit.ts) exists only in a server
-    // built with E2E_AUTH_RATE_LIMIT_BYPASS_BUILD=1, which only Playwright's own server and CI's E2E build pass on the
-    // command line. It is a separate name from the runtime flag, so a shared .env cannot switch both on.
+    // built with E2E_AUTH_RATE_LIMIT_BYPASS_BUILD=1, a build-only variable that only Playwright's webServer env and the
+    // CI Build job's env set. It is separate from the runtime flag, so setting the runtime flag alone never compiles it in.
     replace: {
       __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__: JSON.stringify(process.env.E2E_AUTH_RATE_LIMIT_BYPASS_BUILD === '1'),
     },
