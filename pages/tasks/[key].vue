@@ -290,7 +290,7 @@
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="showMoveToProject" @update:open="!moving && (showMoveToProject = $event)">
+    <Dialog :open="showMoveToProject" @update:open="!moving && !$event && closeMoveDialogs()">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>Move to a project</DialogTitle>
@@ -300,7 +300,7 @@
           </DialogDescription>
         </DialogHeader>
         <Skeleton v-if="moveProjectsLoading" class="h-9 w-full" />
-        <p v-else-if="!moveProjects.length" class="text-sm text-muted-foreground">
+        <p v-else-if="!personalMoveOptions.length" class="text-sm text-muted-foreground">
           No project with Tasks switched on that you can open.
         </p>
         <select
@@ -315,7 +315,7 @@
           </option>
         </select>
         <DialogFooter>
-          <Button variant="outline" :disabled="moving" @click="showMoveToProject = false">Cancel</Button>
+          <Button variant="outline" :disabled="moving" @click="closeMoveDialogs">Cancel</Button>
           <Button
             :disabled="moving || busy || resolvingNoProject || !moveProjectId"
             data-testid="task-move-confirm"
@@ -505,6 +505,8 @@ export default {
       moveProjectId: '',
       // No project of the chosen workspace being made (first use) before a personal task moves there.
       resolvingNoProject: false,
+      // The caller's workspaces (`{ id, name }`): No project is offered in each, even with Tasks on nowhere there.
+      moveWorkspaces: [],
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
       // Route key this instance was created for (set in created).
@@ -560,27 +562,24 @@ export default {
       )
     },
     /**
-     * Where a personal task can go: every project with Tasks on, plus No project of each workspace that has none
-     * yet (`none:<workspace id>`, made on first use).
+     * Where a personal task can go: every project with Tasks on, plus No project of each of the caller's workspaces
+     * that has none yet (`none:<workspace id>`, made on first use), also one where Tasks is on nowhere.
      */
     personalMoveOptions() {
       const options = [...this.moveProjects]
-      const seen = new Set()
-      for (const option of this.moveProjects) {
-        if (seen.has(option.organizationId)) continue
-        seen.add(option.organizationId)
-        const hasOne = this.moveProjects.some(
-          (item) => item.isWorkspace && item.organizationId === option.organizationId
-        )
-        if (!hasOne) {
-          options.push({
-            id: `${PROJECT_FILTER_NONE}:${option.organizationId}`,
-            name: 'No project',
-            organizationId: option.organizationId,
-            organizationName: option.organizationName,
-            isWorkspace: true,
-          })
-        }
+      const workspaces = new Map(this.moveProjects.map((option) => [option.organizationId, option.organizationName]))
+      for (const workspace of this.moveWorkspaces) {
+        if (!workspaces.has(workspace.id)) workspaces.set(workspace.id, workspace.name)
+      }
+      for (const [organizationId, organizationName] of workspaces) {
+        if (this.moveProjects.some((item) => item.isWorkspace && item.organizationId === organizationId)) continue
+        options.push({
+          id: `${PROJECT_FILTER_NONE}:${organizationId}`,
+          name: 'No project',
+          organizationId,
+          organizationName,
+          isWorkspace: true,
+        })
       }
       return options
     },
@@ -1103,8 +1102,14 @@ export default {
       this.moveTarget = { id: this.task.id, key: this.task.key }
       this.showMoveToProject = true
       const opening = ++this.moveOpening
-      const loaded = await this.loadMoveProjects()
-      if (!loaded || opening !== this.moveOpening || !destination) return
+      const [loaded, workspaces] = await Promise.all([
+        this.loadMoveProjects(),
+        $fetch('/api/organizations/list').catch(() => null),
+      ])
+      if (opening !== this.moveOpening) return
+      this.moveWorkspaces = (workspaces?.data || []).map((item) => ({ id: item.id, name: item.name }))
+      if (!this.moveProjectId) this.moveProjectId = this.personalMoveOptions[0]?.id || ''
+      if (!loaded || !destination) return
       const options = this.personalMoveOptions
       if (destination === PROJECT_FILTER_NONE) {
         // Only when it is clear which workspace's No project is meant.
@@ -1122,16 +1127,19 @@ export default {
       const prefix = `${PROJECT_FILTER_NONE}:`
       if (to.startsWith(prefix)) {
         const epoch = this.taskEpoch
+        // Cancel (or closing the dialog) while No project is made bumps this: nothing moves then.
+        const opening = this.moveOpening
+        const current = () => epoch === this.taskEpoch && opening === this.moveOpening && this.showMoveToProject
         this.resolvingNoProject = true
         try {
           const response = await $fetch('/api/tasks/workspace-project', {
             method: 'POST',
             body: { organizationId: to.slice(prefix.length) },
           })
-          if (epoch !== this.taskEpoch) return
+          if (!current()) return
           to = response.data.id
         } catch (err) {
-          if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not open No project'))
+          if (current()) toast.error(apiErrorMessage(err, 'Could not open No project'))
           return
         } finally {
           this.resolvingNoProject = false
@@ -1169,7 +1177,7 @@ export default {
     },
 
     moveProjectLabel(option) {
-      const workspaces = new Set(this.moveProjects.map((item) => item.organizationName))
+      const workspaces = new Set(this.personalMoveOptions.map((item) => item.organizationId))
       return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
     },
 
