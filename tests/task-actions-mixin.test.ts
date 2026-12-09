@@ -206,25 +206,51 @@ describe('task actions mixin', () => {
     })
   })
 
-  it('a cross-project board move with an empty answer or a 5xx stays locked and is read back', async () => {
-    for (const failure of [
-      async () => ({}),
-      async () => Promise.reject(Object.assign(new Error('Bad'), { statusCode: 502 })),
-    ]) {
+  it('a cross-project board move with an empty answer or a 5xx stays locked until it is read back', async () => {
+    vi.useFakeTimers()
+    try {
+      const failures = [
+        async () => ({}),
+        async () => Promise.reject(Object.assign(new Error('Bad'), { statusCode: 502 })),
+      ]
+      for (const failure of failures) {
+        const one = task('a')
+        // The move landed after all: the read-back finds it Done.
+        const saved = { data: { ...one, status: 'done', updatedAt: 'u1' } }
+        vi.stubGlobal('$fetch', vi.fn().mockImplementationOnce(failure).mockResolvedValue(saved))
+        const self = host([one])
+        await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+        expect(self.pendingTaskIds).toEqual(['a'])
+        expect(self.shown[0].status).toBe('done')
+        await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+        expect(self.pendingTaskIds).toEqual([])
+        expect(self.uncertainTasks).toEqual({})
+        expect(self.shown[0]).toMatchObject({ status: 'done', updatedAt: 'u1' })
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a move to personal tasks or a project with no usable answer is read back, a refusal is reported', async () => {
+    vi.useFakeTimers()
+    try {
+      const one = task('a')
       vi.stubGlobal(
         '$fetch',
         vi
           .fn()
-          .mockImplementationOnce(failure)
+          .mockRejectedValueOnce(new Error('network down'))
           .mockImplementation(() => new Promise(() => {}))
       )
-      const one = task('a')
       const self = host([one])
-      await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
-      expect(self.pendingTaskIds).toEqual(['a'])
+      self.actionsTaskId = 'a'
+      self.actionsTask = one
+      await self.taskActionTransfer('personal')
       expect(self.uncertainTasks.a).toBeTruthy()
-      // Not rolled back: it may have moved.
-      expect(self.shown[0].status).toBe('done')
+      expect(toast.error).not.toHaveBeenCalledWith('Could not move the task')
+    } finally {
+      vi.useRealTimers()
     }
   })
 

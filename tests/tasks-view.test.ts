@@ -474,6 +474,9 @@ describe('shortAge', () => {
     expect(shortAge(ago(3 * 86400_000), now)).toBe('3d')
     expect(shortAge(ago(65 * 86400_000), now)).toBe('2mo')
     expect(shortAge(ago(400 * 86400_000), now)).toBe('1y')
+    // 360-364 days: a year, never "0y".
+    expect(shortAge(ago(362 * 86400_000), now)).toBe('1y')
+    expect(shortAge(ago(359 * 86400_000), now)).toBe('11mo')
     expect(shortAge(null, now)).toBe('')
     expect(shortAge(ago(-60_000), now)).toBe('now')
   })

@@ -553,7 +553,12 @@ const taskActionsMixin = {
           )
         }
       } catch (err) {
-        if (epoch === this.taskWriteEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+        if (epoch === this.taskWriteEpoch) {
+          const status = apiErrorStatus(err) || 0
+          // Refused (4xx): nothing moved. Anything else may have moved it: read back like any unanswered write.
+          if (status >= 400 && status < 500) toast.error(apiErrorMessage(err, 'Could not move the task'))
+          else this.markUncertain([task])
+        }
       } finally {
         this.releaseTasks(claimed, epoch)
         if (epoch === this.taskWriteEpoch) {

@@ -377,7 +377,7 @@
                   @click.capture="selectMode && $event.target?.closest?.('a') && $event.preventDefault()"
                   @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
                   @keydown.enter.self="openTask(task)"
-                  @contextmenu.prevent="!selectMode && openTaskActions(task)"
+                  @contextmenu="onRowContextMenu($event, task)"
                 >
                   <td class="px-4 py-2">
                     <span class="inline-flex items-center gap-3">
@@ -1137,6 +1137,12 @@ export default {
     taskActionsRefresh() {
       this.refreshPending = false
       this.onTasksRealtimeChange()
+    },
+    /** Right-click on a list row opens the action sheet; on the title link the browser's own menu stays. */
+    onRowContextMenu(event, task) {
+      if (this.selectMode || event.target?.closest?.('a')) return
+      event.preventDefault()
+      this.openTaskActions(task)
     },
     /** Pull to refresh: the board's quiet refetch. */
     pullRefresh() {

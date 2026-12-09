@@ -469,9 +469,8 @@ export function shortAge(iso: string | null | undefined, now: Date = new Date())
   if (hours < 24) return `${hours}h`
   const days = Math.floor(hours / 24)
   if (days < 30) return `${days}d`
-  const months = Math.floor(days / 30)
-  if (months < 12) return `${months}mo`
-  return `${Math.floor(days / 365)}y`
+  if (days < 360) return `${Math.floor(days / 30)}mo`
+  return `${Math.max(1, Math.floor(days / 365))}y`
 }
 
 type DropTask = { id: string; status: string; projectId: string | null }

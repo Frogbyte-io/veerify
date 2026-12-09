@@ -256,8 +256,20 @@ export default {
       const touch = this.touch
       this.touch = null
       if (!touch || touch.axis !== 'x') {
-        // A tap elsewhere on an open row closes it.
-        if (touch && this.offset !== 0 && !touch.axis) this.close()
+        // A tap on an open row closes it, and the click that follows must not open the task.
+        if (touch && this.offset !== 0 && !touch.axis) {
+          this.swallowClick = true
+          setTimeout(() => (this.swallowClick = false), 400)
+          this.close()
+        }
+        return
+      }
+      // Select mode has no swipes: a sideways slip is still a tap that selects (the browser sends no click after one,
+      // so the row selects itself and ignores a click that might still follow).
+      if (this.selectMode) {
+        this.swallowClick = true
+        setTimeout(() => (this.swallowClick = false), 400)
+        this.$emit('select', this.task)
         return
       }
       // The swipe ends in a click on the row: it must not open the task.

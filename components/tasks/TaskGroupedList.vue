@@ -4,7 +4,7 @@
     <Card
       v-for="group in groups"
       :key="group.id"
-      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:shadow-none"
+      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:py-0 max-sm:shadow-none"
       :data-testid="`task-group-${group.id}`"
     >
       <CardContent class="p-0">

@@ -221,6 +221,16 @@ projects)`, `crossMoveAnchors(column, index)`; `board=1` param for the board on 
 - Tests: unit thresholds; Playwright (390×844, `hasTouch`): swipe right → Done + Undo, swipe left full → deleted +
   Undo, long press opens the sheet and sets priority.
 
+### 09B-4 Compact phone lists
+
+- `components/tasks/TaskRow.vue` (one row markup, restyled below `sm`: status gutter, two-line title with its key, age
+  top right, one meta line with project or status, up to two labels, priority, due date, assignees; "…" visually
+  hidden but focusable), `components/tasks/TaskMobileHeader.vue`, chip rows in `pages/tasks/mine.vue`,
+  `components/tasks/TaskAllProjects.vue`, `pages/tasks/index.vue` and `TaskViewTabs.vue`; full-bleed groups in
+  `TaskGroupedList.vue`. `shortAge` in `lib/tasks-view.ts` (unit tested).
+- Tests: Playwright at 390×844 (`tests/e2e/tasks-mobile.spec.ts`): a one-line row is at most 62 px and spans the
+  screen, the filter chips scroll sideways on one line; the swipe, long-press and select-mode tests run on these rows.
+
 ### 09B-3 Pull to refresh
 
 - `components/tasks/TaskPullRefresh.vue` around My tasks, All projects and the project board/list.
