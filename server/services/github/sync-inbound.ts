@@ -77,6 +77,7 @@ import { attemptMarkerOf, createdAfterAttempt, stripAttemptMarker, writtenByAtte
 import {
   announceAfter,
   applyFeedbackIssueDelivery,
+  lockDeliveryPosts,
   feedbackInProgressForTask,
   linkFeedbackToImportedTask,
 } from './feedback-issue-sync'
@@ -557,6 +558,8 @@ async function applyTaskIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> 
     { repoId: repo.id, number: issue.number },
     ...(moved?.issue && moved.repo ? [{ repoId: moved.repo.id, number: moved.issue.number }] : []),
   ])
+  // Every post this delivery can change, in one order, before the task space (07C2).
+  await lockDeliveryPosts(tx, issue, repo)
 
   const sender = parseSender(ctx.payload.sender)
   const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)

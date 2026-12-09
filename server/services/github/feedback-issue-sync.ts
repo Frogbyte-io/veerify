@@ -46,6 +46,36 @@ async function lockPosts(tx: Tx, feedbackIds: string[]) {
     .for('update')
 }
 
+/**
+ * Every post a delivery for this issue can change, locked in one sorted order right after the issue lock and before
+ * the task space (07C2): posts with an issue-only link at this issue (or a pending one its marker names), and posts
+ * linked to the task of this issue (or of a pending task create its marker names). Two deliveries then never lock
+ * posts in opposite orders. Returns whether there were any.
+ */
+export async function lockDeliveryPosts(tx: Tx, issue: GithubIssuePayload, repo: { id: number }): Promise<boolean> {
+  const marker = attemptMarkerOf(issue.body)
+  const atIssue = (table: typeof feedbackGithubIssue | typeof taskGithubIssue) =>
+    or(
+      eq(table.issueNodeId, issue.node_id),
+      and(eq(table.repoId, repo.id), eq(table.issueNumber, issue.number)),
+      ...(marker
+        ? [and(eq(table.repoId, repo.id), eq(table.state, 'pending_create'), eq(table.createAttemptId, marker))]
+        : [])
+    )
+  const direct = await tx
+    .select({ feedbackId: feedbackGithubIssue.feedbackId })
+    .from(feedbackGithubIssue)
+    .where(atIssue(feedbackGithubIssue))
+  const viaTasks = await tx
+    .select({ feedbackId: taskFeedbackLink.feedbackId })
+    .from(taskGithubIssue)
+    .innerJoin(taskFeedbackLink, eq(taskFeedbackLink.taskId, taskGithubIssue.taskId))
+    .where(atIssue(taskGithubIssue))
+  const ids = [...direct, ...viaTasks].map((row) => row.feedbackId)
+  await lockPosts(tx, ids)
+  return direct.length > 0
+}
+
 /** Announces feedback status changes after commit, as GitHub (never throws). */
 export function announceAfter(after: AfterCommit[], changes: FeedbackChange[], actorName = 'GitHub') {
   if (!changes.length) return
@@ -128,22 +158,8 @@ export async function applyFeedbackIssueDelivery(
   repo: { id: number; fullName: string }
 ): Promise<void> {
   const changes: FeedbackChange[] = []
-  // The posts first (lock order: post, then its link row).
-  const candidates = await tx
-    .select({ feedbackId: feedbackGithubIssue.feedbackId })
-    .from(feedbackGithubIssue)
-    .where(
-      or(
-        eq(feedbackGithubIssue.issueNodeId, issue.node_id),
-        and(eq(feedbackGithubIssue.repoId, repo.id), eq(feedbackGithubIssue.issueNumber, issue.number)),
-        and(eq(feedbackGithubIssue.repoId, repo.id), eq(feedbackGithubIssue.state, 'pending_create'))
-      )
-    )
-  if (!candidates.length) return
-  await lockPosts(
-    tx,
-    candidates.map((row) => row.feedbackId)
-  )
+  // The posts first (lock order: post, then its link row); taken already by `lockDeliveryPosts` in a delivery.
+  if (!(await lockDeliveryPosts(tx, issue, repo))) return
   if (ctx.action !== 'deleted' && ctx.action !== 'transferred' && ctx.action !== 'edited') {
     changes.push(...(await adoptFeedbackIssue(tx, ctx.installation, issue, repo)))
   }

@@ -927,7 +927,14 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
           createAttemptId: attemptId,
           updatedAt: new Date(),
         })
-        .where(and(eq(taskGithubIssue.id, link.id), eq(taskGithubIssue.state, 'pending_create')))
+        .where(
+          and(
+            eq(taskGithubIssue.id, link.id),
+            eq(taskGithubIssue.state, 'pending_create'),
+            // Still where this worker read it: a feedback retry may have moved it meanwhile (07C2).
+            eq(taskGithubIssue.repoId, link.repoId)
+          )
+        )
         .returning({ id: taskGithubIssue.id })
       // Recorded only while this worker still holds the op (a worker whose lease ran out changes nothing).
       await assertLeaseIn(tx, op)

@@ -38,7 +38,7 @@
  *       404: { description: "Project not found in the active workspace" }
  *       409: { description: "Repository already connected to another project" }
  */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { githubIntegration } from '~/server/database/schema/feedback'
@@ -70,6 +70,17 @@ export default defineEventHandler(async (event) => {
     .from(githubIntegration)
     .where(eq(githubIntegration.projectId, project.id))
     .limit(1)
+
+  // Moved to the GitHub App (07C2): the old integration is no longer changed (its token is gone for good).
+  const movedToApp = (row: typeof existing) =>
+    (row?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
+  if (existing && movedToApp(existing)) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(ErrorCode.CONFLICT, 'This project moved to the GitHub app'),
+    })
+  }
 
   const oauthToken = getCookie(event, 'veerify_github_oauth_token')
   const accessToken = body.accessToken || oauthToken || existing?.accessToken || null
@@ -129,8 +140,21 @@ export default defineEventHandler(async (event) => {
         ...(body.autoSyncStatus !== undefined && { autoSyncStatus: body.autoSyncStatus }),
         updatedAt: now,
       })
-      .where(eq(githubIntegration.id, existing.id))
+      // Only while it has not moved meanwhile (the move clears the token under the row lock; this write waits for it).
+      .where(
+        and(
+          eq(githubIntegration.id, existing.id),
+          sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
+        )
+      )
       .returning()
+    if (!updated) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(ErrorCode.CONFLICT, 'This project moved to the GitHub app'),
+      })
+    }
 
     deleteCookie(event, 'veerify_github_oauth_token', {
       httpOnly: true,

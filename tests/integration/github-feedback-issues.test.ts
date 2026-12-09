@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { db } from '../../server/database/drizzle'
 import { account, user } from '../../server/database/schema/auth'
-import { feedback, project } from '../../server/database/schema/feedback'
+import { feedback, githubIntegration, project } from '../../server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -22,6 +22,7 @@ import {
   feedbackGithubSettingsOf,
   fileFeedbackOnGithub,
   githubIssuesOfFeedback,
+  recordLegacyIssueOnApp,
   reconcileFeedbackIssues,
   updateFeedbackGithubSettings,
 } from '../../server/services/github/feedback-issues'
@@ -559,6 +560,78 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
         [...repo.issues.values()].filter((item) => item.title === 'Sent title' || item.title === 'Renamed post')
       ).toHaveLength(1)
       expect((await issueRowOf(row.id))!.syncError).toContain('cannot tell yet')
+    })
+  })
+
+  describe('round 4 fixes', () => {
+    it('a task-backed retry moves off a repository that turned one-way before the create was sent', async () => {
+      const row = await post('One-way before send')
+      const filed = (await file(row, 'task_and_issue')) as { taskId: string }
+      await db
+        .update(githubRepoConnection)
+        .set({ syncDirection: 'from_github' })
+        .where(eq(githubRepoConnection.id, conn.two))
+      // A second, two-way repository connected to the project.
+      const otherRepoId = repoId + 77
+      const otherRepo = github.addRepo({ id: otherRepoId, full_name: 'acme/second' })
+      const second = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: second,
+        projectId: fx.proj.id,
+        installationRowId: rowId,
+        repoId: otherRepoId,
+        repoFullName: 'acme/second',
+        repoVisibility: 'public',
+      })
+      try {
+        await runWorker()
+        expect(github.writes()).toHaveLength(0)
+        await expect(
+          db.transaction((tx) =>
+            fileFeedbackOnGithub(tx, {
+              project: proj(),
+              post: row,
+              actorUserId: fx.ownerId,
+              settings: { mode: 'task_and_issue', connectionId: second, autoCreate: false },
+            })
+          )
+        ).resolves.toMatchObject({ kind: 'task', taskId: filed.taskId })
+        await runWorker()
+        expect([...otherRepo.issues.values()].map((item) => item.title)).toEqual(['One-way before send'])
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ syncDirection: 'both' })
+          .where(eq(githubRepoConnection.id, conn.two))
+      }
+    })
+
+    it('an old-integration issue is recorded on the App only on the move’s own repository', async () => {
+      const row = await post('Legacy in flight')
+      const legacyId = randomUUID()
+      await db.insert(githubIntegration).values({
+        id: legacyId,
+        projectId: fx.proj.id,
+        owner: 'acme',
+        repo: 'elsewhere',
+        settings: { appMigration: { status: 'migrated', connectionId: conn.two } },
+      })
+      try {
+        const issue = { id: 1, node_id: `I_legacy_${randomUUID()}`, number: 4242, state: 'open' }
+        // The move went to acme/web, the issue is in acme/elsewhere: not recorded there.
+        const recorded = await db.transaction((tx) =>
+          recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
+        )
+        expect(recorded).toBe(false)
+        await db.update(githubIntegration).set({ repo: 'web' }).where(eq(githubIntegration.id, legacyId))
+        const same = await db.transaction((tx) =>
+          recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
+        )
+        expect(same).toBe(true)
+        expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', issueNumber: 4242, connectionId: conn.two })
+      } finally {
+        await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
+      }
     })
   })
 

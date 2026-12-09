@@ -49,6 +49,8 @@ export interface LegacyMigrationResult {
 }
 
 interface MigrationRecord {
+  /** The App connection the old integration moved to (its repository is the old row's). */
+  connectionId?: string
   at: string
   status: LegacyMigrationResult['status']
   reason: LegacyMigrationReason | null
@@ -340,6 +342,7 @@ export async function migrateLegacyGithubIntegration(
       reason: null,
       linked: linked + (wasMigrated ? (previous?.linked ?? 0) : 0),
       missing,
+      connectionId: connection!.id,
     }
     await tx
       .update(githubIntegration)

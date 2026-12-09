@@ -297,7 +297,8 @@ export async function fileFeedbackOnGithub(
       if (pending!.createAttemptAt) {
         fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
       }
-      await tx
+      // Only while still unsent (no attempt): a worker that reserved an attempt meanwhile keeps its repository.
+      const moved = await tx
         .update(feedbackGithubIssue)
         .set({
           connectionId: connection.id,
@@ -307,7 +308,17 @@ export async function fileFeedbackOnGithub(
           syncError: null,
           updatedAt: new Date(),
         })
-        .where(eq(feedbackGithubIssue.id, direct.id))
+        .where(
+          and(
+            eq(feedbackGithubIssue.id, direct.id),
+            eq(feedbackGithubIssue.state, 'pending_create'),
+            isNull(feedbackGithubIssue.createAttemptAt)
+          )
+        )
+        .returning({ id: feedbackGithubIssue.id })
+      if (!moved.length) {
+        fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
+      }
     }
     await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: post.id })
     return { kind: 'issue', id: direct.id }
@@ -324,8 +335,9 @@ export async function fileFeedbackOnGithub(
     // when its own is no longer connected here and no attempt could have created it.
     const [link] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, viaTask.taskId))
     const [own] = await tx
-      .select({ id: githubRepoConnection.id })
+      .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
       .from(githubRepoConnection)
+      .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
       .where(
         and(
           eq(githubRepoConnection.projectId, input.project.id),
@@ -333,11 +345,13 @@ export async function fileFeedbackOnGithub(
           eq(githubRepoConnection.installationRowId, link!.installationRowId ?? '')
         )
       )
-    if (!own) {
+    const ownUsable = own && !feedbackConnectionProblem(own.connection, own, 'task_and_issue')
+    if (!ownUsable && own?.connection.id !== connection.id) {
       if (link!.createAttemptAt) {
         fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
       }
-      await tx
+      // Moved to the chosen repository (checked above), only while still unsent.
+      const moved = await tx
         .update(taskGithubIssue)
         .set({
           installationRowId: connection.installationRowId,
@@ -346,7 +360,17 @@ export async function fileFeedbackOnGithub(
           syncError: null,
           updatedAt: new Date(),
         })
-        .where(eq(taskGithubIssue.taskId, viaTask.taskId))
+        .where(
+          and(
+            eq(taskGithubIssue.taskId, viaTask.taskId),
+            eq(taskGithubIssue.state, 'pending_create'),
+            isNull(taskGithubIssue.createAttemptAt)
+          )
+        )
+        .returning({ id: taskGithubIssue.id })
+      if (!moved.length) {
+        fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
+      }
     }
     await enqueueSyncOp(tx, { kind: 'issue_create', taskId: viaTask.taskId })
     const settingsRow = await ensureTaskSettings(input.project, tx)
@@ -458,19 +482,26 @@ export async function recordLegacyIssueOnApp(
   }
 ): Promise<boolean> {
   const [active] = await tx
-    .select({ settings: githubIntegration.settings })
+    .select({ settings: githubIntegration.settings, owner: githubIntegration.owner, repo: githubIntegration.repo })
     .from(githubIntegration)
     .where(eq(githubIntegration.id, input.integrationId))
     .for('share')
-  const moved = (active?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
-  if (!moved || !input.issue.node_id || !input.issue.id) return false
-  const settings = await feedbackGithubSettingsOf(input.projectId, tx)
-  if (!settings.connectionId) return false
+  const record = (active?.settings as { appMigration?: { status?: string; connectionId?: string } } | null)
+    ?.appMigration
+  if (record?.status !== 'migrated' || !record.connectionId || !input.issue.node_id || !input.issue.id) return false
+  // The connection the move went to (not today's filing choice), and only when it is the repository the issue was
+  // created in: the old row's.
   const [connection] = await tx
     .select()
     .from(githubRepoConnection)
-    .where(eq(githubRepoConnection.id, settings.connectionId))
-  if (!connection) return false
+    .where(eq(githubRepoConnection.id, record.connectionId))
+  if (
+    !connection ||
+    connection.projectId !== input.projectId ||
+    connection.repoFullName.toLowerCase() !== `${active!.owner}/${active!.repo}`.toLowerCase()
+  ) {
+    return false
+  }
   const inserted = await tx
     .insert(feedbackGithubIssue)
     .values({
@@ -678,7 +709,15 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
         createAttemptTitle: ctx.post.title.slice(0, GITHUB_TITLE_MAX),
         updatedAt: new Date(),
       })
-      .where(and(eq(feedbackGithubIssue.id, ctx.row.id), eq(feedbackGithubIssue.state, 'pending_create')))
+      .where(
+        and(
+          eq(feedbackGithubIssue.id, ctx.row.id),
+          eq(feedbackGithubIssue.state, 'pending_create'),
+          // Still where this worker read it: a retry may have moved it to another repository meanwhile.
+          eq(feedbackGithubIssue.repoId, connection.repoId),
+          eq(feedbackGithubIssue.connectionId, connection.id)
+        )
+      )
       .returning({ id: feedbackGithubIssue.id, title: feedbackGithubIssue.createAttemptTitle })
     await assertLeaseIn(tx, op)
     return rows
