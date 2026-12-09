@@ -600,4 +600,21 @@ describe('moving tasks between projects (real Postgres)', () => {
       data: { droppedFollowers: [annId], droppedFollowerNames: ['Ann'] },
     })
   })
+
+  it('a stale confirmation into a target that never used Tasks answers 409 with no key and creates nothing', async () => {
+    const fresh = { id: `task_move_proj_fresh3_${randomUUID()}`, organizationId: f.orgId, name: 'Fresh Three' }
+    await db.insert(project).values({ ...fresh, slug: `fresh3-${randomUUID()}`, settings: { tasksEnabled: true } })
+    const t = await createTask(f.proj, f.ownerId, { title: 'Stale into fresh' })
+    const preview = await previewProjectMove(f.proj.id, t.id, fresh, f.ownerId)
+    await createLabel(f.proj.id, f.ownerId, { name: `Late ${randomUUID().slice(0, 6)}` }).then((label) =>
+      updateTask(f.proj.id, t.id, f.ownerId, { labelIds: [label.id] })
+    )
+    await expect(
+      transferBetweenProjects(f.proj.id, t.id, fresh, f.ownerId, { expectedPlan: preview.planToken })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      data: { error: { code: 'MOVE_PLAN_CHANGED', details: { plan: { to: { key: null } } } } },
+    })
+    expect(await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, fresh.id))).toEqual([])
+  })
 })
