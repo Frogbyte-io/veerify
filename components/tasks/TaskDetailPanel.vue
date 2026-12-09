@@ -317,11 +317,16 @@ export default {
       const url = this.taskApi
       this.fieldSaves++
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: patch, signal }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body: patch, signal, headers: TASK_SAVE_HEADERS })
+        )
         if (this.task?.id === task.id && this.taskApi === url) this.task = response.data
         this.$emit('changed', response.data)
       } catch (err) {
-        if (this.task?.id === task.id) toast.error(apiErrorMessage(err, 'Could not save the task'))
+        if (this.task?.id === task.id) {
+          toast.error(apiErrorMessage(err, 'Could not save the task'))
+          if (isUnknownSaveOutcome(err)) this.load()
+        }
       } finally {
         this.fieldSaves--
       }

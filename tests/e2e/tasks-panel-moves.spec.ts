@@ -204,10 +204,23 @@ test('filter chips switch between popover and sheet when the window crosses the 
   await login(page)
   await page.goto(`/tasks?view=all&project=${projectA}&layout=list`, { waitUntil: 'domcontentloaded' })
   await page.getByTestId('task-chip-status').click({ timeout: PAGE_LOAD })
-  await expect(page.getByTestId('task-chip-status-sheet')).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const popover = page.locator('[data-slot="popover-content"]')
+  await expect(popover).toBeVisible()
+  // Crossing the breakpoint with the picker open closes it, leaving no overlay behind.
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(popover).toHaveCount(0)
   await page.getByTestId('task-chip-status').click()
-  await expect(page.getByTestId('task-chip-status-sheet')).toBeVisible()
+  const sheet = page.getByTestId('task-chip-status-sheet')
+  await expect(sheet).toBeVisible()
+  await sheet.getByText('Done', { exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('status')).toBe('done')
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+  // And back: a popover again.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByTestId('task-chip-status').click()
+  await expect(popover).toBeVisible()
 })
 
 test.describe('on a phone', () => {
