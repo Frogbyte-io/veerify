@@ -54,13 +54,16 @@ type LlmCall = typeof callOrgLlm
 export async function suggestTaskTitle(
   organizationId: string,
   description: string,
-  options: { timeoutMs?: number; call?: LlmCall } = {}
+  options: { timeoutMs?: number; call?: LlmCall; signal?: AbortSignal } = {}
 ): Promise<TitleSuggestion> {
   const fallback: TitleSuggestion = { title: titleFromDescription(description), source: 'description' }
   const text = description.trim().slice(0, TITLE_SUGGESTION_INPUT_MAX)
   if (!text) return fallback
   const call = options.call ?? callOrgLlm
   const controller = new AbortController()
+  // The caller went away (the dialog cancelled it): the provider is not asked any further.
+  if (options.signal?.aborted) return fallback
+  options.signal?.addEventListener('abort', () => controller.abort(), { once: true })
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => {

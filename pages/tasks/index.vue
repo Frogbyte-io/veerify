@@ -467,6 +467,7 @@
       :state="state"
       :changed="changedKeys.length > 0"
       :organization-id="listOrganizationId"
+      :workspace-generation="switchGeneration"
       @builtin-saved="onBuiltinSaved"
       @saved="onTaskViewSaved"
       @deleted="onTaskViewDeleted"
@@ -514,6 +515,7 @@
       :tasks="moveTasks"
       :destinations="moveDestinations"
       :organization-id="listOrganizationId || ''"
+      :switch-generation="switchGeneration"
       :initial="moveInitial"
       @close="closeMoveDialog"
       @moved="onTasksMoved"
@@ -524,8 +526,10 @@
       allow-personal
       :project-choices="createChoices"
       :workspace-id="listOrganizationId"
+      :switch-generation="switchGeneration"
       :default-epic-id="createDefaultEpicId"
       :default-label-names="createDefaultLabelNames"
+      :defaults-loading="createDefaultsLoading"
       :lists-project-id="''"
       @created="onCreated"
     />
@@ -542,7 +546,7 @@ import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
-import { queueTaskSave, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
 import {
@@ -613,6 +617,9 @@ export default {
       // A saved-view link being looked up in another workspace, and workspace switches seen (newest wins).
       resolvingView: '',
       workspaceGeneration: 0,
+      // Moves as soon as a workspace switch is announced (before the new context or views arrive): answers of view
+      // saves and Move batches started before it are not applied, and a Move batch stops.
+      switchGeneration: 0,
       // The People board: who the list offers, a reassignment in flight, a personal task waiting for a project.
       boardPeople: [],
       assigning: false,
@@ -829,6 +836,13 @@ export default {
       const ids = labels.split(',')
       return [...new Set(this.labels.filter((label) => ids.includes(label.id)).map((label) => label.name))]
     },
+    /** The label filter's names are not known yet (the labels of the projects in view are still loading). */
+    createDefaultsLoading() {
+      const labels = this.state.labels
+      if (!labels || labels === 'none' || this.createOverride) return false
+      // A failed load does not block Create (the labels chip shows the error and Retry).
+      return !this.labelsError && this.labelsFor !== this.labelProjectIds().join(',')
+    },
     /** Where New task puts a task: the project filter's project, No project, else Personal. */
     createProjectId() {
       if (isProjectIdFilter(this.state.project)) return this.state.project
@@ -855,6 +869,15 @@ export default {
   watch: {
     showCreate(open) {
       if (!open) this.createOverride = ''
+      // `?new=1` (a link or the command palette) opened the dialog: the URL drops it, so Back or a reload does not
+      // open it again.
+      if (open && this.$route.query.new) {
+        const query = { ...this.$route.query }
+        delete query.new
+        this.$router.replace({ query })
+      }
+      // A label filter's names are needed for the new task's default labels.
+      else if (this.createDefaultsLoading && !this.labelsLoading) this.loadLabels()
     },
     '$route.query'(next, previous) {
       // Another view picked (or navigation to one): a search still being typed for the old one is dropped.
@@ -882,6 +905,12 @@ export default {
     this.state = this.viewStateFromRoute()
   },
   async mounted() {
+    // Opened with `?new=1`: the dialog is open from the first paint; the URL drops the flag.
+    if (this.showCreate && this.$route.query.new) {
+      const query = { ...this.$route.query }
+      delete query.new
+      this.$router.replace({ query })
+    }
     rememberReminderTimeZone()
     document.addEventListener('keydown', this.onKeydown)
     setPageCommands(this, {
@@ -1005,19 +1034,35 @@ export default {
       }
     },
 
-    async onWorkspaceChanged() {
+    /** Whether a switch event may take the page to another workspace (an event naming one of its projects does not). */
+    mayLeaveWorkspace(detail) {
+      if (detail?.organizationId) return detail.organizationId !== this.listOrganizationId
+      if (detail?.projectId) return !this.projects.some((project) => project.id === detail.projectId)
+      return true
+    },
+
+    async onWorkspaceChanged(event) {
       // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
       if (!this.started) return
       const generation = ++this.workspaceGeneration
       const stale = () => generation !== this.workspaceGeneration || this.left
+      // Announced at once, before the new context is known, unless the event says it stays in this workspace (a project
+      // of it): answers of view saves, moves and Create made so far are not applied to whatever the page shows next,
+      // and view loads still in flight are dropped (reloaded below for the workspace that results).
+      if (this.mayLeaveWorkspace(event?.detail)) {
+        this.switchGeneration++
+        if (this.taskViewsLoading) this.taskViewsRequest++
+      }
       // Another active project in the same workspace changes nothing here (project is a filter on this page).
       const context = await loadActiveProject({ force: true }).catch(() => null)
       if (stale()) return
       const organizationId = context?.organization?.id || ''
       if (organizationId && organizationId === this.listOrganizationId) {
-        // Back to the workspace the list shows (A → B → A) while B's views were loading: those answers are for B,
-        // so this workspace's views are read again (the newer load wins).
-        if (this.taskViewsLoading) await this.loadTaskViews({ quiet: true })
+        // Back to the workspace the list shows (A → B → A): B's answers are stale, so this workspace's views are read
+        // again (also showing a view whose save answer was dropped above), and a list load B interrupted runs again.
+        await this.loadTaskViews({ quiet: true })
+        if (stale()) return
+        if (this.loading) this.load()
         return
       }
       this.peopleFor = null
@@ -1061,7 +1106,7 @@ export default {
       this.error = null
       this.moreError = null
       try {
-        const response = await $fetch('/api/tasks/list', { query: this.listQuery(0) })
+        const response = await $fetch('/api/tasks/list', { query: this.listQuery(0), onResponse: noteServerClock })
         if (request !== this.request) return
         this.apply(response.data)
         this.refreshError = null
@@ -1136,9 +1181,11 @@ export default {
     apply(data) {
       this.tasks = data?.tasks || []
       this.projects = data?.projects || []
-      if (data?.people) this.boardPeople = data.people
       // The workspace these projects belong to: No project is made there, whatever another tab switched to.
       const organizationId = data?.organizationId || ''
+      // The roster of the workspace read; another workspace's people never stay on the board.
+      if (data?.people) this.boardPeople = data.people
+      else if (organizationId !== this.listOrganizationId) this.boardPeople = []
       if (organizationId !== this.listOrganizationId) {
         // Dialogs opened for the old workspace (its views, its projects) close rather than act on the new one.
         if (this.personalAssign && !this.assigning) this.personalAssign = null
@@ -1346,14 +1393,21 @@ export default {
     async saveTaskDates(task, dates) {
       const space = task.projectId || PERSONAL_SPACE
       // Queued (lib/task-save-queue.ts): drags of the same bar land in the order made, and a stuck save times out.
-      const response = await queueTaskSave((signal) =>
-        $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
-          method: 'PATCH',
-          body: dates,
-          signal,
-          headers: TASK_SAVE_HEADERS,
-        })
-      )
+      let response
+      try {
+        response = await queueTaskSave((signal, job) =>
+          $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
+            method: 'PATCH',
+            body: dates,
+            signal,
+            ...taskSaveFetchOptions(job),
+          })
+        )
+      } catch (err) {
+        // A timed-out save may have been applied: the list shows what the server has.
+        if (isUnknownSaveOutcome(err) && !this.left) this.refresh()
+        throw err
+      }
       const updated = response.data
       if (this.left) return
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
@@ -1390,6 +1444,17 @@ export default {
       // The task as the list has it now (a realtime refresh during the drag may have changed it).
       const task = this.tasks.find((item) => item.id === dropped.id)
       if (!task) return
+      // Moved to another space, or no longer in the column it was dragged from (another tab changed it meanwhile):
+      // the drop would apply to something else than what was dragged.
+      const stillThere =
+        from === 'none'
+          ? !(task.assignees || []).length
+          : !task.projectId || (task.assignees || []).some((person) => person.id === from)
+      if ((task.projectId || null) !== (dropped.projectId || null) || (task.projectId && !stillThere)) {
+        toast.error(`${task.key} changed meanwhile. Check it and try again.`)
+        this.tasks = [...this.tasks]
+        return
+      }
       if (!task.projectId) {
         if (to === this.userId) return
         const person = this.boardPeople.find((item) => item.id === to)
@@ -1414,15 +1479,17 @@ export default {
       this.assigning = true
       this.taskActionsBegin()
       try {
-        const response = await queueTaskSave((signal) =>
+        const response = await queueTaskSave((signal, job) =>
           $fetch(`/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`, {
             method: 'PATCH',
             body: {
               ...(add.length ? { addAssigneeIds: add } : {}),
               ...(remove.length ? { removeAssigneeIds: remove } : {}),
+              // Checked under the task's lock: still in the column it was dragged from when the write runs.
+              expectAssigned: from,
             },
             signal,
-            headers: TASK_SAVE_HEADERS,
+            ...taskSaveFetchOptions(job),
           })
         )
         this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))

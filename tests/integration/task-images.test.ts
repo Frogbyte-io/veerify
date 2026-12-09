@@ -190,6 +190,29 @@ describe('task description images (real Postgres, local storage)', () => {
     expect(await getTask(space, next!.id)).toBeTruthy()
   })
 
+  it('two cleanup passes over two orphan rows of the same bytes delete the bytes', async () => {
+    const storageKey = `task-images/orphan/${randomUUID()}.png`
+    await getStorageProvider().putObject({ key: storageKey, buffer: await png(), contentType: 'image/png' })
+    const base = { taskId: null, storageKey, fileName: 'o.png', contentType: 'image/png', sizeBytes: 10 }
+    const [a, b] = [randomUUID(), randomUUID()]
+    await db.insert(taskImage).values([
+      { ...base, id: a },
+      { ...base, id: b },
+    ])
+    await Promise.all([runTaskImageCleanup(), runTaskImageCleanup()])
+    expect(await db.select().from(taskImage).where(eq(taskImage.storageKey, storageKey))).toEqual([])
+    await expect(getStorageProvider().getObject(storageKey)).rejects.toBeTruthy()
+  })
+
+  it('appendToDescription adds a line to the description as it is when the write runs', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Late image', description: 'Mine' })
+    const space = projectSpace(f.proj.id)
+    // Someone else edits after the page that uploads left the task.
+    await updateTask(space, t.id, f.memberId, { description: 'Edited meanwhile' })
+    await updateTask(space, t.id, f.ownerId, { appendToDescription: '![a](/api/tasks/images/abcdefgh)' } as never)
+    expect((await getTask(space, t.id))?.description).toBe('Edited meanwhile\n![a](/api/tasks/images/abcdefgh)')
+  })
+
   it('names a pasted image after its type', () => {
     expect(withTypeExtension('blob', 'image/png')).toBe('blob.png')
     expect(withTypeExtension('photo.JPG', 'image/jpeg')).toBe('photo.JPG')

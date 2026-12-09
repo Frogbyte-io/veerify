@@ -158,6 +158,10 @@ export const updateTaskSchema = createTaskObject
     feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
     ...labelDelta,
     ...assigneeDelta,
+    // A move between People board columns: the person it moves from (or `none`) must still be assigned (or nobody).
+    expectAssigned: z.string().trim().min(1).max(200).optional(),
+    // A line added at the end of the description as it is when the write runs (an image uploaded after leaving).
+    appendToDescription: z.string().trim().min(1).max(2_000).optional(),
   })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
@@ -171,7 +175,11 @@ export const updateTaskSchema = createTaskObject
 export const updatePersonalTaskSchema = createTaskObject
   .omit({ inboxConversationId: true })
   .partial()
-  .extend({ ...labelDelta, ...assigneeDelta })
+  .extend({
+    ...labelDelta,
+    ...assigneeDelta,
+    appendToDescription: z.string().trim().min(1).max(2_000).optional(),
+  })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
   .superRefine(labelsOneWay)

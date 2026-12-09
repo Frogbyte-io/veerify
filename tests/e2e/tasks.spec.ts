@@ -224,6 +224,36 @@ test('a task reopened while its save is pending is read only after that save', a
   await page.unroute(`**/api/tasks/projects/*/${task.id}`)
 })
 
+test('a second title edit queued when the page is left is in the first read after reopening', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, { title: 'Queued before' })
+  await openProjectTasks(page, projectId)
+  await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 90_000 })
+  await openTaskFullPage(page)
+  await expect(page.getByTestId('task-title')).toHaveValue('Queued before', { timeout: 30_000 })
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  let patches = 0
+  await page.route(`**/api/tasks/projects/*/${task.id}`, async (route) => {
+    if (route.request().method() === 'PATCH' && patches++ === 0) await held
+    await route.continue()
+  })
+  await page.getByTestId('task-title').fill('First edit')
+  await page.getByTestId('task-title').press('Enter')
+  await page.getByTestId('task-title').fill('Second edit')
+  await page.getByTestId('task-title').press('Enter')
+  // Leave while the first save is held and the second is queued behind it, then open the task in the panel.
+  await page.getByRole('link', { name: 'Back to tasks' }).click()
+  await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 30_000 })
+  await expect(page.getByTestId('task-detail-loading')).toBeVisible()
+  await page.waitForTimeout(500)
+  release()
+  // The panel's first read waits for both saves: it never shows "First edit".
+  const title = page.getByTestId('task-detail-title')
+  await expect(title).toContainText('Second edit', { timeout: 30_000 })
+  await page.unroute(`**/api/tasks/projects/*/${task.id}`)
+})
+
 test('a task is deleted from its page after confirming', async ({ page }) => {
   await login(page)
   const task = await createTask(page, { title: 'Throwaway' })

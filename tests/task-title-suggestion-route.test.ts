@@ -51,7 +51,11 @@ describe('POST /api/tasks/title-suggestion', () => {
     state.body = { description: 'Do the thing.', projectId: 'p1' }
     const result = await (await handler())({})
     expect(mocks.requireProjectRole).toHaveBeenCalledWith('p1', 'u1', { allowWorkspace: true })
-    expect(mocks.suggestTaskTitle).toHaveBeenCalledWith('o2', 'Do the thing.')
+    expect(mocks.suggestTaskTitle).toHaveBeenCalledWith(
+      'o2',
+      'Do the thing.',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(result).toMatchObject({ data: { title: 'Do the thing', source: 'ai' } })
   })
 
@@ -74,7 +78,7 @@ describe('POST /api/tasks/title-suggestion', () => {
     )({})
     expect(mocks.requireTasksWorkspace).toHaveBeenCalledWith({}, 'o3')
     expect(mocks.requireProjectRole).not.toHaveBeenCalled()
-    expect(mocks.suggestTaskTitle).toHaveBeenCalledWith('o1', 'x')
+    expect(mocks.suggestTaskTitle).toHaveBeenCalledWith('o1', 'x', expect.anything())
   })
 
   it('is rate limited per user', async () => {

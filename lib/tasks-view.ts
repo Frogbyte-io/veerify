@@ -300,15 +300,17 @@ export async function rereadTaskPages<T extends { id: string }, P>(
   fetchPage: (
     offset: number,
     limit: number
-  ) => Promise<{ tasks?: T[]; projects?: P[]; hasMore?: boolean; organizationId?: string }>,
+  ) => Promise<{ tasks?: T[]; projects?: P[]; people?: unknown[]; hasMore?: boolean; organizationId?: string }>,
   shown: number,
   min: number
-): Promise<{ tasks: T[]; projects: P[]; hasMore: boolean; organizationId?: string }> {
+): Promise<{ tasks: T[]; projects: P[]; people?: unknown[]; hasMore: boolean; organizationId?: string }> {
   const want = Math.max(min, shown)
   let tasks: T[] = []
   let projects: P[] = []
   let hasMore = false
   let organizationId: string | undefined
+  // The People board's roster comes with the first page of the workspace that was read.
+  let people: unknown[] | undefined
   let restarts = 0
   do {
     const page = await fetchPage(tasks.length, Math.min(MAX_TASK_PAGE, want - tasks.length))
@@ -320,6 +322,7 @@ export async function rereadTaskPages<T extends { id: string }, P>(
     }
     if (!tasks.length) {
       projects = page.projects || []
+      people = page.people
       organizationId = page.organizationId
     }
     const before = tasks.length
@@ -327,7 +330,13 @@ export async function rereadTaskPages<T extends { id: string }, P>(
     hasMore = Boolean(page.hasMore)
     if (tasks.length === before) break
   } while (hasMore && tasks.length < want)
-  return { tasks, projects, hasMore, ...(organizationId !== undefined ? { organizationId } : {}) }
+  return {
+    tasks,
+    projects,
+    hasMore,
+    ...(people !== undefined ? { people } : {}),
+    ...(organizationId !== undefined ? { organizationId } : {}),
+  }
 }
 
 /**

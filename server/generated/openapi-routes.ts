@@ -19315,6 +19315,14 @@ export const openapiPaths = {
         },
         {
           "in": "header",
+          "name": "X-Veerify-Save-Deadline",
+          "schema": {
+            "type": "integer",
+            "description": "The latest moment (ms since epoch, server clock) the client still waits for this save; with X-Veerify-Save-Timeout the earlier one applies"
+          }
+        },
+        {
+          "in": "header",
           "name": "X-Veerify-Save-Timeout",
           "schema": {
             "type": "integer",
@@ -19395,6 +19403,15 @@ export const openapiPaths = {
                   "maxItems": 20,
                   "uniqueItems": true,
                   "description": "Unassigns these people from the current set (not with assigneeIds)"
+                },
+                "appendToDescription": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "A line added at the end of the description as it is when the write runs (not with description)"
+                },
+                "expectAssigned": {
+                  "type": "string",
+                  "description": "Applies only if this user is assigned now (`none`: only if nobody is); else 409 ASSIGNEES_CHANGED. For moves between assignees decided on what was shown"
                 },
                 "labelIds": {
                   "type": "array",
@@ -19500,7 +19517,7 @@ export const openapiPaths = {
           "description": "Project or task not found"
         },
         "409": {
-          "description": "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied"
+          "description": "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied; `ASSIGNEES_CHANGED`: `expectAssigned` no longer holds"
         }
       }
     }

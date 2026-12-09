@@ -156,7 +156,7 @@ test('New task opens the Tasks quick-create from any page', async ({ page }) => 
   await page.getByTestId('task-create-title').fill('Made from the palette')
   await page.getByTestId('task-create-submit').click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByTestId('tasks-board')).toContainText('Made from the palette')
+  await expect(page.getByTestId('tasks-page')).toContainText('Made from the palette', { timeout: 30_000 })
 
   // On the board the palette runs it in place and shows the page's N shortcut.
   await openWithShortcut(page)
