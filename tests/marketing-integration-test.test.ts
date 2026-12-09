@@ -271,13 +271,17 @@ describe('pagespeed', () => {
 
 describe('social sources', () => {
   it('queries Hacker News with limit 1, one day back and the veerify term', async () => {
+    const day = 24 * 3600 * 1000
     const before = Date.now()
     const r = await runIntegrationTest('t1', 'hackernews')
+    const after = Date.now()
     expect(r).toMatchObject({ ok: true, source: null })
     const call = state.social.calls[0] as { query: string; limit: number; since: Date }
     expect(call.query).toBe('veerify')
     expect(call.limit).toBe(1)
-    expect(before - call.since.getTime()).toBeGreaterThanOrEqual(24 * 3600 * 1000 - 5)
+    // One day before the call, however long the call took (a fixed few-ms slack made it flaky on a busy machine).
+    expect(call.since.getTime()).toBeGreaterThanOrEqual(before - day)
+    expect(call.since.getTime()).toBeLessThanOrEqual(after - day)
   })
 
   it('reports reddit as an instance integration on success', async () => {

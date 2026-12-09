@@ -184,21 +184,26 @@ test('connected repositories start without auto-import; turned on, assigned issu
   await connect.click()
   // New connections start with automatic import off; it is turned on per repository in the card.
   const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
-  await expect(web.getByTestId('task-github-repo-summary')).toContainText('no automatic import')
+  // Steps after a round trip to the fake GitHub API get more than the default 5 s: under --workers=2 load they can
+  // take longer (#188).
+  await expect(web.getByTestId('task-github-repo-summary')).toContainText('no automatic import', { timeout: 30_000 })
   await setRepoAutoImport(page, web, true)
-  await expect(web.getByTestId('task-github-repo-summary')).toContainText('imports assigned issues')
+  await expect(web.getByTestId('task-github-repo-summary')).toContainText('imports assigned issues', {
+    timeout: 30_000,
+  })
 
   // A private repository connects only after confirming that its issues become visible to the whole project.
   await card.getByTestId('task-github-repos-connect').click()
   await page.getByTestId(`task-github-picker-${repo.secret.full_name}`).check()
   await page.getByTestId('task-github-picker-connect').click()
   await expect(page.getByTestId('task-github-picker-share')).toContainText(
-    'visible to everyone who can open this project'
+    'visible to everyone who can open this project',
+    { timeout: 30_000 }
   )
   await page.getByTestId('task-github-picker-share-confirm').click()
   await expect(
     card.getByTestId(`task-github-repo-${repo.secret.full_name}`).getByTestId('task-github-repo-shared')
-  ).toBeVisible()
+  ).toBeVisible({ timeout: 30_000 })
   await expect(card.getByTestId('task-github-share-banner')).toHaveCount(0)
 
   // An issue opened on GitHub and assigned to the member becomes a task on the board.
@@ -236,7 +241,7 @@ test('connected repositories start without auto-import; turned on, assigned issu
     `https://github.invalid/${repo.web.full_name}/issues/${opened.number}`,
     { timeout: 90_000 }
   )
-  await expect(section.getByTestId('task-github-sync')).toHaveText('Synced with GitHub.')
+  await expect(section.getByTestId('task-github-sync')).toHaveText('Synced with GitHub.', { timeout: 30_000 })
   await expect(page.getByTestId('task-move-to-personal')).toHaveCount(0)
 
   // Deleted on GitHub: the task stays, with the badge.
