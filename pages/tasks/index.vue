@@ -351,7 +351,7 @@
       data-testid="tasks-new-fab"
       @click="showCreate = true"
     >
-      <Icon name="lucide:plus" class="size-6" />
+      <Icon name="lucide:plus" class="size-6 text-2xl" />
     </Button>
     <TaskBulkBar
       v-if="selectMode && state.layout !== 'timeline' && !loading && !error"
