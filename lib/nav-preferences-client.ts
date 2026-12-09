@@ -1,4 +1,5 @@
 import type { Ref } from 'vue'
+import { mobileShell } from '~/lib/mobile-shell'
 import { NAV_PREFERENCES_STATE_KEY, type NavPreferences } from '~/lib/nav-preferences'
 
 /**
@@ -19,6 +20,10 @@ let known: Ref<NavPreferences | null> | null = null
 export function forgetNavPreferences(): void {
   if (known) known.value = null
   confirmed = null
+  // The next user must not open the menu still in edit mode.
+  mobileShell.navEditing = false
+  mobileShell.tabsEditing = false
+  mobileShell.tabPickerOpen = false
 }
 
 let pending: Promise<void> | null = null
