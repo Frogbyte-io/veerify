@@ -455,11 +455,16 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   people without a known id are still matched by login.
 - **Only objects created after the attempt (W2):** adoption (webhook or recovery) also needs the object to be created
   after the attempt (a minute of clock skew allowed), so an older issue or comment someone edited the marker into is
-  never taken; recovery that finds more than one marked object waits instead of choosing.
+  never taken. A delivery carrying a pending attempt's marker and writer that is an `edited` one, or created before the
+  attempt, is held: neither adopted nor imported, the create's answer or its recovery listing decides. Recovery that
+  finds more than one marked object (by GitHub id) waits instead of choosing.
 - **Mentions kept when editing a conflict (W3):** Veerify mentions already in an edited description are kept exactly;
-  only `@login` outside them is converted.
+  only `@login` outside them and outside code is converted (code is split out first). Text taken from GitHub never
+  keeps that form.
 - **GitHub's named deadline (W4):** a `Retry-After` (any status) holds for a change queued while the attempt was in
-  flight, and a 503's deadline, like a rate limit's, is not moved earlier by an edit queued afterwards.
+  flight. An edit queued after the failure still keeps only a rate limit's deadline (403, 429): holding edits after
+  any 503 would delay them by the ordinary backoff during an outage. Declined: a separate column for GitHub's
+  deadline (GitHub sends `Retry-After` almost only with rate limits).
 
 ## 07B review round 5 (Sol, 2026-12-08; last round, fixed after it)
 

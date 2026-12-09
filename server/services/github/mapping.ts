@@ -156,17 +156,29 @@ const LOGIN_PATTERN = /(^|[^\w@/`])@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))
 
 /**
  * `@login` → a Veerify mention when `userOf` knows the login (someone with that GitHub account who can open the
- * project); otherwise left as text.
+ * project); otherwise left as text. With `keepMentions` (text typed in Veerify, never text from GitHub) Veerify-form
+ * mentions outside code are kept exactly and nothing inside them is converted.
  */
 export function fromGithubMarkdown(
   text: string,
-  userOf: (login: string) => { id: string; name: string } | null
+  userOf: (login: string) => { id: string; name: string } | null,
+  options: { keepMentions?: boolean } = {}
 ): string {
-  return outsideCode(text, (part) =>
-    part.replace(LOGIN_PATTERN, (whole, before: string, login: string) => {
+  const convert = (prose: string) =>
+    prose.replace(LOGIN_PATTERN, (whole, before: string, login: string) => {
       const found = userOf(login.toLowerCase())
       return found ? `${before}${formatMention({ kind: 'user', id: found.id, name: found.name })}` : whole
     })
+  return outsideCode(text, (part) =>
+    options.keepMentions
+      ? mentionSegments(part)
+          .map((segment) => {
+            if (segment.type === 'text') return convert(segment.text)
+            const { kind, id, name } = segment.mention
+            return `@[${name}](${kind}:${id})`
+          })
+          .join('')
+      : convert(part)
   )
 }
 
