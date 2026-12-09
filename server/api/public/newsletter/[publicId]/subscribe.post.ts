@@ -36,7 +36,8 @@
  */
 import { signupSentPage, wantsSignupPage } from '~/server/services/newsletter/pages'
 import { createLogger } from '~/server/utils/logger'
-import { getClientIp, requireRateLimit } from '~/server/utils/rate-limit'
+import { getClientIp } from '~/server/utils/client-ip'
+import { requireRateLimit } from '~/server/utils/rate-limit'
 import { createErrorResponse, createSuccessResponse } from '~/server/utils/response'
 import { originAllowed } from '~/lib/support-forms'
 import { findListByPublicId, findProjectLists, isNewsletterOn, listNotFound } from '~/server/services/newsletter/lists'

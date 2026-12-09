@@ -31,7 +31,9 @@ describe('mergeIssue', () => {
   it('converges when both made the same change (an echo of our own write)', () => {
     const changed = { ...base, title: 'Same' }
     const result = mergeIssue(changed, changed, base)
-    expect(result).toMatchObject({ applyLocal: {}, push: {}, conflicts: {} })
+    expect(result.applyLocal).toEqual({})
+    expect(result.push).toEqual({})
+    expect(result.conflicts).toEqual({})
     expect(result.snapshot.title).toBe('Same')
   })
 
@@ -77,6 +79,12 @@ describe('mergeAssignees', () => {
     expect(result).toMatchObject({ merged: [1], applyLocal: false, push: false, snapshot: [1, 99] })
   })
 
+  it('pushes the issue’s whole list, keeping GitHub-only assignees on it', () => {
+    const result = mergeIssue({ ...base, assignees: [1, 2] }, { ...base, assignees: [1, 99] }, base, (id) => id !== 99)
+    expect(result.applyLocal).toEqual({})
+    expect(result.push).toEqual({ assignees: [1, 2, 99] })
+  })
+
   it('is part of mergeIssue', () => {
     const result = mergeIssue(base, { ...base, assignees: [] }, base)
     expect(result.applyLocal).toEqual({ assignees: [] })
@@ -111,7 +119,9 @@ describe('mentions compare case-insensitively', () => {
   it('sees @ALICE on GitHub and @alice written back as the same description, keeping the text', () => {
     const remote = { ...base, description: 'Ask @ALICE about it' }
     const result = mergeIssue({ ...base, description: 'Ask @alice about it' }, remote, remote)
-    expect(result).toMatchObject({ applyLocal: {}, push: {}, conflicts: {} })
+    expect(result.applyLocal).toEqual({})
+    expect(result.push).toEqual({})
+    expect(result.conflicts).toEqual({})
     expect(result.snapshot.description).toBe('Ask @ALICE about it')
     // A real edit still counts, and code is compared as written.
     expect(mergeIssue({ ...base, description: 'Ask @bob' }, remote, remote).push).toEqual({ description: 'Ask @bob' })

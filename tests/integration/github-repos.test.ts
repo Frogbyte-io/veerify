@@ -394,6 +394,12 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await expect(updateConnection(proj(), fx.memberId, mine.id, { confirmPrivate: true })).rejects.toMatchObject({
       statusCode: 403,
     })
+    // A public repository stores no confirmation, so it does not carry over if the repository turns private.
+    await db.update(githubRepoConnection).set({ repoVisibility: 'public' }).where(eq(githubRepoConnection.id, mine.id))
+    await updateConnection(proj(), fx.ownerId, mine.id, { confirmPrivate: true })
+    const [publicRow] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, mine.id))
+    expect(publicRow.contentSharedAt).toBeNull()
+    await db.update(githubRepoConnection).set({ repoVisibility: 'private' }).where(eq(githubRepoConnection.id, mine.id))
     await expect(updateConnection(proj(), fx.ownerId, mine.id, { confirmPrivate: true })).resolves.toMatchObject({
       contentShared: true,
     })

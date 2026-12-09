@@ -90,6 +90,8 @@ export interface FakeRepository {
   id: number
   full_name: string
   private?: boolean
+  /** Defaults to `private` or `public` from `private`; `internal` repositories are private too. */
+  visibility?: 'public' | 'private' | 'internal'
 }
 
 /** An issue in the fake GitHub API (Stage 07B specs read and change these directly). */
@@ -295,8 +297,8 @@ export async function startFakeGithubApi(
       // GitHub always says whether a repository is private; a fake one without `private` is public.
       const all = (repositories[installationId] ?? []).map((repo) => ({
         ...repo,
-        private: Boolean(repo.private),
-        visibility: repo.private ? 'private' : 'public',
+        private: Boolean(repo.private) || repo.visibility === 'internal',
+        visibility: repo.visibility ?? (repo.private ? 'private' : 'public'),
       }))
       const page = Number(url.searchParams.get('page') || 1)
       const perPage = Number(url.searchParams.get('per_page') || 30)

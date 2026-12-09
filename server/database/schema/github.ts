@@ -348,7 +348,7 @@ export type TaskGithubCommentRow = typeof taskGithubComment.$inferSelect
 
 /**
  * Work for GitHub, done outside the request or delivery that caused it (a Postgres outbox, like
- * `support_outbound_delivery`). Stage 07A only enqueues `comments_read` (an imported issue's existing comments); the
+ * `support_outbound_delivery`). Stage 07A enqueues only reads (`comments_read`, `issue_read`, `repo_read`); the
  * worker and the other kinds arrive with Stage 07B. One pending row per kind, task, feedback post and comment: a burst
  * of changes is one op, and the worker works from the state at send time, never from a queued payload.
  */

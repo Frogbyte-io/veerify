@@ -76,13 +76,34 @@ jobs:
 
       - run: yarn install --frozen-lockfile
 
+      # Only the E2E job serves this build (it is never deployed), so it carries the test-only rate-limit bypass;
+      # see lib/e2e-auth-rate-limit.ts.
       - run: yarn build
+        env:
+          E2E_AUTH_RATE_LIMIT_BYPASS_BUILD: '1'
+
+      # The E2E job (push only) serves this build instead of building again.
+      # Tarred so permissions and symlinks survive, and because .output is a hidden path.
+      - name: Pack build output
+        if: github.event_name == 'push'
+        run: tar -cf build-output.tar .output
+
+      - name: Upload build output
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: build-output.tar
+          if-no-files-found: error
+          retention-days: 1
 
   e2e:
     name: E2E (Playwright)
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    needs: build
+    # Pinned: ubuntu-latest is 26.04, where Playwright 1.58 cannot install chromium.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-alpine
@@ -108,12 +129,19 @@ jobs:
       PGDATABASE: veerifydb
       BETTER_AUTH_URL: http://localhost:4173
       UPLOAD_TOKEN_SECRET: playwright-e2e-upload-secret
+      # The prebuilt server reads runtime config from NUXT_* variables, not build-time env.
+      NUXT_UPLOAD_TOKEN_SECRET: playwright-e2e-upload-secret
+      # Serve the Build job's output with `yarn preview` instead of building again.
+      PLAYWRIGHT_PREBUILT: '1'
       # The OAuth test only validates the generated GitHub authorization URL;
       # these placeholder credentials keep the provider enabled without using
       # a real GitHub application or secret in CI.
       GITHUB_CLIENT_ID: playwright-e2e-github-client
       GITHUB_CLIENT_SECRET: playwright-e2e-github-secret
       PLAYWRIGHT_SKIP_IS_FAILURE: '1'
+      # Test-only: turns off Better-Auth's sign-in rate limit (every spec signs in from 127.0.0.1). Honoured only
+      # with a loopback http BETTER_AUTH_URL and CI set; see lib/e2e-auth-rate-limit.ts.
+      E2E_DISABLE_AUTH_RATE_LIMIT: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -123,6 +151,14 @@ jobs:
           cache: yarn
 
       - run: yarn install --frozen-lockfile
+
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: build-output
+
+      - name: Unpack build output
+        run: tar -xf build-output.tar && rm build-output.tar
 
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium

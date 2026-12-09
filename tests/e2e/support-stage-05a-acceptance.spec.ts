@@ -1,17 +1,10 @@
-import { withThreadDetails } from './helpers/support-details'
 import { enableProjectSupport } from './helpers/support-project'
 import { expect, test } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { asc, eq, inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { db } from './helpers/db'
 import { ensureVerifiedSendingDomain } from './helpers/sending-domains'
-import {
-  contact,
-  conversation,
-  conversationMessage,
-  supportInbox,
-  supportInboxMember,
-} from '../../server/database/schema/support'
+import { contact, conversation, supportInbox, supportInboxMember } from '../../server/database/schema/support'
 import { loginViaProgrammaticPage, signInAndGetSessionCookie, withAuthHeaders } from './helpers/auth'
 
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
@@ -33,125 +26,6 @@ async function activeProjectAndUser(request: Parameters<typeof signInAndGetSessi
 }
 
 test.describe.serial('Stage 05A acceptance workflows', () => {
-  test('a reply claims an unassigned conversation while an internal note leaves it unassigned', async ({
-    page,
-    request,
-  }) => {
-    const { projectId, userId } = await activeProjectAndUser(request)
-    await ensureVerifiedSendingDomain(projectId)
-    const suffix = randomUUID().slice(0, 8)
-    const inboxId = `stage-05a-claim-inbox-${suffix}`
-    const membershipId = `stage-05a-claim-member-${suffix}`
-    const contactId = `stage-05a-claim-contact-${suffix}`
-    const conversationId = `stage-05a-claim-conversation-${suffix}`
-    const now = new Date()
-
-    try {
-      await db.insert(supportInbox).values({
-        id: inboxId,
-        projectId,
-        name: `Stage 05A claim ${suffix}`,
-        slug: `stage-05a-claim-${suffix}`,
-        emailAddress: `stage-05a-claim-${suffix}@example.com`,
-        fromName: 'Stage 05A E2E',
-        createdAt: now,
-        updatedAt: now,
-      })
-      await db.insert(supportInboxMember).values({
-        id: membershipId,
-        inboxId,
-        userId,
-        role: 'agent',
-        createdAt: now,
-      })
-      await db.insert(contact).values({
-        id: contactId,
-        projectId,
-        name: `Stage 05A customer ${suffix}`,
-        email: `stage-05a-customer-${suffix}@example.com`,
-        createdAt: now,
-        updatedAt: now,
-      })
-      await db.insert(conversation).values({
-        id: conversationId,
-        inboxId,
-        projectId,
-        contactId,
-        displayId: 880000 + (Number.parseInt(suffix, 16) % 10000),
-        subject: `Stage 05A claim ${suffix}`,
-        status: 'open',
-        assigneeUserId: null,
-        lastActivityAt: now,
-        lastCustomerReplyAt: now,
-        createdAt: now,
-        updatedAt: now,
-      })
-
-      await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
-      await page.goto(`/inbox?inboxId=${inboxId}&view=all&conversationId=${conversationId}`, {
-        waitUntil: 'domcontentloaded',
-      })
-
-      const expectAssignee = (value: string) =>
-        withThreadDetails(page, async (details) => {
-          await expect(details.getByTestId('support-thread-assignee')).toHaveValue(value)
-        })
-      const composer = page.getByTestId('support-composer-input')
-      await expectAssignee('')
-
-      await page.getByTestId('support-composer-mode-note').click()
-      await composer.fill('A private note must not claim this ticket.')
-      const noteResponse = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'POST' &&
-          response.url().endsWith(`/api/support/conversations/${conversationId}/messages`)
-      )
-      await page.getByTestId('support-composer-submit').click()
-      expect((await noteResponse).ok()).toBeTruthy()
-      await expectAssignee('')
-
-      const [afterNote] = await db
-        .select({ assigneeUserId: conversation.assigneeUserId })
-        .from(conversation)
-        .where(eq(conversation.id, conversationId))
-      expect(afterNote?.assigneeUserId).toBeNull()
-      const afterNoteMessages = await db
-        .select({ kind: conversationMessage.kind })
-        .from(conversationMessage)
-        .where(eq(conversationMessage.conversationId, conversationId))
-        .orderBy(asc(conversationMessage.createdAt))
-      expect(afterNoteMessages.map(({ kind }) => kind)).toEqual(['note'])
-
-      await page.getByTestId('support-composer-mode-reply').click()
-      await composer.fill('A public reply claims this ticket for the replying agent.')
-      const replyResponse = page.waitForResponse(
-        (response) =>
-          response.request().method() === 'POST' &&
-          response.url().endsWith(`/api/support/conversations/${conversationId}/messages`)
-      )
-      await page.getByTestId('support-composer-submit').click()
-      expect((await replyResponse).ok()).toBeTruthy()
-      await expectAssignee(userId)
-
-      const [persisted] = await db
-        .select({ assigneeUserId: conversation.assigneeUserId })
-        .from(conversation)
-        .where(eq(conversation.id, conversationId))
-      expect(persisted?.assigneeUserId).toBe(userId)
-      const afterReplyMessages = await db
-        .select({ kind: conversationMessage.kind })
-        .from(conversationMessage)
-        .where(eq(conversationMessage.conversationId, conversationId))
-        .orderBy(asc(conversationMessage.createdAt))
-      expect(afterReplyMessages.map(({ kind }) => kind)).toEqual(['note', 'outgoing', 'activity'])
-    } finally {
-      await db.delete(conversation).where(eq(conversation.id, conversationId))
-      await db.delete(contact).where(eq(contact.id, contactId))
-      await db.delete(supportInboxMember).where(eq(supportInboxMember.id, membershipId))
-      await db.delete(supportInbox).where(eq(supportInbox.id, inboxId))
-    }
-  })
-
   test('restores reply and internal-note drafts independently for the same conversation', async ({ page, request }) => {
     const { projectId, userId } = await activeProjectAndUser(request)
     await ensureVerifiedSendingDomain(projectId)

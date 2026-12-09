@@ -99,7 +99,10 @@ export function mergeIssue(
   }
   const assignees = mergeAssignees(local.assignees, remote.assignees, base.assignees, isMappable)
   if (assignees.applyLocal) result.applyLocal.assignees = assignees.merged
-  if (assignees.push) result.push.assignees = assignees.merged
+  // The push writes the issue's whole list: GitHub-only assignees stay on it.
+  if (assignees.push) {
+    result.push.assignees = sortedIds([...assignees.merged, ...remote.assignees.filter((id) => !isMappable(id))])
+  }
   result.snapshot.assignees = assignees.snapshot
   return result
 }

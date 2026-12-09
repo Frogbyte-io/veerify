@@ -9,9 +9,10 @@ import {
   githubInstallation,
   githubRepoConnection,
   githubWebhookDelivery,
+  taskGithubComment,
   taskGithubIssue,
 } from '../../server/database/schema/github'
-import { taskFeedbackLink } from '../../server/database/schema/tasks'
+import { taskComment, taskFeedbackLink } from '../../server/database/schema/tasks'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { taskFixture } from './task-fixtures'
 
@@ -35,7 +36,8 @@ describe('GitHub deliveries with one pooled connection (real Postgres)', () => {
     deliveries.push(deliveryId)
     let timer: ReturnType<typeof setTimeout> | undefined
     const stuck = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('the delivery waited for a second pool connection')), 15_000)
+      // Shorter than the test timeout, so a hang reports this message.
+      timer = setTimeout(() => reject(new Error('the delivery waited for a second pool connection')), 5_000)
     })
     try {
       return await Promise.race([
@@ -133,5 +135,11 @@ describe('GitHub deliveries with one pooled connection (real Postgres)', () => {
         sender: member,
       })
     ).resolves.toBe('processed')
+    const [synced] = await db
+      .select({ taskId: taskComment.taskId, body: taskComment.body })
+      .from(taskGithubComment)
+      .innerJoin(taskComment, eq(taskComment.id, taskGithubComment.taskCommentId))
+      .where(eq(taskGithubComment.githubCommentId, base + 20))
+    expect(synced).toMatchObject({ taskId: link.taskId, body: 'Done, thanks @pool-member' })
   })
 })

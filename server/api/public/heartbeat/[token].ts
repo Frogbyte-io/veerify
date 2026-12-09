@@ -40,7 +40,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { statusMonitor } from '~/server/database/schema/status'
 import { getRateLimitStore } from '~/server/services/rate-limit'
-import { getClientIp } from '~/server/utils/rate-limit'
+import { getClientIp } from '~/server/utils/client-ip'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 
 const PINGS_PER_MINUTE = 30

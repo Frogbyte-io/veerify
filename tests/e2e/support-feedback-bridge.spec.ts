@@ -152,6 +152,8 @@ test('converts a support conversation and keeps ticket content private on the pu
     )
     await page.getByTestId('support-feedback-submit').click()
     expect((await createResponse).ok()).toBeTruthy()
+    // Let the dialog finish closing: opening the details slide-over while it animates out dismisses the slide-over.
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect((await openThreadDetails(page)).getByTestId('support-thread-linked-feedback')).toBeVisible()
 
     const linkedResponse = await request.get(`/api/support/conversations/${conversationId}`, { headers })
@@ -220,7 +222,9 @@ test('converts a support conversation and keeps ticket content private on the pu
         .set({ settings: sql`${project.settings} - 'roadmapEnabled'` })
         .where(eq(project.id, active.id))
     }
+    // By product too: the feedback may exist even when the test failed before reading its id.
     if (feedbackId) await db.delete(feedback).where(eq(feedback.id, feedbackId))
+    await db.delete(feedback).where(eq(feedback.productId, secondProductId))
     if (conversationId) await db.delete(conversation).where(eq(conversation.id, conversationId))
     await db.delete(contact).where(eq(contact.id, contactId))
     await db.delete(supportInboxMember).where(eq(supportInboxMember.id, inboxMemberId))

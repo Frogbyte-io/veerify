@@ -1,3 +1,4 @@
+import { createConsola } from 'consola'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
@@ -18,6 +19,8 @@ import { GithubApiError, githubRequest } from './http'
 import { connectionSharesContent, stricterVisibility, visibilityOf, type RepoVisibility } from './sharing'
 import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
 import { installationToken } from './tokens'
+
+const logger = createConsola().withTag('veerify').withTag('github')
 
 /**
  * Repository connections per project (Stage 06B; decisions in the Stage 06 plan). The client only ever names a GitHub
@@ -48,6 +51,8 @@ async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
     return await call()
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
+    // Status plus the request route with ids replaced; no tokens, bodies or installation ids.
+    logger.warn('GitHub request failed', { status: error.status, route: error.message.replace(/\d+/g, ':id') })
     fail(502, ErrorCode.GITHUB_UNAVAILABLE, 'GitHub could not be reached. Please try again.')
   }
 }
@@ -420,8 +425,9 @@ export async function updateConnection(
         ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
         ...(changes.isDefault ? { isDefault: true } : {}),
         ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
-        // Confirming again keeps the first confirmation.
-        ...(changes.confirmPrivate && !connection.contentSharedAt
+        // Confirming again keeps the first confirmation. A public repository needs none, and none is stored for it: a
+        // repository made private later still needs an admin to confirm.
+        ...(changes.confirmPrivate && !connection.contentSharedAt && connection.repoVisibility !== 'public'
           ? { contentSharedAt: now, contentSharedByUserId: userId }
           : {}),
         updatedAt: now,

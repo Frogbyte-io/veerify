@@ -18,7 +18,7 @@ import {
   startNextOccurrence,
 } from '~/server/services/tasks/tasks'
 import { lockGithubIssues } from './issue-lock'
-import { fromGithubMarkdown, githubMentionLogins } from './mapping'
+import { escapeMentionTokens, fromGithubMarkdown, githubMentionLogins } from './mapping'
 import { enqueueSyncOp } from './outbox'
 import { projectUsersByLogin } from './people'
 import { lockWorkspaceRepositories } from './repo-lock'
@@ -69,8 +69,10 @@ function snapshotFor(field: keyof ConflictResolutions, github: unknown): Partial
  * let anyone there mention any user).
  */
 async function veerifyMarkdown(tx: Tx, projectId: string, githubText: string, typed = false): Promise<string> {
-  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(githubText))
-  return fromGithubMarkdown(githubText, (login) => users.get(login) ?? null, { keepMentions: typed })
+  // Text from GitHub: a Veerify mention token in it stays text, as on import.
+  const text = typed ? githubText : escapeMentionTokens(githubText)
+  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(text))
+  return fromGithubMarkdown(text, (login) => users.get(login) ?? null, { keepMentions: typed })
 }
 
 /**

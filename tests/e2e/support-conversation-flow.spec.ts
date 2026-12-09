@@ -194,6 +194,9 @@ test.describe.serial('support conversation flow', () => {
       expect((await noteResponse).ok()).toBeTruthy()
       await expect(page.getByTestId('support-thread-claim')).toBeVisible()
       await expect(page.getByText('Third report of this today — possible regression.')).toBeVisible()
+      await withThreadDetails(page, async (details) => {
+        await expect(details.getByTestId('support-thread-assignee')).toHaveValue('')
+      })
 
       const afterNoteResponse = await request.get(`/api/support/conversations/${conversationId}`, { headers })
       expect(afterNoteResponse.ok()).toBeTruthy()

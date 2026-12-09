@@ -50,10 +50,17 @@ test.describe('dashboard overview', () => {
     await ensureProjectContext(page.request)
     const active = await getActiveProjectViaApi(page.request)
     await setActiveProject(page.request, active.id)
+    const hydrationErrors: string[] = []
+    page.on('console', (message) => {
+      if (message.type() === 'error' && /hydration/i.test(message.text())) hydrationErrors.push(message.text())
+    })
 
+    // A full page load hydrates the server-rendered skeleton; the overview must replace it cleanly.
     await page.goto('/dashboard')
     const overview = page.getByTestId('dashboard-overview')
     await expect(overview.getByRole('heading', { name: 'Needs you' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('dashboard-loading')).toHaveCount(0)
+    expect(hydrationErrors).toEqual([])
     await expect(overview.getByRole('heading', { name: 'Last 7 days' })).toBeVisible()
     await expect(overview.getByText('New feedback posts')).toBeVisible()
     await expect(overview.getByText('Votes', { exact: true })).toBeVisible()

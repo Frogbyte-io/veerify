@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { parseMentions } from '~/lib/task-mentions'
 
 import {
+  escapeMentionTokens,
   fromGithubMarkdown,
   githubMentionLogins,
   issueToFields,
@@ -123,6 +125,44 @@ describe('mentions', () => {
     const text = 'mail me@mara-gh.dev, see org/@mara-gh, `@mara-gh` and\n```\n@mara-gh\n```'
     expect(fromGithubMarkdown(text, userOf)).toBe(text)
     expect(githubMentionLogins(`${text} @Mara-gh @x`)).toEqual(['mara-gh', 'x'])
+  })
+
+  it('leaves tilde-fenced code alone too', () => {
+    const text = 'before\n~~~\n@mara-gh\n~~~\nafter @mara-gh'
+    expect(fromGithubMarkdown(text, userOf)).toBe('before\n~~~\n@mara-gh\n~~~\nafter @[Mara](user:user-mara)')
+    expect(githubMentionLogins('~~~\n@x\n~~~')).toEqual([])
+    // Tildes inside a line are prose, not a fence.
+    expect(fromGithubMarkdown('The token ~~~ is literal. Ping @mara-gh.', userOf)).toBe(
+      'The token ~~~ is literal. Ping @[Mara](user:user-mara).'
+    )
+  })
+
+  it('keeps a mention token typed on GitHub as text, and writes it back as typed', () => {
+    const typed = 'see @[Mara](user:someone-else) and @mara-gh'
+    const stored = fromGithubMarkdown(escapeMentionTokens(typed), userOf)
+    expect(stored).toBe('see @\\[Mara](user:someone-else) and @[Mara](user:user-mara)')
+    expect(parseMentions(stored).map((mention) => mention.id)).toEqual(['user-mara'])
+    expect(toGithubMarkdown(stored, loginOf)).toBe(typed)
+    // A token GitHub text escaped already round trips too.
+    const escaped = 'see @\\[Mara](user:x)'
+    expect(toGithubMarkdown(fromGithubMarkdown(escapeMentionTokens(escaped), userOf), loginOf)).toBe(escaped)
+  })
+
+  it('leaves tilde fences in block quotes alone', () => {
+    const text = '> ~~~text\n> @mara-gh\n> ~~~\nafter @mara-gh'
+    expect(fromGithubMarkdown(text, userOf)).toBe('> ~~~text\n> @mara-gh\n> ~~~\nafter @[Mara](user:user-mara)')
+    // An unclosed quoted fence ends with its quote.
+    expect(fromGithubMarkdown('> ~~~\n> @mara-gh\n\nPing @mara-gh', userOf)).toBe(
+      '> ~~~\n> @mara-gh\n\nPing @[Mara](user:user-mara)'
+    )
+    // A quoted fence line doesn't close an unquoted fence.
+    expect(fromGithubMarkdown('~~~\n> ~~~\n@mara-gh\n~~~\nPing @mara-gh', userOf)).toBe(
+      '~~~\n> ~~~\n@mara-gh\n~~~\nPing @[Mara](user:user-mara)'
+    )
+    // Indentation before `>` keeps the line in the quote.
+    expect(fromGithubMarkdown('> ~~~\n > @mara-gh\n > ~~~\n> Ping @mara-gh', userOf)).toBe(
+      '> ~~~\n > @mara-gh\n > ~~~\n> Ping @[Mara](user:user-mara)'
+    )
   })
 
   it('round trips: a member mention comes back as the same text, a plain name compares equal', () => {

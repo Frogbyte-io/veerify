@@ -18,7 +18,7 @@ integration moves onto the App and is then removed.
   - `issues` and `issue_comment` webhooks → tasks and comments: auto-import, field updates, comments, deleted and
     transferred issues, repository renames and transfers between installations;
   - GitHub state on the task DTO, card badges (conflict, unassigned, broken, not syncing), the issue link on the task
-    page; the auto-import question in the connect flow and the one-time banner for existing connections;
+    page; the per-connection auto-import switch (off when connecting; see the 2026-12-08 revision below);
     `taskHasGithubLink` made real; delivery pruning.
 - **07B — outbound sync and conflicts** (`agent/TASKS-07B-push`, stacked on 07A):
   - `github_sync_op` (a Postgres outbox) and its worker: field pushes, comment create / edit / delete, close on
@@ -85,12 +85,13 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   text last agreed), `remote_updated_at`, `pending_nonce` (07B), timestamps.
 - **`task.conflict`** (jsonb, null when clean): `{ fields: { [field]: { veerify, github, detectedAt } } }` for
   `title`, `description`, `assignees`, `type`, `priority`, `open`.
-- **`github_repo_connection.auto_import`** (bool, **nullable, no default**; decided 2026-12-08): `null` means the admin
-  has not chosen yet and counts as off. The connect flow asks explicitly ("Import issues assigned to project members
-  automatically?" Yes / No, nothing preselected) and the connect route requires `autoImport` (zod, 400 without it).
-  Existing 06B connections stay `null` and get a one-time banner in Tasks settings → repositories, for project admins
-  ("Choose whether issues from acme/web are imported automatically", Yes / No per connection) until each is set; it can
-  be changed later with the same control. Members see the choice read-only.
+- **`github_repo_connection.auto_import`** (bool, **nullable, no default**; decided 2026-12-08): `null` means no answer
+  and counts as off. The connect route requires `autoImport` (zod, 400 without it). **Revised 2026-12-08 (user feedback
+  on #160):** the connect dialog no longer asks; Tasks settings connects with `autoImport: false`, and project admins
+  turn it on per repository afterwards (the Yes / No switch on each repository row in Tasks settings → repositories).
+  Existing 06B connections stay `null` and show as off with no auto-import banner; they may still need the separate
+  sharing confirmation. Members see the choice read-only. Per-repository settings (sync direction, new-issue import,
+  Import issues) move into a settings modal in 07C.
 - **Default per installation + repository: not in 07A.** 06B (#146) makes the default unique per
   `(installation_row_id, repo_id)`, and `resolveIssueProject(installationId, repoId, labels)` routes only among the
   delivering installation's connections. 07A builds on both unchanged.
@@ -99,12 +100,18 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   `repo_full_name`, `issue_number`, `issue_id`, `issue_node_id` (unique), `state` (`pending_create` | `linked` |
   `broken`), `issue_open`, `issue_state_reason`, `remote_updated_at`, timestamps. Unique `(repo_id, issue_number)`.
   It syncs only the issue's open / closed state back to the feedback; title and body are not synced afterwards.
-- **`github_sync_op`** (table in 07A, which only queues `comments_read`; worker and other kinds in 07B; the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
+- **`github_sync_op`** (table in 07A, which queues only reads: `comments_read`, `issue_read` and `repo_read`; worker and the other kinds in 07B; the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
   (`issue_create`, `issue_push`, `issue_close`, `comment_push`, `comment_delete`, `issue_read`, `comments_read`,
-  `feedback_issue`), `task_id?`, `feedback_id?` (for `feedback_issue`, which has no task), `task_comment_id?`, `github_comment_id?` (for deletes after the comment row is gone),
+  `feedback_issue`, `repo_read`), `task_id?`, `feedback_id?` (for `feedback_issue`, which has no task), `task_comment_id?`,
+  `connection_id?` (for `repo_read`: the connection whose repository visibility is read again), `github_comment_id?` (for deletes after the comment row is gone),
   `actor_user_id?`, `not_before`, `attempts`, `last_error` (our message, never GitHub's body), `locked_until`,
-  timestamps. Partial unique `(kind, task_id, coalesce(task_comment_id, ''))` while pending, so a burst of edits is one
+  timestamps. Unique `(kind, task_id, feedback_id, task_comment_id, connection_id)` (nulls as `''`) while pending, so a burst of edits is one
   row: the worker pushes whatever differs **at send time**, never a queued payload.
+- Added by the review rounds below (listed here so the schema is in one place): `task_github_issue.remote_state`
+  (jsonb, the issue content last applied, S6) and `task_github_issue.github_assignees` (jsonb, the issue's assignees as
+  last seen, for GitHub-only assignees); **`github_issue_marker`** (`kind`: `issue_closed` | `issue_deleted` |
+  `comment_deleted` | `issue_transferred`, `repo_id`, `issue_number`, `issue_node_id`, `github_comment_id?`,
+  `remote_at`, `source_link_id?` (cascade: a transfer's reservation lasts as long as that link), `created_at`).
 - Migrations only via `yarn db:generate` (07A starts at `0094`, after 06C's `0093`).
 
 ### Field mapping (`server/services/github/mapping.ts`, pure)
@@ -115,7 +122,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 | description             | `body`                                            | `toGithubMarkdown` / `fromGithubMarkdown` (mentions below); `null` body = `''`                                                                                                                                                                          |
 | status Done / not Done  | `state` closed / open                             | closed (any `state_reason`: completed, not_planned, duplicate) → Done; reopened → Todo; leaving Done reopens; Done closes with `state_reason: completed`. Backlog / Todo / In progress / Review are local only.                                         |
 | type                    | one `type:bug` / `type:story` / `type:task` label | exactly one known `type:*` label sets it; none or several → unchanged. Push removes our other `type:*` labels and adds the one; creates the label if missing.                                                                                           |
-| priority                | `priority:low` … `priority:urgent`                | same rule; `none` = no `priority:*` label                                                                                                                                                                                                               |
+| priority                | `priority:low` … `priority:urgent`                | exactly one known `priority:*` label sets it; none → `none`; several → unchanged                                                                                                                                                                        |
 | assignees               | `assignees`                                       | by **numeric GitHub id** ↔ `account.accountId` (`providerId = 'github'`) of a user who can open the project. GitHub assignees who are not such users are kept on GitHub (push adds / removes only the difference) and shown read-only on the task page. |
 | other labels, milestone | —                                                 | not mirrored; labels are kept on GitHub untouched and used for routing                                                                                                                                                                                  |
 | comments                | issue comments                                    | non-internal only; below                                                                                                                                                                                                                                |
@@ -166,8 +173,10 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Ordering:** per issue, an advisory transaction lock on `('github-issue', repo_id, issue_number)` serializes
   deliveries, pushes' write-back and the reconcile. Every `issues` action carries the full issue, so it is applied as
   "the issue is now this" (`applyIssueState`), and skipped when `issue.updated_at < remote_updated_at` (an older
-  delivery that came late). Equal timestamps apply (idempotent). Comments do the same with `comment.updated_at`.
-  Lock order everywhere: delivery row → issue lock → task space lock (`lockTaskSpaces`).
+  delivery that came late). Equal timestamps: the same content is a no-op, other content applies only when its
+  `changes.*.from` matches what was applied, else a read is queued (S6; comments also queue a read when it applies). Comments do the same with `comment.updated_at`.
+  Lock order everywhere (final, Round 5): workspace repository locks (`repo-lock.ts`) → installation and connection
+  rows → issue locks → task space lock (`lockTaskSpaces`). A delivery writes its delivery row before all of them.
 - **Linked issue** (any action but `deleted` / `transferred`): merge and apply; activity recorded with
   `data.source = 'github'` and the sender's login (actor = the mapped user or null); `publishTasksChanged`; follower
   notifications as for local edits. Labels never move a linked task to another project.
@@ -301,8 +310,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   (`off` | `task_and_issue` | `issue_only`), `feedback_issue_connection_id` (a connection of this project; set null when
   it goes, which turns auto-create off with a warning in settings) and `feedback_auto_create` (bool). Shown in
   **Feedback settings → GitHub** (the existing tab, rebuilt on the App; project admins), which picks among the
-  project's repository connections or connects one through the 06B service (asking the auto-import question like
-  Tasks settings). "Task + GitHub issue" needs Tasks on (the option is disabled with a note otherwise); "GitHub issue
+  project's repository connections or connects one through the 06B service (auto-import off, like Tasks settings). "Task + GitHub issue" needs Tasks on (the option is disabled with a note otherwise); "GitHub issue
   only" works with Tasks off: 06B's connect check accepts a Tasks-off project for this, and routing still skips
   Tasks-off projects, so no task is ever imported there.
 - **Manual action on a feedback post:** "Create task + issue" (design) in `task_and_issue` mode, "Create GitHub issue"
@@ -343,7 +351,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   1. find `owner/repo` among the repositories of the project's workspace installations (`GET /installation/repositories`,
      like 06B; installation token);
   2. connect it to the project if not connected (06B service; first connection becomes default; `auto_import` stays
-     `null`, so the banner asks the admin), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
+     `null`, which counts as off), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
      2026-12-08), `feedback_issue_connection_id`, `feedback_auto_create = auto_create_issues`. `auto_sync_status` is
      not carried over: closing always completes linked feedback now;
   3. for every old `github_issue_link`: resolve the issue (GraphQL by repository + number, batches of 25) and write a
@@ -373,7 +381,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Feedback completed on a GitHub close ships in 07A** for posts linked to the task (`task_feedback_link`): the
   inbound handler already sees the task closed from GitHub (`completeFeedbackForGithubClose`, after commit, never
   throws). 07C adds the `feedback_github_issue` side.
-- **`github_sync_op` is created in 07A** (all planned columns), since 07A queues `comments_read`.
+- **`github_sync_op` is created in 07A** (all planned columns), since 07A queues reads (`comments_read`, `issue_read`, `repo_read`).
 - **Notifications (user decision):** `task_imported` and `task_sync_conflict` have their own preference, "GitHub sync"
   (`githubSync`, default on, Settings → Notifications → Tasks).
 - **Assignees never conflict:** merged per person against one base, an add and a remove of the same person cannot
@@ -793,8 +801,8 @@ To fix in 07B (where the reconcile can also repair what was left behind); 07A sh
 5. **Type — decided: `type:*` labels** in v1, not GitHub's native issue types.
 6. **Feedback status when an issue is auto-created — decided:** `open` → `in_progress` once the issue exists.
 7. **The old status label added on close — decided: dropped.**
-8. **`auto_import` — decided: a per-connection setting chosen explicitly** when a repository is connected (no silent
-   default); existing 06B connections get a one-time banner to choose.
+8. **`auto_import` — decided: a per-connection setting.** Revised 2026-12-08 (user feedback): off when connecting,
+   turned on per repository in Tasks settings; existing 06B connections (`null`) count as off, no banner.
 9. **When 07D merges — decided:** when the production legacy report is empty, or the user accepts the rows it lists.
 
 ## Global Constraints
@@ -891,8 +899,8 @@ To fix in 07B (where the reconcile can also repair what was left behind); 07A sh
 
 **Files:** `server/services/tasks/tasks.ts` (`TaskDto.github`: repo, number, URL, state, `syncState`, badges, GitHub-only
 assignees), `components/tasks/TaskCard.vue`, `pages/tasks/[key].vue` (issue link and sync state section),
-`components/tasks/TaskGithubRepos.vue` (the auto-import question in the connect dialog, the one-time banner for
-connections still `null`, the per-connection control), `server/api/tasks/projects/[projectId]/github/connections/index.post.ts`
+`components/tasks/TaskGithubRepos.vue` (the per-connection auto-import control; connections start off and `null` shows
+as off), `server/api/tasks/projects/[projectId]/github/connections/index.post.ts`
 (`autoImport` required) and `[connectionId].patch.ts` (`autoImport`), `server/services/scheduler/tasks/github-deliveries-prune.ts`;
 tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-repos.test.ts` (extended),
 `tests/e2e/tasks-github-sync.spec.ts`.
@@ -901,9 +909,9 @@ tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-rep
       the connections list returns `autoImport: null` for unanswered ones.
 - [ ] Playwright (fake GitHub + signed webhooks): an issue opened and assigned to the signed-in member appears on the
       board with its issue number; closing it on GitHub moves the card to Done; a deleted issue shows "Issue deleted";
-      the task page links to the issue; a paused link shows "Not syncing"; connecting a repository cannot be submitted
-      until Yes or No is picked for auto-import; a seeded 06B connection shows the banner to an admin, answering it
-      hides the banner and an issue is imported (Yes) or not (No); a member sees the choice read-only and no banner.
+      the task page links to the issue; a paused link shows "Not syncing"; connecting a repository asks nothing about
+      auto-import and starts it off; turning it on per repository imports assigned issues; a seeded 06B connection
+      (`null`) shows as off with no banner and imports nothing; a member sees the choice read-only.
 - [ ] Gates: `yarn typecheck`, `yarn lint`, `yarn format:check`, `yarn openapi:check`, `yarn harness:docs`, unit,
       GitHub and tasks integration tests, `tests/e2e/tasks-github*.spec.ts` and `tests/e2e/tasks.spec.ts` with
       `--workers=2`.

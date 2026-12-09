@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { eq } from 'drizzle-orm'
+import { statusMonitor } from '../../server/database/schema/status'
 import { loginViaProgrammaticPage } from './helpers/auth'
+import { db } from './helpers/db'
 import { deleteProjectViaApi } from './helpers/projects'
 
 /**
@@ -119,8 +122,6 @@ test('an admin adds a heartbeat monitor that goes up after a ping', async ({ pag
 })
 
 test('a down monitor shows an open incident that members can acknowledge', async ({ page }) => {
-  // Waits out a one-minute heartbeat interval, longer than the default per-test timeout.
-  test.setTimeout(150_000)
   await login(page)
   // A heartbeat that never pings, with no grace: once its interval passes, one check confirms the outage.
   const created = await page.request.post(`/api/status/projects/${projectId}/monitors`, {
@@ -128,8 +129,19 @@ test('a down monitor shows an open incident that members can acknowledge', async
   })
   expect(created.status()).toBe(201)
   const monitorId = (await created.json()).data.id as string
-  // Not overdue until the interval has passed.
-  await page.waitForTimeout(61_000)
+  // Not overdue until the interval has passed: instead of waiting a real minute, move the stored
+  // creation time back by just over the interval (60s, no grace). First check the API stored "now",
+  // so a future-dated createdAt or extra grace in the check would still fail this test.
+  // (The overdue arithmetic itself is unit-tested in tests/status-evaluate.test.ts.)
+  const [stored] = await db
+    .select({ createdAt: statusMonitor.createdAt })
+    .from(statusMonitor)
+    .where(eq(statusMonitor.id, monitorId))
+  expect(Math.abs(Date.now() - stored!.createdAt.getTime())).toBeLessThan(15_000)
+  await db
+    .update(statusMonitor)
+    .set({ createdAt: new Date(stored!.createdAt.getTime() - 61_000) })
+    .where(eq(statusMonitor.id, monitorId))
   const check = await page.request.post(`/api/status/projects/${projectId}/monitors/${monitorId}/check`)
   expect(check.ok(), await check.text()).toBeTruthy()
   expect((await check.json()).data.monitor.status).toBe('down')
