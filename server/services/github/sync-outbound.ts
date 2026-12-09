@@ -67,6 +67,7 @@ import {
   withAttemptMarker,
   writtenByAttempt,
 } from './attempts'
+import { announceAfter, feedbackInProgressForTask, type FeedbackChange } from './feedback-issue-sync'
 import { applyAsInstallation } from './sync-apply'
 import {
   applyCommentEvent,
@@ -940,6 +941,8 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     })
   })
   if (!answer) return DONE
+  let feedbackChanges: FeedbackChange[] = []
+  const announcements: (() => Promise<void>)[] = []
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
     await lockGithubIssues(tx, [{ repoId: link.repoId, number: answer.number }])
@@ -980,7 +983,11 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     // In the same transaction: whatever differs now (a Done task, labels or assignees GitHub dropped, edits made
     // meanwhile, the marker in the body) is pushed next, even if this worker stops right after.
     await enqueueSyncOp(tx, { kind: 'issue_push', taskId: sync.task.id, actorUserId: op.actorUserId })
+    // Feedback filed as "Task + GitHub issue" moves to in progress now that its issue exists (07C2).
+    feedbackChanges = await feedbackInProgressForTask(tx, sync.task.id)
   })
+  announceAfter(announcements, feedbackChanges)
+  for (const announce of announcements) await announce()
   return DONE
 }
 

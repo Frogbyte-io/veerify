@@ -64,6 +64,13 @@ import { createAutomaticFeedbackLink } from '~/server/utils/support-auto-link'
 import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachments'
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
 
+import {
+  feedbackGithubSettingsOf,
+  fileFeedbackOnGithub,
+  type FiledFeedback,
+} from '~/server/services/github/feedback-issues'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
+
 const logger = createLogger('feedback')
 
 const createFeedbackSchema = z.object({
@@ -195,11 +202,13 @@ export default defineEventHandler(async (event) => {
   const now = new Date()
   const feedbackId = crypto.randomUUID()
 
-  const [integration] = await db
-    .select()
-    .from(githubIntegration)
-    .where(eq(githubIntegration.projectId, body.projectId))
-    .limit(1)
+  // Feedback on the GitHub App (Stage 07C2) takes over from the old integration once the project uses it: a post never
+  // creates two issues.
+  const appGithub = await feedbackGithubSettingsOf(proj.id)
+  const [integration] =
+    appGithub.mode === 'off'
+      ? await db.select().from(githubIntegration).where(eq(githubIntegration.projectId, body.projectId)).limit(1)
+      : []
 
   let createdIssue: {
     number: number
@@ -258,6 +267,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  let filedOnGithub: FiledFeedback | null = null
   const transactionResult = await (async () => {
     try {
       return await db.transaction(async (tx) => {
@@ -317,6 +327,26 @@ export default defineEventHandler(async (event) => {
           })
         }
 
+        // Auto-create on the App: written with the post, sent by the worker after commit (never calls GitHub here). A
+        // savepoint keeps a refusal (a repository that cannot take issues now) from failing the post.
+        if (appGithub.mode !== 'off' && appGithub.autoCreate && appGithub.connectionId) {
+          try {
+            await tx.transaction(async (savepoint) => {
+              filedOnGithub = await fileFeedbackOnGithub(savepoint, {
+                project: proj,
+                post: created,
+                actorUserId: session?.user?.id ?? null,
+                settings: appGithub,
+              })
+            })
+          } catch (error) {
+            logger.warn('Feedback was not filed on GitHub', {
+              feedbackId: created.id,
+              errorName: error instanceof Error ? error.name : typeof error,
+            })
+          }
+        }
+
         if (createdIssue && integration) {
           await tx.insert(githubIssueLink).values({
             id: crypto.randomUUID(),
@@ -358,6 +388,7 @@ export default defineEventHandler(async (event) => {
   })()
 
   const { createdFeedback, responseFeedback } = transactionResult
+  if (filedOnGithub) kickSyncOps()
 
   // Send confirmation email if the submitter provided an email address
   const recipientEmail = session?.user ? session.user.email : body.authorEmail

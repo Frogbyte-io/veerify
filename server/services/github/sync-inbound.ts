@@ -74,6 +74,12 @@ import {
   type IssueFields,
 } from './mapping'
 import { attemptMarkerOf, createdAfterAttempt, stripAttemptMarker, writtenByAttempt } from './attempts'
+import {
+  announceAfter,
+  applyFeedbackIssueDelivery,
+  feedbackInProgressForTask,
+  linkFeedbackToImportedTask,
+} from './feedback-issue-sync'
 import { mergeComment, mergeIssue, type MergeResult } from './merge'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
@@ -534,13 +540,16 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
     ...(moved?.issue && moved.repo ? [{ repoId: moved.repo.id, number: moved.issue.number }] : []),
   ])
 
+  // "GitHub issue only" feedback links of this issue (07C2): their echo and their open / closed state.
+  await applyFeedbackIssueDelivery(tx, ctx, issue, repo)
+
   const sender = parseSender(ctx.payload.sender)
   const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
   if (found === 'foreign') return
   let link: TaskGithubIssueRow | null = found
   // The echo of an issue Veerify is creating (07B): its `pending_create` link adopts it instead of an import.
   if (!link && ctx.action !== 'deleted' && ctx.action !== 'transferred') {
-    const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, ctx.action)
+    const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, ctx.action, ctx.after)
     if (adopted === 'held') return
     link = adopted
   }
@@ -584,7 +593,8 @@ export async function adoptPendingCreate(
   installation: Pick<GithubInstallationRow, 'organizationId'>,
   issue: GithubIssuePayload,
   repo: Pick<Repository, 'id' | 'fullName'>,
-  action?: string | null
+  action?: string | null,
+  after?: AfterCommit[]
 ): Promise<TaskGithubIssueRow | 'held' | null> {
   const candidates = await tx
     .select({ link: taskGithubIssue })
@@ -632,6 +642,8 @@ export async function adoptPendingCreate(
     .returning()
   // With the adoption: what GitHub dropped or changed, and the marker in the body, are pushed next.
   if (adopted) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: adopted.taskId })
+  // Feedback filed as "Task + GitHub issue" moves to in progress now that its issue exists (07C2).
+  if (adopted && after) announceAfter(after, await feedbackInProgressForTask(tx, adopted.taskId))
   return adopted ?? null
 }
 
@@ -1344,7 +1356,7 @@ export async function importPickedIssue(
   if (found === 'foreign') return { outcome: 'already_linked', taskId: null }
   if (found) return { outcome: 'already_linked', taskId: found.taskId }
   // An issue Veerify is creating right now (07B) is its task's already.
-  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read')
+  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read', ctx.after)
   if (adopted === 'held') return { outcome: 'already_linked', taskId: null }
   if (adopted) return { outcome: 'already_linked', taskId: adopted.taskId }
   if (issue.state === 'closed') return { outcome: 'closed' }
@@ -1460,6 +1472,14 @@ export async function createTaskFromIssue(
     remoteUpdatedAt: new Date(issue.updated_at),
     remoteState: issueStateOf(issue),
     syncedAt: now,
+  })
+  // Posts filed "GitHub issue only" with this issue (07C2) are linked to its task too.
+  await linkFeedbackToImportedTask(tx, {
+    taskId: row!.id,
+    organizationId: connection.organizationId,
+    issue,
+    repoId: repo.id,
+    creatorId,
   })
   // Its existing comments are read by 07B's worker (no GitHub calls while handling a delivery).
   await tx

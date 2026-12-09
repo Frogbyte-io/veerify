@@ -62,6 +62,7 @@ import { getAnonSession } from '~/server/utils/anonymous-session'
 import { validateQuery } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIssueLink, product, project, vote } from '~/server/database/schema/feedback'
+import { githubIssuesOfFeedback } from '~/server/services/github/feedback-issues'
 import { resolveFeedbackListScope } from '~/server/utils/feedback-access'
 import { redactClientMetadata, stripApiKeyId } from '~/server/utils/feedback-source'
 
@@ -182,6 +183,8 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  // The App's links first (an "issue only" link, else a linked task's issue), then the old integration's (07C2).
+  const appIssues = await githubIssuesOfFeedback(items.map((item) => item.feedback.id))
   const result = items.map((item) => {
     const isMember = memberProjectIds.has(item.feedback.projectId)
     const isOwn = session?.user
@@ -212,13 +215,14 @@ export default defineEventHandler(async (event) => {
       category: item.category,
       project: item.project,
       githubIssue:
-        item.githubIssue?.issueNumber && item.githubIssue.issueUrl
+        appIssues.get(item.feedback.id) ??
+        (item.githubIssue?.issueNumber && item.githubIssue.issueUrl
           ? {
               issueNumber: item.githubIssue.issueNumber,
               issueUrl: item.githubIssue.issueUrl,
               issueState: item.githubIssue.issueState,
             }
-          : null,
+          : null),
       hasVoted: voterVoteMap.has(item.feedback.id),
       voteType: voterVoteMap.get(item.feedback.id) || null,
       isOwn,

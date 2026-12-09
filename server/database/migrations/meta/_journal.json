@@ -715,6 +715,13 @@
       "when": 1796822099628,
       "tag": "0101_chief_mesmero",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1796823300610,
+      "tag": "0102_sour_talon",
+      "breakpoints": true
     }
   ]
 }

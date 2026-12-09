@@ -1,0 +1,626 @@
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { createError } from 'h3'
+import { db } from '~/server/database/drizzle'
+import { member } from '~/server/database/schema/auth'
+import { feedback, project, projectMember } from '~/server/database/schema/feedback'
+import {
+  feedbackGithubIssue,
+  feedbackGithubSettings,
+  githubInstallation,
+  githubRepoConnection,
+  taskGithubIssue,
+  type GithubRepoConnectionRow,
+} from '~/server/database/schema/github'
+import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
+import { writesToGithub } from '~/lib/github-repo-settings'
+import { isModuleEnabled } from '~/lib/modules'
+import { formatTaskKey, positionBetween } from '~/lib/tasks'
+import { resolveProjectRole } from '~/server/utils/project-access'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { recordTaskActivity } from '~/server/services/tasks/activity'
+import { allocateTaskNumber } from '~/server/services/tasks/counter'
+import { addTaskFollowers } from '~/server/services/tasks/followers'
+import { ensureTaskSettings } from '~/server/services/tasks/settings'
+import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
+import { lastPosition } from '~/server/services/tasks/tasks'
+import { installationAuth } from './actor-token'
+import { attemptListingSince, attemptMarkerOf, withAttemptMarker, writtenByAttempt } from './attempts'
+import { readGithubAppConfig, type GithubAppConfig } from './config'
+import { announceAfter, applyFeedbackIssueState, linkFeedbackIssue, type FeedbackChange } from './feedback-issue-sync'
+import { issueStates } from './graphql'
+import { applyAsInstallation } from './sync-apply'
+import { installationToken } from './tokens'
+import { GithubApiError } from './http'
+import { lockGithubIssues } from './issue-lock'
+import { createIssue, getRepository, listIssuesCreatedSince, type CallContext } from './issues-api'
+import type { GithubIssuePayload } from './mapping'
+import { assertLeaseIn, enqueueSyncOp, holdLease, type SyncOpRow } from './outbox'
+import { lockWorkspaceRepositories } from './repo-lock'
+import { connectionSharesContent, deliverySharesContent, visibilityOf } from './sharing'
+import { DONE, deferFor, GITHUB_TITLE_MAX, OneWayError, PAUSED_RETRY_MS, type OpOutcome } from './sync-outbound'
+
+/**
+ * Feedback → GitHub on the App (Stage 07C2, `stage-07-github-sync.md` "Feedback on the App"): per project "Task +
+ * GitHub issue" (a Backlog task linked to the post, with an issue created for it by 07B's worker) or "GitHub issue
+ * only" (`feedback_github_issue`, created by the `feedback_issue` op here). Filing writes only to the database; GitHub
+ * is reached by the worker after commit, with the installation token, so a GitHub outage never fails a feedback post.
+ */
+
+export type FeedbackGithubMode = 'off' | 'task_and_issue' | 'issue_only'
+export const FEEDBACK_GITHUB_MODES = ['off', 'task_and_issue', 'issue_only'] as const
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+function fail(statusCode: number, code: string, message: string): never {
+  const statusMessage =
+    { 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict' }[statusCode] ?? 'Error'
+  throw createError({ statusCode, statusMessage, data: createErrorResponse(code, message) })
+}
+
+export interface FeedbackGithubSettings {
+  mode: FeedbackGithubMode
+  connectionId: string | null
+  autoCreate: boolean
+}
+
+export async function feedbackGithubSettingsOf(
+  projectId: string,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<FeedbackGithubSettings> {
+  const [row] = await executor
+    .select()
+    .from(feedbackGithubSettings)
+    .where(eq(feedbackGithubSettings.projectId, projectId))
+  return {
+    mode: (row?.mode as FeedbackGithubMode) ?? 'off',
+    connectionId: row?.connectionId ?? null,
+    autoCreate: row?.autoCreate ?? false,
+  }
+}
+
+/** Why a connection cannot take feedback issues now, or null when it can. */
+export type FeedbackConnectionProblem = 'access_lost' | 'suspended' | 'not_shared' | 'one_way'
+
+export function feedbackConnectionProblem(
+  connection: Pick<GithubRepoConnectionRow, 'accessLostAt' | 'repoVisibility' | 'contentSharedAt' | 'syncDirection'>,
+  installation: { suspendedAt: Date | null }
+): FeedbackConnectionProblem | null {
+  if (connection.accessLostAt) return 'access_lost'
+  if (installation.suspendedAt) return 'suspended'
+  if (!connectionSharesContent(connection)) return 'not_shared'
+  if (!writesToGithub(connection)) return 'one_way'
+  return null
+}
+
+export interface FeedbackGithubConnectionDto {
+  id: string
+  repoFullName: string
+  problem: FeedbackConnectionProblem | null
+}
+
+export interface FeedbackGithubView extends FeedbackGithubSettings {
+  tasksEnabled: boolean
+  /** The chosen connection, or null (none chosen, or it was disconnected). */
+  connection: FeedbackGithubConnectionDto | null
+  /** The project's connections (for project admins). */
+  connections: FeedbackGithubConnectionDto[]
+  canManage: boolean
+}
+
+async function projectConnections(projectId: string): Promise<FeedbackGithubConnectionDto[]> {
+  const rows = await db
+    .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(eq(githubRepoConnection.projectId, projectId))
+    .orderBy(asc(githubRepoConnection.createdAt), asc(githubRepoConnection.id))
+  return rows.map(({ connection, suspendedAt }) => ({
+    id: connection.id,
+    repoFullName: connection.repoFullName,
+    problem: feedbackConnectionProblem(connection, { suspendedAt }),
+  }))
+}
+
+/** What Feedback settings → GitHub and the feedback list show. Members see the mode and the chosen repository. */
+export async function feedbackGithubView(
+  proj: { id: string; settings: unknown },
+  canManage: boolean
+): Promise<FeedbackGithubView> {
+  const settings = await feedbackGithubSettingsOf(proj.id)
+  const connections = await projectConnections(proj.id)
+  return {
+    ...settings,
+    tasksEnabled: isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled'),
+    connection: connections.find((item) => item.id === settings.connectionId) ?? null,
+    connections: canManage ? connections : [],
+    canManage,
+  }
+}
+
+/** Project admin re-checked inside the write, with the rows that decide it locked (`for share`). */
+async function lockProjectAdmin(tx: Tx, projectId: string, userId: string) {
+  const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
+  if (!proj) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
+  await tx
+    .select({ id: member.id })
+    .from(member)
+    .where(and(eq(member.organizationId, proj.organizationId), eq(member.userId, userId)))
+    .for('share')
+  await tx
+    .select({ id: projectMember.id })
+    .from(projectMember)
+    .where(and(eq(projectMember.projectId, projectId), eq(projectMember.userId, userId)))
+    .for('share')
+  if ((await resolveProjectRole(proj, userId, tx)) !== 'admin') {
+    fail(403, ErrorCode.FORBIDDEN, 'Only project admins can change how feedback reaches GitHub')
+  }
+  return proj
+}
+
+/**
+ * Saves the project's feedback → GitHub settings (project admins). A mode other than off needs a connection of this
+ * project that can take issues now (two-way, reachable, sharing confirmed); "Task + GitHub issue" needs Tasks on.
+ */
+export async function updateFeedbackGithubSettings(
+  proj: { id: string },
+  userId: string,
+  changes: Partial<FeedbackGithubSettings>
+): Promise<FeedbackGithubSettings> {
+  await db.transaction(async (tx) => {
+    const locked = await lockProjectAdmin(tx, proj.id, userId)
+    const current = await feedbackGithubSettingsOf(proj.id, tx)
+    const next = { ...current, ...changes }
+    if (next.mode !== 'off') {
+      if (!next.connectionId) fail(400, ErrorCode.VALIDATION_ERROR, 'Choose a repository first')
+      const [found] = await tx
+        .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
+        .from(githubRepoConnection)
+        .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+        .where(and(eq(githubRepoConnection.id, next.connectionId), eq(githubRepoConnection.projectId, proj.id)))
+        .for('share', { of: githubRepoConnection })
+      if (!found) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
+      const problem = feedbackConnectionProblem(found.connection, found)
+      if (problem === 'one_way') {
+        fail(
+          409,
+          ErrorCode.CONFLICT,
+          'This repository syncs GitHub → Veerify only, so Veerify cannot create issues in it'
+        )
+      }
+      if (problem === 'not_shared') {
+        fail(409, ErrorCode.CONFLICT, 'Confirm sharing this repository’s issues with the project first')
+      }
+      if (problem) fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')
+      if (
+        next.mode === 'task_and_issue' &&
+        !isModuleEnabled(locked.settings as Record<string, unknown>, 'tasksEnabled')
+      ) {
+        fail(400, ErrorCode.VALIDATION_ERROR, '“Task + GitHub issue” needs the Tasks tool on')
+      }
+    }
+    const values = {
+      mode: next.mode,
+      connectionId: next.connectionId,
+      autoCreate: next.mode === 'off' ? false : next.autoCreate,
+      updatedByUserId: userId,
+      updatedAt: new Date(),
+    }
+    await tx
+      .insert(feedbackGithubSettings)
+      .values({ projectId: proj.id, ...values })
+      .onConflictDoUpdate({ target: feedbackGithubSettings.projectId, set: values })
+  })
+  return feedbackGithubSettingsOf(proj.id)
+}
+
+/** The link a filed issue carries back to the post. */
+export function feedbackUrl(feedbackId: string): string {
+  const base = (process.env.BETTER_AUTH_URL || 'http://localhost:3000').replace(/\/+$/, '')
+  return `${base}/feedback?id=${encodeURIComponent(feedbackId)}`
+}
+
+/** The issue (or task) body for a post: its text and the link back, as the old integration wrote it. */
+export function feedbackIssueBody(post: { id: string; body: string | null }): string {
+  return [
+    post.body?.trim() || '*No description provided*',
+    '',
+    `[View feedback on Veerify](${feedbackUrl(post.id)})`,
+  ].join('\n')
+}
+
+export type FiledFeedback = { kind: 'task'; taskId: string; key: string } | { kind: 'issue'; id: string }
+
+/**
+ * Files a post on GitHub the project's way, in the caller's transaction (the post's own for auto-create): "Task +
+ * GitHub issue" creates a Backlog task linked to the post with a pending issue link and an `issue_create` op; "GitHub
+ * issue only" a pending `feedback_github_issue` row and a `feedback_issue` op. Nothing reaches GitHub here. Lock order
+ * as every GitHub write: the workspace repository lock, the connection row, then the task space. 409 when the post has
+ * an issue already (one per post), or the connection cannot take issues now.
+ */
+export async function fileFeedbackOnGithub(
+  tx: Tx,
+  input: {
+    project: { id: string; organizationId: string; name: string; settings: unknown }
+    post: { id: string; title: string; body: string | null }
+    actorUserId: string | null
+    settings: FeedbackGithubSettings
+  }
+): Promise<FiledFeedback> {
+  const { settings, post } = input
+  if (settings.mode === 'off' || !settings.connectionId) {
+    fail(409, ErrorCode.CONFLICT, 'This project does not send feedback to GitHub')
+  }
+  const [peek] = await tx
+    .select({ repoId: githubRepoConnection.repoId })
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.id, settings.connectionId))
+  if (!peek) fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues was disconnected')
+  await lockWorkspaceRepositories(tx, input.project.organizationId, [peek.repoId])
+  const [found] = await tx
+    .select({ connection: githubRepoConnection, installation: githubInstallation })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(eq(githubRepoConnection.id, settings.connectionId), eq(githubRepoConnection.projectId, input.project.id))
+    )
+    .for('share', { of: githubRepoConnection })
+  if (!found || found.installation.organizationId !== input.project.organizationId) {
+    fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues was disconnected')
+  }
+  const problem = feedbackConnectionProblem(found.connection, found.installation)
+  if (problem) fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues cannot take issues right now')
+  const connection = found.connection
+
+  if (settings.mode === 'issue_only') {
+    const [existing] = await tx
+      .select({ id: feedbackGithubIssue.id })
+      .from(feedbackGithubIssue)
+      .where(eq(feedbackGithubIssue.feedbackId, post.id))
+    if (existing) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
+    const id = randomUUID()
+    await tx.insert(feedbackGithubIssue).values({
+      id,
+      feedbackId: post.id,
+      connectionId: connection.id,
+      installationRowId: connection.installationRowId,
+      repoId: connection.repoId,
+      repoFullName: connection.repoFullName,
+      state: 'pending_create',
+      createdByUserId: input.actorUserId,
+    })
+    await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: post.id, actorUserId: input.actorUserId })
+    return { kind: 'issue', id }
+  }
+
+  if (!isModuleEnabled(input.project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+    fail(409, ErrorCode.CONFLICT, '“Task + GitHub issue” needs the Tasks tool on')
+  }
+  // One issue per post: a linked task that has one already (or is getting one).
+  const [linked] = await tx
+    .select({ id: taskGithubIssue.id })
+    .from(taskFeedbackLink)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
+    .where(and(eq(taskFeedbackLink.feedbackId, post.id), eq(task.projectId, input.project.id)))
+  if (linked) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
+  const space = projectSpace(input.project.id)
+  await lockTaskSpaces(tx, [space])
+  const taskSettings = await ensureTaskSettings(input.project, tx)
+  const title = post.title.slice(0, 300)
+  const [row] = await tx
+    .insert(task)
+    .values({
+      id: randomUUID(),
+      projectId: input.project.id,
+      number: await allocateTaskNumber(tx, input.project.id),
+      type: 'task',
+      status: 'backlog',
+      priority: 'none',
+      title,
+      description: feedbackIssueBody(post),
+      position: positionBetween(await lastPosition(tx, space, 'backlog'), null),
+      createdByUserId: input.actorUserId,
+    })
+    .returning()
+  await tx.insert(taskFeedbackLink).values({ taskId: row!.id, feedbackId: post.id, createdByUserId: input.actorUserId })
+  await addTaskFollowers(tx, row!.id, [input.actorUserId])
+  await tx.insert(taskGithubIssue).values({
+    id: randomUUID(),
+    taskId: row!.id,
+    installationRowId: connection.installationRowId,
+    repoId: connection.repoId,
+    repoFullName: connection.repoFullName,
+    state: 'pending_create',
+    snapTitle: title,
+    createdByUserId: input.actorUserId,
+  })
+  await enqueueSyncOp(tx, { kind: 'issue_create', taskId: row!.id, actorUserId: input.actorUserId })
+  await recordTaskActivity(tx, row!.id, input.actorUserId, [
+    { kind: 'created', data: {} },
+    { kind: 'feedback_linked', data: { feedbackId: post.id, title: post.title } },
+    { kind: 'github_issue_requested', data: { repo: connection.repoFullName } },
+  ])
+  return { kind: 'task', taskId: row!.id, key: formatTaskKey(taskSettings.key, row!.number) }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The `feedback_issue` op
+
+interface FeedbackIssueContext {
+  row: typeof feedbackGithubIssue.$inferSelect
+  post: typeof feedback.$inferSelect
+  organizationId: string
+  connection: GithubRepoConnectionRow | null
+  suspendedAt: Date | null
+}
+
+async function loadFeedbackIssue(feedbackId: string | null): Promise<FeedbackIssueContext | null> {
+  if (!feedbackId) return null
+  const [found] = await db
+    .select({ row: feedbackGithubIssue, post: feedback, organizationId: project.organizationId })
+    .from(feedbackGithubIssue)
+    .innerJoin(feedback, eq(feedback.id, feedbackGithubIssue.feedbackId))
+    .innerJoin(project, eq(project.id, feedback.projectId))
+    .where(eq(feedbackGithubIssue.feedbackId, feedbackId))
+  if (!found) return null
+  const [connection] = found.row.connectionId
+    ? await db
+        .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
+        .from(githubRepoConnection)
+        .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+        .where(
+          and(
+            eq(githubRepoConnection.id, found.row.connectionId),
+            eq(githubRepoConnection.projectId, found.post.projectId),
+            eq(githubInstallation.organizationId, found.organizationId)
+          )
+        )
+    : []
+  return {
+    ...found,
+    connection: connection?.connection ?? null,
+    suspendedAt: connection?.suspendedAt ?? null,
+  }
+}
+
+async function setFeedbackIssueError(rowId: string, message: string | null) {
+  await db.update(feedbackGithubIssue).set({ syncError: message }).where(eq(feedbackGithubIssue.id, rowId))
+}
+
+/** Writes the answer (or a recovered earlier attempt) to the pending row under the repository and issue locks. */
+async function linkCreated(
+  op: SyncOpRow,
+  ctx: FeedbackIssueContext,
+  issue: GithubIssuePayload,
+  repoFullName: string
+): Promise<void> {
+  let changes: FeedbackChange[] = []
+  const after: (() => Promise<void>)[] = []
+  await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, ctx.organizationId, [ctx.row.repoId])
+    await lockGithubIssues(tx, [{ repoId: ctx.row.repoId, number: issue.number }])
+    const [current] = await tx
+      .select()
+      .from(feedbackGithubIssue)
+      .where(eq(feedbackGithubIssue.id, ctx.row.id))
+      .for('update')
+    await assertLeaseIn(tx, op)
+    if (!current || current.state !== 'pending_create') return
+    changes = await linkFeedbackIssue(tx, current, issue, repoFullName)
+  })
+  announceAfter(after, changes)
+  for (const announce of after) await announce()
+}
+
+/**
+ * `feedback_issue`: creates the issue for an "issue only" post with the installation token, then links it. Like
+ * 07B's creates, every POST is an attempt recorded first whose marker the body carries, and an earlier attempt is
+ * looked for before posting again, so a lost answer never makes two issues.
+ */
+export async function createFeedbackIssueForOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
+  const ctx = await loadFeedbackIssue(op.feedbackId)
+  if (!ctx || ctx.row.state !== 'pending_create') return DONE
+  if (!ctx.connection) {
+    await setFeedbackIssueError(ctx.row.id, 'The repository was disconnected, so the issue was not created.')
+    return DONE
+  }
+  const problem = feedbackConnectionProblem(ctx.connection, { suspendedAt: ctx.suspendedAt })
+  if (problem === 'one_way') throw new OneWayError()
+  if (problem) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  const connection = ctx.connection
+  const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
+  const read: CallContext = { config, auth: auth.auth, quotaKey: connection.installationRowId }
+  const found = await getRepository(read, connection.repoId).catch((error: unknown) => {
+    if (error instanceof GithubApiError && !error.rateLimited && (error.status === 404 || error.status === 403)) {
+      return null
+    }
+    throw error
+  })
+  if (!found || found.id !== connection.repoId) return deferFor(PAUSED_RETRY_MS, 'GitHub cannot reach the repository')
+  if (!deliverySharesContent(connection, visibilityOf(found) ?? 'private'))
+    return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  const writer = `${config.slug}[bot]`
+
+  if (ctx.row.createAttemptAt && ctx.row.createAttemptId) {
+    const { issues, complete } = await listIssuesCreatedSince(
+      read,
+      connection.repoId,
+      attemptListingSince(ctx.row.createAttemptAt)
+    )
+    const matches = issues.filter(
+      (item) =>
+        !item.pull_request &&
+        attemptMarkerOf(item.body) === ctx.row.createAttemptId &&
+        writtenByAttempt(item, ctx.row.createAttemptBy)
+    )
+    if (matches.length === 1) {
+      await linkCreated(op, ctx, matches[0]!, found.full_name)
+      return DONE
+    }
+    if (matches.length > 1 || !complete) {
+      await setFeedbackIssueError(ctx.row.id, 'Veerify cannot tell yet whether the issue was created; it checks again.')
+      return deferFor(PAUSED_RETRY_MS, 'Checking whether the issue was created')
+    }
+  }
+
+  const attemptId = randomUUID()
+  const marked = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(feedbackGithubIssue)
+      .set({ createAttemptAt: new Date(), createAttemptBy: writer, createAttemptId: attemptId, updatedAt: new Date() })
+      .where(and(eq(feedbackGithubIssue.id, ctx.row.id), eq(feedbackGithubIssue.state, 'pending_create')))
+      .returning({ id: feedbackGithubIssue.id })
+    await assertLeaseIn(tx, op)
+    return rows
+  })
+  if (!marked.length) return DONE
+  const write: CallContext = {
+    ...read,
+    // The lease and the direction, right before the write (07C).
+    beforeWrite: async () => {
+      await holdLease(op)
+      const [now] = await db
+        .select({ syncDirection: githubRepoConnection.syncDirection })
+        .from(githubRepoConnection)
+        .where(eq(githubRepoConnection.id, connection.id))
+      if (!now) throw new OneWayError()
+      if (!writesToGithub(now)) throw new OneWayError()
+    },
+  }
+  const answer = await createIssue(write, connection.repoId, {
+    title: ctx.post.title.slice(0, GITHUB_TITLE_MAX),
+    body: withAttemptMarker(feedbackIssueBody(ctx.post), attemptId),
+    labels: [],
+    assignees: [],
+  })
+  await linkCreated(op, ctx, answer, found.full_name)
+  return DONE
+}
+
+/** Sets the error a stopped `feedback_issue` shows (the worker calls it when one-way stopped the op). */
+export async function markFeedbackIssueStopped(feedbackId: string | null, message: string) {
+  if (!feedbackId) return
+  await db
+    .update(feedbackGithubIssue)
+    .set({ syncError: message })
+    .where(and(eq(feedbackGithubIssue.feedbackId, feedbackId), eq(feedbackGithubIssue.state, 'pending_create')))
+}
+
+export interface FeedbackGithubIssueRef {
+  issueNumber: number
+  issueUrl: string
+  issueState: 'open' | 'closed'
+}
+
+/**
+ * The GitHub issue each post shows (feedback list and CSV): its "issue only" link, else the issue of its first linked
+ * task that has one; the old integration's link is the caller's fallback until 07D. Posts without one are left out.
+ */
+export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map<string, FeedbackGithubIssueRef>> {
+  const found = new Map<string, FeedbackGithubIssueRef>()
+  if (!feedbackIds.length) return found
+  const webUrl = readGithubAppConfig()?.webUrl ?? 'https://github.com'
+  const url = (repo: string, number: number) => `${webUrl}/${repo}/issues/${number}`
+  const direct = await db
+    .select()
+    .from(feedbackGithubIssue)
+    .where(and(inArray(feedbackGithubIssue.feedbackId, feedbackIds), eq(feedbackGithubIssue.state, 'linked')))
+  for (const row of direct) {
+    if (row.issueNumber === null) continue
+    found.set(row.feedbackId, {
+      issueNumber: row.issueNumber,
+      issueUrl: url(row.repoFullName, row.issueNumber),
+      issueState: row.issueOpen ? 'open' : 'closed',
+    })
+  }
+  const viaTasks = await db
+    .select({
+      feedbackId: taskFeedbackLink.feedbackId,
+      repoFullName: taskGithubIssue.repoFullName,
+      issueNumber: taskGithubIssue.issueNumber,
+      open: taskGithubIssue.snapOpen,
+    })
+    .from(taskFeedbackLink)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
+    .where(
+      and(
+        inArray(taskFeedbackLink.feedbackId, feedbackIds),
+        ne(taskGithubIssue.state, 'pending_create'),
+        isNull(task.deletedAt)
+      )
+    )
+    .orderBy(asc(taskFeedbackLink.createdAt))
+  for (const row of viaTasks) {
+    if (found.has(row.feedbackId) || row.issueNumber === null) continue
+    found.set(row.feedbackId, {
+      issueNumber: row.issueNumber,
+      issueUrl: url(row.repoFullName, row.issueNumber),
+      issueState: row.open ? 'open' : 'closed',
+    })
+  }
+  return found
+}
+
+const FEEDBACK_STATE_BATCH = 25
+const FEEDBACK_STATE_MAX = 500
+
+/**
+ * The reconcile's pass over open "issue only" links of an installation (07C2): their state read in batches by node
+ * id; a close the webhook missed completes the post as a delivery would. Returns how many links were looked at.
+ */
+export async function reconcileFeedbackIssues(
+  config: GithubAppConfig,
+  installation: { id: string; organizationId: string }
+): Promise<number> {
+  const rows = await db
+    .select()
+    .from(feedbackGithubIssue)
+    .where(
+      and(
+        eq(feedbackGithubIssue.installationRowId, installation.id),
+        eq(feedbackGithubIssue.state, 'linked'),
+        eq(feedbackGithubIssue.issueOpen, true)
+      )
+    )
+    .orderBy(asc(feedbackGithubIssue.updatedAt))
+    .limit(FEEDBACK_STATE_MAX)
+  const withNode = rows.filter((row) => row.issueNodeId)
+  for (let index = 0; index < withNode.length; index += FEEDBACK_STATE_BATCH) {
+    const batch = withNode.slice(index, index + FEEDBACK_STATE_BATCH)
+    const token = await installationToken(config, installation.id, {
+      repositoryIds: [...new Set(batch.map((row) => row.repoId))],
+    })
+    const nodes = await issueStates(
+      config,
+      { kind: 'installation', token },
+      installation.id,
+      batch.map((row) => row.issueNodeId!)
+    )
+    for (const [position, node] of nodes.entries()) {
+      const row = batch[position]!
+      if (!node || node.state !== 'CLOSED') continue
+      await applyAsInstallation(
+        installation.id,
+        { repository: { id: row.repoId, full_name: row.repoFullName } },
+        async (tx, ctx) => {
+          await lockGithubIssues(tx, [{ repoId: row.repoId, number: row.issueNumber! }])
+          const [current] = await tx
+            .select()
+            .from(feedbackGithubIssue)
+            .where(eq(feedbackGithubIssue.id, row.id))
+            .for('update')
+          if (!current || current.state !== 'linked' || current.issueNodeId !== node.id) return
+          const changes = await applyFeedbackIssueState(tx, current, {
+            open: false,
+            stateReason: node.stateReason ? node.stateReason.toLowerCase() : null,
+            updatedAt: new Date(node.updatedAt),
+          })
+          announceAfter(ctx.after, changes)
+        }
+      )
+    }
+  }
+  return withNode.length
+}

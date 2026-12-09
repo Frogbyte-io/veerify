@@ -477,3 +477,90 @@ export const githubIssueMarker = pgTable(
     ),
   })
 )
+
+/**
+ * Feedback → GitHub on the App, per project (Stage 07C2, `stage-07-github-sync.md` "Feedback on the App"). Its own
+ * table rather than `task_project_settings` (which needs a task key and would make the schemas import each other):
+ * "GitHub issue only" works for projects with Tasks off. `connection_id` goes null when the connection does, which
+ * turns automatic creation off (Feedback settings warns).
+ */
+export const feedbackGithubSettings = pgTable(
+  'feedback_github_settings',
+  {
+    projectId: text('project_id')
+      .primaryKey()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    /** `off` | `task_and_issue` | `issue_only` */
+    mode: text('mode').notNull().default('off'),
+    connectionId: text('connection_id').references(() => githubRepoConnection.id, { onDelete: 'set null' }),
+    autoCreate: boolean('auto_create').notNull().default(false),
+    updatedByUserId: text('updated_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    modeCheck: check(
+      'feedback_github_settings_mode_check',
+      sql`${table.mode} in ('off','task_and_issue','issue_only')`
+    ),
+  })
+)
+
+export type FeedbackGithubSettingsRow = typeof feedbackGithubSettings.$inferSelect
+
+/**
+ * "GitHub issue only" (07C2): a feedback post linked to an issue without a task. Only the issue's open / closed state
+ * syncs back (a close completes the post); title and body are not synced after the issue is created. Created by the
+ * worker (`feedback_issue` op) with the installation token, recognised by its attempt marker like task issues.
+ */
+export const feedbackGithubIssue = pgTable(
+  'feedback_github_issue',
+  {
+    id: text('id').primaryKey(),
+    feedbackId: text('feedback_id')
+      .notNull()
+      .unique()
+      .references(() => feedback.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id').references(() => githubRepoConnection.id, { onDelete: 'set null' }),
+    installationRowId: text('installation_row_id').references(() => githubInstallation.id, { onDelete: 'set null' }),
+    repoId: bigint('repo_id', { mode: 'number' }).notNull(),
+    repoFullName: text('repo_full_name').notNull(),
+    issueNumber: integer('issue_number'),
+    issueId: bigint('issue_id', { mode: 'number' }),
+    issueNodeId: text('issue_node_id'),
+    /** `pending_create` | `linked` | `broken` */
+    state: text('state').notNull().default('pending_create'),
+    issueOpen: boolean('issue_open').notNull().default(true),
+    issueStateReason: text('issue_state_reason'),
+    remoteUpdatedAt: timestamp('remote_updated_at'),
+    /** As on `task_github_issue`: the create attempt the posted body's marker names. */
+    createAttemptAt: timestamp('create_attempt_at'),
+    createAttemptBy: text('create_attempt_by'),
+    createAttemptId: text('create_attempt_id'),
+    /** Why the issue could not be created yet, in Veerify's words. */
+    syncError: text('sync_error'),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    repoIssueIdx: uniqueIndex('feedback_github_issue_repo_issue_idx').on(table.repoId, table.issueNumber),
+    nodeIdx: uniqueIndex('feedback_github_issue_node_idx').on(table.issueNodeId),
+    connectionIdx: index('feedback_github_issue_connection_idx').on(table.connectionId),
+    stateCheck: check('feedback_github_issue_state_check', sql`${table.state} in ('pending_create','linked','broken')`),
+    issueCheck: check(
+      'feedback_github_issue_issue_check',
+      sql`${table.state} = 'pending_create' or (${table.issueNumber} is not null and ${table.issueNodeId} is not null)`
+    ),
+  })
+)
+
+export type FeedbackGithubIssueRow = typeof feedbackGithubIssue.$inferSelect

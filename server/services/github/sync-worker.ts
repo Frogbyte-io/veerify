@@ -21,6 +21,7 @@ import {
   type SyncOpRow,
 } from './outbox'
 import './quota'
+import { createFeedbackIssueForOp, markFeedbackIssueStopped } from './feedback-issues'
 import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
 import {
   createIssueForOp,
@@ -58,6 +59,7 @@ const HANDLERS: Partial<Record<SyncOpKind, Handler>> = {
   issue_read: readIssueOp,
   comments_read: readCommentsOp,
   repo_read: readRepositoryOp,
+  feedback_issue: createFeedbackIssueForOp,
 }
 
 /** Veerify's words for a failure; never GitHub's body. */
@@ -103,7 +105,7 @@ export async function runSyncOp(config: GithubAppConfig, op: SyncOpRow): Promise
 async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome | 'failed'> {
   const handler = HANDLERS[op.kind as SyncOpKind]
   if (!handler) {
-    // `feedback_issue` arrives with 07C: kept, never dropped.
+    // A kind this build does not know: kept, never dropped.
     await deferOp(op, new Date(Date.now() + 60 * 60_000), 'Not handled yet')
     return { kind: 'defer', at: new Date(), reason: 'Not handled yet' }
   }
@@ -128,6 +130,7 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       if (showsOnTask(op)) {
         await setSyncError(op.taskId, op.kind === 'issue_create' ? ONE_WAY_CREATE_MESSAGE : null, source)
       }
+      if (op.kind === 'feedback_issue') await markFeedbackIssueStopped(op.feedbackId, ONE_WAY_CREATE_MESSAGE)
       await finishOp(op)
       return DONE
     }

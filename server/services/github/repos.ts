@@ -174,7 +174,7 @@ async function lockInstallation(
  * Re-checks, inside the write's transaction, that `userId` administers the project and Tasks is on, with the rows
  * that decide it locked (`for share`) so a concurrent demotion waits for this write or is seen by it.
  */
-async function lockProjectAdmin(tx: Tx, projectId: string, userId: string) {
+async function lockProjectAdmin(tx: Tx, projectId: string, userId: string, options: { allowTasksOff?: boolean } = {}) {
   const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
   if (!proj) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
   await tx
@@ -190,7 +190,7 @@ async function lockProjectAdmin(tx: Tx, projectId: string, userId: string) {
   if ((await resolveProjectRole(proj, userId, tx)) !== 'admin') {
     fail(403, ErrorCode.FORBIDDEN, 'Only project admins can change GitHub repositories')
   }
-  if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+  if (!options.allowTasksOff && !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
     fail(403, ErrorCode.FORBIDDEN, 'Tasks is not enabled for this project')
   }
   return proj
@@ -292,6 +292,11 @@ interface ConnectInput {
    * everyone who can open the project. Without it such a repository connects, but nothing of it syncs.
    */
   confirmPrivate?: boolean
+  /**
+   * Feedback settings (07C2) connect a repository for "GitHub issue only", which works with Tasks off; routing still
+   * skips Tasks-off projects, so no task is imported there.
+   */
+  allowTasksOff?: boolean
 }
 
 export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
@@ -320,7 +325,7 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
     await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
     if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
-    await lockProjectAdmin(tx, input.project.id, input.userId)
+    await lockProjectAdmin(tx, input.project.id, input.userId, { allowTasksOff: input.allowTasksOff })
     const [existing] = await tx
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)

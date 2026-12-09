@@ -1,0 +1,416 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { account, user } from '../../server/database/schema/auth'
+import { feedback, project } from '../../server/database/schema/feedback'
+import {
+  feedbackGithubIssue,
+  feedbackGithubSettings,
+  githubInstallation,
+  githubRepoConnection,
+  githubSyncOp,
+  githubWebhookDelivery,
+  taskGithubIssue,
+} from '../../server/database/schema/github'
+import { task, taskFeedbackLink } from '../../server/database/schema/tasks'
+import { stripAttemptMarker } from '../../server/services/github/attempts'
+import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
+import {
+  feedbackGithubSettingsOf,
+  fileFeedbackOnGithub,
+  githubIssuesOfFeedback,
+  reconcileFeedbackIssues,
+  updateFeedbackGithubSettings,
+} from '../../server/services/github/feedback-issues'
+import { clearEtagCache } from '../../server/services/github/issues-api'
+import { resetQuotas } from '../../server/services/github/quota'
+import { clearLabelCache } from '../../server/services/github/sync-outbound'
+import { runDueSyncOps } from '../../server/services/github/sync-worker'
+import { handleWebhookDelivery } from '../../server/services/github/webhooks'
+import { stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
+import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
+import { taskFixture } from './task-fixtures'
+
+/**
+ * Stage 07C2: feedback on the GitHub App. Per-project settings, "issue only" (`feedback_github_issue`) and "task + issue"
+ * filing, the worker's create with the installation token, the echo, closes completing posts, imports linking posts,
+ * the reconcile pass and the list's issue column. GitHub is the in-memory fake.
+ */
+describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
+  const fx = taskFixture('gh_fb')
+  const base = randomInt(1e12, 2 ** 46)
+  const installationId = base
+  const rowId = randomUUID()
+  const repoId = base + 10
+  const gh = { member: { id: base + 101, login: 'member-gh' } }
+  let config: GithubAppConfig
+  let github: ReturnType<typeof fakeGithub>
+  let repo: FakeRepo
+  const conn = { two: randomUUID(), one: randomUUID() }
+  const deliveries: string[] = []
+  const proj = () => ({
+    id: fx.proj.id,
+    organizationId: fx.orgId,
+    name: fx.proj.name,
+    settings: { tasksEnabled: true },
+  })
+
+  const runWorker = () => runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 20_000 })
+
+  function deliver(event: string, payload: Record<string, any>) {
+    const deliveryId = randomUUID()
+    deliveries.push(deliveryId)
+    return handleWebhookDelivery({
+      deliveryId,
+      event,
+      payload: {
+        installation: { id: installationId },
+        repository: { id: repoId, full_name: repo.full_name, visibility: 'public' },
+        sender: { id: 1, login: 'someone' },
+        ...payload,
+      },
+    })
+  }
+
+  async function post(title = `Post ${randomUUID().slice(0, 6)}`, status = 'open') {
+    const [row] = await db
+      .insert(feedback)
+      .values({
+        id: randomUUID(),
+        projectId: fx.proj.id,
+        productId: fx.productIds.proj,
+        title,
+        body: 'Please fix it',
+        status,
+        voteCount: 1,
+        commentCount: 0,
+      })
+      .returning()
+    return row!
+  }
+
+  async function file(row: { id: string; title: string; body: string | null }, mode: 'issue_only' | 'task_and_issue') {
+    return db.transaction((tx) =>
+      fileFeedbackOnGithub(tx, {
+        project: proj(),
+        post: row,
+        actorUserId: fx.ownerId,
+        settings: { mode, connectionId: conn.two, autoCreate: true },
+      })
+    )
+  }
+
+  async function statusOf(id: string) {
+    const [row] = await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, id))
+    return row!.status
+  }
+
+  async function issueRowOf(feedbackId: string) {
+    const [row] = await db.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, feedbackId))
+    return row
+  }
+
+  beforeAll(async () => {
+    stubGithubEnv()
+    config = readGithubAppConfig(TEST_GITHUB_ENV) as GithubAppConfig
+    await fx.setup()
+    await db.insert(githubInstallation).values({
+      id: rowId,
+      organizationId: fx.orgId,
+      installationId,
+      accountId: installationId,
+      accountLogin: 'acme',
+      accountType: 'Organization',
+      repositorySelection: 'all',
+    })
+    await db.insert(githubRepoConnection).values([
+      {
+        id: conn.two,
+        projectId: fx.proj.id,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        isDefault: true,
+        autoImport: true,
+        repoVisibility: 'public',
+      },
+      {
+        id: conn.one,
+        projectId: fx.other.id,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        labelFilter: 'other',
+        autoImport: false,
+        repoVisibility: 'public',
+        syncDirection: 'from_github',
+      },
+    ])
+    const now = new Date()
+    await db.insert(account).values({
+      id: randomUUID(),
+      accountId: String(gh.member.id),
+      providerId: 'github',
+      userId: fx.memberId,
+      createdAt: now,
+      updatedAt: now,
+    })
+    await db.update(user).set({ githubLogin: gh.member.login }).where(eq(user.id, fx.memberId))
+  })
+
+  let nextNumber = 1
+  let idBase = base + 5000
+
+  beforeEach(() => {
+    github = fakeGithub({ users: [gh.member], idBase })
+    repo = github.addRepo({ id: repoId, full_name: 'acme/web' })
+    repo.nextNumber = nextNumber
+    resetQuotas()
+    clearEtagCache()
+    clearLabelCache()
+  })
+
+  afterEach(() => {
+    nextNumber = repo.nextNumber + 1
+    idBase += 100_000
+    vi.unstubAllGlobals()
+  })
+
+  afterAll(async () => {
+    vi.unstubAllEnvs()
+    if (deliveries.length)
+      await db.delete(githubWebhookDelivery).where(inArray(githubWebhookDelivery.deliveryId, deliveries))
+    await fx.teardown()
+  })
+
+  describe('settings', () => {
+    it('project admins choose the mode and a usable repository; members cannot', async () => {
+      await expect(
+        updateFeedbackGithubSettings({ id: fx.proj.id }, fx.memberId, { mode: 'issue_only', connectionId: conn.two })
+      ).rejects.toMatchObject({ statusCode: 403 })
+      await expect(
+        updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { mode: 'issue_only' })
+      ).rejects.toMatchObject({ statusCode: 400 })
+      // A connection of another project.
+      await expect(
+        updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { mode: 'issue_only', connectionId: conn.one })
+      ).rejects.toMatchObject({ statusCode: 404 })
+      const saved = await updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, {
+        mode: 'issue_only',
+        connectionId: conn.two,
+        autoCreate: true,
+      })
+      expect(saved).toEqual({ mode: 'issue_only', connectionId: conn.two, autoCreate: true })
+    })
+
+    it('a one-way repository is refused; "Task + GitHub issue" needs Tasks on, "issue only" does not', async () => {
+      await expect(
+        updateFeedbackGithubSettings({ id: fx.other.id }, fx.ownerId, { mode: 'issue_only', connectionId: conn.one })
+      ).rejects.toMatchObject({ statusCode: 409 })
+      await db.update(project).set({ settings: {} }).where(eq(project.id, fx.proj.id))
+      try {
+        await expect(
+          updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, {
+            mode: 'task_and_issue',
+            connectionId: conn.two,
+          })
+        ).rejects.toMatchObject({ statusCode: 400 })
+        await expect(
+          updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { mode: 'issue_only', connectionId: conn.two })
+        ).resolves.toMatchObject({ mode: 'issue_only' })
+      } finally {
+        await db
+          .update(project)
+          .set({ settings: { tasksEnabled: true } })
+          .where(eq(project.id, fx.proj.id))
+      }
+      expect(await feedbackGithubSettingsOf(fx.proj.id)).toMatchObject({ mode: 'issue_only' })
+    })
+  })
+
+  describe('issue only', () => {
+    it('creates one issue with the installation token, links it and moves the post to in progress', async () => {
+      const row = await post('Crash on save')
+      await file(row, 'issue_only')
+      // Filing writes the database only.
+      expect(github.writes()).toHaveLength(0)
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'pending_create' })
+      await runWorker()
+      const posts = github.writes().filter((call) => call.method === 'POST' && call.path.endsWith('/issues'))
+      expect(posts).toHaveLength(1)
+      expect(posts[0]!.as).toBe('installation')
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Crash on save')!
+      expect(stripAttemptMarker(issue.body ?? '')).toContain('[View feedback on Veerify](')
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', issueNumber: issue.number, issueOpen: true })
+      expect(await statusOf(row.id)).toBe('in_progress')
+      // No task in issue-only mode.
+      expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.feedbackId, row.id))).toHaveLength(0)
+      // One issue per post.
+      await expect(file(row, 'issue_only')).rejects.toMatchObject({ statusCode: 409 })
+    })
+
+    it('adopts its echo when the answer was lost, and never creates a second issue', async () => {
+      const row = await post('Echo first')
+      await file(row, 'issue_only')
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 0, { apply: true })
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Echo first')!
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'pending_create' })
+      await deliver('issues', { action: 'opened', issue })
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', issueNumber: issue.number })
+      expect(await statusOf(row.id)).toBe('in_progress')
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.feedbackId, row.id))
+      await runWorker()
+      expect([...repo.issues.values()].filter((item) => item.title === 'Echo first')).toHaveLength(1)
+    })
+
+    it('a close completes the post (not planned closes it); a reopen and an already completed post change nothing', async () => {
+      const done = await post('Fixed one')
+      const declined = await post('Not planned one')
+      await file(done, 'issue_only')
+      await file(declined, 'issue_only')
+      await runWorker()
+      const issueOf = (title: string) => [...repo.issues.values()].find((item) => item.title === title)!
+      const close = async (title: string, reason: string) => {
+        const issue = issueOf(title)
+        issue.state = 'closed'
+        issue.state_reason = reason
+        issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+        await deliver('issues', { action: 'closed', issue })
+      }
+      await close('Fixed one', 'completed')
+      await close('Not planned one', 'not_planned')
+      expect(await statusOf(done.id)).toBe('completed')
+      expect(await statusOf(declined.id)).toBe('closed')
+      // Reopened: the post stays completed.
+      const reopened = issueOf('Fixed one')
+      reopened.state = 'open'
+      reopened.state_reason = 'reopened'
+      reopened.updated_at = new Date(Date.parse(reopened.updated_at) + 5_000).toISOString()
+      await deliver('issues', { action: 'reopened', issue: reopened })
+      expect(await statusOf(done.id)).toBe('completed')
+      expect(await issueRowOf(done.id)).toMatchObject({ issueOpen: true })
+    })
+
+    it('an issue-only issue that is imported as a task links the post to the task', async () => {
+      const row = await post('Imported later')
+      await file(row, 'issue_only')
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Imported later')!
+      issue.assignees = [{ ...gh.member, avatar_url: null }]
+      issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+      await deliver('issues', { action: 'assigned', issue })
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+      expect(link).toBeDefined()
+      const links = await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.feedbackId, row.id))
+      expect(links.map((item) => item.taskId)).toEqual([link!.taskId])
+    })
+
+    it('the reconcile completes a post whose close was missed', async () => {
+      const row = await post('Missed close')
+      await file(row, 'issue_only')
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Missed close')!
+      issue.state = 'closed'
+      issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+      await reconcileFeedbackIssues(config, { id: rowId, organizationId: fx.orgId })
+      expect(await statusOf(row.id)).toBe('completed')
+      expect(await issueRowOf(row.id)).toMatchObject({ issueOpen: false })
+    })
+
+    it('GitHub down: the post and its pending link stay, the op retries', async () => {
+      const row = await post('While down')
+      await file(row, 'issue_only')
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 502)
+      await runWorker()
+      const [op] = await db.select().from(githubSyncOp).where(eq(githubSyncOp.feedbackId, row.id))
+      expect(op).toMatchObject({ kind: 'feedback_issue', attempts: 1, lastStatus: 502 })
+      expect(await statusOf(row.id)).toBe('open')
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.id, op!.id))
+      await runWorker()
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked' })
+    })
+
+    it('a repository switched to one-way after filing creates nothing and says why', async () => {
+      const row = await post('Turned one-way')
+      await file(row, 'issue_only')
+      await db
+        .update(githubRepoConnection)
+        .set({ syncDirection: 'from_github' })
+        .where(eq(githubRepoConnection.id, conn.two))
+      try {
+        await runWorker()
+        expect(github.writes()).toHaveLength(0)
+        const stored = await issueRowOf(row.id)
+        expect(stored).toMatchObject({ state: 'pending_create' })
+        expect(stored!.syncError).toContain('GitHub → Veerify only')
+        expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.feedbackId, row.id))).toHaveLength(0)
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ syncDirection: 'both' })
+          .where(eq(githubRepoConnection.id, conn.two))
+      }
+    })
+  })
+
+  describe('task + issue', () => {
+    it('makes a Backlog task linked to the post whose issue the worker creates; the post moves on and completes on close', async () => {
+      await db
+        .insert(feedbackGithubSettings)
+        .values({ projectId: fx.proj.id, mode: 'task_and_issue', connectionId: conn.two, autoCreate: true })
+        .onConflictDoUpdate({
+          target: feedbackGithubSettings.projectId,
+          set: { mode: 'task_and_issue', connectionId: conn.two },
+        })
+      const row = await post('Needs a task')
+      const filed = await file(row, 'task_and_issue')
+      expect(filed).toMatchObject({ kind: 'task' })
+      const taskId = (filed as { taskId: string }).taskId
+      const [created] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(created).toMatchObject({ status: 'backlog', title: 'Needs a task' })
+      expect(created!.description).toContain('[View feedback on Veerify](')
+      expect(
+        await db
+          .select()
+          .from(taskFeedbackLink)
+          .where(and(eq(taskFeedbackLink.taskId, taskId), eq(taskFeedbackLink.feedbackId, row.id)))
+      ).toHaveLength(1)
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Needs a task')!
+      expect(issue).toBeDefined()
+      expect(await statusOf(row.id)).toBe('in_progress')
+      const shown = await githubIssuesOfFeedback([row.id])
+      expect(shown.get(row.id)).toMatchObject({ issueNumber: issue.number, issueState: 'open' })
+      issue.state = 'closed'
+      issue.state_reason = 'completed'
+      issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+      await deliver('issues', { action: 'closed', issue })
+      expect(await statusOf(row.id)).toBe('completed')
+      // One issue per post.
+      await expect(file(row, 'task_and_issue')).rejects.toMatchObject({ statusCode: 409 })
+    })
+
+    it('needs Tasks on', async () => {
+      const row = await post('No tasks here')
+      await expect(
+        db.transaction((tx) =>
+          fileFeedbackOnGithub(tx, {
+            project: { ...proj(), settings: {} },
+            post: row,
+            actorUserId: fx.ownerId,
+            settings: { mode: 'task_and_issue', connectionId: conn.two, autoCreate: false },
+          })
+        )
+      ).rejects.toMatchObject({ statusCode: 409 })
+    })
+  })
+})

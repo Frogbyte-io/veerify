@@ -2392,6 +2392,51 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/feedback/{id}/github-issue": {
+    "post": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "File a feedback post on GitHub",
+      "description": "Files the post the project's way on the GitHub App (Stage 07C2): \"Create task + issue\" (`task_and_issue`: a Backlog task linked to the post, with a GitHub issue created for it) or \"Create GitHub issue\" (`issue_only`). The issue is created in the background with the app's installation token; the post moves from open to in progress once it exists. 409 when the project does not file feedback on the App, the post has an issue already, or the repository cannot take issues now. Anyone who can open the project (Tasks on for `task_and_issue`). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "fileFeedbackOnGithub",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "{ kind: 'task', taskId, key } or { kind: 'issue', id }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the post's project"
+        },
+        "404": {
+          "description": "Feedback not found"
+        },
+        "409": {
+          "description": "Not filed on the App, an issue exists already, or the repository cannot take issues"
+        }
+      }
+    }
+  },
   "/api/feedback/{id}/lock": {
     "patch": {
       "tags": [
@@ -10106,6 +10151,248 @@ export const openapiPaths = {
         },
         "429": {
           "description": "Too many test messages"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/feedback-github": {
+    "get": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "How the project's feedback reaches GitHub",
+      "description": "The project's feedback → GitHub settings on the GitHub App (Stage 07C2): `mode` (`off`, `task_and_issue` or `issue_only`), the chosen repository connection (with a `problem` when it cannot take issues now: `access_lost`, `suspended`, `not_shared`, `one_way`), `autoCreate`, and whether Tasks is on. Project admins also get every connection of the project to choose from (`canManage`). Any project member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getFeedbackGithubSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "mode, connectionId, autoCreate, tasksEnabled, connection, connections[], canManage"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Change how the project's feedback reaches GitHub",
+      "description": "Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on; `issue_only`: a GitHub issue without a task), the repository connection issues go to (one of this project's, two-way, reachable, sharing confirmed) and `autoCreate` (every new post is filed). An issue closed on GitHub always completes its linked posts. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateFeedbackGithubSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "task_and_issue",
+                    "issue_only"
+                  ]
+                },
+                "connectionId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "autoCreate": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The settings"
+        },
+        "400": {
+          "description": "Validation failed, no repository chosen, or Tasks off for task_and_issue"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The repository cannot take issues (one-way, sharing not confirmed, unreachable)"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/feedback-github/connect": {
+    "post": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Connect a repository for feedback issues",
+      "description": "Connects a repository the workspace's GitHub accounts reach to the project, as Tasks settings does, but also for a project with Tasks off (\"GitHub issue only\" works without Tasks; routing skips Tasks-off projects, so no task is imported there). Automatic import starts off. A private or internal repository needs `confirmPrivate: true`. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "connectFeedbackGithubRepository",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "repoId"
+              ],
+              "properties": {
+                "repoId": {
+                  "type": "integer"
+                },
+                "confirmPrivate": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The connection"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "The repository is not available to the workspace"
+        },
+        "409": {
+          "description": "Already connected",
+          "or the app's access changed": null
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/feedback-github/repositories": {
+    "get": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Repositories feedback issues could go to",
+      "description": "The repositories the workspace's GitHub accounts give the Veerify app access to, with whether each is connected to this project already (Stage 07C2, Feedback settings → GitHub). Works with Tasks off. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listFeedbackGithubRepositories",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "repositories[] ({ repoId, fullName, private, visibility, accountLogin, connected })"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
         }
       }
     }
