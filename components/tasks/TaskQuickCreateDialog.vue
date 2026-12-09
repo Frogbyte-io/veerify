@@ -29,7 +29,7 @@
             class="block space-y-1 text-xs text-muted-foreground"
           >
             Where
-            <select v-model="destination" :class="selectClass" data-testid="task-create-destination">
+            <select v-model="destination" :class="selectClass" :disabled="saving" data-testid="task-create-destination">
               <option :value="projectId">{{ projectName || 'This project' }}</option>
               <option value="personal">Personal (only you)</option>
             </select>
