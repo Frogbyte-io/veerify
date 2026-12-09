@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyPendingMoves,
+  settleMove,
   groupTasksByLabel,
   groupBoardColumns,
   isQuickCreateKey,
@@ -496,5 +497,38 @@ describe('groupTasksByLabel', () => {
   it('has no No label group when every task has a label, and nothing for no tasks', () => {
     expect(groupTasksByLabel([{ id: 't1', labels: [bug] }]).map((g) => g.id)).toEqual(['l1'])
     expect(groupTasksByLabel([])).toEqual([])
+  })
+})
+
+describe('settleMove', () => {
+  const move = (
+    beforeId: string | null
+  ): { status: 'todo'; beforeId: string | null; afterId: null; settled?: boolean } => ({
+    status: 'todo',
+    beforeId,
+    afterId: null,
+  })
+
+  it('keeps an answered move in the replay while an earlier one is still in flight', () => {
+    // A was dropped below X, then B between X and A; B answers first.
+    const moves = { a: move('x'), b: move('x') }
+    const afterB = settleMove(moves, 'b', 'answered')
+    expect(Object.keys(afterB)).toEqual(['a', 'b'])
+    expect(afterB.b!.settled).toBe(true)
+    // Replayed in drop order the board still shows X, B, A.
+    const base = groupBoardColumns([
+      { id: 'x', status: 'todo' as const, position: 1 },
+      { id: 'a', status: 'todo' as const, position: 9 },
+      { id: 'b', status: 'todo' as const, position: 8 },
+    ])
+    expect(applyPendingMoves(base, afterB).todo.map((item) => item.id)).toEqual(['x', 'b', 'a'])
+    // Once A answers, both leave the replay.
+    expect(settleMove(afterB, 'a', 'answered')).toEqual({})
+  })
+
+  it('a refused move leaves at once; settled ones behind it go once nothing unsettled comes first', () => {
+    const moves = { a: move('x'), b: { ...move('x'), settled: true }, c: move(null) }
+    expect(Object.keys(settleMove(moves, 'a', 'dropped'))).toEqual(['c'])
+    expect(Object.keys(settleMove(moves, 'c', 'dropped'))).toEqual(['a', 'b'])
   })
 })

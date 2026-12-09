@@ -102,13 +102,14 @@
                 @remove="labelIds = labelIds.filter((id) => id !== label.id)"
               />
               <TaskLabelPicker
+                :key="destination"
                 :labels="shownLabels"
                 :selected="labelIds"
                 :api="`/api/tasks/projects/${destination}`"
                 testid="task-create-label-picker"
                 :disabled="saving"
-                @change="labelIds = $event"
-                @created="$emit('label-created', $event)"
+                @change="onLabelsChanged"
+                @created="onLabelCreated"
                 @creating="labelCreating = $event"
               />
             </div>
@@ -244,6 +245,8 @@ export default {
       loadedEpics: [],
       loadedMembers: [],
       loadedLabels: [],
+      // Labels made inline in this dialog (the page's list catches up through label-created).
+      createdLabelIds: [],
       listsFor: '',
       listsRequest: 0,
       listsError: '',
@@ -327,6 +330,7 @@ export default {
       // Default labels and epic belong to the page's own project.
       this.labelIds = this.usesPropLists ? [...this.defaultLabelIds] : []
       this.labelCreating = false
+      this.createdLabelIds = []
       this.dueDate = ''
       this.repeat = ''
       this.epicId =
@@ -349,6 +353,23 @@ export default {
       if (request !== this.githubRequest || projectId !== this.destination) return
       this.githubConnections = usable
       this.githubConnectionId = rememberGithubConnection(projectId, usable)
+    },
+    /** Only labels of the picked project are kept (a picker answer may land after a project switch). */
+    onLabelsChanged(ids) {
+      const known = new Set([...(this.shownLabels || []).map((label) => label.id), ...this.createdLabelIds])
+      this.labelIds = ids.filter((id) => known.has(id))
+    },
+    /**
+     * A label made inline belongs to the project it was made in: it joins that project's list here, and the page only
+     * hears about it when it is the page's own project. One made for a project no longer picked is left out.
+     */
+    onLabelCreated(label) {
+      if (!label || (label.projectId && label.projectId !== this.destination)) return
+      this.createdLabelIds = [...this.createdLabelIds, label.id]
+      if (this.usesPropLists) this.$emit('label-created', label)
+      else if (this.listsFor === this.destination && !this.loadedLabels.some((item) => item.id === label.id)) {
+        this.loadedLabels = [...this.loadedLabels, label]
+      }
     },
     /** Another project was picked: its own lists and repositories load, and choices it does not have are dropped. */
     onProjectChanged() {
