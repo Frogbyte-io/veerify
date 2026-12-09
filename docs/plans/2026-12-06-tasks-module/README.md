@@ -39,8 +39,9 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 06B   | GitHub App: repo connections per project, issue routing                                        | 06A        | [stage-06-github-app.md](stage-06-github-app.md)   | PR #146                   |
 | 06C   | GitHub App: login on the App, encrypted tokens, Connected accounts                             | 06B        | [stage-06-github-app.md](stage-06-github-app.md)   | PR #150                   |
 | 07A   | GitHub sync: inbound issue and comment webhooks → tasks, snapshot, badges                      | 02, 06C    | [stage-07-github-sync.md](stage-07-github-sync.md) | Active                    |
-| 07B   | GitHub sync: outbound pushes, conflicts and resolve dialog, reconcile job                      | 07A        | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned                   |
-| 07C   | GitHub sync: import picker, feedback → task + issue or issue only on the App, legacy migration | 07B        | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned                   |
+| 07B   | GitHub sync: outbox worker, outbound pushes, create issue, conflicts and resolve dialog        | 07A        | [stage-07-github-sync.md](stage-07-github-sync.md) | Active                    |
+| 07B2  | GitHub sync: reconcile job and since sweep, installation lifecycle hardening                   | 07B        | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned                   |
+| 07C   | GitHub sync: import picker, feedback → task + issue or issue only on the App, legacy migration | 07B2       | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned                   |
 | 07D   | GitHub sync: remove the old feedback GitHub integration and `GITHUB_CLIENT_*`                  | 07C        | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned (after migration) |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
@@ -89,6 +90,7 @@ webhook receiver), 06B (repo connections, routing) and 06C (login on the App, en
 
 **07 — Sync.** Ships as 07A (`issues` / `issue_comment` webhooks → tasks and comments, the link and snapshot
 tables, auto-import, badges), 07B (outbound pushes as the acting user through an outbox, conflict detection and
-resolve dialog, the efficient reconcile job from `design.md`), 07C (pick-and-import page, feedback → task + issue on
+resolve dialog, create issue), 07B2 (the reconcile job and since sweep from `design.md`, installation lifecycle
+hardening), 07C (pick-and-import page, feedback → task + issue on
 the App, migrating the old feedback integration's settings and links) and 07D (removing the old integration and
 `GITHUB_CLIENT_*` once the legacy report is empty or the user accepts what it lists; user decision 2026-12-08).

@@ -20,14 +20,18 @@ integration moves onto the App and is then removed.
   - GitHub state on the task DTO, card badges (conflict, unassigned, broken, not syncing), the issue link on the task
     page; the per-connection auto-import switch (off when connecting; see the 2026-12-08 revision below);
     `taskHasGithubLink` made real; delivery pruning.
-- **07B — outbound sync, conflicts and reconcile** (`agent/TASKS-07B-push`, stacked on 07A):
+- **07B — outbound sync and conflicts** (`agent/TASKS-07B-push`, stacked on 07A):
   - `github_sync_op` (a Postgres outbox) and its worker: field pushes, comment create / edit / delete, close on
-    delete, with the acting user's token or the installation token, retries, backoff and the quota guard;
+    delete, with the acting user's token or the installation token, retries, backoff and the quota guard; the queued
+    reads (`issue_read`, `comments_read`, `repo_read`);
   - "Create GitHub issue" from a task (task page and quick-create);
-  - conflict notification and the resolve dialog;
+  - conflict notification and the resolve dialog.
+- **07B2 — reconcile and installation hardening** (`agent/TASKS-07B2-reconcile`, stacked on 07B; split off at the
+  ~3000-line budget, decided 2026-12-08):
   - the `tasks:github-reconcile` job (fingerprints, aliased GraphQL batches, pacing, ETags) and the "since" sweep
-    that catches missed `opened` / `assigned` deliveries.
-- **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B):
+    that catches missed `opened` / `assigned` deliveries;
+  - the 07A follow-ups S20, S21, S13, S17, S23 and S9 (installation lifecycle under the repository locks).
+- **07C — import picker and feedback on the App** (`agent/TASKS-07C-import-feedback`, stacked on 07B2):
   - the pick-and-import page;
   - feedback → GitHub on the App: a per-project choice of **task + GitHub issue** or **GitHub issue only**
     (`feedback_github_issue` for the latter), the manual action and auto-create; an issue closed on GitHub always
@@ -397,6 +401,190 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Activity from GitHub** has the mapped user as actor (else none) and `data.source = 'github'`, `data.login`; the
   activity list shows `login (GitHub)` without a mapped user.
 
+## Decisions made while building 07B (2026-12-08)
+
+- **Split:** 07B (worker, pushes, create, conflicts) reached the ~3000-line budget, so the reconcile and the
+  installation-lifecycle follow-ups ship as **07B2** on a stacked branch.
+- **One migration** (`0095`, as finally generated after the review rounds) adds to `task_github_issue` the push state
+  (`sync_error`, `sync_error_at`, `comment_sync_error`, `comment_sync_error_at`, `push_in_flight`), the create attempt
+  (`create_attempt_at` / `_by` / `_id`) and the reconcile columns 07B2 uses (`fingerprint`, `next_read_at`,
+  `read_failures`, `comments_full_read_at`; added here so the two stacked branches share one migration); to
+  `task_github_comment` the post attempt (`post_attempt_at` / `_by` / `_id`) and the `deleting` state; to
+  `github_sync_op` `revision`, `last_status` and `lease_token`; to `github_repo_connection` `visibility_revision`.
+  **No `pending_nonce`:** a comment echo is adopted by its attempt marker and writer (review rounds 2 and later), the
+  worker's write-back links by GitHub's comment id.
+- **Ops are deleted when done.** Coalescing bumps `revision`; the worker deletes an op only at the revision it claimed,
+  so a change made while it was being sent runs it again. Ops of paused links wait 15 minutes without counting an
+  attempt (never dropped); a broken link's ops end.
+- **One handler per subject:** `issue_push` and `issue_close` push the task as it is (a deleted task only closes its
+  issue, with `state_reason: not_planned`); `comment_push` and `comment_delete` make the issue show the comment as it is
+  (public and live → created or edited; internal or deleted → deleted).
+- **Push = read through the inbound handler first:** the worker applies the issue it read as a delivery whose action is
+  `read` (merging GitHub's changes into the task, recording conflicts), then writes only the fields left on the
+  Veerify side. A delivery or read that finds Veerify-side changes (made before 07B or while paused) queues an
+  `issue_push` (07A's "first sweep").
+- **User token fallback** also on 403 and 404 (a person without access to the repository), once, then the
+  installation token.
+- **Comment edits:** a comment posted with the installation token (it has the via-Veerify line) is edited with it; any
+  other with its author's token, else the installation token.
+- **Lost answers:** a create (issue or comment) whose request failed without an answer (network, 5xx) looks for what it
+  may have created (issues of the repository since the link was written with the posted title; comments by text)
+  before posting again.
+- **Created issues:** the posted values are the pending link's snapshot (adoption by repository and title); labels
+  GitHub dropped (a person without push access) are snapshotted as `''`, so the push that follows adds them with the
+  installation token. A task's existing comments are not copied to a new issue; comments written while it is being
+  created go out once it exists.
+- **Resolving a conflict sets the field's snapshot to GitHub's side** (the plan said "left at the old base", which
+  would make the push see both sides changed again): taking GitHub's converges, keeping Veerify's or an edit is pushed.
+- **`comments_read`:** comments from before the issue became a task notify nobody; synced comments that are gone from
+  GitHub are deleted locally.
+- **301 on an issue:** the read resolves the repository by id; a new name is followed (connections and links renamed),
+  the same name means the issue itself moved: broken `transferred` (07B2's reconcile may follow it).
+- **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
+  `issue_read` for its links.
+
+## Verified against GitHub (2026-12-08)
+
+- **Writes by repository id work** (user check on Frogbyte-io/sandbox through the production App): `POST
+/repositories/{id}/issues` (201), `PATCH` an issue (200), add / remove labels (200 / 200), create / edit / delete a
+  comment (201 / 200 / 204), and closing with `state_reason: not_planned` (200). The design keeps every issue, label and
+  comment call on `/repositories/{id}/...`.
+
+## Follow-ups (07B)
+
+- **Realtime in Playwright:** the Playwright-started test server logged Redis publish errors and open pages did not
+  refresh on `tasks.changed`; the GitHub specs reload, and the task page re-checks while its issue is being created.
+  Find out why the test server's realtime does not reach pages (outside Stage 07).
+
+## 07B review-thread fixes, Sol check (2026-12-09)
+
+- **Writer by id (W1):** an attempt made with a person's token records their GitHub user id (`id:<n>`, from
+  `user.github_id`), not their login, so a rename while it is in flight does not hide our own echo; the App's bot and
+  people without a known id are still matched by login.
+- **Only objects created after the attempt (W2):** adoption (webhook or recovery) also needs the object to be created
+  after the attempt (a minute of clock skew allowed), so an older issue or comment someone edited the marker into is
+  never taken. A delivery carrying a pending attempt's marker and writer that is an `edited` one, or created before the
+  attempt, is held: neither adopted nor imported, the create's answer or its recovery listing decides. Recovery that
+  finds more than one marked object (by GitHub id) waits instead of choosing.
+- **Mentions kept when editing a conflict (W3):** Veerify mentions already in an edited description are kept exactly;
+  only `@login` outside them and outside code is converted (code is split out first). Text taken from GitHub never
+  keeps that form.
+- **GitHub's named deadline (W4):** a `Retry-After` (any status) holds for a change queued while the attempt was in
+  flight. An edit queued after the failure still keeps only a rate limit's deadline (403, 429): holding edits after
+  any 503 would delay them by the ordinary backoff during an outage. Declined: a separate column for GitHub's
+  deadline (GitHub sends `Retry-After` almost only with rate limits).
+
+## 07B review round 5 (Sol, 2026-12-08; last round, fixed after it)
+
+- **Echo before answer (F1):** a push records what it writes (`task_github_issue.push_in_flight`) before sending it;
+  the merge counts a field as agreed when GitHub already shows that value, so our own echo arriving before the answer
+  is never a change on GitHub, and a Veerify edit made meanwhile is pushed next instead of becoming a conflict. The
+  write-back clears it.
+- **Sync errors per kind of op (F2, final check G2):** issue pushes keep their error in `sync_error`, comment syncs in
+  `comment_sync_error`; each success clears only its own, so neither hides or clears the other. The task shows the push
+  error first, else the comment error.
+
+## 07B final check (Sol, 2026-12-08)
+
+- **Push marker retired (G1):** a push that finds nothing left to write (its earlier attempt's answer was lost but the
+  write landed) clears `push_in_flight` under the lease, so a later GitHub edit back to that value is never taken for
+  our echo.
+- **Lock order (G3):** recording the push marker and completing a comment delete lock the link (or mirror) row before
+  the op row, as deliveries and write-backs do.
+
+## 07B review round 4 (Sol, 2026-12-08)
+
+- **Hidden while posting, echo first (E1):** a comment echo adopts the attempt's mirror whether it is `pending` or
+  `deleting` (hidden during the post); a `deleting` mirror keeps that state when the echo or the answer gives it its
+  id, and its delete is queued, so the copy goes from GitHub. A mirror already `deleted` is never relinked.
+- **Assignees GitHub skips (E2):** only assignee changes GitHub's answer confirms become the snapshot; one it skipped
+  (someone who cannot be assigned in the repository) stays on the task as a Veerify-side change, and the task shows
+  "GitHub did not accept every assignee change". It is sent again with the next push of the task.
+
+## 07B review round 3 (Sol, 2026-12-08)
+
+- **Visibility after every fetch (D1):** a GitHub comment edit and a recovered create are applied only after the
+  repository's visibility is confirmed again, once their content was fetched.
+- **Comment attempts (D2, D4):** the attempt is recorded in one transaction that re-checks the comment (still public,
+  live, same text), its mirror (as read) and the op's lease; otherwise nothing is posted and the op runs again. Hiding
+  a comment marks a mirror that is still being posted `deleting` too; when its answer arrives it keeps that state and a
+  delete is queued, so the copy goes again. Issue create attempts are recorded under the lease likewise.
+- **Assignees (D3):** after an assignee write, the snapshot is the issue's assignees as read with Veerify's adds and
+  removes, not GitHub's whole answer; anyone else assigned meanwhile is read in (the answer then differs from what was
+  expected, so the issue is read again).
+- **Markers edited away (D5):** when a create whose answer was lost finds no issue with its marker but an unlinked
+  issue of the repository with the same title by the same login since the attempt, it does not post again: the task
+  shows "Veerify cannot tell yet whether the issue was created" and the op checks every 15 minutes. Rare (needs a lost
+  answer and an edit removing the marker); a project admin can delete the duplicate or the task.
+- **Reads based on a state (D6):** a read is applied only while the link still holds the issue state it had when the
+  read was sent; a delivery applied meanwhile (even within the same second) makes it read again.
+
+## 07B review round 2 (Sol, 2026-12-08)
+
+- **Repository id in every path (C2):** issue, label and comment calls go to `/repositories/{id}/...` (the form
+  GitHub's own redirects use), never `owner/repo`, so a rename can never send a write to another repository; a
+  comment is posted only after reading that the issue at the link's number is still the linked one.
+- **Fresh visibility gates every op (C1):** the by-id read applies a private or internal visibility at once (as a
+  delivery would) and the op waits unless this link's connection has the sharing confirmation; reads confirm the
+  visibility again after fetching content and apply it with that.
+- **Leases (C3):** an expired lease is never renewed; every single write renews it (`CallContext.beforeWrite`), label
+  creation included, and every write-back checks it in its transaction.
+- **Attempt markers in the posted text (C4):** each issue or comment POST carries `<!-- veerify:<attempt id> -->`
+  (hidden by GitHub; stripped from everything Veerify compares or shows). Only an object carrying the marker of a
+  pending attempt is adopted. Before posting again, every issue created since the attempt (or every comment since
+  it) is listed; when the listing cannot reach back that far the op waits instead of posting.
+- **Write-back (C5):** applies only while the link still holds the state the push read (`updated_at` and content);
+  when GitHub's answer shows other fields changed, the answer is not recorded as applied and the issue is read again.
+- **Hiding a comment (C6):** the change that makes a synced comment internal (or deletes it) marks its mirror
+  `deleting` in the same transaction; a GitHub delete of a comment that is internal now only completes the mirror.
+- **Deleted tasks (C7):** a read may break the link of a deleted task (its close then ends).
+- **Follow-up pushes (C8)** are queued in the transaction that links a created issue (worker answer or echo adoption).
+- **Read requests (C9)** from deliveries fold into a pending read with a new revision, so a read in flight whose answer
+  is stale runs again.
+- **Comment attribution (C10):** inbound edits compare in the snapshot's form (with the via-Veerify line when it has
+  one), and text from GitHub is stored without the via-Veerify line and the marker.
+- **Task page (C11):** the worker announces task changes after each op; the task page also looks again every few
+  seconds while its issue is being created.
+
+## 07B review round 1 (Sol, 2026-12-08)
+
+- **Repository by id first (B1, B4):** every op resolves its repository with `GET /repositories/{id}` (installation
+  token, ETag-cached) before reading or writing. A new name is applied and the op runs again; the visibility GitHub
+  returns goes into the inbound handler with what was read (unknown counts as private), so a repository that turned
+  private is tightened and paused before any of its new content is applied, and no write ever goes to another
+  repository that took the old name.
+- **`visibility_revision` (B2):** bumped by every private / internal delivery (also when the stored value already says
+  so) and every repository read; a `repo_read` applies its answer only when the revision is still the one it saw
+  before asking GitHub.
+- **Pause checked per link (B3):** the worker checks Tasks, the link's own installation (same workspace, not
+  suspended) and a connection of the repository through it in the task's project (not access-lost, sharing allowed),
+  for pending creates too.
+- **Attempt markers (B5):** before every issue or comment POST the worker records when it started and the login it
+  posts as (`create_attempt_at` / `_by`, `post_attempt_at` / `_by`). Only an object by that login, created since then,
+  with the posted title / text, is adopted (echoes and lost answers); a pending create is never adopted before its
+  first attempt, and any earlier attempt is looked for before posting again, whatever the op's last status.
+- **Leases (B6, B7):** the worker claims one op at a time with a lease token (10 minutes, renewed before every write);
+  finishing, failing and deferring need the token, and a write after the lease was lost is never sent. Claims are
+  serialized by an advisory lock and never take an op of a task (or connection) that has another op leased, so the
+  ops of one task run one after another and each sees the newest state.
+- **Write-back guard (B8):** the snapshot of pushed fields moves only while the link is at the address written to and
+  no newer issue state was applied meanwhile; otherwise the push runs again. Comment write-backs likewise.
+- **`deleting` (B9):** a mirror being deleted on GitHub is marked first; its delete echo then only completes it and
+  never deletes the task comment.
+- **404s (B10):** only the installation token's 404 counts as "gone"; a person's 404 falls back to it.
+- **Moved issues (B11):** a push whose issue cannot be read waits (1 minute) while an `issue_read` checks it, so a
+  close is not lost; it ends when the link broke.
+- **Labels (B12):** the new label is added before the old ones are removed, and the label set GitHub answers is what is
+  written back.
+- **Lost comments in listings (B14):** a synced comment missing from a listing is deleted only after GitHub answers
+  404 for it; the full read counts as done only when the listing was complete.
+- **Quota (B15):** only installation-token answers update the quota guard; a rate-limited `repo_read` retries.
+- **Created issue snapshot (B16):** after a create (or its adoption) the snapshot is the issue as GitHub made it
+  (`priority:*` absent = `none`, a missing type label = `''`, its assignees), so labels and assignees GitHub dropped
+  are pushed afterwards and never taken back into the task.
+- **Conflict resolution lock order (B13):** repository lock, issue lock, the link row (address re-checked, retried
+  when it moved), then the task space.
+
 ## Review round 1 (Sol, 2026-12-08)
 
 - **Private content (S1):** `github_repo_connection.repo_visibility` (from the picker, then every delivery) and
@@ -621,7 +809,7 @@ tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-rep
       GitHub and tasks integration tests, `tests/e2e/tasks-github*.spec.ts` and `tests/e2e/tasks.spec.ts` with
       `--workers=2`.
 
-# Part 07B — outbound sync, conflicts and reconcile (`agent/TASKS-07B-push`, stacked on 07A)
+# Part 07B — outbound sync and conflicts (`agent/TASKS-07B-push`, stacked on 07A; Task 4 → 07B2)
 
 ### Task 1: Outbox, worker, tokens and limits
 
@@ -663,7 +851,7 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
       new remote value while open updates the dialog's GitHub side; resolving needs task edit rights.
 - [ ] Playwright: the badge on the card, the dialog, choosing GitHub's title updates the task and the fake issue.
 
-### Task 4: Reconcile
+### Task 4: Reconcile (ships in 07B2, `agent/TASKS-07B2-reconcile`; see "Decisions made while building 07B2")
 
 **Files:** `server/services/github/reconcile.ts` (`fingerprintBatch`, `reconcileSweep`, `sinceSweep`),
 `server/services/scheduler/tasks/github-reconcile.ts`, a read-on-open hook in the task GET route; tests
@@ -675,7 +863,7 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
       full read merges both sides; a stuck `pending_create` is adopted, not created twice.
 - [ ] Gates as in 07A, plus `tests/e2e/tasks-github-conflict.spec.ts`.
 
-# Part 07C — import picker and feedback on the App (`agent/TASKS-07C-import-feedback`, stacked on 07B)
+# Part 07C — import picker and feedback on the App (`agent/TASKS-07C-import-feedback`, stacked on 07B2)
 
 ### Task 1: Pick-and-import
 

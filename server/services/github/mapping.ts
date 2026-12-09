@@ -1,5 +1,6 @@
 import { formatMention, mentionSegments } from '~/lib/task-mentions'
 import { TASK_PRIORITIES, TASK_TYPES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
+import { stripAttemptMarker } from './attempts'
 
 /**
  * How a task and a GitHub issue map onto each other (Stage 07, field mapping table in
@@ -37,6 +38,9 @@ export interface GithubIssuePayload {
   assignees?: { id: number; login: string; avatar_url?: string | null }[] | null
   assignee?: { id: number; login: string; avatar_url?: string | null } | null
   updated_at: string
+  /** Who opened it and when (webhooks and REST carry both); used to recognise issues Veerify created. */
+  user?: { id?: number; login?: string } | null
+  created_at?: string
   pull_request?: unknown
 }
 
@@ -46,8 +50,8 @@ export function labelNames(issue: Pick<GithubIssuePayload, 'labels'>): string[] 
     .filter((name): name is string => Boolean(name))
 }
 
-/** `Type: Bug`, `type:bug` and `type : bug` are the same label for us. */
-function prefixed(label: string, prefix: 'type' | 'priority'): string | null {
+/** `Type: Bug`, `type:bug` and `type : bug` are the same label for us: the lowercase value after the prefix. */
+export function prefixed(label: string, prefix: 'type' | 'priority'): string | null {
   const match = /^\s*([a-z]+)\s*:\s*(.+?)\s*$/i.exec(label)
   if (!match || match[1]!.toLowerCase() !== prefix) return null
   return match[2]!.toLowerCase()
@@ -96,7 +100,8 @@ export function issueToFields(issue: GithubIssuePayload): IssueFields {
   const labels = labelNames(issue)
   return {
     title: issue.title,
-    description: issue.body ?? '',
+    // Veerify's hidden create marker is not part of the description.
+    description: stripAttemptMarker(issue.body ?? ''),
     open: issue.state !== 'closed',
     type: typeFromLabels(labels),
     priority: priorityFromLabels(labels),
@@ -196,23 +201,35 @@ const LOGIN_PATTERN = /(^|[^\w@/`])@([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))
 
 /**
  * `@login` → a Veerify mention when `userOf` knows the login (someone with that GitHub account who can open the
- * project); otherwise left as text.
+ * project); otherwise left as text. With `keepMentions` (text typed in Veerify, never text from GitHub) Veerify-form
+ * mentions outside code are kept exactly and nothing inside them is converted.
  */
 export function fromGithubMarkdown(
   text: string,
-  userOf: (login: string) => { id: string; name: string } | null
+  userOf: (login: string) => { id: string; name: string } | null,
+  options: { keepMentions?: boolean } = {}
 ): string {
-  return outsideCode(text, (part) =>
-    part.replace(LOGIN_PATTERN, (whole, before: string, login: string) => {
+  const convert = (prose: string) =>
+    prose.replace(LOGIN_PATTERN, (whole, before: string, login: string) => {
       const found = userOf(login.toLowerCase())
       return found ? `${before}${formatMention({ kind: 'user', id: found.id, name: found.name })}` : whole
     })
+  return outsideCode(text, (part) =>
+    options.keepMentions
+      ? mentionSegments(part)
+          .map((segment) => {
+            if (segment.type === 'text') return convert(segment.text)
+            const { kind, id, name } = segment.mention
+            return `@[${name}](${kind}:${id})`
+          })
+          .join('')
+      : convert(part)
   )
 }
 
 /** GitHub text for comparing: `@login` mentions (outside code) lowercased, everything else as written. */
 export function normalizeGithubText(text: string): string {
-  return outsideCode(text, (part) =>
+  return outsideCode(stripAttemptMarker(text), (part) =>
     part.replace(LOGIN_PATTERN, (_whole, before: string, login: string) => `${before}@${login.toLowerCase()}`)
   )
 }

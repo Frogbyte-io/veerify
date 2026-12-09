@@ -206,7 +206,7 @@ describe('task routes', () => {
     await (
       await route('projects/[projectId]/[taskRef]/index.delete')
     )(event)
-    expect(mocks.softDeleteTask).toHaveBeenCalledWith('p1', 't1')
+    expect(mocks.softDeleteTask).toHaveBeenCalledWith('p1', 't1', 'u1')
     expect(mocks.publishTasksChanged).toHaveBeenCalledTimes(2)
   })
 

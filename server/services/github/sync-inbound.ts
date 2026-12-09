@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull, lt, lte, ne, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import {
@@ -58,13 +58,20 @@ import {
   issueAssignees,
   issueToFields,
   labelNames,
+  normalizeGithubText,
+  priorityFromLabels,
   sortedIds,
+  typeFromLabels,
   taskToIssueFields,
+  stripViaVeerifyPrefix,
   toGithubMarkdown,
+  viaVeerifyPrefix,
   type GithubIssuePayload,
   type IssueFields,
 } from './mapping'
-import { mergeComment, mergeIssue } from './merge'
+import { attemptMarkerOf, createdAfterAttempt, stripAttemptMarker, writtenByAttempt } from './attempts'
+import { mergeComment, mergeIssue, type MergeResult } from './merge'
+import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
 import { resolveIssueProject } from './routing'
 import { deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
@@ -86,9 +93,28 @@ export type AfterCommit = () => Promise<void>
 export interface DeliveryContext {
   /** The delivering installation, linked to a workspace and read under a share lock. */
   installation: GithubInstallationRow
+  /** The webhook's action; `read` when the issue was read from GitHub by the sync worker or the reconcile (07B). */
   action: string | null
   payload: Record<string, unknown>
   after: AfterCommit[]
+  /** Set by `applyIssueState`: the merge it applied (the worker pushes what is left on the Veerify side). */
+  merged?: MergeResult | null
+  /**
+   * The worker's own read before a push: what is left to push is pushed by that same op, so no `issue_push` is
+   * queued for it.
+   */
+  noPushQueue?: boolean
+  /**
+   * A full read of the issue's comments (07B `comments_read`): comments written before the issue became a task are its
+   * history and notify nobody.
+   */
+  readingComments?: boolean
+  /**
+   * For a read: the issue state the link had applied when the read was sent to GitHub. When a delivery applied
+   * something else meanwhile (even with the same `updated_at`), the read may be older than it: it is not applied and
+   * the issue is read again.
+   */
+  readBasedOn?: { remoteUpdatedAt: Date | null; remoteState: GithubIssueState | null }
 }
 
 /** Issue actions that may make an unlinked issue a task (it may have been assigned or labeled only now). */
@@ -277,17 +303,19 @@ export async function applyDeliveredVisibility(
   const now = new Date()
   for (const connection of connections) {
     if (incoming !== 'public') {
-      if (connection.repoVisibility !== null && connection.repoVisibility !== 'public') continue
+      // Counted even when it changes nothing: a repository read that asked GitHub before this is stale now.
+      const tighten = connection.repoVisibility === null || connection.repoVisibility === 'public'
       await tx
         .update(githubRepoConnection)
-        .set({ repoVisibility: incoming, updatedAt: now })
+        .set({
+          visibilityRevision: sql`${githubRepoConnection.visibilityRevision} + 1`,
+          ...(tighten ? { repoVisibility: incoming, updatedAt: now } : {}),
+        })
         .where(eq(githubRepoConnection.id, connection.id))
-      changed.add(connection.projectId)
+      if (tighten) changed.add(connection.projectId)
     } else if (connection.repoVisibility !== 'public') {
-      await tx
-        .insert(githubSyncOp)
-        .values({ id: randomUUID(), kind: 'repo_read', connectionId: connection.id })
-        .onConflictDoNothing()
+      // Folded into a pending read with a new revision: a read already in flight with an answer now stale runs again.
+      await enqueueSyncOp(tx, { kind: 'repo_read', connectionId: connection.id })
     }
   }
   return changed
@@ -353,10 +381,12 @@ function githubUsers(issue: GithubIssuePayload): GithubUserRef[] {
 }
 
 /** `@login` of people who can open the project become mentions; everyone else stays text. */
-async function toVeerifyMarkdown(tx: Tx, projectId: string, rawText: string): Promise<string> {
+async function toVeerifyMarkdown(tx: Tx, projectId: string, raw: string): Promise<string> {
+  // Veerify's hidden create marker and the via-Veerify line it adds for someone are never part of Veerify's text.
+  const unmarked = stripAttemptMarker(raw)
   // A Veerify mention token typed on GitHub is text, not a mention: it could name anyone, or push the text past the
   // mention limit, and either would fail the delivery on every retry.
-  const text = escapeMentionTokens(rawText)
+  const text = escapeMentionTokens(stripViaVeerifyPrefix(unmarked)?.body ?? unmarked)
   const logins = githubMentionLogins(text)
   const found = await projectUsersByLogin(tx, projectId, logins)
   // A text mentions at most MAX_MENTIONS people (`syncTaskMentions` refuses more, which would fail the delivery on
@@ -380,6 +410,8 @@ interface LinkAccess {
    * deliveries are ignored, so nothing is updated, commented or notified.
    */
   paused: boolean
+  /** Paused only because the task was deleted: the link's address may still be kept up to date (broken links). */
+  deletedOnly: boolean
 }
 
 /**
@@ -426,11 +458,18 @@ async function linkAccess(
     (item) => !item.accessLostAt && !item.suspendedAt && deliverySharesContent(item, repo.visibility)
   )
   const tasksOn = isModuleEnabled(found.settings as Record<string, unknown> | null, 'tasksEnabled')
-  return { row: found.row, projectId, paused: !reachable || !tasksOn || Boolean(found.row.deletedAt) }
+  const deleted = Boolean(found.row.deletedAt)
+  return {
+    row: found.row,
+    projectId,
+    paused: !reachable || !tasksOn || deleted,
+    deletedOnly: deleted && reachable && tasksOn,
+  }
 }
 
 /** An `issues` delivery. */
 export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
+  ctx.merged = null
   const issue = parseIssue(ctx.payload.issue)
   const repo = parseRepository(ctx.payload.repository)
   if (!issue || !repo || issue.pull_request || ctx.installation.suspendedAt) return
@@ -475,7 +514,13 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   ])
 
   const sender = parseSender(ctx.payload.sender)
-  const link = await findLink(tx, issue.node_id, repo.id, issue.number)
+  let link: TaskGithubIssueRow | null = await findLink(tx, issue.node_id, repo.id, issue.number)
+  // The echo of an issue Veerify is creating (07B): its `pending_create` link adopts it instead of an import.
+  if (!link && ctx.action !== 'deleted' && ctx.action !== 'transferred') {
+    const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, ctx.action)
+    if (adopted === 'held') return
+    link = adopted
+  }
   if (!link) {
     if (ctx.action === 'closed' || ctx.action === 'deleted' || ctx.action === 'reopened') {
       await markUnlinkedIssue(tx, ctx.action, issue, repo)
@@ -502,6 +547,102 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   }
   if (!(await deliveryIsCurrent(tx, ctx, link, issue))) return
   await applyIssueState(tx, ctx, { link, access, issue, repo, sender })
+}
+
+/**
+ * An issue Veerify created (07B): the `pending_create` link of the same repository, made through this workspace, whose
+ * create attempt the issue's hidden marker names and whose login wrote it (`create_attempt_id` / `_by`, recorded before
+ * the POST), adopts it: the link gets the issue's address and ids, and the delivery then applies to it like to any
+ * linked issue. Locked with the issue lock held; the worker's
+ * write-back of the create answer takes the same lock and finds the link adopted.
+ */
+export async function adoptPendingCreate(
+  tx: Tx,
+  installation: Pick<GithubInstallationRow, 'organizationId'>,
+  issue: GithubIssuePayload,
+  repo: Pick<Repository, 'id' | 'fullName'>,
+  action?: string | null
+): Promise<TaskGithubIssueRow | 'held' | null> {
+  const candidates = await tx
+    .select({ link: taskGithubIssue })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(project, eq(project.id, task.projectId))
+    .where(
+      and(
+        eq(taskGithubIssue.state, 'pending_create'),
+        eq(taskGithubIssue.repoId, repo.id),
+        eq(project.organizationId, installation.organizationId)
+      )
+    )
+    .orderBy(asc(taskGithubIssue.createAttemptAt), asc(taskGithubIssue.id))
+    .for('update', { of: taskGithubIssue })
+  // Only the attempt that made this issue: its body carries that attempt's marker.
+  const marker = attemptMarkerOf(issue.body)
+  const pending = marker
+    ? candidates.find(({ link }) => link.createAttemptId === marker && writtenByAttempt(issue, link.createAttemptBy))
+    : undefined
+  if (!pending) return null
+  // An edit (the marker may have been added by it) or an issue created before the attempt (or our clock is off): it is
+  // neither adopted nor imported here; the create's own answer or its recovery listing decides.
+  if (action === 'edited' || !createdAfterAttempt(issue, pending.link.createAttemptAt)) return 'held'
+  const labels = labelNames(issue)
+  const [adopted] = await tx
+    .update(taskGithubIssue)
+    .set({
+      state: 'linked',
+      issueNumber: issue.number,
+      issueId: issue.id,
+      issueNodeId: issue.node_id,
+      repoFullName: repo.fullName,
+      // The issue as GitHub made it for what Veerify sent: labels, assignees or a state GitHub dropped or changed
+      // differ from the task, so the push that follows sends them again instead of the task taking GitHub's.
+      snapOpen: issue.state !== 'closed',
+      snapTypeLabel: typeFromLabels(labels) ?? '',
+      snapPriorityLabel: priorityFromLabels(labels) ?? '',
+      snapAssigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
+      remoteUpdatedAt: null,
+      remoteState: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(taskGithubIssue.id, pending.link.id))
+    .returning()
+  // With the adoption: what GitHub dropped or changed, and the marker in the body, are pushed next.
+  if (adopted) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: adopted.taskId })
+  return adopted ?? null
+}
+
+/**
+ * The issue as the sync worker or the reconcile read it from GitHub (07B), applied like a delivery whose action is
+ * `read` (`ctx.payload` carries `issue` and `repository`). Returns the merge it applied, or null when nothing was
+ * (paused, broken or unlinked, or older than what a delivery applied meanwhile).
+ */
+export async function applyIssueRead(tx: Tx, ctx: DeliveryContext): Promise<MergeResult | null> {
+  ctx.action = 'read'
+  await applyIssueEvent(tx, ctx)
+  return ctx.merged ?? null
+}
+
+/**
+ * A read found the linked issue gone (07B): 410 → `deleted`, 404 → `not_found`, moved elsewhere → `transferred`.
+ * Applied only to a link that still syncs through this installation, at the address that was read.
+ */
+export async function breakLinkAfterRead(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: { linkId: string; repoId: number; number: number; reason: 'deleted' | 'transferred' | 'not_found' }
+): Promise<boolean> {
+  await lockRepositoryConnections(tx, ctx.installation, [input.repoId])
+  await lockGithubIssues(tx, [{ repoId: input.repoId, number: input.number }])
+  const [link] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.id, input.linkId)).for('update')
+  if (!link || link.state !== 'linked' || link.repoId !== input.repoId || link.issueNumber !== input.number) {
+    return false
+  }
+  const access = await linkAccess(tx, link, ctx.installation, { id: input.repoId, visibility: null })
+  // A deleted task's link breaks too (its close then ends); nothing of the task itself changes.
+  if (!access || (access.paused && !access.deletedOnly)) return false
+  await breakLink(tx, ctx, link, access, { id: null, login: 'GitHub' }, input.reason)
+  return true
 }
 
 export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
@@ -542,9 +683,23 @@ async function deliveryIsCurrent(
   link: TaskGithubIssueRow,
   issue: GithubIssuePayload
 ): Promise<boolean> {
+  if (ctx.action === 'read' && ctx.readBasedOn) {
+    const before = ctx.readBasedOn
+    const unchanged =
+      (before.remoteUpdatedAt?.getTime() ?? null) === (link.remoteUpdatedAt?.getTime() ?? null) &&
+      (before.remoteState === null
+        ? link.remoteState === null
+        : link.remoteState !== null && sameIssueState(before.remoteState, link.remoteState))
+    if (!unchanged) {
+      await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+      return false
+    }
+  }
   if (!link.remoteUpdatedAt) return true
   const at = new Date(issue.updated_at).getTime()
   const applied = link.remoteUpdatedAt.getTime()
+  // A read from GitHub is the issue as it is now: as new as what was applied is enough.
+  if (ctx.action === 'read') return at >= applied
   if (at !== applied) return at > applied
   const incoming = issueStateOf(issue)
   if (link.remoteState && sameIssueState(link.remoteState, incoming)) return false
@@ -556,10 +711,7 @@ async function deliveryIsCurrent(
     fields.length > 0 &&
     fields.every((field) => changes[field]!.from === link.remoteState![field])
   if (follows) return true
-  await tx
-    .insert(githubSyncOp)
-    .values({ id: randomUUID(), kind: 'issue_read', taskId: link.taskId })
-    .onConflictDoNothing()
+  await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
   return false
 }
 
@@ -652,7 +804,7 @@ async function breakLink(
   link: TaskGithubIssueRow,
   access: LinkAccess,
   sender: Sender,
-  reason: 'deleted' | 'transferred',
+  reason: 'deleted' | 'transferred' | 'not_found',
   to?: string
 ) {
   const now = new Date()
@@ -661,14 +813,16 @@ async function breakLink(
     .set({ state: 'broken', brokenReason: reason, updatedAt: now })
     .where(eq(taskGithubIssue.id, link.id))
   const { userId } = await actorFor(tx, access.projectId, sender)
-  const entry: TaskActivityEntry =
+  const entry: TaskActivityEntry | null =
     reason === 'deleted'
       ? { kind: 'github_issue_deleted', data: { issue: issueRef(link.repoFullName, link.issueNumber) } }
-      : {
-          kind: 'github_issue_transferred',
-          data: { from: issueRef(link.repoFullName, link.issueNumber), to, broken: true },
-        }
-  await recordTaskActivity(tx, link.taskId, userId, withSource([entry], sender))
+      : reason === 'transferred'
+        ? {
+            kind: 'github_issue_transferred',
+            data: { from: issueRef(link.repoFullName, link.issueNumber), to, broken: true },
+          }
+        : null
+  if (entry) await recordTaskActivity(tx, link.taskId, userId, withSource([entry], sender))
   ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
 }
 
@@ -739,7 +893,26 @@ async function transferLink(
   ctx.after.push(() => publishTasksChanged(projectSpace(access.projectId)))
 }
 
-function snapshotFields(link: TaskGithubIssueRow): IssueFields {
+/**
+ * The merge base, with the values a push is writing right now (07B) counted as agreed where GitHub already shows them:
+ * the echo of our own write is then never a change on GitHub, also when a newer Veerify edit was made meanwhile.
+ */
+function baseWithPushInFlight(link: TaskGithubIssueRow, remote: IssueFields): IssueFields {
+  const base = snapshotFields(link)
+  const inFlight = link.pushInFlight ?? {}
+  for (const [field, value] of Object.entries(inFlight) as [keyof IssueFields, unknown][]) {
+    const remoteValue = remote[field]
+    const same =
+      field === 'description'
+        ? normalizeGithubText(String(value ?? '')) === normalizeGithubText(String(remoteValue ?? ''))
+        : JSON.stringify(field === 'assignees' ? sortedIds((value as number[]) ?? []) : value) ===
+          JSON.stringify(remoteValue)
+    if (same) (base as unknown as Record<string, unknown>)[field] = remoteValue
+  }
+  return base
+}
+
+export function snapshotFields(link: TaskGithubIssueRow): IssueFields {
   return {
     title: link.snapTitle,
     description: link.snapBody,
@@ -802,7 +975,12 @@ async function applyIssueState(
   const local = taskToIssueFields(existing, localIds, (id) => loginOf.get(id) ?? null)
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
   const localSet = new Set(localIds)
-  const result = mergeIssue(local, remote, snapshotFields(link), (id) => mapped.has(id) || localSet.has(id))
+  const result = mergeIssue(
+    local,
+    remote,
+    baseWithPushInFlight(link, remote),
+    (id) => mapped.has(id) || localSet.has(id)
+  )
 
   const fields: Partial<typeof task.$inferInsert> = {}
   const apply = result.applyLocal
@@ -819,6 +997,11 @@ async function applyIssueState(
   }
   const conflict = nextConflict(existing.conflict ?? null, result.conflicts)
   const conflictChanged = canonicalJson(conflict) !== canonicalJson(existing.conflict ?? null)
+  // Fields newly in conflict: the assignees hear about each once (07B, `task_sync_conflict`).
+  const newConflictFields = Object.keys(conflict?.fields ?? {}).filter(
+    (field) => !existing.conflict?.fields[field as keyof TaskConflict['fields']]
+  )
+  ctx.merged = result
 
   let nextAssignees = current
   if (apply.assignees) {
@@ -896,6 +1079,14 @@ async function applyIssueState(
     })
     .where(eq(taskGithubIssue.id, link.id))
 
+  // Veerify-side changes the merge left to push (made while the link was paused, before 07B, or racing this
+  // delivery) go out with the worker; it reads the issue again first.
+  const pushPending = Object.keys(result.push).some(
+    (field) => !(field in result.conflicts) && result.push[field as keyof IssueFields] !== undefined
+  )
+  if (pushPending && !ctx.noPushQueue) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: existing.id })
+  const conflictAssignees = newConflictFields.length ? nextAssignees : []
+
   // What the task API shows of the issue changed (GitHub-only assignees, the "Unassigned on GitHub" badge), even
   // when the task row did not: open boards and task pages refetch either way.
   const newGithubAssignees = githubUsers(issue)
@@ -932,6 +1123,9 @@ async function applyIssueState(
       })
     }
     if (added.length || removed.length) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
+    if (conflictAssignees.length) {
+      await notifySyncConflict({ task: ref, projectId, userIds: conflictAssignees, fields: newConflictFields })
+    }
     for (const change of feedbackChanges) {
       try {
         await announceFeedbackStatusChange(change.before, change.updated, notifyAs)
@@ -943,6 +1137,41 @@ async function applyIssueState(
       }
     }
   })
+}
+
+const CONFLICT_FIELD_LABELS: Record<string, string> = {
+  title: 'title',
+  description: 'description',
+  assignees: 'assignees',
+  type: 'type',
+  priority: 'priority',
+  open: 'open / closed state',
+}
+
+/** Tells the task's assignees that fields changed on both sides and wait for a choice. Never throws. */
+async function notifySyncConflict(input: {
+  task: { id: string; key: string; title: string }
+  projectId: string
+  userIds: string[]
+  fields: string[]
+}) {
+  const names = input.fields.map((field) => CONFLICT_FIELD_LABELS[field] ?? field).join(', ')
+  for (const userId of new Set(input.userIds)) {
+    try {
+      await notifyUser(userId, {
+        type: 'task_sync_conflict',
+        title: `${input.task.key} changed in Veerify and on GitHub`,
+        body: `Choose which ${names} to keep`,
+        link: `/tasks/${input.task.key}`,
+        projectId: input.projectId,
+      })
+    } catch (error) {
+      logger.error('Failed to notify about a GitHub sync conflict', {
+        userId,
+        errorName: error instanceof Error ? error.name : typeof error,
+      })
+    }
+  }
 }
 
 /**
@@ -1085,7 +1314,8 @@ function parseComment(value: unknown): GithubCommentPayload | null {
 
 /**
  * An `issue_comment` delivery on a linked, syncing issue: created → a task comment (never internal), unless it is the
- * echo of one Veerify posted (a `pending` comment link with the same GitHub-form text adopts it); edited → the newer
+ * echo of one Veerify posted (the `pending` comment link whose attempt marker it carries, written by that attempt's
+ * login, adopts it); edited → the newer
  * side wins; deleted → the task comment is soft-deleted. Comments on pull requests and unlinked issues are ignored.
  */
 export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
@@ -1131,6 +1361,22 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
       return
     }
     if (synced.link.state === 'deleted') return
+    if (synced.link.state === 'deleting') {
+      // Veerify deleted its mirror (the comment became internal or was deleted here): the task comment stays as it is.
+      await tx
+        .update(taskGithubComment)
+        .set({ state: 'deleted', updatedAt: new Date() })
+        .where(eq(taskGithubComment.taskCommentId, synced.comment.id))
+      return
+    }
+    if (synced.comment.internal) {
+      // Made internal in Veerify: only its copy on GitHub went away.
+      await tx
+        .update(taskGithubComment)
+        .set({ state: 'deleted', updatedAt: new Date() })
+        .where(eq(taskGithubComment.taskCommentId, synced.comment.id))
+      return
+    }
     await deleteSyncedComment(tx, ctx, { synced, sender, projectId })
     return
   }
@@ -1145,30 +1391,52 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
     .where(and(eq(githubIssueMarker.kind, 'comment_deleted'), eq(githubIssueMarker.githubCommentId, comment.id)))
     .limit(1)
   if (deletedEarlier) return
-  const remoteBody = comment.body ?? ''
-  const [pending] = await tx
-    .select({ taskCommentId: taskGithubComment.taskCommentId })
-    .from(taskGithubComment)
-    .where(
-      and(
-        eq(taskGithubComment.issueLinkId, link.id),
-        eq(taskGithubComment.state, 'pending'),
-        eq(taskGithubComment.snapBody, remoteBody)
-      )
-    )
-    .limit(1)
-    .for('update')
-  if (pending) {
-    // Ours, posted by 07B's worker: link it, create nothing and tell no one.
+  // Ours only when it carries the marker of an attempt of this issue's comments still waiting for its answer: pending,
+  // or hidden (`deleting`) while it was being posted.
+  const marker = attemptMarkerOf(comment.body)
+  const [pending] = marker
+    ? await tx
+        .select({
+          taskCommentId: taskGithubComment.taskCommentId,
+          state: taskGithubComment.state,
+          postAttemptBy: taskGithubComment.postAttemptBy,
+          postAttemptAt: taskGithubComment.postAttemptAt,
+        })
+        .from(taskGithubComment)
+        .where(
+          and(
+            eq(taskGithubComment.issueLinkId, link.id),
+            inArray(taskGithubComment.state, ['pending', 'deleting']),
+            isNull(taskGithubComment.githubCommentId),
+            eq(taskGithubComment.postAttemptId, marker)
+          )
+        )
+        .for('update')
+    : []
+  // ... and only when whom that attempt posted as wrote it (the marker alone is readable by anyone). An edit (the marker
+  // may have been added by it) or a comment created before the attempt (or our clock is off) is neither adopted nor
+  // copied here: the post's own answer or its recovery listing decides.
+  if (pending && writtenByAttempt(comment, pending.postAttemptBy)) {
+    if (ctx.action === 'edited' || !createdAfterAttempt(comment, pending.postAttemptAt)) return
+    // Ours, posted by 07B's worker: link it, create nothing and tell no one. One hidden meanwhile stays `deleting`, and
+    // its delete is queued, so the copy goes from GitHub again.
+    const hidden = pending.state === 'deleting'
     await tx
       .update(taskGithubComment)
       .set({
         githubCommentId: comment.id,
-        state: 'linked',
+        state: hidden ? 'deleting' : 'linked',
         remoteUpdatedAt: new Date(comment.updated_at),
         updatedAt: new Date(),
       })
       .where(eq(taskGithubComment.taskCommentId, pending.taskCommentId))
+    if (hidden) {
+      await enqueueSyncOp(tx, {
+        kind: 'comment_delete',
+        taskId: link.taskId,
+        taskCommentId: pending.taskCommentId,
+      })
+    }
     return
   }
   await createSyncedComment(tx, ctx, { link, comment, projectId })
@@ -1232,8 +1500,11 @@ async function createSyncedComment(
   })
   const mentioned = await syncTaskMentions(tx, { projectId, taskId: link.taskId, commentId: row!.id, body })
   const ref = await taskRefOf(tx, projectId, link.taskId)
+  // Comments the issue had before it became a task (read with it, 07B) are history: nobody is notified of them.
+  const history = Boolean(ctx.readingComments) && new Date(comment.created_at).getTime() < link.createdAt.getTime()
   ctx.after.push(async () => {
     await publishTasksChanged(projectSpace(projectId))
+    if (history) return
     if (mentioned.length) {
       await notifyTaskMentioned({ task: ref, projectId, userIds: mentioned, actor: notifyAs, excerpt: body })
     }
@@ -1256,7 +1527,14 @@ async function editSyncedComment(
 ) {
   const { synced, comment, projectId } = input
   // A delete wins over an edit racing it; internal comments are not synced.
-  if (synced.link.state === 'deleted' || synced.comment.deletedAt || synced.comment.internal) return
+  if (
+    synced.link.state === 'deleted' ||
+    synced.link.state === 'deleting' ||
+    synced.comment.deletedAt ||
+    synced.comment.internal
+  ) {
+    return
+  }
   const remoteAt = new Date(comment.updated_at)
   if (synced.link.remoteUpdatedAt && remoteAt.getTime() < synced.link.remoteUpdatedAt.getTime()) return
   if (synced.link.remoteUpdatedAt?.getTime() === remoteAt.getTime()) {
@@ -1276,7 +1554,10 @@ async function editSyncedComment(
     tx,
     parseMentions(synced.comment.body).map((mention) => mention.id)
   )
-  const local = toGithubMarkdown(synced.comment.body, (id) => loginOf.get(id) ?? null)
+  // In the same form as the snapshot: a comment Veerify posted for someone carries the via-Veerify line there.
+  const via = stripViaVeerifyPrefix(stripAttemptMarker(synced.link.snapBody))
+  const local =
+    (via ? viaVeerifyPrefix(via.name) : '') + toGithubMarkdown(synced.comment.body, (id) => loginOf.get(id) ?? null)
   const merged = mergeComment(
     { body: local, updatedAt: synced.comment.updatedAt },
     { body: comment.body ?? '', updatedAt: remoteAt },

@@ -29,6 +29,10 @@ export type TaskGithubDto = {
   badges: ('conflict' | 'unassigned' | 'broken' | 'not_syncing')[]
   /** Fields changed on both sides, waiting to be resolved. */
   conflictFields: TaskSyncField[]
+  /** Both sides of each conflict, in GitHub form (`open` is a boolean), for the resolve dialog (07B). */
+  conflicts: { field: TaskSyncField; veerify: unknown; github: unknown; detectedAt: string }[]
+  /** Why the last push failed, while it is retried or waits for a change (07B); null when it went through. */
+  syncError: string | null
   /** Assignees on GitHub who are not Veerify users of the project (read-only). */
   githubOnlyAssignees: GithubUserRef[]
 }
@@ -131,6 +135,9 @@ export async function githubStateOfTasks(rows: TaskForState[]): Promise<Map<stri
       pausedReason: syncState === 'paused' ? pausedReason : null,
       badges,
       conflictFields,
+      conflicts: conflictFields.map((field) => ({ field, ...row.conflict!.fields[field]! })),
+      // Both kinds when both failed: a push error and a comment error are separate problems.
+      syncError: [link.syncError, link.commentSyncError].filter(Boolean).join(' ') || null,
       githubOnlyAssignees: link.githubAssignees.filter((item) => !mapsToMember(item)),
     })
   }

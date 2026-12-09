@@ -135,6 +135,12 @@ export const githubRepoConnection = pgTable(
      * synced (`server/services/github/sharing.ts`).
      */
     contentSharedAt: timestamp('content_shared_at'),
+    /**
+     * Bumped by every delivery that says the repository is private or internal (also when the stored value already
+     * is) and by every repository read (Stage 07B). A read of the repository applies its answer only when this is still
+     * the value it saw before asking GitHub, so a late "public" never undoes a newer "private".
+     */
+    visibilityRevision: integer('visibility_revision').notNull().default(0),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
@@ -164,6 +170,12 @@ export interface GithubIssueState {
   stateReason: string | null
   labels: string[]
   assigneeIds: number[]
+}
+
+/** What the reconcile compares between sweeps to tell whether an issue changed (Stage 07B). */
+export interface GithubIssueFingerprint {
+  status: string
+  comments: string
 }
 
 /** A GitHub user as Veerify shows them (assignees who are not Veerify users, comment authors). */
@@ -224,6 +236,41 @@ export const taskGithubIssue = pgTable(
      */
     remoteState: jsonb('remote_state').$type<GithubIssueState | null>(),
     syncedAt: timestamp('synced_at'),
+    /**
+     * Why the last push to GitHub failed, in Veerify's words (never GitHub's body), while it keeps failing or waits
+     * for a change (a 422); cleared by the next successful push (Stage 07B).
+     */
+    syncError: text('sync_error'),
+    syncErrorAt: timestamp('sync_error_at'),
+    /**
+     * Why the last comment sync of the task failed, kept apart from `sync_error` (issue pushes): each kind's success
+     * clears only its own error, so one never hides or clears the other.
+     */
+    commentSyncError: text('comment_sync_error'),
+    commentSyncErrorAt: timestamp('comment_sync_error_at'),
+    /**
+     * The values a push is writing right now (GitHub form, by field), until its answer is written back. The echo of that
+     * write may arrive first: a field whose GitHub value equals the value being written counts as agreed, so the echo
+     * never looks like a change on GitHub (and a newer Veerify edit made meanwhile is pushed, not a conflict).
+     */
+    pushInFlight: jsonb('push_in_flight').$type<Record<string, unknown> | null>(),
+    /** The reconcile's last cheap read of the issue (state, `updatedAt`, assignees, labels, comment counts). */
+    fingerprint: jsonb('fingerprint').$type<GithubIssueFingerprint | null>(),
+    /** When the reconcile reads this issue next; `null` = not polled (closed for a day; webhooks still apply). */
+    nextReadAt: timestamp('next_read_at'),
+    /** Reads in a row that could not reach the issue. */
+    readFailures: integer('read_failures').notNull().default(0),
+    /** The last time every comment of the issue was read. */
+    commentsFullReadAt: timestamp('comments_full_read_at'),
+    /**
+     * While `pending_create`: when the worker started posting the issue, the GitHub login it posted as and the attempt's
+     * id. Only an issue whose body carries that id's marker is adopted as this one (its echo, or after a lost answer);
+     * before the first attempt nothing is adopted.
+     */
+    createAttemptAt: timestamp('create_attempt_at'),
+    createAttemptBy: text('create_attempt_by'),
+    /** The attempt's id, carried in the posted body as a hidden marker (`<!-- veerify:<id> -->`). */
+    createAttemptId: text('create_attempt_id'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -233,6 +280,7 @@ export const taskGithubIssue = pgTable(
       .notNull(),
   },
   (table) => ({
+    nextReadIdx: index('task_github_issue_next_read_idx').on(table.nextReadAt),
     repoIssueIdx: uniqueIndex('task_github_issue_repo_issue_idx').on(table.repoId, table.issueNumber),
     nodeIdx: uniqueIndex('task_github_issue_node_idx').on(table.issueNodeId),
     installationIdx: index('task_github_issue_installation_idx').on(table.installationRowId),
@@ -262,10 +310,18 @@ export const taskGithubComment = pgTable(
       .references(() => taskGithubIssue.id, { onDelete: 'cascade' }),
     /** Null only while `pending`. */
     githubCommentId: bigint('github_comment_id', { mode: 'number' }).unique(),
-    /** `pending` | `linked` | `deleted` */
+    /** `pending` | `linked` | `deleting` (Veerify is deleting it, or it was hidden while its post was in flight) | `deleted` */
     state: text('state').notNull().default('linked'),
     snapBody: text('snap_body').notNull().default(''),
     remoteUpdatedAt: timestamp('remote_updated_at'),
+    /**
+     * While `pending`: when the worker started posting the comment, the GitHub login it posted as and the attempt's id
+     * (`post_attempt_id`); only a comment carrying that id's marker and written by that login is adopted as this one.
+     */
+    postAttemptAt: timestamp('post_attempt_at'),
+    postAttemptBy: text('post_attempt_by'),
+    /** The attempt's id, carried in the posted text as a hidden marker. */
+    postAttemptId: text('post_attempt_id'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
@@ -275,7 +331,10 @@ export const taskGithubComment = pgTable(
   },
   (table) => ({
     issueIdx: index('task_github_comment_issue_idx').on(table.issueLinkId),
-    stateCheck: check('task_github_comment_state_check', sql`${table.state} in ('pending','linked','deleted')`),
+    stateCheck: check(
+      'task_github_comment_state_check',
+      sql`${table.state} in ('pending','linked','deleting','deleted')`
+    ),
   })
 )
 
@@ -307,9 +366,21 @@ export const githubSyncOp = pgTable(
       .$defaultFn(() => new Date())
       .notNull(),
     attempts: integer('attempts').notNull().default(0),
+    /**
+     * Bumped by every enqueue that coalesces into the row. The worker deletes a finished op only when the revision is
+     * still the one it claimed; a change made meanwhile runs the op again.
+     */
+    revision: integer('revision').notNull().default(0),
     /** Veerify's own message, never GitHub's response body. */
     lastError: text('last_error'),
+    /**
+     * The HTTP status of the last failure, `0` when GitHub could not be reached. A create that failed without an answer
+     * (0 or 5xx) may have happened on GitHub: the retry looks for it before posting again.
+     */
+    lastStatus: integer('last_status'),
     lockedUntil: timestamp('locked_until'),
+    /** The claim holding the lease: completion, deferral and writes to GitHub only go ahead while it still matches. */
+    leaseToken: text('lease_token'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
