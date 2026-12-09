@@ -111,6 +111,17 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** Done personal tasks drop off the Personal board after this many days (projects set their own). */
 const PERSONAL_DONE_RETENTION_DAYS = 14
 
+/** 409 unless the row was last written at exactly `updatedAt` (an ISO timestamp from an earlier answer). */
+function assertUnchangedSince(row: TaskRow, updatedAt: string) {
+  if (row.updatedAt.getTime() !== Date.parse(updatedAt)) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since'),
+    })
+  }
+}
+
 function badRequest(message: string): never {
   throw createError({
     statusCode: 400,
@@ -452,7 +463,8 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
     .where(and(...conditions))
     .orderBy(asc(task.position))
   const statusOrder = (status: string) => TASK_STATUSES.indexOf(status as TaskStatus)
-  rows.sort((a, b) => statusOrder(a.status) - statusOrder(b.status) || a.position - b.position)
+  // Equal positions (a restore into a reused slot) order by number, as the move endpoint reads the column.
+  rows.sort((a, b) => statusOrder(a.status) - statusOrder(b.status) || a.position - b.position || a.number - b.number)
   return toDtos(rows, () => settings.key)
 }
 
@@ -478,10 +490,11 @@ export async function updateTask(
   actorUserId: string,
   patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string },
   /**
-   * Internal (bulk and Undo): `expectStatus` refuses with 409 when the task is no longer in that status, so an Undo
-   * never overwrites a later change; `position` (with `patch.status`) puts the task back at that exact slot.
+   * Internal (bulk and Undo): `expectUpdatedAt` refuses with 409 unless the task is still exactly as that write left
+   * it (any later change, even one that ends in the same status, moves `updatedAt`), so an Undo never overwrites a
+   * later change; `position` (with `patch.status`) puts the task back at that exact slot.
    */
-  options: { expectStatus?: TaskStatus; position?: number } = {}
+  options: { expectUpdatedAt?: string; position?: number } = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -501,13 +514,7 @@ export async function updateTask(
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
-    if (options.expectStatus && existing.status !== options.expectStatus) {
-      throw createError({
-        statusCode: 409,
-        statusMessage: 'Conflict',
-        data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since'),
-      })
-    }
+    if (options.expectUpdatedAt !== undefined) assertUnchangedSince(existing, options.expectUpdatedAt)
     assertDatesInOrder(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,
       fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
@@ -681,23 +688,26 @@ async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow,
   await createNextOccurrence(tx, completed, { actorUserId, position })
 }
 
+/** Soft-deletes a task; returns the deletion's `updatedAt`, which a later restore may require (Undo). */
 export async function softDeleteTask(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string | null = null
-): Promise<void> {
+): Promise<{ updatedAt: string }> {
   const space = toSpace(spaceRef)
+  const updatedAt = new Date()
   await db.transaction(async (tx) => {
     // Same lock as create/update/move, so a delete never lands between their read and write.
     await lockTaskSpaces(tx, [space])
     const deleted = await tx
       .update(task)
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .set({ deletedAt: updatedAt, updatedAt })
       .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
       .returning({ id: task.id })
     if (!deleted.length) notFound()
     await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'deleted', data: {} }])
   })
+  return { updatedAt: updatedAt.toISOString() }
 }
 
 /** How long a deleted task can be brought back (an Undo, not a trash can). */
@@ -707,19 +717,30 @@ export const TASK_RESTORE_WINDOW_MS = DAY_MS
  * Brings back a task of the space deleted within `TASK_RESTORE_WINDOW_MS`, by id (a deleted task's key no longer
  * resolves). It keeps its number, status and position. 404 for a live task, one deleted earlier, or another space's.
  */
-export async function restoreTask(spaceRef: SpaceRef, taskId: string, actorUserId: string | null): Promise<TaskDto> {
+export async function restoreTask(
+  spaceRef: SpaceRef,
+  taskId: string,
+  actorUserId: string | null,
+  /** The `updatedAt` the delete returned: 409 when the task was restored (and maybe deleted again) since (Undo). */
+  options: { expectUpdatedAt?: string } = {}
+): Promise<TaskDto> {
   const space = toSpace(spaceRef)
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const cutoff = new Date(Date.now() - TASK_RESTORE_WINDOW_MS)
+    const [deleted] = await tx
+      .select()
+      .from(task)
+      .where(and(eq(task.id, taskId), spaceWhere(space), isNotNull(task.deletedAt), gte(task.deletedAt, cutoff)))
+    if (!deleted) notFound()
+    if (options.expectUpdatedAt !== undefined) assertUnchangedSince(deleted, options.expectUpdatedAt)
     const [restored] = await tx
       .update(task)
       .set({ deletedAt: null, updatedAt: new Date() })
-      .where(and(eq(task.id, taskId), spaceWhere(space), isNotNull(task.deletedAt), gte(task.deletedAt, cutoff)))
+      .where(eq(task.id, taskId))
       .returning()
-    if (!restored) notFound()
     await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'restored', data: {} }])
-    return restored
+    return restored!
   })
   return taskToDto(space, row)
 }

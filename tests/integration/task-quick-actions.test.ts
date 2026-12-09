@@ -69,25 +69,36 @@ describe('restore and bulk task changes (real Postgres)', () => {
   })
 
   describe('updateTask options', () => {
-    it('position puts a task back at its slot; expectStatus refuses a changed task with 409', async () => {
+    it('position puts a task back at its slot; expectUpdatedAt refuses a task changed since with 409', async () => {
       const a = await createTask(f.proj, f.ownerId, { title: 'A', status: 'in_progress' })
       const b = await createTask(f.proj, f.ownerId, { title: 'B', status: 'in_progress' })
       const c = await createTask(f.proj, f.ownerId, { title: 'C', status: 'in_progress' })
-      await updateTask(f.proj.id, b.id, f.ownerId, { status: 'done' })
+      const done = await updateTask(f.proj.id, b.id, f.ownerId, { status: 'done' })
       await updateTask(
         f.proj.id,
         b.id,
         f.ownerId,
         { status: 'in_progress' },
-        { position: b.position, expectStatus: 'done' }
+        { position: b.position, expectUpdatedAt: done.task.updatedAt }
       )
       const column = (await listTasks(f.proj.id, f.ownerId, { status: ['in_progress'] })).map((t) => t.id)
       expect(column.filter((id) => [a.id, b.id, c.id].includes(id))).toEqual([a.id, b.id, c.id])
 
       await expect(
-        updateTask(f.proj.id, a.id, f.ownerId, { status: 'todo' }, { expectStatus: 'done' })
+        updateTask(f.proj.id, a.id, f.ownerId, { status: 'todo' }, { expectUpdatedAt: '2020-01-01T00:00:00.000Z' })
       ).rejects.toMatchObject({ statusCode: 409 })
       expect((await getTask(f.proj.id, a.id))?.status).toBe('in_progress')
+    })
+
+    it('equal positions list by number (a restore into a reused slot)', async () => {
+      const first = await createTask(f.proj, f.ownerId, { title: 'Tie first', status: 'review' })
+      const second = await createTask(f.proj, f.ownerId, { title: 'Tie second', status: 'review' })
+      await db.update(task).set({ position: 77 }).where(eq(task.id, second.id))
+      await db.update(task).set({ position: 77 }).where(eq(task.id, first.id))
+      const ids = (await listTasks(f.proj.id, f.ownerId, { status: ['review'] }))
+        .filter((t) => t.position === 77)
+        .map((t) => t.id)
+      expect(ids).toEqual([first.id, second.id])
     })
   })
 
@@ -179,26 +190,74 @@ describe('restore and bulk task changes (real Postgres)', () => {
       })
       expect(restored.map((r) => r.ok && r.task?.position)).toEqual([a.position, b.position])
 
-      await runTaskBulk(owner(), {
+      const marked = await runTaskBulk(owner(), {
         action: 'update',
         patch: { status: 'done' },
         items: [a, b].map((t) => ({ projectId: f.proj.id, taskId: t.id })),
       })
-      // Someone moves B on meanwhile; the undo puts A back and leaves B alone.
-      await updateTask(f.proj.id, b.id, f.memberId, { status: 'todo' })
+      const stamp = (id: string) => (marked.find((r) => r.taskId === id) as { updatedAt: string }).updatedAt
+      // Timestamps are kept to the millisecond: later writes land in a later one.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      // Someone moves B on and back to Done meanwhile: same status, but not the state the Done write left. The undo
+      // puts A back and leaves B alone.
+      await updateTask(f.proj.id, b.id, f.memberId, { status: 'review' })
+      await updateTask(f.proj.id, b.id, f.memberId, { status: 'done' })
       const undo = await runTaskBulk(owner(), {
         action: 'update',
         items: [a, b].map((t) => ({
           projectId: f.proj.id,
           taskId: t.id,
-          patch: { status: 'review' as const, position: t.position, expectStatus: 'done' as const },
+          patch: { status: 'review' as const, position: t.position },
+          expectUpdatedAt: stamp(t.id),
         })),
       })
       expect(undo).toMatchObject([
         { ok: true, task: { status: 'review', position: a.position } },
         { ok: false, error: { statusCode: 409 } },
       ])
-      expect((await getTask(f.proj.id, b.id))?.status).toBe('todo')
+      expect((await getTask(f.proj.id, b.id))?.status).toBe('done')
+
+      // Priority: a later edit wins over the undo too.
+      const prio = await runTaskBulk(owner(), {
+        action: 'update',
+        patch: { priority: 'high' },
+        items: [{ projectId: f.proj.id, taskId: a.id }],
+      })
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await updateTask(f.proj.id, a.id, f.memberId, { priority: 'urgent' })
+      const prioUndo = await runTaskBulk(owner(), {
+        action: 'update',
+        items: [
+          {
+            projectId: f.proj.id,
+            taskId: a.id,
+            patch: { priority: 'none' },
+            expectUpdatedAt: (prio[0] as { updatedAt: string }).updatedAt,
+          },
+        ],
+      })
+      expect(prioUndo).toMatchObject([{ ok: false, error: { statusCode: 409 } }])
+      expect((await getTask(f.proj.id, a.id))?.priority).toBe('urgent')
+
+      // Delete: restored and deleted again by someone else, the first delete's undo no longer applies.
+      const gone = await runTaskBulk(owner(), { action: 'delete', items: [{ projectId: f.proj.id, taskId: a.id }] })
+      const firstDelete = (gone[0] as { updatedAt: string }).updatedAt
+      await restoreTask(f.proj.id, a.id, f.memberId)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      await softDeleteTask(f.proj.id, a.id, f.memberId)
+      const lateUndo = await runTaskBulk(owner(), {
+        action: 'restore',
+        items: [{ projectId: f.proj.id, taskId: a.id, expectUpdatedAt: firstDelete }],
+      })
+      expect(lateUndo).toMatchObject([{ ok: false, error: { statusCode: 409 } }])
+      expect(await getTask(f.proj.id, a.id)).toBeNull()
+      // The second delete's own undo still works.
+      const again = await runTaskBulk(owner(), { action: 'delete', items: [{ projectId: f.proj.id, taskId: b.id }] })
+      const ownUndo = await runTaskBulk(owner(), {
+        action: 'restore',
+        items: [{ projectId: f.proj.id, taskId: b.id, expectUpdatedAt: (again[0] as { updatedAt: string }).updatedAt }],
+      })
+      expect(ownUndo).toMatchObject([{ ok: true }])
     })
 
     it('sets assignees only on tasks of one project; refuses them across projects or on personal tasks', async () => {
@@ -250,7 +309,19 @@ describe('restore and bulk task changes (real Postgres)', () => {
       )
       expect(bulkTasksSchema.safeParse({ action: 'update', items: [item(1)] }).success).toBe(false)
       expect(
-        bulkTasksSchema.safeParse({ action: 'update', items: [item(1)], patch: { expectStatus: 'done' } }).success
+        bulkTasksSchema.safeParse({
+          action: 'update',
+          items: [{ ...item(1), expectUpdatedAt: '2026-12-08T10:00:00Z' }],
+        }).success
+      ).toBe(false)
+      expect(
+        bulkTasksSchema.safeParse({
+          action: 'delete',
+          items: [{ ...item(1), expectUpdatedAt: '2026-12-08T10:00:00Z' }],
+        }).success
+      ).toBe(false)
+      expect(
+        bulkTasksSchema.safeParse({ action: 'restore', items: [{ ...item(1), expectUpdatedAt: 'yesterday' }] }).success
       ).toBe(false)
       expect(
         bulkTasksSchema.safeParse({ action: 'update', items: [item(1)], patch: { priority: 'low', position: 3 } })
@@ -259,7 +330,7 @@ describe('restore and bulk task changes (real Postgres)', () => {
       expect(
         bulkTasksSchema.safeParse({
           action: 'update',
-          items: [{ ...item(1), patch: { status: 'todo', position: 3, expectStatus: 'done' } }],
+          items: [{ ...item(1), patch: { status: 'todo', position: 3 }, expectUpdatedAt: '2026-12-08T10:00:00.000Z' }],
         }).success
       ).toBe(true)
       expect(bulkTasksSchema.safeParse({ action: 'update', items: [item(1)], patch: { title: 'nope' } }).success).toBe(

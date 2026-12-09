@@ -52,12 +52,15 @@ export function taskListParams(filters: TaskFilters, today?: string): Record<str
   return params
 }
 
-export function groupBoardColumns<T extends { status: TaskStatus; position: number }>(
+export function groupBoardColumns<T extends { status: TaskStatus; position: number; number?: number }>(
   tasks: T[]
 ): Record<TaskStatus, T[]> {
   const columns = Object.fromEntries(TASK_STATUSES.map((status) => [status, [] as T[]])) as Record<TaskStatus, T[]>
   for (const task of tasks) columns[task.status]?.push(task)
-  for (const status of TASK_STATUSES) columns[status].sort((a, b) => a.position - b.position)
+  // Equal positions (a restore into a reused slot) order by number, as the server reads the column.
+  for (const status of TASK_STATUSES) {
+    columns[status].sort((a, b) => a.position - b.position || (a.number ?? 0) - (b.number ?? 0))
+  }
   return columns
 }
 

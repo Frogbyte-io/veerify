@@ -570,6 +570,8 @@ export default {
       this.refreshPending = false
       // A drag in progress when the board unmounted never reaches onDragEnd.
       this.dragging = false
+      // Quick actions of the board the page left: their answers are dropped and no longer hold back this board's reads.
+      this.resetTaskWrites()
     },
 
     /** List query; personal tasks have no assignees or epics, so those filters never apply there. */
@@ -783,8 +785,9 @@ export default {
     },
 
     async onCreated(task) {
-      // All projects refreshes on its own (realtime); a board only shows its own project's tasks.
-      if (this.ready && this.ownsTask(task)) await this.fetchTasks()
+      // All projects re-reads at once: realtime may not cover every project (subscriptions are capped).
+      if (this.gate === 'all') await this.$refs.allProjects?.refresh()
+      else if (this.ready && this.ownsTask(task)) await this.fetchTasks()
     },
 
     onDragStart() {

@@ -35,12 +35,24 @@ export type BulkAction = 'update' | 'delete' | 'restore'
 export type BulkItem = {
   projectId: string
   taskId: string
-  patch?: BulkPatch & { position?: number; expectStatus?: TaskStatus }
+  patch?: BulkPatch & { position?: number }
+  /** Undo: only while the task is still as the earlier write left it. */
+  expectUpdatedAt?: string
 }
 
 export type BulkResult<T> =
-  | { projectId: string; taskId: string; ok: true; task: T | null }
+  | { projectId: string; taskId: string; ok: true; task: T | null; updatedAt?: string }
   | { projectId: string; taskId: string; ok: false; error: { statusCode: number; code: string; message: string } }
+
+/** The most tasks one bulk request takes (the server refuses more); larger selections are sent in chunks. */
+export const TASK_BULK_MAX = 100
+
+/** `items` in requests of at most `size`. */
+export function chunkItems<T>(items: readonly T[], size = TASK_BULK_MAX): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size))
+  return chunks
+}
 
 /** How long the Undo toast stays. */
 export const UNDO_MS = 5000
@@ -71,30 +83,40 @@ export function optimisticTask<T extends QuickTask>(task: T, patch: BulkPatch, n
 
 /**
  * The bulk request that undoes an update of `before` (the tasks as they were). Status goes back to the exact
- * position, and only while each task is still in the status the update set (`expectStatus`), so a later change is
- * never overwritten. Priority and due date go back as they were. Assignees are not undone (null: no undo).
+ * position, priority and due date to their old values; each item carries `expectUpdatedAt` (the task's write time
+ * after the update, from `updatedAt`), so the server skips a task anyone changed since. Assignees are not undone
+ * (null: no undo).
  */
-export function undoUpdateItems(before: readonly QuickTask[], patch: BulkPatch): BulkItem[] | null {
+export function undoUpdateItems(
+  before: readonly QuickTask[],
+  patch: BulkPatch,
+  updatedAt: ReadonlyMap<string, string>
+): BulkItem[] | null {
   if (patch.assigneeIds) return null
   return before.map((task) => {
-    const item = bulkItem(task)
     const undo: NonNullable<BulkItem['patch']> = {}
     if (patch.status && patch.status !== task.status) {
       undo.status = task.status
       undo.position = task.position
-      undo.expectStatus = patch.status
     }
-    if (patch.priority) undo.priority = task.priority
-    if (patch.dueDate !== undefined) undo.dueDate = task.dueDate
-    return { ...item, patch: undo }
+    if (patch.priority && patch.priority !== task.priority) undo.priority = task.priority
+    if (patch.dueDate !== undefined && patch.dueDate !== task.dueDate) undo.dueDate = task.dueDate
+    const stamp = updatedAt.get(task.id)
+    return { ...bulkItem(task), patch: undo, ...(stamp ? { expectUpdatedAt: stamp } : {}) }
+  })
+}
+
+/** Restores that undo a delete, each only while the task is still in the state that delete left (`updatedAt`). */
+export function undoDeleteItems(before: readonly QuickTask[], updatedAt: ReadonlyMap<string, string>): BulkItem[] {
+  return before.map((task) => {
+    const stamp = updatedAt.get(task.id)
+    return { ...bulkItem(task), ...(stamp ? { expectUpdatedAt: stamp } : {}) }
   })
 }
 
 /** Undo items with something left to change (a task already in the target status needs none). */
 export function effectiveUndoItems(items: readonly BulkItem[]): BulkItem[] {
-  return items.filter((item) =>
-    Object.keys(item.patch ?? {}).some((key) => key !== 'expectStatus' && key !== 'position')
-  )
+  return items.filter((item) => Object.keys(item.patch ?? {}).some((key) => key !== 'position'))
 }
 
 /** Splits per-item results into the tasks that changed and the ones that did not (with the first error message). */

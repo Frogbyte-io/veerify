@@ -12,9 +12,10 @@
  *       access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and
  *       notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null
  *       after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and
- *       an item's own `patch` overrides it. `assigneeIds` needs every item in one project. For Undo, an item may carry
- *       `expectStatus` (skipped with 409 when the task is no longer in that status) and `position` with `status` (puts
- *       the task back at that stored position). Requires authentication: a session cookie or a personal API key
+ *       an item's own `patch` overrides it. `assigneeIds` needs every item in one project. For Undo, an update or
+ *       restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409
+ *       unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the
+ *       task back at that stored position). Requires authentication: a session cookie or a personal API key
  *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: bulkUpdateTasks
  *     security:
@@ -37,7 +38,6 @@
  *                   dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD; null clears it" }
  *                   assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *                   position: { type: number, description: "With status: the exact stored position to put the task at (Undo)" }
- *                   expectStatus: { type: string, enum: [backlog, todo, in_progress, review, done], description: "Skip the task (409) unless it is in this status" }
  *               items:
  *                 type: array
  *                 minItems: 1
@@ -48,6 +48,7 @@
  *                   properties:
  *                     projectId: { type: string, description: "A project id, or personal for the caller's own personal tasks" }
  *                     taskId: { type: string, description: The task id }
+ *                     expectUpdatedAt: { type: string, format: date-time, description: "Update or restore: skip the task (409) unless its updatedAt is still this (Undo)" }
  *                     patch:
  *                       type: object
  *                       properties:
@@ -56,9 +57,8 @@
  *                         dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD; null clears it" }
  *                         assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *                         position: { type: number, description: "With status: the exact stored position to put the task at (Undo)" }
- *                         expectStatus: { type: string, enum: [backlog, todo, in_progress, review, done], description: "Skip the task (409) unless it is in this status" }
  *     responses:
- *       200: { description: "`{ results: [{ projectId, taskId, ok, task? , error? }], succeeded, failed }`" }
+ *       200: { description: "`{ results: [{ projectId, taskId, ok, task?, updatedAt?, error? }], succeeded, failed }`; `updatedAt` is the task's write time after the change (for a delete, the deletion's)" }
  *       400: { description: "Validation failed (more than 100 items, a task listed twice, a patch with nothing to change, a patch on delete or restore), or assignees for tasks of more than one project" }
  *       401: { description: Not authenticated }
  */

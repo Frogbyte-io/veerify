@@ -17,6 +17,7 @@ const RUN = Date.now()
 const SLUG = `e2e-quick-${RUN}`
 
 let projectId = ''
+let projectB = ''
 let owner: TasksTestUser
 
 type Task = { id: string; key: string; status: string; position: number; projectId: string | null }
@@ -200,7 +201,7 @@ test('All projects: New task asks for the project and creates the task there', a
   const slugB = `${SLUG}-b`
   const created = await page.request.post('/api/projects', { data: { name: `E2E Second ${RUN}`, slug: slugB } })
   expect(created.status(), await created.text()).toBe(201)
-  const projectB = (await created.json()).data.project.id as string
+  projectB = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${slugB}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()
   const all = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
@@ -254,4 +255,80 @@ test('quick-create: picking another project clears an epic that does not exist t
   await expect(page.getByTestId('task-create-epic')).toHaveCount(0)
   await picker.selectOption(projectId)
   await expect(page.getByTestId('task-create-epic')).toHaveValue('')
+})
+
+/** Switches the active project the way the project switcher does, from inside the page. */
+async function switchProject(page: Page, id: string) {
+  await page.evaluate(async (projectId) => {
+    const response = await fetch('/api/projects/active', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projectId }),
+    })
+    if (!response.ok) throw new Error(await response.text())
+    window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId } }))
+  }, id)
+}
+
+test('a write still pending when the project changes never shows the old project on the new board', async ({
+  page,
+}) => {
+  await login(page)
+  const inA = await createTask(page.request, { title: `Pending in A ${RUN}`, status: 'todo' })
+  const inB = await createTask(page.request, { title: `Shown in B ${RUN}`, status: 'todo' }, projectB)
+  await page.goto('/tasks?layout=list', { waitUntil: 'domcontentloaded' })
+  const rowA = page.getByTestId(`tasks-list-row-${inA.key}`)
+  await expect(rowA).toBeVisible({ timeout: PAGE_LOAD })
+
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/api/tasks/bulk', async (route) => {
+    await held
+    await route.continue()
+  })
+  await rowA.getByTestId(`task-done-${inA.key}`).click()
+  await switchProject(page, projectB)
+  await expect(page.getByTestId(`tasks-list-row-${inB.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(rowA).toHaveCount(0)
+
+  const answered = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
+  release()
+  await answered
+  await page.waitForTimeout(300)
+  await expect(rowA).toHaveCount(0)
+  await expect(page.getByTestId(`tasks-list-row-${inB.key}`)).toBeVisible()
+  await page.unroute('**/api/tasks/bulk')
+  // The write itself still landed in A.
+  expect((await stored(page.request, inA.id))?.status).toBe('done')
+  await switchProject(page, projectId)
+})
+
+test('quick-create: a late failure for a project picked earlier does not clear choices made since', async ({
+  page,
+}) => {
+  await login(page)
+  const epic = await page.request.post(`/api/tasks/projects/${projectId}/epics`, { data: { title: `Late ${RUN}` } })
+  expect(epic.status(), await epic.text()).toBe(201)
+  const epicId = (await epic.json()).data.id as string
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
+
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(`**/api/tasks/projects/${projectB}/epics`, async (route) => {
+    await held
+    await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"Boom"}}' })
+  })
+  await page.getByTestId('tasks-new').click()
+  const picker = page.getByTestId('task-create-project')
+  await picker.selectOption(projectB)
+  await picker.selectOption(projectId)
+  await page.getByTestId('task-create-epic').selectOption(epicId)
+  const failed = page.waitForResponse((r) => r.url().endsWith(`/api/tasks/projects/${projectB}/epics`))
+  release()
+  await failed
+  await page.waitForTimeout(200)
+  await expect(page.getByTestId('task-create-epic')).toHaveValue(epicId)
+  await expect(page.getByTestId('task-create-lists-error')).toHaveCount(0)
+  await page.unroute(`**/api/tasks/projects/${projectB}/epics`)
 })

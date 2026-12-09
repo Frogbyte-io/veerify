@@ -14,7 +14,8 @@ const logger = createLogger('tasks')
 export type BulkItemError = { statusCode: number; code: string; message: string }
 
 export type BulkItemResult =
-  | { projectId: string; taskId: string; ok: true; task: TaskDto | null }
+  /** `updatedAt`: the task's write time after this change (for a delete, the deletion's), for an Undo to require. */
+  | { projectId: string; taskId: string; ok: true; task: TaskDto | null; updatedAt: string }
   | { projectId: string; taskId: string; ok: false; error: BulkItemError }
 
 type Actor = { id: string; name: string }
@@ -84,18 +85,22 @@ export async function runTaskBulk(actor: Actor, input: BulkTasksInput): Promise<
       if (!resolved.has(item.projectId)) resolved.set(item.projectId, resolveSpace(actor.id, item.projectId))
       const { space, projectId } = await resolved.get(item.projectId)!
       let task: TaskDto | null = null
+      let updatedAt: string
+      const expectUpdatedAt = item.expectUpdatedAt
       if (input.action === 'delete') {
-        await softDeleteTask(space, item.taskId, actor.id)
+        updatedAt = (await softDeleteTask(space, item.taskId, actor.id)).updatedAt
       } else if (input.action === 'restore') {
-        task = await restoreTask(space, item.taskId, actor.id)
+        task = await restoreTask(space, item.taskId, actor.id, { expectUpdatedAt })
+        updatedAt = task.updatedAt
       } else {
-        const { position, expectStatus, ...patch } = { ...input.patch, ...item.patch }
-        const updated = await updateTask(space, item.taskId, actor.id, patch, { position, expectStatus })
+        const { position, ...patch } = { ...input.patch, ...item.patch }
+        const updated = await updateTask(space, item.taskId, actor.id, patch, { position, expectUpdatedAt })
         task = updated.task
+        updatedAt = task.updatedAt
         if (projectId) await notifyAfterTaskUpdate({ ...updated, projectId, actor })
       }
       touched.set(spaceLockKey(space), space)
-      results.push({ ...ref, ok: true, task })
+      results.push({ ...ref, ok: true, task, updatedAt })
     } catch (error) {
       results.push({ ...ref, ok: false, error: itemError(error, ref) })
     }

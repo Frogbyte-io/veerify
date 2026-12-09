@@ -72,9 +72,9 @@
       </DropdownMenuContent>
     </DropdownMenu>
 
-    <DropdownMenu v-if="projectId">
+    <DropdownMenu v-if="projectId" @update:open="(open) => open && loadPeople()">
       <DropdownMenuTrigger as-child>
-        <Button size="sm" variant="outline" data-testid="task-bulk-assignee" @click="loadPeople">
+        <Button size="sm" variant="outline" data-testid="task-bulk-assignee">
           <Icon name="lucide:user" class="mr-2 h-4 w-4" />Assignee
         </Button>
       </DropdownMenuTrigger>
@@ -83,12 +83,12 @@
           >Unassigned</DropdownMenuItem
         >
         <DropdownMenuSeparator />
-        <DropdownMenuItem v-if="peopleLoading" disabled>Loading…</DropdownMenuItem>
+        <DropdownMenuItem v-if="peopleLoading || peopleFor !== projectId" disabled>Loading…</DropdownMenuItem>
         <DropdownMenuItem v-else-if="peopleError" @select.prevent="loadPeople(true)"
           >{{ peopleError }} Retry</DropdownMenuItem
         >
         <DropdownMenuItem
-          v-for="person in people"
+          v-for="person in shownPeople"
           v-else
           :key="person.userId"
           :data-testid="`task-bulk-assignee-${person.userId}`"
@@ -145,6 +145,10 @@ export default {
     projectId() {
       return singleProjectId(this.tasks)
     },
+    /** Only people of the project the selection is in now (an answer for an earlier selection is not shown). */
+    shownPeople() {
+      return this.peopleFor === this.projectId ? this.people : []
+    },
     duePicks() {
       return dueQuickPicks(todayInZone())
     },
@@ -157,6 +161,7 @@ export default {
       const projectId = this.projectId
       if (!projectId || (!force && this.peopleFor === projectId && !this.peopleError)) return
       this.peopleFor = projectId
+      this.people = []
       this.peopleLoading = true
       this.peopleError = ''
       try {

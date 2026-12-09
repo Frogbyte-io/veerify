@@ -241,7 +241,10 @@ export default {
       else if (value !== 'personal' && this.title === offered) this.title = ''
     },
     open(value) {
-      if (!value) return
+      if (!value) {
+        this.listsRequest++
+        return
+      }
       this.destination = this.projectId
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
@@ -278,21 +281,22 @@ export default {
     },
     async loadLists(force = false) {
       const projectId = this.destination
-      if (!projectId || projectId === 'personal' || this.usesPropLists) return
-      if (!force && this.listsFor === projectId && !this.listsError) return
+      if (!force && projectId && this.listsFor === projectId && !this.listsError) return
+      // Any answer still on its way is for a project no longer picked (or the dialog closed): it is dropped.
       const request = ++this.listsRequest
       this.listsError = ''
+      if (!projectId || projectId === 'personal' || this.usesPropLists) return
       this.listsFor = ''
       try {
         const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
         const [epics, people] = await Promise.all([$fetch(`${base}/epics`), $fetch(`${base}/assignees`)])
-        if (request !== this.listsRequest) return
+        if (request !== this.listsRequest || this.destination !== projectId) return
         this.loadedEpics = epics?.data || []
         this.loadedMembers = people?.data || []
         this.listsFor = projectId
         this.dropMissingChoices()
       } catch (err) {
-        if (request !== this.listsRequest) return
+        if (request !== this.listsRequest || this.destination !== projectId) return
         this.loadedEpics = []
         this.loadedMembers = []
         // Without the lists nothing project-specific is sent.

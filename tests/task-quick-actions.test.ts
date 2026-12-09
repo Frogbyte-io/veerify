@@ -12,7 +12,10 @@ import {
   singleProjectId,
   taskShortcut,
   toggleSelected,
+  undoDeleteItems,
   undoUpdateItems,
+  chunkItems,
+  TASK_BULK_MAX,
   type QuickTask,
 } from '../lib/task-quick-actions'
 
@@ -55,11 +58,24 @@ describe('task quick actions', () => {
     expect(optimisticTask(task({ dueDate: '2026-12-01' }), { dueDate: null }).dueDate).toBeNull()
   })
 
-  it('undo of a status change restores status and position, only while the task is still in the new status', () => {
-    const items = undoUpdateItems([task(), task({ id: 't2', status: 'done', position: 10 })], { status: 'done' })
+  it('undo of a status change restores status and position, only while the task is as the change left it', () => {
+    const stamps = new Map([
+      ['t1', '2026-12-08T10:00:00.000Z'],
+      ['t2', '2026-12-08T10:00:00.001Z'],
+    ])
+    const items = undoUpdateItems(
+      [task(), task({ id: 't2', status: 'done', position: 10 })],
+      { status: 'done' },
+      stamps
+    )
     expect(items).toEqual([
-      { projectId: 'p1', taskId: 't1', patch: { status: 'in_progress', position: 2048, expectStatus: 'done' } },
-      { projectId: 'p1', taskId: 't2', patch: {} },
+      {
+        projectId: 'p1',
+        taskId: 't1',
+        patch: { status: 'in_progress', position: 2048 },
+        expectUpdatedAt: '2026-12-08T10:00:00.000Z',
+      },
+      { projectId: 'p1', taskId: 't2', patch: {}, expectUpdatedAt: '2026-12-08T10:00:00.001Z' },
     ])
     // The task that was already Done has nothing to undo.
     expect(effectiveUndoItems(items!).map((item) => item.taskId)).toEqual(['t1'])
@@ -67,9 +83,26 @@ describe('task quick actions', () => {
 
   it('undo of priority and due date puts back the old values; assignee changes have no undo', () => {
     expect(
-      undoUpdateItems([task({ priority: 'low', dueDate: '2026-12-24' })], { priority: 'high', dueDate: null })
+      undoUpdateItems(
+        [task({ priority: 'low', dueDate: '2026-12-24' })],
+        { priority: 'high', dueDate: null },
+        new Map()
+      )
     ).toEqual([{ projectId: 'p1', taskId: 't1', patch: { priority: 'low', dueDate: '2026-12-24' } }])
-    expect(undoUpdateItems([task()], { assigneeIds: ['u1'] })).toBeNull()
+    expect(undoUpdateItems([task()], { assigneeIds: ['u1'] }, new Map())).toBeNull()
+  })
+
+  it('undo of a delete restores each task only while it is as the delete left it', () => {
+    expect(undoDeleteItems([task(), task({ id: 't2', projectId: null })], new Map([['t1', 'x']]))).toEqual([
+      { projectId: 'p1', taskId: 't1', expectUpdatedAt: 'x' },
+      { projectId: 'personal', taskId: 't2' },
+    ])
+  })
+
+  it('splits large selections into requests the server accepts', () => {
+    const items = Array.from({ length: 205 }, (_, n) => n)
+    expect(chunkItems(items).map((chunk) => chunk.length)).toEqual([TASK_BULK_MAX, TASK_BULK_MAX, 5])
+    expect(chunkItems([])).toEqual([])
   })
 
   it('bulk outcomes split changed and refused tasks and name the first error', () => {

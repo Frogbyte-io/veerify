@@ -1,3 +1,4 @@
+import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
@@ -97,10 +98,12 @@ export const moveTaskSchema = z.object({
   afterId: z.string().min(1).nullable().optional(),
 })
 
-/** The most tasks one bulk request changes. */
-export const TASK_BULK_MAX = 100
+export { TASK_BULK_MAX }
 
-/** What a bulk update may change; `position` (with `status`) and `expectStatus` serve Undo. */
+/** An ISO timestamp from an earlier answer (`updatedAt`). */
+const isoTimestamp = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Not a timestamp')
+
+/** What a bulk update may change; `position` (with `status`) serves Undo. */
 const bulkPatch = z
   .object({
     status: taskFields.status.optional(),
@@ -108,7 +111,6 @@ const bulkPatch = z
     dueDate: taskFields.dueDate.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
     position: z.number().finite().optional(),
-    expectStatus: taskFields.status.optional(),
   })
   .strict()
 
@@ -123,6 +125,8 @@ export const bulkTasksSchema = z
             projectId: z.string().min(1),
             taskId: z.string().min(1),
             patch: bulkPatch.optional(),
+            // Undo: only while the task is still as that write left it (409 for the item otherwise).
+            expectUpdatedAt: isoTimestamp.optional(),
           })
           .strict()
       )
@@ -139,11 +143,14 @@ export const bulkTasksSchema = z
     const patches = [value.patch, ...value.items.map((item) => item.patch)].filter(Boolean)
     if (value.action !== 'update') {
       if (patches.length) ctx.addIssue({ code: 'custom', path: ['patch'], message: 'Only updates take a patch' })
+      if (value.action === 'delete' && value.items.some((item) => item.expectUpdatedAt !== undefined)) {
+        ctx.addIssue({ code: 'custom', path: ['items'], message: 'A delete takes no expectUpdatedAt' })
+      }
       return
     }
     for (const [index, item] of value.items.entries()) {
       const merged = { ...value.patch, ...item.patch }
-      const changes = Object.keys(merged).filter((key) => key !== 'expectStatus' && key !== 'position')
+      const changes = Object.keys(merged).filter((key) => key !== 'position')
       if (!changes.length) {
         ctx.addIssue({ code: 'custom', path: ['items', index, 'patch'], message: 'Nothing to update' })
       }

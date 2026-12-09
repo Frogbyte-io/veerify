@@ -5,12 +5,14 @@ import {
   bulkItem,
   bulkOutcome,
   changeMessage,
+  chunkItems,
   doneToggleStatus,
   effectiveUndoItems,
   optimisticTask,
   pruneSelection,
   taskShortcut,
   toggleSelected,
+  undoDeleteItems,
   undoUpdateItems,
   UNDO_MS,
   type BulkAction,
@@ -59,6 +61,10 @@ const taskActionsMixin = {
       taskRefreshWanted: false,
       // The task whose row or card last held focus (the palette takes focus while it is open).
       lastFocusedTaskId: null as string | null,
+      // Bumped when the list's writes no longer count (another project); a write started before is ignored.
+      taskWriteEpoch: 0,
+      // Tasks with a write in flight: one write per task at a time, so snapshots are of saved values.
+      pendingTaskIds: [] as string[],
     }
   },
 
@@ -147,17 +153,51 @@ const taskActionsMixin = {
       await this.runTaskBulk('delete', tasks)
     },
 
+    /** Sends a bulk request in chunks the server accepts and returns every item's result, in order. */
     async postTaskBulk(this: Host, action: BulkAction, items: BulkItem[], patch?: BulkPatch) {
-      const response: any = await $fetch('/api/tasks/bulk', {
-        method: 'POST',
-        body: { action, items, ...(patch ? { patch } : {}) },
-      })
-      return (response?.data?.results || []) as BulkResult<Task>[]
+      const results: BulkResult<Task>[] = []
+      for (const chunk of chunkItems(items)) {
+        const response: any = await $fetch('/api/tasks/bulk', {
+          method: 'POST',
+          body: { action, items: chunk, ...(patch ? { patch } : {}) },
+        })
+        results.push(...((response?.data?.results || []) as BulkResult<Task>[]))
+      }
+      return results
     },
 
     /**
-     * One change to `tasks`: shown at once, sent in one bulk request, and rolled back for each task the server did
-     * not change. Offers Undo (5 s) unless `undo: false` or nothing changed.
+     * Forgets writes of a list the page has left (another project): their answers are dropped, and they no longer
+     * hold back the new list's reads. Hosts call it when what they show changes underneath.
+     */
+    resetTaskWrites(this: Host) {
+      this.taskWriteEpoch++
+      this.taskWritesInFlight = 0
+      this.taskRefreshWanted = false
+      this.pendingTaskIds = []
+    },
+
+    /** Marks tasks as being written; returns those that were not already (one write per task at a time). */
+    claimTasks(this: Host, tasks: Task[]): Task[] {
+      const free = tasks.filter((task) => !this.pendingTaskIds.includes(task.id))
+      this.pendingTaskIds = [...this.pendingTaskIds, ...free.map((task) => task.id)]
+      return free
+    },
+
+    releaseTasks(this: Host, tasks: Task[], epoch: number) {
+      if (epoch !== this.taskWriteEpoch) return
+      const ids = new Set(tasks.map((task) => task.id))
+      this.pendingTaskIds = this.pendingTaskIds.filter((id: string) => !ids.has(id))
+    },
+
+    isTaskPending(this: Host, task: { id: string }): boolean {
+      return this.pendingTaskIds.includes(task.id)
+    },
+
+    /**
+     * One change to `tasks`: shown at once, sent as bulk requests, and rolled back for each task the server did not
+     * change. Tasks with a write still in flight are left out, so a snapshot is always of saved values. Offers Undo
+     * (5 s) unless `undo: false` or nothing changed.
      */
     async runTaskBulk(
       this: Host,
@@ -166,8 +206,10 @@ const taskActionsMixin = {
       patch: BulkPatch = {},
       options: { undo?: boolean } = {}
     ) {
-      if (!tasks.length) return
-      const before = tasks.map((task) => ({ ...task }))
+      const claimed: Task[] = this.claimTasks(tasks)
+      if (!claimed.length) return
+      const epoch = this.taskWriteEpoch
+      const before = claimed.map((task) => ({ ...task }))
       const byId = new Map(before.map((task) => [task.id, task]))
       // Assignees are shown once the server answers; everything else at once.
       if (action === 'delete') this.taskActionsRemove(before.map((task) => task.id))
@@ -181,6 +223,8 @@ const taskActionsMixin = {
           before.map((task) => bulkItem(task)),
           action === 'update' ? patch : undefined
         )
+        // The page moved on (another project): this answer belongs to a list that is gone.
+        if (epoch !== this.taskWriteEpoch) return
         const outcome = bulkOutcome(results)
         const changed = outcome.ok.map((item) => item.task).filter(Boolean) as Task[]
         if (changed.length) this.taskActionsReplace(changed)
@@ -190,24 +234,35 @@ const taskActionsMixin = {
           else this.taskActionsReplace(failed)
           toast.error(outcome.message)
         }
+        const stamps = new Map<string, string>()
+        for (const result of results) if (result.ok && result.updatedAt) stamps.set(result.taskId, result.updatedAt)
         const done = outcome.ok.map((item) => byId.get(item.taskId)).filter(Boolean) as Task[]
-        if (done.length) this.offerTaskUndo(action, done, patch, options.undo !== false)
+        if (done.length) this.offerTaskUndo(action, done, patch, stamps, options.undo !== false)
       } catch (err) {
+        if (epoch !== this.taskWriteEpoch) return
         if (action === 'delete') this.taskActionsInsert(before)
         else this.taskActionsReplace(before)
         toast.error(apiErrorMessage(err, 'Could not change the tasks'))
       } finally {
-        this.taskActionsEnd()
+        this.releaseTasks(claimed, epoch)
+        if (epoch === this.taskWriteEpoch) this.taskActionsEnd()
       }
     },
 
-    offerTaskUndo(this: Host, action: BulkAction, before: Task[], patch: BulkPatch, undoable: boolean) {
+    offerTaskUndo(
+      this: Host,
+      action: BulkAction,
+      before: Task[],
+      patch: BulkPatch,
+      stamps: Map<string, string>,
+      undoable: boolean
+    ) {
       const message = changeMessage(action, before, patch)
       const undoItems =
         action === 'delete'
-          ? before.map((task) => bulkItem(task))
+          ? undoDeleteItems(before, stamps)
           : action === 'update'
-            ? undoUpdateItems(before, patch)
+            ? undoUpdateItems(before, patch, stamps)
             : null
       if (!undoable || !undoItems || (action === 'update' && !effectiveUndoItems(undoItems).length)) {
         toast.success(message)
@@ -219,23 +274,39 @@ const taskActionsMixin = {
       })
     },
 
-    /** Puts `before` back: a restore after a delete, or the old values after an update (skipping later changes). */
+    /**
+     * Puts `before` back: a restore after a delete, or the old values after an update. The server skips a task
+     * changed since (409); those, and everything when the request fails, go back to what was shown just before.
+     */
     async undoTaskChange(this: Host, action: BulkAction, before: Task[], items: BulkItem[]) {
       const restore = action === 'delete'
-      const sent = restore ? items : effectiveUndoItems(items)
-      if (!sent.length) return
-      const sentIds = new Set(sent.map((item) => item.taskId))
-      const shown = before.filter((task) => sentIds.has(task.id))
-      if (restore) this.taskActionsInsert(shown)
-      else this.taskActionsReplace(shown)
+      const wanted = restore ? items : effectiveUndoItems(items)
+      const shownNow = new Map<string, Task>(this.taskActionsList().map((task: Task) => [task.id, { ...task }]))
+      const claimed: Task[] = this.claimTasks(before.filter((task) => wanted.some((item) => item.taskId === task.id)))
+      if (!claimed.length) return
+      const claimedIds = new Set(claimed.map((task: Task) => task.id))
+      const sent = wanted.filter((item) => claimedIds.has(item.taskId))
+      const epoch = this.taskWriteEpoch
+      if (restore) this.taskActionsInsert(claimed)
+      else this.taskActionsReplace(claimed)
+      // What the list showed before the Undo, for the tasks it may have to go back to.
+      const rollback = (ids: string[]) => {
+        if (restore) {
+          this.taskActionsRemove(ids)
+          return
+        }
+        const previous = ids.map((id) => shownNow.get(id)).filter(Boolean) as Task[]
+        if (previous.length) this.taskActionsReplace(previous)
+      }
       this.taskActionsBegin()
       try {
         const results = await this.postTaskBulk(restore ? 'restore' : 'update', sent)
+        if (epoch !== this.taskWriteEpoch) return
         const outcome = bulkOutcome(results)
         const changed = outcome.ok.map((item) => item.task).filter(Boolean) as Task[]
         if (changed.length) this.taskActionsReplace(changed)
         if (outcome.failed.length) {
-          if (restore) this.taskActionsRemove(outcome.failed.map((item) => item.taskId))
+          rollback(outcome.failed.map((item) => item.taskId))
           const conflicts = outcome.failed.filter((item) => item.statusCode === 409).length
           toast.error(
             conflicts === outcome.failed.length
@@ -244,11 +315,16 @@ const taskActionsMixin = {
           )
         }
       } catch (err) {
+        if (epoch !== this.taskWriteEpoch) return
+        rollback(sent.map((item) => item.taskId))
         toast.error(apiErrorMessage(err, 'Could not undo'))
       } finally {
-        // The refetch after the last write shows whatever the server kept.
-        this.taskRefreshWanted = true
-        this.taskActionsEnd()
+        this.releaseTasks(claimed, epoch)
+        if (epoch === this.taskWriteEpoch) {
+          // The refetch after the last write shows whatever the server kept.
+          this.taskRefreshWanted = true
+          this.taskActionsEnd()
+        }
       }
     },
 

@@ -168,6 +168,11 @@ export default {
         const epic = epicResponse.data
         const taskResponse = await $fetch(this.tasksApi(), { query: { epic: epic.id } })
         if (request !== this.request) return
+        // A Done checkbox write started meanwhile: this answer may predate it; one refresh follows the write.
+        if (this.taskWritesInFlight) {
+          this.taskRefreshWanted = true
+          return
+        }
         if (!this.dirty) {
           this.form = formOf(epic)
           this.synced = formOf(epic)
@@ -182,6 +187,10 @@ export default {
     },
     async onTasksRealtimeChange() {
       if (!this.ready) return
+      if (this.taskWritesInFlight) {
+        this.taskRefreshWanted = true
+        return
+      }
       if (this.busy) {
         this.refreshPending = true
         return
@@ -211,6 +220,12 @@ export default {
     },
     taskActionsRefresh() {
       this.onTasksRealtimeChange()
+    },
+    taskActionsBegin() {
+      this.taskWritesInFlight++
+      this.taskRefreshWanted = true
+      // A read started before the write would show the old state: dropped; the refresh at the end replaces it.
+      this.request++
     },
     taskActionsActive() {
       return this.ready && !this.showDelete
