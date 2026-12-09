@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
@@ -116,6 +117,20 @@ describe('built-in task views (real Postgres)', () => {
     expect(personal.workspaceConfig.filters.project).toBe('personal')
     await resetBuiltinView(f.ownerId, f.orgId, 'all', 'workspace')
     await resetBuiltinView(f.memberId, f.orgId, 'all', 'me')
+  })
+
+  it('refuses a project with Tasks off, which the list would leave out', async () => {
+    const [before] = await db.select().from(project).where(eq(project.id, f.other.id))
+    await db
+      .update(project)
+      .set({ settings: { ...(before!.settings as object), tasksEnabled: false } })
+      .where(eq(project.id, f.other.id))
+    try {
+      const filtered = { filters: { project: f.other.id } }
+      expect(await statusOf(saveBuiltinView(f.ownerId, f.orgId, 'all', filtered, 'me'))).toBe(400)
+    } finally {
+      await db.update(project).set({ settings: before!.settings }).where(eq(project.id, f.other.id))
+    }
   })
 
   it("keeps only the workspace's labels and canonicalises the config", async () => {
