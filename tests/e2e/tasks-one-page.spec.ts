@@ -145,7 +145,7 @@ test('desktop rows show Assign on hover, which opens the action sheet with the p
   })
 })
 
-test('Move to personal from the sheet opens the task page Move dialog with Personal chosen', async ({ page }) => {
+test('Move to personal from the sheet opens the Move dialog on the page with Personal chosen', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, projectId, { title: `Sheet move ${RUN}` })
   await page.goto(`/tasks?view=all&project=${projectId}`, { waitUntil: 'domcontentloaded' })
@@ -154,10 +154,10 @@ test('Move to personal from the sheet opens the task page Move dialog with Perso
   await row.hover()
   await page.getByTestId(`task-assign-${task.key}`).click()
   await page.getByTestId('task-actions-move-personal').click()
-  await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}\\b`), { timeout: PAGE_LOAD })
-  await expect(page.getByTestId('task-move-destination')).toHaveValue('personal', { timeout: PAGE_LOAD })
-  await expect(page.getByTestId('task-move-personal-warning')).toBeVisible()
-  await expect.poll(() => params(page).move).toBeUndefined()
+  // Moves happen on the Tasks page itself now (#180), with the same warning before anything changes.
+  await expect(page.getByTestId('task-move-dialog-destination')).toHaveValue('personal', { timeout: PAGE_LOAD })
+  await expect(page.getByTestId('task-move-dialog-personal-warning')).toBeVisible()
+  expect(new URL(page.url()).pathname).toBe('/tasks')
 })
 
 test('a task page link with move=none moves the task to No project after the preview', async ({ page }) => {
