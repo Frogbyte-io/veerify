@@ -88,6 +88,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'Edit feedback' })
+  },
   async mounted() {
     await this.loadFeedback()
   },

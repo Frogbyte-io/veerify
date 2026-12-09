@@ -16,5 +16,10 @@ export default {
   components: {
     Toaster,
   },
+  created() {
+    // Every tab reads "<page> · Veerify", and plain "Veerify" on pages without a title.
+    // The public project site sets its own full title and turns this off.
+    useHead({ titleTemplate: (title) => (title && title !== 'Veerify' ? `${title} · Veerify` : 'Veerify') })
+  },
 }
 </script>

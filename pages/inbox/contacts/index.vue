@@ -134,6 +134,9 @@ export default {
     }
   },
 
+  created() {
+    useHead({ title: 'Contacts · Inbox' })
+  },
   async mounted() {
     await this.initProjectContext()
     if (import.meta.client) {

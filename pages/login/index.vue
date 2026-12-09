@@ -183,6 +183,9 @@ export default {
       return redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : '/signup'
     },
   },
+  created() {
+    useHead({ title: 'Log in' })
+  },
   mounted() {
     this.isHydrated = true
     const redirect = this.$route.query.redirect

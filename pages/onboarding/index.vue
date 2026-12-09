@@ -424,6 +424,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'Get set up' })
+  },
   async mounted() {
     this.isHydrated = true
     await this.detectExistingWorkspace()

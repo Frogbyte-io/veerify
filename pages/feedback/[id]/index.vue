@@ -684,6 +684,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: () => this.item?.title || 'Feedback' })
+  },
   async mounted() {
     await this.loadFeedback()
   },
