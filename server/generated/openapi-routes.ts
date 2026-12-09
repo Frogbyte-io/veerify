@@ -23089,7 +23089,7 @@ export const openapiPaths = {
           "description": "`{ id, name, key, organizationId }`"
         },
         "400": {
-          "description": "Invalid body"
+          "description": "The body is not a JSON object, or `organizationId` is not a workspace id"
         },
         "401": {
           "description": "Not authenticated"
