@@ -182,7 +182,8 @@ change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`
 - **Which token.** A change goes out with the GitHub token of the person who made it (a comment: its author) when they
   signed in with GitHub, else with the App's installation token; comments sent with the installation token start with
   `**Name** (via Veerify):`. Reads, label creation and repository reads always use the installation token. User tokens
-  stay encrypted in Better Auth's account rows and installation tokens only in memory; neither is copied to logs,
+  stay encrypted in Better Auth's account rows (older plaintext rows are encrypted at startup) and installation
+  tokens only in memory; neither is copied to logs,
   outbox rows or responses.
 - **Failures** retry with GitHub's `Retry-After` / rate-limit reset, else 60 s doubling to 15 minutes, and are never
   dropped; the task shows "Sync pending" with the reason. A change GitHub refuses (422, or a title over 256
