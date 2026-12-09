@@ -108,6 +108,9 @@ const taskActionsMixin = {
       return true
     },
 
+    /** Hosts drop whatever they still show for these tasks as pending (the board's move overlay) once settled. */
+    taskActionsSettled(_ids: string[]) {},
+
     taskActionsBegin(this: Host) {
       this.taskWritesInFlight++
       this.taskRefreshWanted = true
@@ -184,7 +187,19 @@ const taskActionsMixin = {
             method: 'POST',
             body: { action, items: chunk, ...(patch ? { patch } : {}) },
           })
-          results.push(...((response?.data?.results || []) as BulkResult<Task>[]))
+          const answered = (response?.data?.results || []) as BulkResult<Task>[]
+          results.push(...answered)
+          // An item the answer leaves out may or may not have been written.
+          const seen = new Set(answered.map((result) => result.taskId))
+          for (const item of chunk) {
+            if (seen.has(item.taskId)) continue
+            results.push({
+              projectId: item.projectId,
+              taskId: item.taskId,
+              ok: false,
+              error: { statusCode: 0, code: UNKNOWN_OUTCOME, message: 'No answer for this task' },
+            })
+          }
         } catch (err) {
           // A refusal (4xx) changed nothing. Anything else (no answer, a server error) may have committed: its
           // outcome is unknown, so nothing is rolled back and the list re-reads instead.
@@ -307,12 +322,20 @@ const taskActionsMixin = {
         if (seen === GONE) this.taskActionsRemove([id])
         else if (saved) {
           if (this.taskActionsList().some((task: Task) => task.id === id)) this.taskActionsReplace([saved])
-          else this.taskActionsInsert([saved])
+          // Not listed (an uncertain delete hid it, or it left the filter): whether it belongs here is the list's
+          // call, so the list is read again instead of the task being added back.
+          else this.taskRefreshWanted = true
         }
+        this.taskActionsSettled([id])
         this.uncertainTasks = Object.fromEntries(
           Object.entries(this.uncertainTasks as Record<string, UncertainTask>).filter(([key]) => key !== id)
         )
         this.pendingTaskIds = this.pendingTaskIds.filter((item: string) => item !== id)
+      }
+      // A refresh asked for by a settled task runs now if no write holds it back.
+      if (this.taskRefreshWanted && this.taskWritesInFlight === 0) {
+        this.taskRefreshWanted = false
+        this.taskActionsRefresh()
       }
       return Object.keys(this.uncertainTasks).length > 0
     },

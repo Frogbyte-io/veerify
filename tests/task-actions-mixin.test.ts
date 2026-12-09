@@ -126,7 +126,7 @@ describe('task actions mixin', () => {
       expect(self.shown[0].status).toBe('done')
     })
 
-    it('a transient error (429) never removes the task; a live task an uncertain delete hid comes back', async () => {
+    it('a transient error (429) never removes the task; a live task an uncertain delete hid is re-read via the list', async () => {
       vi.useFakeTimers()
       const one = task('a')
       const busy = Object.assign(new Error('Too many'), { statusCode: 429 })
@@ -138,14 +138,49 @@ describe('task actions mixin', () => {
       vi.stubGlobal('$fetch', fetch)
       const self = host([one])
       await self.runTaskBulk('delete', [one])
-      // Optimistically gone; the 429 read settles nothing.
       expect(self.shown).toEqual([])
       expect(self.pendingTaskIds).toEqual(['a'])
+      self.taskActionsRefresh.mockClear()
       await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
       await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
-      // The delete never landed: the live task is listed again and free.
-      expect(self.shown.map((item: Task) => item.id)).toEqual(['a'])
+      // The delete never landed: free again, and whether it belongs in this (maybe filtered) list is the list's call.
       expect(self.pendingTaskIds).toEqual([])
+      expect(self.shown).toEqual([])
+      expect(self.taskActionsRefresh).toHaveBeenCalled()
+    })
+
+    it('a per-item server error or an item the answer leaves out is unknown, not refused', async () => {
+      vi.useFakeTimers()
+      const a = task('a')
+      const b = task('b')
+      const c = task('c')
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            results: [
+              { projectId: 'p1', taskId: 'a', ok: true, task: { ...a, priority: 'high' }, updatedAt: 'ua' },
+              {
+                projectId: 'p1',
+                taskId: 'b',
+                ok: false,
+                error: { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Something went wrong' },
+              },
+            ],
+          },
+        })
+        .mockImplementation(() => new Promise(() => {}))
+      vi.stubGlobal('$fetch', fetch)
+      const self = host([a, b, c])
+      await self.runTaskBulk('update', [a, b, c], { priority: 'high' })
+      // B (500) and C (left out) keep their new look and stay locked; A is confirmed and offers Undo.
+      expect(self.shown.map((item: Task) => item.priority)).toEqual(['high', 'high', 'high'])
+      expect(Object.keys(self.uncertainTasks).sort()).toEqual(['b', 'c'])
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('not changed'))
+      expect(toast).toHaveBeenCalledWith(
+        'VEER-a: priority High',
+        expect.objectContaining({ action: expect.anything() })
+      )
     })
 
     it('a read-back of a list the page left does not block the next list', async () => {

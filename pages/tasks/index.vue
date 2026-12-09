@@ -433,6 +433,7 @@ import {
 import { splitViewSet } from '~/lib/task-views'
 import {
   applyPendingMoves,
+  settleMove,
   groupBoardColumns,
   groupTasksByLabel,
   isQuickCreateKey,
@@ -907,8 +908,9 @@ export default {
         const updated = response.data
         if (epoch !== this.moveEpoch) return
         // The saved task goes into the list and the board is laid out from it (the card being dragged now, if any,
-        // keeps its indices: the layout waits for its drop).
-        this.forgetPendingMove(moved.id)
+        // keeps its indices: the layout waits for its drop). Its drop stays in the replay while an earlier move is
+        // still in flight, so cards keep the order they were dropped in.
+        this.pendingMoves = settleMove(this.pendingMoves, moved.id, 'answered')
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
         this.layoutColumns()
       } catch (err) {
@@ -918,7 +920,7 @@ export default {
           if (status >= 400 && status < 500) {
             // Refused: nothing changed, the card goes back to where it was.
             toast.error(apiErrorMessage(err, 'Could not move the task'))
-            this.forgetPendingMove(moved.id)
+            this.pendingMoves = settleMove(this.pendingMoves, moved.id, 'dropped')
             this.layoutColumns()
           } else if (original) {
             // No usable answer: the move may have landed. The card stays where it was dropped and locked until its
@@ -980,6 +982,12 @@ export default {
 
     flushLayout() {
       if (this.layoutPending) this.layoutColumns()
+    },
+
+    /** A task read back after an unconfirmed write is shown as saved: its drop leaves the replay. */
+    taskActionsSettled(ids) {
+      for (const id of ids) this.forgetPendingMove(id)
+      this.layoutColumns()
     },
 
     forgetPendingMove(id) {
