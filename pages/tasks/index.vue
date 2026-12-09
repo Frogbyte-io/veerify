@@ -304,8 +304,23 @@
               @update:scale="setFilter('scale', $event)"
               @update:lanes="setFilter('lanes', $event)"
             />
+            <TaskPeopleBoard
+              v-else-if="state.layout === 'people'"
+              :tasks="tasks"
+              :people="boardPeople"
+              :me-id="userId || ''"
+              :projects="realProjects"
+              :task-link="taskLink"
+              :select-mode="selectMode"
+              :selected-ids="selectedTaskIds"
+              :disabled="Boolean(actionsTask) || assigning"
+              @assign="assignAcross"
+              @toggle-done="toggleTaskDone"
+              @select="toggleTaskSelected"
+              @actions="openTaskActions"
+            />
             <TaskCrossBoard
-              v-else-if="state.layout === 'board' || state.layout === 'people'"
+              v-else-if="state.layout === 'board'"
               :tasks="tasks"
               :projects="realProjects"
               :task-link="taskLink"
@@ -319,6 +334,7 @@
             />
             <TaskGroupedList
               v-else
+              :task-link="taskLink"
               :groups="groups"
               :projects="realProjects"
               :show-project="state.group !== 'project'"
@@ -408,6 +424,42 @@
       @deleted="onTaskViewDeleted"
     />
 
+    <Dialog :open="Boolean(personalAssign)" @update:open="(value) => !value && !assigning && (personalAssign = null)">
+      <DialogContent class="sm:max-w-[420px]" data-testid="task-people-project-dialog">
+        <DialogHeader>
+          <DialogTitle>Move to a project first</DialogTitle>
+          <DialogDescription>
+            {{ personalAssign?.task.key }} is a personal task, so only you can see it. Pick a project to move it to
+            {{ personalAssign?.toName ? `and assign ${personalAssign.toName}` : '(unassigned)' }}.
+          </DialogDescription>
+        </DialogHeader>
+        <select
+          v-model="personalAssignProject"
+          class="h-8 w-full rounded-md border bg-background px-2 text-sm"
+          aria-label="Project"
+          data-testid="task-people-project"
+        >
+          <option v-for="choice in createChoices" :key="choice.id" :value="choice.id">{{ choice.name }}</option>
+        </select>
+        <DialogFooter>
+          <Button variant="outline" :disabled="assigning" @click="personalAssign = null">Cancel</Button>
+          <Button
+            :disabled="assigning || !personalAssignProject"
+            data-testid="task-people-project-confirm"
+            @click="confirmPersonalAssign"
+            >Move and assign</Button
+          >
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <TaskDetailPanel
+      :open="Boolean(openTaskKey)"
+      :task-key="openTaskKey"
+      :hint="openTaskHint"
+      :projects="realProjects"
+      @close="closeTaskPanel"
+      @changed="onPanelChanged"
+    />
     <TaskQuickCreateDialog
       v-model:open="showCreate"
       :project-id="createOverride || createProjectId"
@@ -499,6 +551,11 @@ export default {
       // A saved-view link being looked up in another workspace, and workspace switches seen (newest wins).
       resolvingView: '',
       workspaceGeneration: 0,
+      // The People board: who the list offers, a reassignment in flight, a personal task waiting for a project.
+      boardPeople: [],
+      assigning: false,
+      personalAssign: null,
+      personalAssignProject: '',
       // Where this opening of New task puts the task when it is not the filter's project (New personal task).
       createOverride: '',
       showSave: false,
@@ -512,6 +569,7 @@ export default {
       layouts: [
         { value: 'list', label: 'List', icon: 'lucide:list' },
         { value: 'board', label: 'Board', icon: 'lucide:kanban' },
+        { value: 'people', label: 'People', icon: 'lucide:users' },
         { value: 'timeline', label: 'Timeline', icon: 'lucide:chart-gantt' },
       ],
     }
@@ -658,6 +716,14 @@ export default {
       if (this.changedKeys.length || this.currentSearch()) return 'No tasks match these filters.'
       if (this.activeViewKey === 'my') return 'Nothing assigned to you and no personal tasks. Press N to add one.'
       return 'No tasks here yet. Press N to add one.'
+    },
+    /** The task open in the detail panel (`?task=<key>`), and its row when the list has it. */
+    openTaskKey() {
+      const key = this.$route.query.task
+      return typeof key === 'string' ? key : ''
+    },
+    openTaskHint() {
+      return this.tasks.find((task) => task.key === this.openTaskKey) || null
     },
     /** New task in the filtered project starts in the filtered epic, so the task stays in view. */
     createDefaultEpicId() {
@@ -968,6 +1034,7 @@ export default {
     apply(data) {
       this.tasks = data?.tasks || []
       this.projects = data?.projects || []
+      if (data?.people) this.boardPeople = data.people
       // The workspace these projects belong to: No project is made there, whatever another tab switched to.
       this.listOrganizationId = data?.organizationId || ''
       this.hasMore = Boolean(data?.hasMore)
@@ -1111,7 +1178,8 @@ export default {
       if (!task) return
       if (task.projectId) {
         this.closeTaskActions()
-        await navigateTo({ ...this.taskLink(task), query: { ...this.taskLink(task).query, move: to || '1' } })
+        const page = this.taskPageLink(task)
+        await navigateTo({ ...page, query: { ...page.query, move: to || '1' } })
         return
       }
       // The task is claimed before No project is looked up, so nothing else changes it meanwhile.
@@ -1181,8 +1249,100 @@ export default {
       else this.refresh()
     },
 
+    /** Rows and cards open the task's detail panel on this page (`?task=<key>`), keeping the view and filters. */
     taskLink(task) {
-      return taskHref(task, this.$route.fullPath)
+      return { path: '/tasks', query: { ...this.$route.query, task: task.key } }
+    },
+    /** The task's own page (Move, and the panel's Open full page). */
+    taskPageLink(task) {
+      const query = { ...this.$route.query }
+      delete query.task
+      const from = this.$router.resolve({ path: '/tasks', query }).fullPath
+      return taskHref(task, from)
+    },
+    closeTaskPanel() {
+      const query = { ...this.$route.query }
+      delete query.task
+      this.$router.replace({ query })
+    },
+    /**
+     * People board: a card dropped from one person (or Unassigned) onto another. A project task swaps just those two
+     * assignees (the others stay); a personal task asks for a project first, then moves and assigns in one step.
+     */
+    async assignAcross(dropped, from, to) {
+      // The task as the list has it now (a realtime refresh during the drag may have changed it).
+      const task = this.tasks.find((item) => item.id === dropped.id)
+      if (!task) return
+      if (!task.projectId) {
+        if (to === this.userId) return
+        const person = this.boardPeople.find((item) => item.id === to)
+        this.personalAssign = { task, to, toName: to === 'none' ? '' : person?.name || 'them' }
+        this.personalAssignProject = this.createChoices[0]?.id || ''
+        return
+      }
+      const add = to === 'none' ? [] : [to]
+      const remove = from === 'none' ? [] : [from]
+      const before = this.tasks.find((item) => item.id === task.id)
+      if (!before) return
+      const person = this.boardPeople.find((item) => item.id === to) || { id: to, name: '', image: null }
+      const assignees = (before.assignees || []).filter((item) => item.id !== from && item.id !== to)
+      if (to !== 'none') assignees.push(person)
+      this.tasks = this.tasks.map((item) => (item.id === task.id ? { ...item, assignees } : item))
+      this.assigning = true
+      this.taskActionsBegin()
+      try {
+        const response = await $fetch(
+          `/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`,
+          {
+            method: 'PATCH',
+            body: {
+              ...(add.length ? { addAssigneeIds: add } : {}),
+              ...(remove.length ? { removeAssigneeIds: remove } : {}),
+            },
+          }
+        )
+        this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))
+      } catch (err) {
+        this.tasks = this.tasks.map((item) => (item.id === task.id ? before : item))
+        toast.error(apiErrorMessage(err, 'Could not reassign the task'))
+      } finally {
+        this.assigning = false
+        this.taskRefreshWanted = true
+        this.taskActionsEnd()
+      }
+    },
+
+    async confirmPersonalAssign() {
+      const pending = this.personalAssign
+      if (!pending || this.assigning) return
+      this.assigning = true
+      try {
+        let to = this.personalAssignProject
+        if (to === PROJECT_FILTER_NONE) {
+          const made = await $fetch('/api/tasks/workspace-project', {
+            method: 'POST',
+            body: { organizationId: this.listOrganizationId },
+          })
+          to = made.data.id
+        }
+        const response = await $fetch(`/api/tasks/projects/personal/${encodeURIComponent(pending.task.id)}/transfer`, {
+          method: 'POST',
+          body: { to, ...(pending.to === 'none' ? {} : { assigneeIds: [pending.to] }) },
+        })
+        toast.success(`Moved as ${response.data.key}`)
+        this.personalAssign = null
+      } catch (err) {
+        toast.error(apiErrorMessage(err, 'Could not move the task'))
+      } finally {
+        this.assigning = false
+        this.refresh()
+      }
+    },
+
+    /** A change made in the panel (Mark done) shows in the list at once; the refresh confirms it. */
+    onPanelChanged(task) {
+      this.tasks = this.tasks.map((item) => (item.id === task.id ? { ...item, ...task } : item))
+      this.refresh()
     },
   },
 }

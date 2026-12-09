@@ -138,3 +138,10 @@ export async function chooseTaskChip(page: import('@playwright/test').Page, chip
   await page.getByTestId(`task-chip-${chip}`).click()
   await page.getByTestId(`task-chip-${chip}-options`).getByRole('option', { name: option }).click()
 }
+
+/** From the Tasks page's detail panel (Stage 11C), the task's own page through the ⋯ menu. */
+export async function openTaskFullPage(page: import('@playwright/test').Page) {
+  await page.getByTestId('task-detail-menu').click({ timeout: PAGE_LOAD })
+  await page.getByTestId('task-detail-full').click()
+  await page.getByTestId('task-title').waitFor({ timeout: PAGE_LOAD })
+}

@@ -267,6 +267,10 @@ project is a filter (`lib/task-view-config.ts`).
   in `task_view_builtin` (`server/services/tasks/builtin-views.ts`).
 - The page reads `GET /api/tasks/list` (`resolveTaskListScope` in `server/utils/task-list-scope.ts`); labels filter by
   name across the projects in view.
+- Rows and cards open the task in `TaskDetailPanel` (`?task=<key>`; right panel on desktop, full screen on phones;
+  Mark done, comments with Internal, ⋯ for the full page and GitHub). The People board (`TaskPeopleBoard`) reassigns
+  with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task saves on the task page
+  and reads in the panel share `lib/task-save-queue.ts`.
 
 ### GitHub App
 

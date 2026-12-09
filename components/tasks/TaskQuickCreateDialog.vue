@@ -11,10 +11,20 @@
           <Input
             ref="title"
             v-model="title"
-            placeholder="Task title"
+            :placeholder="suggestedTitle ? suggestedTitle : 'Task title'"
             maxlength="300"
             aria-label="Title"
             data-testid="task-create-title"
+          />
+          <Textarea
+            v-model="description"
+            rows="3"
+            maxlength="50000"
+            placeholder="Description (optional; Ctrl/⌘+Enter creates). Leave the title empty to use its first sentence."
+            aria-label="Description"
+            data-testid="task-create-description"
+            @keydown.enter.meta.prevent="submit"
+            @keydown.enter.ctrl.prevent="submit"
           />
 
           <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
@@ -161,7 +171,7 @@
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
             <Button
               type="submit"
-              :disabled="!title.trim() || saving || labelCreating || defaultsPending"
+              :disabled="!finalTitle || saving || labelCreating || defaultsPending"
               data-testid="task-create-submit"
             >
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
@@ -175,6 +185,7 @@
 </template>
 
 <script>
+import { titleFromDescription } from '~/lib/task-title'
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage } from '~/lib/api-error'
 import {
@@ -249,6 +260,7 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
+      description: '',
       // Whether the page's default epic and labels were offered for this opening (loaded lists only).
       defaultsApplied: false,
       // Epics, assignable people and labels of a picked project other than `listsProjectId`.
@@ -286,6 +298,14 @@ export default {
     },
     propsProjectId() {
       return this.listsProjectId === null ? this.projectId : this.listsProjectId
+    },
+    /** The title the description gives when none is typed (its first sentence). */
+    suggestedTitle() {
+      return titleFromDescription(this.description)
+    },
+    /** What Create sends as the title: the typed one, else the description's first sentence. */
+    finalTitle() {
+      return this.title.trim() || this.suggestedTitle
     },
     /**
      * The page's default epic or labels are still waiting for the opening project's lists: Create waits too, so the
@@ -342,6 +362,7 @@ export default {
       }
       this.destination = this.projectId
       this.defaultsApplied = false
+      this.description = ''
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
@@ -489,7 +510,10 @@ export default {
         : [...this.assigneeIds, userId]
     },
     async submit() {
-      if (!this.title.trim() || this.saving || this.labelCreating || this.defaultsPending) return
+      const title = this.finalTitle
+      // What was typed when Create was pressed (the fields stay editable while No project is made).
+      const description = this.description.trim()
+      if (!title || this.saving || this.labelCreating || this.defaultsPending) return
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
@@ -510,7 +534,8 @@ export default {
         const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',
           body: {
-            title: this.title.trim(),
+            title,
+            ...(description ? { description } : {}),
             type: this.type,
             priority: this.priority,
             status: this.status,
