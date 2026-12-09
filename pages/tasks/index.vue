@@ -375,6 +375,7 @@
       @update="bulkUpdateSelected"
       @delete="bulkDeleteSelected"
       @clear="clearTaskSelection"
+      @move="openMoveDialog(selectedTasks)"
     />
     <TaskActionsSheet
       :task="actionsTask"
@@ -460,6 +461,15 @@
       :projects="realProjects"
       @close="closeTaskPanel"
       @changed="onPanelChanged"
+      @move="(task) => openMoveDialog([task])"
+    />
+    <TaskMoveDialog
+      :tasks="moveTasks"
+      :destinations="moveDestinations"
+      :organization-id="listOrganizationId || ''"
+      :initial="moveInitial"
+      @close="closeMoveDialog"
+      @moved="onTasksMoved"
     />
     <TaskQuickCreateDialog
       v-model:open="showCreate"
@@ -513,6 +523,9 @@ export default {
   data() {
     return {
       state: defaultViewState(),
+      // The Move dialog's tasks (empty: closed) and the destination it opens with.
+      moveTasks: [],
+      moveInitial: '',
       lastQueryKey: '',
       tasks: [],
       projects: [],
@@ -762,6 +775,10 @@ export default {
     /** Where the actions sheet can move a task: No project and the workspace's projects. */
     moveChoices() {
       return this.createChoices
+    },
+    /** The Move dialog's destinations: the same, as `{ id, name }`. */
+    moveDestinations() {
+      return this.createChoices.map((choice) => ({ id: choice.id, name: choice.name }))
     },
   },
   watch: {
@@ -1185,15 +1202,14 @@ export default {
 
     /**
      * Move from the actions sheet. A personal task goes straight into the picked project (or No project, created on
-     * first use). A project task opens its page's Move dialog, which previews what a move between projects drops.
+     * first use). A project task opens the Move dialog, which previews what a move between projects drops.
      */
     async onSheetTransfer(to) {
       const task = this.actionsTask
       if (!task) return
       if (task.projectId) {
         this.closeTaskActions()
-        const page = this.taskPageLink(task)
-        await navigateTo({ ...page, query: { ...page.query, move: to || '1' } })
+        this.openMoveDialog([task], to)
         return
       }
       // The task is claimed before No project is looked up, so nothing else changes it meanwhile.
@@ -1367,6 +1383,37 @@ export default {
         this.assigning = false
         this.refresh()
       }
+    },
+
+    /** The Move dialog for these tasks (the sheet, the bulk bar, the panel), with `initial` chosen. */
+    openMoveDialog(tasks, initial = '') {
+      const list = (tasks || [])
+        .filter(Boolean)
+        .map((task) => ({ id: task.id, key: task.key, projectId: task.projectId }))
+      if (!list.length) return
+      this.moveInitial = initial
+      this.moveTasks = list
+    },
+    closeMoveDialog() {
+      this.moveTasks = []
+      this.moveInitial = ''
+    },
+    /** Moved tasks leave the selection; the panel follows its task to its new key; the list reloads. */
+    onTasksMoved(moved) {
+      const ids = new Set(moved.map((item) => item.from.id))
+      this.moveTasks = this.moveTasks.filter((task) => !ids.has(task.id))
+      this.selectedTaskIds = this.selectedTaskIds.filter((id) => !ids.has(id))
+      const open = moved.find(
+        (item) =>
+          item.from.key === this.openTaskKey &&
+          (!this.openTaskProject || (item.from.projectId || PERSONAL_SPACE) === this.openTaskProject)
+      )
+      if (open) {
+        this.$router.replace({
+          query: { ...this.$route.query, task: open.to.key, taskProject: open.to.projectId || PERSONAL_SPACE },
+        })
+      }
+      this.refresh()
     },
 
     /** A change made in the panel (Mark done) shows in the list at once; the refresh confirms it. */

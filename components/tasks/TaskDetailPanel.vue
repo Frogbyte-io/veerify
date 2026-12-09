@@ -44,6 +44,9 @@
                   <Icon name="lucide:github" class="mr-2 h-4 w-4" />Open on GitHub
                 </a>
               </DropdownMenuItem>
+              <DropdownMenuItem v-if="task" data-testid="task-detail-move" @select="$emit('move', moveTask)">
+                <Icon name="lucide:arrow-right-left" class="mr-2 h-4 w-4" />Move…
+              </DropdownMenuItem>
               <DropdownMenuItem data-testid="task-detail-copy" @select="copyLink">
                 <Icon name="lucide:link" class="mr-2 h-4 w-4" />Copy link
               </DropdownMenuItem>
@@ -140,7 +143,7 @@ export default {
     taskProject: { type: String, default: '' },
     projects: { type: Array, default: () => [] },
   },
-  emits: ['close', 'changed'],
+  emits: ['close', 'changed', 'move'],
   data() {
     return {
       task: null,
@@ -164,6 +167,11 @@ export default {
     },
     isDone() {
       return this.task?.status === 'done'
+    },
+    /** The task as the Move dialog needs it (its project from where it was read). */
+    moveTask() {
+      if (!this.task) return null
+      return { id: this.task.id, key: this.task.key, projectId: this.isPersonal ? null : this.space }
     },
     spaceApi() {
       return this.space ? `/api/tasks/projects/${encodeURIComponent(this.space)}` : ''

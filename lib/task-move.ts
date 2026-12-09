@@ -48,3 +48,48 @@ export function describeMoveLosses(plan: MovePlanSummary): string[] {
   ]
   return lines.filter((line): line is string => Boolean(line))
 }
+
+/** A task the Move dialog moves: its id and key, and its project (null for a personal task). */
+export type MovableTask = { id: string; key: string; projectId: string | null }
+
+/**
+ * Which of `tasks` a move to `destination` (a project id or `personal`) touches: tasks already there are skipped, and
+ * `preview` lists the ones whose move between projects drops things (a personal task moving into a project and any
+ * task moving to personal need no server preview).
+ */
+export function splitMove<T extends MovableTask>(
+  tasks: readonly T[],
+  destination: string,
+  personal = 'personal'
+): { move: T[]; skip: T[]; preview: T[] } {
+  const here = (task: T) => (task.projectId ?? personal) === destination
+  const move = tasks.filter((task) => !here(task))
+  return {
+    move,
+    skip: tasks.filter(here),
+    preview: destination === personal ? [] : move.filter((task) => task.projectId !== null),
+  }
+}
+
+/** The combined preview of a move of several tasks: each task's losses under its key, tasks that lose nothing left out. */
+export function combinedMoveLosses(
+  entries: readonly { key: string; plan: MovePlanSummary | null }[]
+): { key: string; lines: string[] }[] {
+  return entries
+    .map((entry) => ({ key: entry.key, lines: entry.plan ? describeMoveLosses(entry.plan) : [] }))
+    .filter((entry) => entry.lines.length > 0)
+}
+
+/** Runs `run` over `items` with at most `limit` at a time, results in order. */
+export async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await run(items[index]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}

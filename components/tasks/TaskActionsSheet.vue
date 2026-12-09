@@ -182,11 +182,17 @@ export default {
       if (!this.task.projectId) return 'Personal task'
       return this.projects.find((project) => project.id === this.task.projectId)?.name || ''
     },
-    /** A personal task moves into a project; a project task only to personal tasks (never between projects). */
+    /**
+     * A personal task moves into a project; a project task to another project of its workspace (the page shows what
+     * the move drops first) or to personal tasks.
+     */
     moveTargets() {
       if (!this.task) return []
-      if (this.task.projectId) return [{ id: 'personal', label: 'Move to personal tasks' }]
-      return taskCreateChoices(this.projects).map((choice) => ({ id: choice.id, label: `Move to ${choice.label}` }))
+      const projects = taskCreateChoices(this.projects)
+        .filter((choice) => choice.id !== this.task.projectId)
+        .map((choice) => ({ id: choice.id, label: `Move to ${choice.label}` }))
+      if (!this.task.projectId) return projects
+      return [...projects, { id: 'personal', label: 'Move to personal tasks' }]
     },
   },
   watch: {
