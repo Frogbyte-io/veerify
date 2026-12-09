@@ -3,6 +3,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { feedback } from '~/server/database/schema/feedback'
+import { hasProjectAccess } from '~/server/utils/project-access'
 import { task, taskActivity } from '~/server/database/schema/tasks'
 import type { TaskActivityEntry, TaskActivityKind } from '~/lib/task-activity'
 import type { Tx } from './counter'
@@ -74,16 +75,17 @@ export async function listTaskActivity(space: SpaceRef, taskId: string): Promise
 const FEEDBACK_KINDS = new Set(['feedback_linked', 'feedback_unlinked'])
 
 /**
- * Feedback posts named in the log that are not posts of the task's current project. A task moved from another project
- * keeps its history, but the people of its new project may not be able to open the old one, so those entries keep
- * the event and lose the post's id and title. Personal tasks show their owner everything (they moved it there).
+ * Feedback posts named in the log that the reader of this space may not see. A task moved from another project keeps
+ * its history, but the people of its new project may not be able to open the old one, so those entries keep the event
+ * and lose the post's id and title. In a project: posts of any other project. In a personal space: posts of projects
+ * its owner cannot open now (a task can reach Personal from a project it was moved into, by an admin who never had
+ * access to the project the posts belong to).
  */
 async function feedbackFromOtherProjects(
   ref: SpaceRef,
   rows: { kind: string; data: Record<string, unknown> }[]
 ): Promise<Set<string>> {
   const space = toSpace(ref)
-  if (space.kind !== 'project') return new Set()
   const ids = [
     ...new Set(
       rows
@@ -92,15 +94,29 @@ async function feedbackFromOtherProjects(
     ),
   ]
   if (!ids.length) return new Set()
-  const own = new Set(
-    (
-      await db
-        .select({ id: feedback.id })
-        .from(feedback)
-        .where(and(inArray(feedback.id, ids), eq(feedback.projectId, space.projectId)))
-    ).map((row) => row.id)
-  )
-  return new Set(ids.filter((id) => !own.has(id)))
+  if (space.kind === 'project') {
+    const own = new Set(
+      (
+        await db
+          .select({ id: feedback.id })
+          .from(feedback)
+          .where(and(inArray(feedback.id, ids), eq(feedback.projectId, space.projectId)))
+      ).map((row) => row.id)
+    )
+    return new Set(ids.filter((id) => !own.has(id)))
+  }
+  const posts = await db
+    .select({ id: feedback.id, projectId: feedback.projectId })
+    .from(feedback)
+    .where(inArray(feedback.id, ids))
+  const projectIds = [...new Set(posts.map((post) => post.projectId))]
+  const open = new Set<string>()
+  for (const projectId of projectIds) {
+    if (await hasProjectAccess(projectId, space.userId)) open.add(projectId)
+  }
+  const visible = new Set(posts.filter((post) => open.has(post.projectId)).map((post) => post.id))
+  // A deleted post (no row) is hidden too: nothing says which project it was in.
+  return new Set(ids.filter((id) => !visible.has(id)))
 }
 
 function redactFeedback(kind: string, data: Record<string, unknown>, foreign: Set<string>): Record<string, unknown> {

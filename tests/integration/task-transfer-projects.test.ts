@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member, organization, user } from '../../server/database/schema/auth'
-import { feedback, project, projectMember } from '../../server/database/schema/feedback'
+import { feedback, product, project, projectMember } from '../../server/database/schema/feedback'
 import {
   task,
   taskAssignee,
@@ -19,12 +19,14 @@ import {
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import { createTaskComment, listTaskComments } from '../../server/services/tasks/comments'
 import { linkTaskFeedback } from '../../server/services/tasks/feedback-links'
+import { getTaskFollowState } from '../../server/services/tasks/followers'
 import { createEpic } from '../../server/services/tasks/epics'
 import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
 import { createLabel, deleteLabel } from '../../server/services/tasks/labels'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
 import { createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
-import { previewProjectMove, transferBetweenProjects } from '../../server/services/tasks/transfer'
+import { previewProjectMove, transferBetweenProjects, transferToPersonal } from '../../server/services/tasks/transfer'
+import { personalSpace } from '../../server/services/tasks/space'
 import { formatMention } from '../../lib/task-mentions'
 import { raceBehindLock, settleBlockedBehind, taskFixture } from './task-fixtures'
 
@@ -442,5 +444,98 @@ describe('moving tasks between projects (real Postgres)', () => {
     // Back home, the post is the project's own again.
     await transferBetweenProjects(f.other.id, t.id, f.proj, f.ownerId)
     expect(linked(await listTaskActivity(f.proj.id, t.id))).toMatchObject({ title: 'Secret post' })
+  })
+
+  it("a task moved on to someone's personal tasks hides feedback of projects they cannot open", async () => {
+    // A restricted project only the owner can open, with a feedback post.
+    const secret = { id: `task_move_proj_secret_${randomUUID()}`, organizationId: f.orgId, name: 'Secret' }
+    await db.insert(project).values({
+      ...secret,
+      slug: `secret-${randomUUID()}`,
+      accessMode: 'restricted',
+      settings: { tasksEnabled: true },
+    })
+    const productId = randomUUID()
+    await db.insert(product).values({ id: productId, projectId: secret.id, name: 'Main', slug: 'main' })
+    const feedbackId = randomUUID()
+    await db
+      .insert(feedback)
+      .values({ id: feedbackId, projectId: secret.id, productId, title: 'Hidden post', status: 'open' })
+    const t = await createTask(secret, f.ownerId, { title: 'Out of the secret project' })
+    await linkTaskFeedback(secret.id, t.id, feedbackId, f.ownerId)
+    // Owner moves it into Veerify; a Veerify admin who cannot open Secret takes it to their personal tasks.
+    await transferBetweenProjects(secret.id, t.id, f.proj, f.ownerId)
+    const grant = { id: randomUUID(), projectId: f.proj.id, userId: f.memberId, role: 'admin' as const }
+    await db.insert(projectMember).values(grant)
+    try {
+      await transferToPersonal(f.proj.id, t.id, { id: f.memberId, canManage: true })
+    } finally {
+      await db.delete(projectMember).where(eq(projectMember.id, grant.id))
+    }
+    const entry = (await listTaskActivity(personalSpace(f.memberId), t.id)).find((e) => e.kind === 'feedback_linked')
+    expect(entry?.data).toEqual({ otherProject: true })
+  })
+
+  it('followers of a task that moved away are not listed through the old project', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Followed elsewhere' })
+    expect((await getTaskFollowState(f.proj.id, t.id, f.memberId)).followers.length).toBeGreaterThan(0)
+    await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+    expect(await getTaskFollowState(f.proj.id, t.id, f.memberId)).toEqual({ following: false, followers: [] })
+    expect((await getTaskFollowState(f.other.id, t.id, f.memberId)).following).toBe(true)
+  })
+
+  it('a reminder-only person losing target access changes the planToken (409 with the old one)', async () => {
+    const boId = `task_move_proj_bo2_${randomUUID()}`
+    await db.insert(user).values({ id: boId, name: 'Bo', email: `${boId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: boId, role: 'member' })
+    const grant = { id: randomUUID(), projectId: f.other.id, userId: boId, role: 'member' as const }
+    await db.insert(projectMember).values(grant)
+    try {
+      const t = await createTask(f.proj, f.memberId, { title: 'Reminder only' })
+      await db.insert(taskReminder).values({
+        id: randomUUID(),
+        taskId: t.id,
+        userId: boId,
+        kind: 'custom',
+        remindAt: new Date(Date.now() + 86_400_000),
+      })
+      const before = await previewProjectMove(f.proj.id, t.id, f.other, f.memberId)
+      expect(before).toMatchObject({ droppedReminders: 0, droppedMentions: 0 })
+      await db.delete(projectMember).where(eq(projectMember.id, grant.id))
+      const after = await previewProjectMove(f.proj.id, t.id, f.other, f.memberId)
+      expect(after).toMatchObject({ droppedReminders: 1, droppedAssignees: [], droppedFollowers: [] })
+      await expect(
+        transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId, { expectedPlan: before.planToken })
+      ).rejects.toMatchObject({ statusCode: 409 })
+      expect(await db.select().from(taskReminder).where(eq(taskReminder.userId, boId))).toHaveLength(1)
+    } finally {
+      await db.delete(user).where(eq(user.id, boId))
+    }
+  })
+
+  it('a move and a workspace deletion wait for each other instead of deadlocking', async () => {
+    const orgId = `task_move_proj_doomed_${randomUUID()}`
+    await db.insert(organization).values({ id: orgId, name: 'Doomed', slug: `doomed-${randomUUID()}` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: orgId, userId: f.ownerId, role: 'owner' })
+    const a = { id: `${orgId}_a`, organizationId: orgId, name: 'Doomed A' }
+    const b = { id: `${orgId}_b`, organizationId: orgId, name: 'Doomed B' }
+    await db.insert(project).values([
+      { ...a, slug: `${orgId}-a`, settings: { tasksEnabled: true } },
+      { ...b, slug: `${orgId}-b`, settings: { tasksEnabled: true } },
+    ])
+    const t = await createTask(a, f.ownerId, { title: 'Doomed task' })
+    // B has its task settings already, so the move reaches its transaction (and its locks).
+    await createTask(b, f.ownerId, { title: 'B exists' })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await tx.delete(organization).where(eq(organization.id, orgId))
+      },
+      () => transferBetweenProjects(a.id, t.id, b, f.ownerId)
+    )
+    // The deletion committed first; the move then finds nothing to move or no access, and fails cleanly.
+    expect(settled.status).toBe('rejected')
+    expect([403, 404], String((settled as PromiseRejectedResult).reason)).toContain(
+      (settled as PromiseRejectedResult).reason.statusCode
+    )
   })
 })
