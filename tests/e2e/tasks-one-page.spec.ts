@@ -74,7 +74,7 @@ test('old Tasks URLs open the matching view', async ({ page }) => {
   await page.goto(`/tasks?epic=${epicId}`, { waitUntil: 'domcontentloaded' })
   await expect
     .poll(() => params(page))
-    .toEqual({ view: 'all', project: projectId, status: '', epic: epicId, layout: 'board' })
+    .toEqual({ view: 'all', project: projectId, status: '', epic: epicId, group: 'none', layout: 'board' })
   await expect(page.getByTestId('tasks-view-title')).toContainText('All tasks')
   await expect(page.getByTestId('task-chip-epic')).toContainText(`Epic ${RUN}`, { timeout: PAGE_LOAD })
 

@@ -127,7 +127,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { taskSaveQueue } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 import { PERSONAL_SPACE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '~/lib/tasks'
 
 /**
@@ -142,6 +142,8 @@ export default {
     open: { type: Boolean, default: false },
     taskKey: { type: String, default: '' },
     hint: { type: Object, default: null },
+    /** The task's space from the URL (`?taskProject=`, a project id or `personal`): a key is looked up only there. */
+    taskProject: { type: String, default: '' },
     projects: { type: Array, default: () => [] },
   },
   emits: ['close', 'changed'],
@@ -182,6 +184,7 @@ export default {
       if (!this.task) return null
       const list = { ...this.$route.query }
       delete list.task
+      delete list.taskProject
       const from = this.$router.resolve({ path: this.$route.path, query: list }).fullPath
       return {
         path: `/tasks/${this.task.key}`,
@@ -202,6 +205,9 @@ export default {
         if (this.open) this.load()
       },
     },
+    taskProject() {
+      if (this.open) this.load()
+    },
     open: {
       handler(value) {
         if (value) this.load()
@@ -214,9 +220,10 @@ export default {
     /** Reads the task (its space from the row it was opened from, else from its key) and who can be mentioned. */
     async load() {
       const key = this.taskKey
+      const wanted = this.taskProject
       if (!key) return
       const request = ++this.request
-      const current = () => request === this.request && this.open && this.taskKey === key
+      const current = () => request === this.request && this.open && this.taskKey === key && this.taskProject === wanted
       // Another task: nothing of the previous one stays shown or actionable while this one loads.
       if (this.task && this.task.key !== key) {
         this.task = null
@@ -225,8 +232,12 @@ export default {
       this.loading = true
       this.error = ''
       try {
-        let space = this.hint && this.hint.key === key ? this.hint.projectId || PERSONAL_SPACE : ''
-        let id = this.hint && this.hint.key === key ? this.hint.id : ''
+        // The row is used only when it is the same task in the same space as the link names (keys repeat across
+        // workspaces).
+        const hintSpace = this.hint && this.hint.key === key ? this.hint.projectId || PERSONAL_SPACE : ''
+        const hintFits = hintSpace && (!wanted || hintSpace === wanted)
+        let space = hintFits ? hintSpace : wanted
+        let id = hintFits ? this.hint.id : ''
         if (!space) {
           const resolved = await $fetch(`/api/tasks/resolve/${encodeURIComponent(key)}`)
           if (!current()) return
@@ -256,13 +267,19 @@ export default {
       const task = this.task
       const status = task.status === 'done' ? 'todo' : 'done'
       this.saving = true
+      const url = this.taskApi
+      // In the shared save queue, so a later save from the task page lands after this one.
       try {
-        const response = await $fetch(this.taskApi, { method: 'PATCH', body: { status } })
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body: { status }, signal, headers: TASK_SAVE_HEADERS })
+        )
         if (this.task?.id === task.id) this.task = response.data
         this.$emit('changed', response.data)
         if (status === 'done') toast.success(`${task.key} is done`)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
+        // It may have been applied after all: show what the server has.
+        if (isUnknownSaveOutcome(err) && this.task?.id === task.id) this.load()
       } finally {
         this.saving = false
       }

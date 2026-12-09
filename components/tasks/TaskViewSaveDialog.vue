@@ -135,6 +135,7 @@ export default {
   emits: ['update:open', 'builtin-saved', 'saved', 'deleted'],
   data() {
     return {
+      openedFor: '',
       name: '',
       shared: false,
       rename: '',
@@ -164,8 +165,13 @@ export default {
     },
   },
   watch: {
+    // The page moved to another workspace: this dialog's views belong to the old one.
+    organizationId(next, previous) {
+      if (this.open && previous && next !== previous) this.$emit('update:open', false)
+    },
     open(value) {
       if (!value) return
+      this.openedFor = this.organizationId
       this.name = ''
       this.shared = false
       this.error = ''
@@ -193,8 +199,10 @@ export default {
         this.busy = false
       }
     },
+    // The workspace the dialog was opened for: its writes never follow a later switch.
     workspaceField() {
-      return this.organizationId ? { organizationId: this.organizationId } : {}
+      const organizationId = this.openedFor || this.organizationId
+      return organizationId ? { organizationId } : {}
     },
     saveBuiltin(target) {
       return this.run(async () => {

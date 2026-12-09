@@ -3,7 +3,7 @@
  * where the old Tasks URLs go.
  */
 import { groupTasksByDue } from '~/lib/task-due'
-import { listFiltersFromState, PROJECT_FILTER_NONE, type ViewState } from '~/lib/task-view-config'
+import { ASSIGNEE_FILTER_MINE, listFiltersFromState, PROJECT_FILTER_NONE, type ViewState } from '~/lib/task-view-config'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import { groupTasksByLabel, groupTasksByProject, groupTasksByStatus, type TaskGroup } from '~/lib/tasks-view'
 
@@ -55,13 +55,15 @@ export function groupTasksForView<T extends GroupableTask>(
   tasks: readonly T[],
   group: string,
   projects: readonly ProjectRef[],
-  today: string
+  today: string,
+  options: { assignee?: string; assigneeName?: string } = {}
 ): TaskGroup<T>[] {
   const realProjects = projects.filter((project) => !project.isPersonal)
   switch (group) {
     case 'mine': {
+      const label = mineGroupLabel(options.assignee ?? ASSIGNEE_FILTER_MINE, options.assigneeName)
       const groups = [
-        { id: 'assigned', label: 'Assigned to you', tasks: tasks.filter((task) => task.projectId !== null) },
+        { id: 'assigned', label, tasks: tasks.filter((task) => task.projectId !== null) },
         { id: PERSONAL_SPACE, label: 'Personal', tasks: tasks.filter((task) => task.projectId === null) },
       ]
       return groups.filter((g) => g.tasks.length > 0)
@@ -95,6 +97,17 @@ export function groupTasksForView<T extends GroupableTask>(
     default:
       return tasks.length ? [{ id: 'all', label: '', tasks: [...tasks] }] : []
   }
+}
+
+/**
+ * The title of the project tasks' group in `mine` grouping, by the assignee filter: "Assigned to you" only when the
+ * list shows the viewer's tasks.
+ */
+export function mineGroupLabel(assignee: string, assigneeName = ''): string {
+  if (assignee === ASSIGNEE_FILTER_MINE) return 'Assigned to you'
+  if (assignee === 'none') return 'Unassigned'
+  if (assignee && !assignee.includes(',') && assigneeName) return `Assigned to ${assigneeName}`
+  return 'Project tasks'
 }
 
 /** The name a project filter value shows: Personal, No project, a project's name, or "Any project". */
@@ -162,10 +175,8 @@ export function legacyTasksLocation(
     const next: Record<string, string> = { view }
     const kept = pick(query, ['project', 'status', 'type', 'due', 'group', 'layout', 'scale', 'lanes'])
     Object.assign(next, kept)
-    // `me` is My tasks' own default; on a named saved view (which may show anyone) it is kept as `mine`.
-    if (typeof query.assignee === 'string' && (query.assignee !== 'me' || next.view !== 'my')) {
-      next.assignee = legacyAssignee(query.assignee)
-    }
+    // An explicit assignee is kept (`me` as `mine`): My tasks may have been adjusted to show anyone.
+    if (typeof query.assignee === 'string') next.assignee = legacyAssignee(query.assignee)
     if (query.new === '1') next.new = '1'
     return { path: '/tasks', query: next }
   }
@@ -195,8 +206,8 @@ export function legacyTasksLocation(
 function boardLocation(space: string, old: Record<string, string>): Record<string, string> {
   const next: Record<string, string> = { view: 'all', project: space, status: '', ...old }
   if (old.assignee !== undefined) next.assignee = legacyAssignee(old.assignee)
-  // The old board page grouped the list by label or not at all.
-  if (old.group !== undefined && old.group !== 'label') next.group = 'none'
+  // The old board page grouped the list by label or not at all (no `group` was its ungrouped list), never by project.
+  if (old.group !== 'label') next.group = 'none'
   if (old.layout === undefined) next.layout = 'board'
   return next
 }

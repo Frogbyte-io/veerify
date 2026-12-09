@@ -269,8 +269,9 @@ project is a filter (`lib/task-view-config.ts`).
   name across the projects in view.
 - Rows and cards open the task in `TaskDetailPanel` (`?task=<key>`; right panel on desktop, full screen on phones;
   Mark done, comments with Internal, ⋯ for the full page and GitHub). The People board (`TaskPeopleBoard`) reassigns
-  with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task saves on the task page
-  and reads in the panel share `lib/task-save-queue.ts`.
+  with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
+  panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
+  time with a deadline).
 
 ### GitHub App
 

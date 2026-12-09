@@ -456,6 +456,7 @@
       :open="Boolean(openTaskKey)"
       :task-key="openTaskKey"
       :hint="openTaskHint"
+      :task-project="openTaskProject"
       :projects="realProjects"
       @close="closeTaskPanel"
       @changed="onPanelChanged"
@@ -484,6 +485,7 @@ import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { queueTaskSave, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
 import {
@@ -706,7 +708,9 @@ export default {
       return this.state.lanes === 'epic' ? 'project' : this.state.lanes
     },
     groups() {
-      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone())
+      const assignee = this.state.assignee || ''
+      const assigneeName = this.people.find((person) => person.id === assignee)?.name || ''
+      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), { assignee, assigneeName })
     },
     countText() {
       const n = this.tasks.length
@@ -721,6 +725,10 @@ export default {
     openTaskKey() {
       const key = this.$route.query.task
       return typeof key === 'string' ? key : ''
+    },
+    openTaskProject() {
+      const space = this.$route.query.taskProject
+      return typeof space === 'string' ? space : ''
     },
     openTaskHint() {
       return this.tasks.find((task) => task.key === this.openTaskKey) || null
@@ -807,9 +815,10 @@ export default {
     // A saved view of another workspace: switch there first, then load that workspace's views.
     if (!this.isBuiltinKey(this.activeViewKey)) await this.followViewWorkspace()
     if (this.left) return
-    const views = this.loadTaskViews()
-    // A saved view named in the URL decides the first load.
-    if (!this.isBuiltinKey(this.activeViewKey)) await views
+    // A saved view named in the URL decides the first load: wait for the saved views (not the built-in ones).
+    const savedFirst = !this.isBuiltinKey(this.activeViewKey)
+    const views = this.loadTaskViews({ wait: 'saved' })
+    if (savedFirst) await views
     if (this.left) return
     this.state = this.viewStateFromRoute()
     this.started = true
@@ -917,7 +926,12 @@ export default {
       const context = await loadActiveProject({ force: true }).catch(() => null)
       if (stale()) return
       const organizationId = context?.organization?.id || ''
-      if (organizationId && organizationId === this.listOrganizationId) return
+      if (organizationId && organizationId === this.listOrganizationId) {
+        // Back to the workspace the list shows (A → B → A) while B's views were loading: those answers are for B,
+        // so this workspace's views are read again (the newer load wins).
+        if (this.taskViewsLoading) await this.loadTaskViews({ quiet: true })
+        return
+      }
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
@@ -930,7 +944,7 @@ export default {
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
       // Its projects tell which project filter in the URL still applies (a view link into it keeps its own).
       const [, projects] = await Promise.all([
-        this.loadTaskViews({ quiet: true }),
+        this.loadTaskViews({ quiet: true, reset: true }),
         $fetch('/api/tasks/list', { query: { limit: 1 } })
           .then((response) => (response?.data?.projects || []).map((project) => project.id))
           .catch(() => null),
@@ -1036,7 +1050,13 @@ export default {
       this.projects = data?.projects || []
       if (data?.people) this.boardPeople = data.people
       // The workspace these projects belong to: No project is made there, whatever another tab switched to.
-      this.listOrganizationId = data?.organizationId || ''
+      const organizationId = data?.organizationId || ''
+      if (organizationId !== this.listOrganizationId) {
+        // Dialogs opened for the old workspace (its views, its projects) close rather than act on the new one.
+        if (this.personalAssign && !this.assigning) this.personalAssign = null
+        if (this.showSave) this.showSave = false
+      }
+      this.listOrganizationId = organizationId
       this.hasMore = Boolean(data?.hasMore)
       this.pruneTaskSelection()
       this.startRealtime()
@@ -1238,10 +1258,15 @@ export default {
 
     async saveTaskDates(task, dates) {
       const space = task.projectId || PERSONAL_SPACE
-      const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
-        method: 'PATCH',
-        body: dates,
-      })
+      // Queued (lib/task-save-queue.ts): drags of the same bar land in the order made, and a stuck save times out.
+      const response = await queueTaskSave((signal) =>
+        $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
+          method: 'PATCH',
+          body: dates,
+          signal,
+          headers: TASK_SAVE_HEADERS,
+        })
+      )
       const updated = response.data
       if (this.left) return
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
@@ -1251,18 +1276,23 @@ export default {
 
     /** Rows and cards open the task's detail panel on this page (`?task=<key>`), keeping the view and filters. */
     taskLink(task) {
-      return { path: '/tasks', query: { ...this.$route.query, task: task.key } }
+      return {
+        path: '/tasks',
+        query: { ...this.$route.query, task: task.key, taskProject: task.projectId || 'personal' },
+      }
     },
     /** The task's own page (Move, and the panel's Open full page). */
     taskPageLink(task) {
       const query = { ...this.$route.query }
       delete query.task
+      delete query.taskProject
       const from = this.$router.resolve({ path: '/tasks', query }).fullPath
       return taskHref(task, from)
     },
     closeTaskPanel() {
       const query = { ...this.$route.query }
       delete query.task
+      delete query.taskProject
       this.$router.replace({ query })
     },
     /**
@@ -1276,7 +1306,13 @@ export default {
       if (!task.projectId) {
         if (to === this.userId) return
         const person = this.boardPeople.find((item) => item.id === to)
-        this.personalAssign = { task, to, toName: to === 'none' ? '' : person?.name || 'them' }
+        // The workspace (and its choices) the picker offers: a later workspace switch cancels it.
+        this.personalAssign = {
+          task,
+          to,
+          toName: to === 'none' ? '' : person?.name || 'them',
+          organizationId: this.listOrganizationId,
+        }
         this.personalAssignProject = this.createChoices[0]?.id || ''
         return
       }
@@ -1291,15 +1327,16 @@ export default {
       this.assigning = true
       this.taskActionsBegin()
       try {
-        const response = await $fetch(
-          `/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`,
-          {
+        const response = await queueTaskSave((signal) =>
+          $fetch(`/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`, {
             method: 'PATCH',
             body: {
               ...(add.length ? { addAssigneeIds: add } : {}),
               ...(remove.length ? { removeAssigneeIds: remove } : {}),
             },
-          }
+            signal,
+            headers: TASK_SAVE_HEADERS,
+          })
         )
         this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))
       } catch (err) {
@@ -1315,13 +1352,18 @@ export default {
     async confirmPersonalAssign() {
       const pending = this.personalAssign
       if (!pending || this.assigning) return
+      if (!pending.organizationId || pending.organizationId !== this.listOrganizationId) {
+        this.personalAssign = null
+        toast.error('The workspace changed. Move the task again.')
+        return
+      }
       this.assigning = true
       try {
         let to = this.personalAssignProject
         if (to === PROJECT_FILTER_NONE) {
           const made = await $fetch('/api/tasks/workspace-project', {
             method: 'POST',
-            body: { organizationId: this.listOrganizationId },
+            body: { organizationId: pending.organizationId },
           })
           to = made.data.id
         }

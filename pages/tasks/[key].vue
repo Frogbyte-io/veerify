@@ -452,14 +452,14 @@ import {
   resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
-import { taskSaveQueue } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
 
 // This page's field saves run one PATCH at a time, in the order made, across visits to the page: a save still queued
 // when the user leaves and reopens a task reaches the server before the newer one, and before the reopened page (or
-// the Tasks page's panel) reads the task (`lib/task-save-queue.ts`). Other writers (Mark done, board moves) do not
-// queue.
+// the Tasks page's panel) reads the task (`lib/task-save-queue.ts`). Each queued save has a deadline, so a request
+// that never settles fails (and can be retried) instead of blocking later saves and reads.
 
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -913,12 +913,10 @@ export default {
       this.writeVersion++
       // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
-      const previous = taskSaveQueue.current
-      let release
-      taskSaveQueue.current = new Promise((resolve) => (release = resolve))
       try {
-        await previous
-        const response = await $fetch(url, { method: 'PATCH', body })
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+        )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
@@ -929,9 +927,10 @@ export default {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
         // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
+        // A save that timed out may still have been applied: read the task again once saves settle.
+        if (isUnknownSaveOutcome(err)) this.refreshPending = true
         return false
       } finally {
-        release()
         if (epoch === this.taskEpoch) {
           this.savesInFlight--
           this.writeVersion++
@@ -989,9 +988,11 @@ export default {
         const queued = this.detachedQueues[epoch]?.[field]
         if (queued === undefined) return
         this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
-        await $fetch(url, { method: 'PATCH', body: { [field]: queued } }).catch((err) => {
-          toast.error(apiErrorMessage(err, `Could not save ${key}`))
-        })
+        await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { [field]: queued }, signal })).catch(
+          (err) => {
+            toast.error(apiErrorMessage(err, `Could not save ${key}`))
+          }
+        )
         return
       }
       const next = finishFieldSave(this.fieldSaves[field])

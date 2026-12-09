@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { db } from '../../server/database/drizzle'
 import { member, user } from '../../server/database/schema/auth'
 import { project, projectMember } from '../../server/database/schema/feedback'
-import { taskView } from '../../server/database/schema/tasks'
+import { epic, taskLabel, taskView } from '../../server/database/schema/tasks'
 import {
   TASK_VIEWS_PER_OWNER,
   createTaskView,
@@ -120,6 +120,67 @@ describe('saved task views, one kind (real Postgres)', () => {
     // Changing the filter moves the stored project along.
     const moved = await updateTaskView(f.memberId, none.id, { config: { filters: { project: f.proj.id } } })
     expect(moved.projectId).toBe(f.proj.id)
+  })
+
+  it('refuses a project of another workspace even when the writer can open it there', async () => {
+    const elsewhere = `task_views_elsewhere_${suffix}`
+    await db
+      .insert(member)
+      .values({ id: randomUUID(), organizationId: f.otherOrgId, userId: f.memberId, role: 'member' })
+    await db.insert(project).values({
+      id: elsewhere,
+      organizationId: f.otherOrgId,
+      name: 'Elsewhere',
+      slug: `task-views-e-${suffix}`,
+      settings: { tasksEnabled: true },
+    })
+    expect(await statusOf(createTaskView(f.memberId, f.otherOrgId, inProject(elsewhere, mine)))).toBe(200)
+    expect(await statusOf(createTaskView(f.memberId, f.orgId, inProject(elsewhere, mine)))).toBe(400)
+  })
+
+  it('keeps an epic filter only for an epic of the view project (or none), when written and when read', async () => {
+    const [mineEpic, otherEpic] = [randomUUID(), randomUUID()]
+    await db.insert(epic).values([
+      { id: mineEpic, projectId: f.proj.id, number: 9001, title: 'Ours' },
+      { id: otherEpic, projectId: f.other.id, number: 9002, title: 'Theirs' },
+    ])
+    const withEpic = (value: string) => ({
+      ...mine,
+      config: { filters: { project: f.proj.id, epic: value } },
+    })
+    expect((await createTaskView(f.memberId, f.orgId, withEpic(mineEpic))).config.filters.epic).toBe(mineEpic)
+    expect((await createTaskView(f.memberId, f.orgId, withEpic('none'))).config.filters.epic).toBe('none')
+    expect((await createTaskView(f.memberId, f.orgId, withEpic(otherEpic))).config.filters.epic).toBe('')
+    expect((await createTaskView(f.memberId, f.orgId, withEpic('nope'))).config.filters.epic).toBe('')
+    // A row that names another project's epic (written before the rule) reads without it.
+    const id = randomUUID()
+    await db.insert(taskView).values({
+      id,
+      organizationId: f.orgId,
+      projectId: f.proj.id,
+      ownerUserId: f.memberId,
+      name: 'Old',
+      config: { filters: { project: f.proj.id, epic: otherEpic } },
+      position: 500,
+    })
+    expect((await getTaskView(f.memberId, id))?.config.filters.epic).toBe('')
+  })
+
+  it('a rename or re-share stores the config canonical again: a label deleted since is gone', async () => {
+    const [kept, doomed] = [randomUUID(), randomUUID()]
+    await db.insert(taskLabel).values([
+      { id: kept, projectId: f.proj.id, name: `kept-${suffix}`.slice(0, 50), color: '#112233' },
+      { id: doomed, projectId: f.proj.id, name: `doomed-${suffix}`.slice(0, 50), color: '#445566' },
+    ])
+    const view = await createTaskView(f.memberId, f.orgId, {
+      ...shared,
+      config: { filters: { labels: [kept, doomed].sort().join(',') } },
+    })
+    await db.delete(taskLabel).where(eq(taskLabel.id, doomed))
+    await updateTaskView(f.memberId, view.id, { name: 'Renamed' })
+    const [row] = await db.select().from(taskView).where(eq(taskView.id, view.id))
+    expect((row!.config as { filters: { labels: string } }).filters.labels).toBe(kept)
+    expect(row!.name).toBe('Renamed')
   })
 
   it('a view of a project with Tasks off is hidden', async () => {

@@ -6,10 +6,11 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { and, asc, count, eq, max, or, type SQL } from 'drizzle-orm'
+import { and, asc, count, eq, isNull, max, or, type SQL } from 'drizzle-orm'
 import { isModuleEnabled } from '~/lib/modules'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
+import { project } from '~/server/database/schema/feedback'
 import { taskView, type TaskViewRow } from '~/server/database/schema/tasks'
 import {
   isProjectIdFilter,
@@ -25,7 +26,7 @@ import {
   resolveProjectRole,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import { labelsAmong, sanitizeFor, visibleTaskProjectIds } from './view-scope'
+import { configsForReader, labelsAmong, visibleTaskProjectIds, withFittingEpic, type ScopeExecutor } from './view-scope'
 
 /** Views one owner may keep in one workspace. */
 export const TASK_VIEWS_PER_OWNER = 50
@@ -87,13 +88,34 @@ async function storedConfig(
     }
     projectId = proj.id
   }
+  return { config: await keepOpenableLabels(await withFittingEpic(config, visible), visible), projectId }
+}
+
+/** Only labels of projects in `visible` stay in the config. */
+async function keepOpenableLabels(
+  config: TaskViewConfig,
+  visible: string[],
+  executor: ScopeExecutor = db
+): Promise<TaskViewConfig> {
   const ids = splitViewSet(config.filters.labels)
-  if (!ids.length || ids[0] === 'none') return { config, projectId }
-  const keep = await labelsAmong(ids, visible)
-  return {
-    config: { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } },
-    projectId,
-  }
+  if (!ids.length || ids[0] === 'none') return config
+  const keep = await labelsAmong(ids, visible, executor)
+  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
+}
+
+/**
+ * The stored config of a view canonicalised again on a rename or re-share: parsed afresh, and labels or an epic that
+ * no longer exist in the workspace's Tasks projects are dropped. It is not narrowed to what the person renaming can
+ * open (an admin renaming a shared view keeps its filters).
+ */
+async function recanonicalized(row: TaskViewRow, executor: ScopeExecutor): Promise<TaskViewConfig> {
+  const config = parseViewConfig(row.config)
+  const projects = await executor
+    .select({ id: project.id })
+    .from(project)
+    .where(eq(project.organizationId, row.organizationId))
+  const ids = projects.map((item) => item.id)
+  return keepOpenableLabels(await withFittingEpic(config, ids, executor), ids, executor)
 }
 
 /**
@@ -136,13 +158,13 @@ async function readableConfigs(
   organizationId: string,
   rows: TaskViewRow[]
 ): Promise<Map<string, TaskViewConfig>> {
-  const visible = await visibleTaskProjectIds(organizationId, userId)
-  const parsed = rows.map((row) => [row, parseViewConfig(row.config)] as const)
-  const labels = await labelsAmong(
-    parsed.flatMap(([, config]) => splitViewSet(config.filters.labels)),
-    visible
+  if (!rows.length) return new Map()
+  const configs = await configsForReader(
+    userId,
+    organizationId,
+    rows.map((row) => parseViewConfig(row.config))
   )
-  return new Map(parsed.map(([row, config]) => [row.id, sanitizeFor(config, visible, labels)]))
+  return new Map(rows.map((row, index) => [row.id, configs[index]!]))
 }
 
 /**
@@ -270,6 +292,8 @@ function authorizedRowWhere(row: TaskViewRow, userId: string): SQL {
   return and(
     eq(taskView.id, row.id),
     eq(taskView.organizationId, row.organizationId),
+    // The project that decided who may see it: a concurrent change to it matches nothing.
+    row.projectId === null ? isNull(taskView.projectId) : eq(taskView.projectId, row.projectId),
     row.ownerUserId === userId ? eq(taskView.ownerUserId, userId) : eq(taskView.visibility, 'workspace')
   ) as SQL
 }
@@ -279,13 +303,27 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
   const values: Partial<typeof taskView.$inferInsert> = { updatedAt: new Date() }
   if (patch.name !== undefined) values.name = patch.name
   if (patch.visibility !== undefined) values.visibility = patch.visibility
+  let row: TaskViewRow | undefined
   if (patch.config !== undefined) {
-    // A new config is checked against the person saving it; a rename or re-share keeps the stored one as it is.
+    // A new config is checked against the person saving it.
     const stored = await storedConfig(userId, found.row.organizationId, patch.config)
     values.config = stored.config
     values.projectId = stored.projectId
+    ;[row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
+  } else {
+    // A rename or re-share keeps the stored filters but stores them canonical again (labels deleted since are gone).
+    // The row is read again under its lock, so a config saved concurrently is the one kept, never an older copy.
+    row = await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(taskView).where(authorizedRowWhere(found.row, userId)).for('update')
+      if (!locked) return undefined
+      const [updated] = await tx
+        .update(taskView)
+        .set({ ...values, config: await recanonicalized(locked, tx) })
+        .where(eq(taskView.id, locked.id))
+        .returning()
+      return updated
+    })
   }
-  const [row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
   if (!row) viewNotFound()
   // Re-shared as private by an admin: it is the owner's alone from now on.
   const organizationRole = await getOrganizationRole(row.organizationId, userId)

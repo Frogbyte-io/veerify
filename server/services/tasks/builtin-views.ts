@@ -28,7 +28,7 @@ import {
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
-import { labelsAmong, sanitizeFor, visibleTaskProjectIds } from './view-scope'
+import { configsForReader, labelsAmong, visibleTaskProjectIds, withFittingEpic } from './view-scope'
 
 export type BuiltinViewTarget = 'me' | 'workspace'
 
@@ -74,19 +74,24 @@ export async function listBuiltinViews(userId: string, organizationId: string): 
     getOrganizationRole(organizationId, userId),
     visibleTaskProjectIds(organizationId, userId),
   ])
-  const labelIds = rows.flatMap((row) => splitViewSet(parseViewConfig(row.config).filters.labels))
-  const visibleLabels = await labelsAmong(labelIds, visible)
-  // What a reader gets never names a project or label they cannot open (a default an admin saved, or their own row
-  // after they lost access).
-  const forReader = (config: TaskViewConfig) => sanitizeFor(config, visible, visibleLabels)
+  // What a reader gets never names a project, epic or label they cannot open (a default an admin saved, or their own
+  // row after they lost access).
+  const cleaned = await configsForReader(
+    userId,
+    organizationId,
+    rows.map((row) => parseViewConfig(row.config)),
+    visible
+  )
+  const byRow = new Map(rows.map((row, index) => [row, cleaned[index]!]))
+  const forReader = (row: (typeof rows)[number]) => byRow.get(row)!
   return BUILTIN_VIEW_KEYS.map((key) => {
     const own = rows.find((row) => row.builtin === key && row.userId === userId)
     const workspace = rows.find((row) => row.builtin === key && row.userId === null)
-    const workspaceConfig = workspace ? forReader(parseViewConfig(workspace.config)) : builtinViewConfig(key)
+    const workspaceConfig = workspace ? forReader(workspace) : builtinViewConfig(key)
     return {
       key,
       name: BUILTIN_VIEW_NAMES[key],
-      config: own ? forReader(parseViewConfig(own.config)) : workspaceConfig,
+      config: own ? forReader(own) : workspaceConfig,
       workspaceConfig,
       customized: Boolean(own),
       workspaceCustomized: Boolean(workspace),
@@ -151,11 +156,13 @@ async function storedConfig(
       refuse(400, 'The project filter names a project you cannot open with Tasks on in this workspace')
     }
   }
-  const ids = splitViewSet(config.filters.labels)
-  if (!ids.length || ids[0] === 'none') return config
+  const visible = await visibleTaskProjectIds(organizationId, userId)
+  const fitting = await withFittingEpic(config, visible)
+  const ids = splitViewSet(fitting.filters.labels)
+  if (!ids.length || ids[0] === 'none') return fitting
   // Only labels of projects the writer can open with Tasks on (in this workspace): a view never names others.
-  const keep = await labelsAmong(ids, await visibleTaskProjectIds(organizationId, userId))
-  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
+  const keep = await labelsAmong(ids, visible)
+  return { ...fitting, filters: { ...fitting.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
 }
 
 /** Saves the caller's own adjustment (`me`) or the workspace default (`workspace`, owners/admins). */
