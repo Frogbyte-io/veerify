@@ -18664,7 +18664,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
+          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
         },
         "400": {
           "description": "Invalid query parameters"

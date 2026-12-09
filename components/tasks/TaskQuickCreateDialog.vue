@@ -223,6 +223,8 @@ export default {
     inboxConversationId: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
+    /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
+    workspaceId: { type: String, default: '' },
     /** The project `members`, `epics` and `labels` belong to; null means `projectId`, '' means none. */
     listsProjectId: { type: String, default: null },
   },
@@ -454,7 +456,12 @@ export default {
       try {
         // No project is created the first time a task goes there (Stage 11).
         if (destination === 'none') {
-          const created = await $fetch('/api/tasks/workspace-project', { method: 'POST' })
+          // The workspace the choice was offered for, never whatever another tab made active since.
+          if (!this.workspaceId) throw new Error('No project is not ready yet. Try again.')
+          const created = await $fetch('/api/tasks/workspace-project', {
+            method: 'POST',
+            body: { organizationId: this.workspaceId },
+          })
           destination = created.data.id
         }
         // Personal tasks have no assignees, labels or epic.
