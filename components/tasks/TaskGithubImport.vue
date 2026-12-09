@@ -110,62 +110,79 @@
         </template>
       </p>
 
-      <ul v-else class="divide-y rounded-md border" aria-label="Open issues">
-        <li
-          v-for="issue in issues"
-          :key="issue.number"
-          class="flex items-start gap-3 px-3 py-2.5"
-          :data-testid="`task-github-import-row-${issue.number}`"
+      <div v-else class="rounded-md border">
+        <label
+          class="flex items-center gap-3 border-b bg-muted/40 px-3 py-2 text-sm"
+          data-testid="task-github-import-select-all-row"
         >
           <input
-            v-if="issue.status === 'importable'"
-            v-model="selected"
             type="checkbox"
-            class="mt-1 h-4 w-4 shrink-0 accent-primary"
-            :value="issue.number"
-            :disabled="importing || (atLimit && !selected.includes(issue.number))"
-            :aria-label="`Import #${issue.number} ${issue.title}`"
-            :data-testid="`task-github-import-pick-${issue.number}`"
+            class="h-4 w-4 shrink-0 accent-primary"
+            :checked="selectionState === 'all'"
+            :indeterminate="selectionState === 'some'"
+            :disabled="importing || !importableCount"
+            data-testid="task-github-import-select-all"
+            @change="toggleAll"
           />
-          <Icon v-else name="lucide:minus" class="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="flex min-w-0 items-baseline gap-2">
-              <span class="shrink-0 font-mono text-xs text-muted-foreground">#{{ issue.number }}</span>
-              <a
-                :href="issue.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="truncate text-sm font-medium hover:underline"
-                >{{ issue.title }}</a
+          <span>{{ selectAllLabel }}</span>
+        </label>
+        <ul class="divide-y" aria-label="Open issues">
+          <li
+            v-for="issue in issues"
+            :key="issue.number"
+            class="flex items-start gap-3 px-3 py-2.5"
+            :data-testid="`task-github-import-row-${issue.number}`"
+          >
+            <input
+              v-if="issue.status === 'importable'"
+              v-model="selected"
+              type="checkbox"
+              class="mt-1 h-4 w-4 shrink-0 accent-primary"
+              :value="issue.number"
+              :disabled="importing || (atLimit && !selected.includes(issue.number))"
+              :aria-label="`Import #${issue.number} ${issue.title}`"
+              :data-testid="`task-github-import-pick-${issue.number}`"
+            />
+            <Icon v-else name="lucide:minus" class="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex min-w-0 items-baseline gap-2">
+                <span class="shrink-0 font-mono text-xs text-muted-foreground">#{{ issue.number }}</span>
+                <a
+                  :href="issue.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="truncate text-sm font-medium hover:underline"
+                  >{{ issue.title }}</a
+                >
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <span v-for="label in issue.labels.slice(0, 5)" :key="label" class="rounded-full border px-2 py-0.5">
+                  {{ label }}
+                </span>
+                <span v-if="issue.assignees.length">
+                  {{ issue.assignees.map((person) => `@${person.login}`).join(', ') }}
+                </span>
+                <span v-else>Unassigned</span>
+              </div>
+            </div>
+            <div class="shrink-0 text-right text-xs" :data-testid="`task-github-import-status-${issue.number}`">
+              <NuxtLink
+                v-if="issue.status === 'linked' && issue.task"
+                :to="{ path: `/tasks/${issue.task.key}`, query: { project: issue.task.projectId } }"
+                class="text-muted-foreground hover:underline"
               >
-            </div>
-            <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <span v-for="label in issue.labels.slice(0, 5)" :key="label" class="rounded-full border px-2 py-0.5">
-                {{ label }}
+                Already a task · {{ issue.task.key }}
+              </NuxtLink>
+              <span v-else-if="issue.status === 'linked_elsewhere'" class="text-muted-foreground">
+                Linked in another project
               </span>
-              <span v-if="issue.assignees.length">
-                {{ issue.assignees.map((person) => `@${person.login}`).join(', ') }}
+              <span v-else-if="issue.status === 'routed_elsewhere'" class="text-muted-foreground">
+                Belongs to another project
               </span>
-              <span v-else>Unassigned</span>
             </div>
-          </div>
-          <div class="shrink-0 text-right text-xs" :data-testid="`task-github-import-status-${issue.number}`">
-            <NuxtLink
-              v-if="issue.status === 'linked' && issue.task"
-              :to="{ path: `/tasks/${issue.task.key}`, query: { project: issue.task.projectId } }"
-              class="text-muted-foreground hover:underline"
-            >
-              Already a task · {{ issue.task.key }}
-            </NuxtLink>
-            <span v-else-if="issue.status === 'linked_elsewhere'" class="text-muted-foreground">
-              Linked in another project
-            </span>
-            <span v-else-if="issue.status === 'routed_elsewhere'" class="text-muted-foreground">
-              Belongs to another project
-            </span>
-          </div>
-        </li>
-      </ul>
+          </li>
+        </ul>
+      </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Button
@@ -190,7 +207,7 @@
             @click="importSelected"
           >
             <Icon v-if="importing" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-            Import to Backlog
+            {{ selected.length ? `Import ${selected.length} to Backlog` : 'Import selected' }}
           </Button>
         </div>
       </div>
@@ -201,11 +218,12 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
+import { GITHUB_IMPORT_MAX, importSelectionState, toggleImportSelection } from '~/lib/task-github'
 
 const SELECT_CLASS =
   'mt-1 flex h-8 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
 
-const IMPORT_MAX = 50
+const IMPORT_MAX = GITHUB_IMPORT_MAX
 
 const OUTCOME_TEXT = {
   no_access: 'you can no longer open this project',
@@ -218,7 +236,7 @@ const OUTCOME_TEXT = {
 
 /**
  * Pick-and-import (Stage 07C): open issues of one connected repository, filtered (all, unassigned, assigned to me) or
- * searched, 50 at a time; picked ones are imported into Backlog. Rows say what importing would do; issues another
+ * searched, 50 at a time; picked ones (one by one, or all listed with select-all) are imported into Backlog. Rows say what importing would do; issues another
  * project has or would get are shown without its name.
  */
 export default {
@@ -266,6 +284,19 @@ export default {
     atLimit() {
       return this.selected.length >= IMPORT_MAX
     },
+    /** Select-all covers the issues listed now: the current filter and search. */
+    selectionState() {
+      return importSelectionState(this.issues, this.selected, IMPORT_MAX)
+    },
+    importableCount() {
+      return this.issues.filter((issue) => issue.status === 'importable').length
+    },
+    selectAllLabel() {
+      if (!this.importableCount) return 'Nothing here can be imported'
+      if (this.importableCount > IMPORT_MAX) return `Select the first ${IMPORT_MAX} importable issues`
+      const shown = this.query || this.filter !== 'all' ? 'shown' : 'listed'
+      return `Select all ${this.importableCount} importable issues ${shown}`
+    },
     usable() {
       return this.connections.filter((connection) => !connection.accessLost && connection.contentShared)
     },
@@ -300,6 +331,9 @@ export default {
       } finally {
         if (projectId === this.projectId) this.connectionsLoading = false
       }
+    },
+    toggleAll() {
+      this.selected = toggleImportSelection(this.issues, this.selected, IMPORT_MAX)
     },
     setFilter(value) {
       if (this.filter === value) return
