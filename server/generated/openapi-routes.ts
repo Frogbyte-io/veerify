@@ -22247,6 +22247,10 @@ export const openapiPaths = {
                 "config"
               ],
               "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one; 403 when not a member)"
+                },
                 "name": {
                   "type": "string",
                   "minLength": 1,
@@ -22625,6 +22629,14 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "organizationId",
+          "schema": {
+            "type": "string",
+            "description": "The workspace the page shows (default: the active one)"
+          }
+        },
+        {
+          "in": "query",
           "name": "target",
           "schema": {
             "type": "string",
@@ -22696,6 +22708,10 @@ export const openapiPaths = {
                 "config"
               ],
               "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one; 403 when not a member)"
+                },
                 "target": {
                   "type": "string",
                   "enum": [

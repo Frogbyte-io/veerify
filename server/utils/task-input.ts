@@ -504,7 +504,11 @@ const viewFields = {
   config: viewConfig,
 }
 
+/** The workspace the page shows, sent with workspace-scoped view writes (default: the active one). */
+const pageWorkspace = z.string().trim().min(1).max(200).optional()
+
 export const createTaskViewSchema = z.object({
+  organizationId: pageWorkspace,
   name: viewFields.name,
   visibility: viewFields.visibility.default('private'),
   config: viewFields.config,
@@ -517,11 +521,15 @@ export const updateTaskViewSchema = z
 
 /** A built-in view (My tasks, All tasks) saved for oneself (`me`) or as the workspace default (`workspace`). */
 export const saveBuiltinViewSchema = z.object({
+  organizationId: pageWorkspace,
   config: viewConfig,
   target: z.enum(['me', 'workspace']).default('me'),
 })
 
-export const resetBuiltinViewQuerySchema = z.object({ target: z.enum(['me', 'workspace']).default('me') })
+export const resetBuiltinViewQuerySchema = z.object({
+  organizationId: pageWorkspace,
+  target: z.enum(['me', 'workspace']).default('me'),
+})
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>

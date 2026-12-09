@@ -129,6 +129,8 @@ export default {
     /** The page's current state (with its unsaved changes). */
     state: { type: Object, required: true },
     changed: { type: Boolean, default: false },
+    /** The workspace the page shows: views are written there even if another tab switched workspace. */
+    organizationId: { type: String, default: '' },
   },
   emits: ['update:open', 'builtin-saved', 'saved', 'deleted'],
   data() {
@@ -187,11 +189,14 @@ export default {
         this.busy = false
       }
     },
+    workspaceField() {
+      return this.organizationId ? { organizationId: this.organizationId } : {}
+    },
     saveBuiltin(target) {
       return this.run(async () => {
         const response = await $fetch(`/api/tasks/views/builtin/${this.builtin.key}`, {
           method: 'PUT',
-          body: { config: this.config(), target },
+          body: { config: this.config(), target, ...this.workspaceField() },
         })
         this.$emit('builtin-saved', response.data)
         toast.success(target === 'workspace' ? 'Saved as the workspace default' : 'Saved for you')
@@ -201,7 +206,7 @@ export default {
       return this.run(async () => {
         const response = await $fetch(`/api/tasks/views/builtin/${this.builtin.key}`, {
           method: 'DELETE',
-          query: { target },
+          query: { target, ...this.workspaceField() },
         })
         this.$emit('builtin-saved', response.data)
       }, 'Could not reset the view')
@@ -236,7 +241,12 @@ export default {
       return this.run(async () => {
         const response = await $fetch('/api/tasks/views', {
           method: 'POST',
-          body: { name: this.name.trim(), visibility: this.shared ? 'workspace' : 'private', config: this.config() },
+          body: {
+            name: this.name.trim(),
+            visibility: this.shared ? 'workspace' : 'private',
+            config: this.config(),
+            ...this.workspaceField(),
+          },
         })
         this.$emit('saved', response.data)
         toast.success('View saved')

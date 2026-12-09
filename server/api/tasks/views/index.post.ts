@@ -23,6 +23,7 @@
  *             type: object
  *             required: [name, config]
  *             properties:
+ *               organizationId: { type: string, description: "The workspace the page shows (default: the active one; 403 when not a member)" }
  *               name: { type: string, minLength: 1, maxLength: 60 }
  *               visibility: { type: string, enum: [private, workspace], default: private }
  *               config:
@@ -50,14 +51,14 @@
  *       409: { description: No workspace yet }
  */
 import { createTaskView } from '~/server/services/tasks/views'
-import { requireAuthWithOrganization } from '~/server/utils/project-context'
+import { requireTasksWorkspace } from '~/server/utils/task-workspace'
 import { createSuccessResponse } from '~/server/utils/response'
 import { createTaskViewSchema } from '~/server/utils/task-input'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, organizationId } = await requireAuthWithOrganization(event)
-  const body = await validateBody(event, createTaskViewSchema)
+  const { organizationId: wanted, ...body } = await validateBody(event, createTaskViewSchema)
+  const { session, organizationId } = await requireTasksWorkspace(event, wanted)
   const view = await createTaskView(session.user.id, organizationId, body)
   setResponseStatus(event, 201)
   return createSuccessResponse(view)

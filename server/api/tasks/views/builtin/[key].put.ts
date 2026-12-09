@@ -28,6 +28,7 @@
  *             type: object
  *             required: [config]
  *             properties:
+ *               organizationId: { type: string, description: "The workspace the page shows (default: the active one; 403 when not a member)" }
  *               target: { type: string, enum: [me, workspace], default: me }
  *               config:
  *                 type: object
@@ -58,13 +59,12 @@
  */
 import { isBuiltinViewKey } from '~/lib/task-view-config'
 import { saveBuiltinView } from '~/server/services/tasks/builtin-views'
-import { requireAuthWithOrganization } from '~/server/utils/project-context'
+import { requireTasksWorkspace } from '~/server/utils/task-workspace'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { saveBuiltinViewSchema } from '~/server/utils/task-input'
 import { validateBody } from '~/server/utils/validation'
 
 export default defineEventHandler(async (event) => {
-  const { session, organizationId } = await requireAuthWithOrganization(event)
   const key = getRouterParam(event, 'key')
   if (!isBuiltinViewKey(key)) {
     throw createError({
@@ -74,5 +74,6 @@ export default defineEventHandler(async (event) => {
     })
   }
   const body = await validateBody(event, saveBuiltinViewSchema)
+  const { session, organizationId } = await requireTasksWorkspace(event, body.organizationId)
   return createSuccessResponse(await saveBuiltinView(session.user.id, organizationId, key, body.config, body.target))
 })

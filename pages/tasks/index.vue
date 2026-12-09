@@ -402,6 +402,7 @@
       :view="activeTaskView"
       :state="state"
       :changed="changedKeys.length > 0"
+      :organization-id="listOrganizationId"
       @builtin-saved="onBuiltinSaved"
       @saved="onTaskViewSaved"
       @deleted="onTaskViewDeleted"
