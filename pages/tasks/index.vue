@@ -467,6 +467,7 @@
       :state="state"
       :changed="changedKeys.length > 0"
       :organization-id="listOrganizationId"
+      :workspace-generation="viewsWorkspaceGeneration"
       @builtin-saved="onBuiltinSaved"
       @saved="onTaskViewSaved"
       @deleted="onTaskViewDeleted"
@@ -614,6 +615,9 @@ export default {
       // A saved-view link being looked up in another workspace, and workspace switches seen (newest wins).
       resolvingView: '',
       workspaceGeneration: 0,
+      // Moves when the page starts showing another workspace (before its views arrive): view saves made for the old
+      // one are dropped.
+      viewsWorkspaceGeneration: 0,
       // The People board: who the list offers, a reassignment in flight, a personal task waiting for a project.
       boardPeople: [],
       assigning: false,
@@ -863,6 +867,13 @@ export default {
   watch: {
     showCreate(open) {
       if (!open) this.createOverride = ''
+      // `?new=1` (a link or the command palette) opened the dialog: the URL drops it, so Back or a reload does not
+      // open it again.
+      if (open && this.$route.query.new) {
+        const query = { ...this.$route.query }
+        delete query.new
+        this.$router.replace({ query })
+      }
       // A label filter's names are needed for the new task's default labels.
       else if (this.createDefaultsLoading && !this.labelsLoading) this.loadLabels()
     },
@@ -892,6 +903,12 @@ export default {
     this.state = this.viewStateFromRoute()
   },
   async mounted() {
+    // Opened with `?new=1`: the dialog is open from the first paint; the URL drops the flag.
+    if (this.showCreate && this.$route.query.new) {
+      const query = { ...this.$route.query }
+      delete query.new
+      this.$router.replace({ query })
+    }
     rememberReminderTimeZone()
     document.addEventListener('keydown', this.onKeydown)
     setPageCommands(this, {
@@ -1030,6 +1047,7 @@ export default {
         if (this.taskViewsLoading) await this.loadTaskViews({ quiet: true })
         return
       }
+      this.viewsWorkspaceGeneration++
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
@@ -1443,6 +1461,8 @@ export default {
             body: {
               ...(add.length ? { addAssigneeIds: add } : {}),
               ...(remove.length ? { removeAssigneeIds: remove } : {}),
+              // Checked under the task's lock: still in the column it was dragged from when the write runs.
+              expectAssigned: from,
             },
             signal,
             headers: TASK_SAVE_HEADERS,

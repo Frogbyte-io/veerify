@@ -158,6 +158,8 @@ export const updateTaskSchema = createTaskObject
     feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
     ...labelDelta,
     ...assigneeDelta,
+    // A move between People board columns: the person it moves from (or `none`) must still be assigned (or nobody).
+    expectAssigned: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)

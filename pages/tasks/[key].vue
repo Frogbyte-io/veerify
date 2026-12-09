@@ -558,7 +558,7 @@ export default {
       pageKey: '',
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
-      // Text edits still queued behind a save when the page left their task, by that task's epoch.
+      // The title and description as typed (saved on blur; see fieldSaves). A left task's queued edits are sent by detachTask.
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -1014,20 +1014,23 @@ export default {
 
     /** Leaves the current task: later answers are ignored, but its queued text edits are still sent. */
     detachTask() {
-      const queued = {}
-      for (const field of TEXT_FIELDS) {
-        if (this.fieldSaves[field].queued !== null) queued[field] = this.fieldSaves[field].queued
-      }
-      if (Object.keys(queued).length && this.task) {
-        // Queued now, behind the save still in flight: the shared queue keeps them in order, and a page or panel
-        // that reads this task next waits for both (never only for the first).
+      if (this.task) {
         const url = this.tasksApi(`/${this.task.id}`)
         const key = this.task.key
-        queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body: queued, signal, headers: TASK_SAVE_HEADERS })
-        ).catch((err) => {
-          toast.error(apiErrorMessage(err, `Could not save ${key}`))
-        })
+        for (const field of TEXT_FIELDS) {
+          const value = this.fieldSaves[field].queued
+          if (value === null) continue
+          // Consumed here, once: a second detach (unmount after a switch) never sends it again.
+          this.fieldSaves[field] = { ...this.fieldSaves[field], queued: null }
+          // Queued now, behind the save still in flight, one PATCH per field (an invalid one never takes a valid one
+          // down with it): the shared queue keeps them in order, and a page or panel that reads this task next waits
+          // for them all.
+          queueTaskSave((signal) =>
+            $fetch(url, { method: 'PATCH', body: { [field]: value }, signal, headers: TASK_SAVE_HEADERS })
+          ).catch((err) => {
+            toast.error(apiErrorMessage(err, `Could not save ${key}`))
+          })
+        }
       }
       this.taskEpoch++
     },

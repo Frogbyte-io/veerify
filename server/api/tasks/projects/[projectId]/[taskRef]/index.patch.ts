@@ -46,6 +46,7 @@
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *               addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays" }
  *               removeAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Unassigns these people from the current set (not with assigneeIds)" }
+ *               expectAssigned: { type: string, description: "Applies only if this user is assigned now (`none`: only if nobody is); else 409 ASSIGNEES_CHANGED. For moves between assignees decided on what was shown" }
  *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400" }
  *               addLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay" }
  *               removeLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Removes these labels from the task's current set (not with labelIds)" }
@@ -68,7 +69,7 @@
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
- *       409: { description: "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied" }
+ *       409: { description: "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied; `ASSIGNEES_CHANGED`: `expectAssigned` no longer holds" }
  */
 import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'

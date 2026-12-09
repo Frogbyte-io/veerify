@@ -258,6 +258,8 @@ export default {
   },
   beforeUnmount() {
     this.stopViewport?.()
+    // An answer still on its way never acts (or rewrites the URL) after the panel is gone.
+    this.request++
   },
   methods: {
     /** Reads the task (its space from the row it was opened from, else from its key) and who can be mentioned. */
@@ -304,6 +306,12 @@ export default {
         if (!current()) return
         this.space = response.space || space
         this.task = response.data
+        if (response.moved) {
+          // The link named where the task was: the URL now names where it is (this reloads the panel's lists there).
+          this.$router.replace({
+            query: { ...this.$route.query, task: response.data.key, taskProject: response.space },
+          })
+        }
         this.members = people?.data || []
         this.labels = labels?.data || []
         this.epics = (epics?.data || []).filter((epic) => epic.status !== 'closed' || epic.id === response.data.epicId)
@@ -327,16 +335,23 @@ export default {
       try {
         return await $fetch(`${base}/${encodeURIComponent(ref)}`)
       } catch (err) {
-        if (apiErrorStatus(err) !== 404 || space === PERSONAL_SPACE) throw err
-        const resolved = await $fetch(`/api/tasks/resolve/${encodeURIComponent(key)}`, { query: { project: space } })
+        // Gone from that space (404), or the space is closed to the caller now (403, e.g. Tasks switched off there
+        // after the move): the resolver finds where the task is now, only if the caller can open it there.
+        const status = apiErrorStatus(err)
+        if (status !== 404 && status !== 403) throw err
+        const resolved = await $fetch(`/api/tasks/resolve/${encodeURIComponent(key)}`, {
+          // A personal key is looked up among the caller's own tasks (and the keys they left behind).
+          query: space === PERSONAL_SPACE ? {} : { project: space },
+        }).catch(() => {
+          throw err
+        })
         const moved = resolved.data
+        if (moved.projectId === space && (moved.key || key) === key) throw err
         const response = await $fetch(
           `/api/tasks/projects/${encodeURIComponent(moved.projectId)}/${encodeURIComponent(moved.taskId || moved.id)}`
         )
-        this.$router.replace({
-          query: { ...this.$route.query, task: response.data.key, taskProject: moved.projectId },
-        })
-        return { ...response, space: moved.projectId }
+        // Returned, not applied here: `load` names the new place in the URL only if it is still the current request.
+        return { ...response, space: moved.projectId, moved: true }
       }
     },
     async toggleDone() {

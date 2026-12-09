@@ -398,6 +398,11 @@ export default {
       if (this.labelIds.some((id) => !known.has(id))) this.labelIds = this.labelIds.filter((id) => known.has(id))
     },
     destination(value, previous) {
+      // Back on the page's own project: its default labels and epic are offered again once its lists are known.
+      if (value && value !== previous && value === this.projectId) {
+        this.defaultsApplied = false
+        if (this.listsFor === value) this.$nextTick(() => this.applyLoadedDefaults(value))
+      }
       if (value && this.destinationStale) {
         this.destinationStale = false
         this.error = null
@@ -418,8 +423,13 @@ export default {
     },
     workspaceId(value) {
       if (!this.open || value === this.openedWorkspaceId) return
-      // The choices now belong to another workspace: nothing chosen for the old one is kept.
+      // The choices now belong to another workspace: nothing chosen for the old one is kept, and no title request
+      // for the old one runs on (or is charged to) the new one.
       this.openedWorkspaceId = value
+      this.suggestRequest++
+      this.suggestPending = null
+      this.suggesting = false
+      this.aiSuggestion = null
       if (this.destination !== 'personal') {
         this.destination = ''
         this.destinationStale = true
@@ -601,7 +611,8 @@ export default {
      */
     requestSuggestion() {
       const text = this.description.trim()
-      if (!text || !this.open) return Promise.resolve()
+      // Only for a confirmed destination: its workspace's key and budget are used.
+      if (!text || !this.open || !this.destination || this.destinationStale) return Promise.resolve()
       if (this.aiSuggestion?.for === text) return Promise.resolve()
       const key = `${this.destination}|${text}`
       if (this.suggestPending?.key === key) return this.suggestPending.promise
