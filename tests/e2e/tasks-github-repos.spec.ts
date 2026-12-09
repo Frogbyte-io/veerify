@@ -11,6 +11,7 @@ import {
   signGithubWebhook,
   startFakeGithubApi,
   stopFakeGithubApi,
+  editRepoSettings,
 } from './helpers/github-app'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { deleteProjectViaApi } from './helpers/projects'
@@ -167,8 +168,9 @@ test('an admin connects repositories from the picker, sets a label filter, moves
   await expect(web.getByTestId('task-github-repo-default')).toBeVisible()
   expect((await connectionsOf(projectId)).map((item) => [item.repoId, item.isDefault])).toEqual([[repo.web, true]])
 
-  await web.getByTestId('task-github-repo-label').fill('  area: web ')
-  await web.getByTestId('task-github-repo-label-save').click()
+  await editRepoSettings(page, web, (dialog) =>
+    dialog.getByTestId('task-github-repo-settings-label').fill('  area: web ')
+  )
   await expect.poll(async () => (await connectionsOf(projectId))[0]?.labelFilter).toBe('area: web')
 
   // The second project connects the same repository (not the default) and takes the default over.
@@ -283,7 +285,10 @@ test('a project member sees the repositories but cannot change them', async ({ b
     await expect(card.getByTestId(`task-github-repo-acme-${RUN}/api`)).toBeVisible({ timeout: 90_000 })
     await expect(card.getByTestId('task-github-repos-connect')).toHaveCount(0)
     await expect(card.getByTestId('task-github-repo-disconnect')).toHaveCount(0)
-    await expect(card.getByTestId('task-github-repo-label')).toHaveCount(0)
+    await card.getByTestId(`task-github-repo-acme-${RUN}/api`).getByTestId('task-github-repo-settings-open').click()
+    const settings = page.getByTestId('task-github-repo-settings')
+    await expect(settings.getByTestId('task-github-repo-settings-label')).toHaveAttribute('readonly', '')
+    await expect(settings.getByTestId('task-github-repo-settings-save')).toHaveCount(0)
   } finally {
     await context.close()
   }

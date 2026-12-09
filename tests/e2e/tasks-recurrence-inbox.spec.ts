@@ -227,6 +227,12 @@ test('Remind me adds and deletes your own reminders', async ({ page }) => {
 
 test('Create task from an Inbox conversation links both ways', async ({ page }) => {
   await login(page)
+  // A project label, offered in the dialog as in quick-create (07C follow-up).
+  const labelName = `Inbox ${RUN}`
+  const madeLabel = await page.request.post(`/api/tasks/projects/${projectId}/labels`, {
+    data: { name: labelName, color: '#2563eb' },
+  })
+  expect(madeLabel.status(), await madeLabel.text()).toBe(201)
   await page.goto(`/inbox?inboxId=${inboxId}&view=all&conversationId=${conversationId}`, {
     waitUntil: 'domcontentloaded',
   })
@@ -249,12 +255,22 @@ test('Create task from an Inbox conversation links both ways', async ({ page }) 
   await page.getByTestId('task-create-destination').selectOption('personal')
   await expect(title).toHaveValue(`Fix the login page ${RUN}`)
   await page.getByTestId('task-create-destination').selectOption(projectId)
+  await page.getByTestId('task-create-label-picker').click()
+  await page.getByTestId(`task-create-label-picker-option-${labelName}`).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('task-create-labels').getByTestId(`task-label-chip-${labelName}`)).toBeVisible()
   const posted = page.waitForResponse(
     (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST'
   )
   await page.getByTestId('task-create-submit').click()
-  const created = (await (await posted).json()).data as { key: string; title: string; inboxConversationId: string }
+  const created = (await (await posted).json()).data as {
+    key: string
+    title: string
+    inboxConversationId: string
+    labels: { name: string }[]
+  }
   expect(created.inboxConversationId).toBe(conversationId)
+  expect(created.labels.map((label) => label.name)).toEqual([labelName])
   expect(created.title).toBe(`Fix the login page ${RUN}`)
 
   const linked = panel.getByTestId(`conversation-linked-task-${created.key}`)

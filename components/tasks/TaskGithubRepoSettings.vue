@@ -114,8 +114,10 @@
             role="note"
             data-testid="task-github-repo-settings-one-way"
           >
-            <Icon name="lucide:triangle-alert" />
-            <AlertTitle>Changes made in Veerify will not sync back to GitHub</AlertTitle>
+            <AlertTitle class="flex items-center gap-2">
+              <Icon name="lucide:triangle-alert" class="h-4 w-4 shrink-0" aria-hidden="true" />
+              Changes made in Veerify will not sync back to GitHub
+            </AlertTitle>
             <AlertDescription>
               <ul class="mt-1 list-disc space-y-0.5 pl-4">
                 <li v-for="item in notSent" :key="item">{{ item }}</li>

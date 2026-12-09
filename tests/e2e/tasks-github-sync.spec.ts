@@ -15,6 +15,7 @@ import { db } from './helpers/db'
 import {
   FAKE_GITHUB_WAIT_MS,
   requireFakeGithubApp,
+  setRepoAutoImport,
   signGithubWebhook,
   startFakeGithubApi,
   stopFakeGithubApi,
@@ -182,9 +183,9 @@ test('connected repositories start without auto-import; turned on, assigned issu
   await connect.click()
   // New connections start with automatic import off; it is turned on per repository in the card.
   const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
-  await expect(web.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true')
-  await web.getByTestId('task-github-repo-auto-yes').click()
-  await expect(web.getByTestId('task-github-repo-auto-yes')).toHaveAttribute('aria-pressed', 'true')
+  await expect(web.getByTestId('task-github-repo-summary')).toContainText('no automatic import')
+  await setRepoAutoImport(page, web, true)
+  await expect(web.getByTestId('task-github-repo-summary')).toContainText('imports assigned issues')
 
   // A private repository connects only after confirming that its issues become visible to the whole project.
   await card.getByTestId('task-github-repos-connect').click()
@@ -303,12 +304,12 @@ test('connections made before auto-import count as off until the per-repository 
   await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('task-github-repos')
   const yesRow = card.getByTestId(`task-github-repo-${repo.yes.full_name}`)
-  await expect(yesRow.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true', {
+  await expect(yesRow.getByTestId('task-github-repo-summary')).toContainText('no automatic import', {
     timeout: 90_000,
   })
   await expect(page.getByTestId('task-github-auto-banner')).toHaveCount(0)
-  await yesRow.getByTestId('task-github-repo-auto-yes').click()
-  await expect(yesRow.getByTestId('task-github-repo-auto-yes')).toHaveAttribute('aria-pressed', 'true')
+  await setRepoAutoImport(page, yesRow, true)
+  await expect(yesRow.getByTestId('task-github-repo-summary')).toContainText('imports assigned issues')
 
   // Their visibility is unknown (no delivery said yet): nothing syncs until an admin confirms sharing.
   const share = page.getByTestId('task-github-share-banner')
@@ -347,9 +348,12 @@ test('connections made before auto-import count as off until the per-repository 
   page.on('request', (request) => {
     if (request.method() === 'PATCH' && request.url().includes('/github/connections/')) patches.push(request.url())
   })
-  await expect(noRow.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true')
-  await noRow.getByTestId('task-github-repo-auto-no').click()
-  await page.waitForTimeout(500)
+  await noRow.getByTestId('task-github-repo-settings-open').click()
+  const settings = page.getByTestId('task-github-repo-settings')
+  await expect(settings.getByTestId('task-github-repo-settings-auto')).toHaveAttribute('data-state', 'unchecked')
+  await expect(settings.getByTestId('task-github-repo-settings-save')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
   expect(patches).toEqual([])
   const answers = await db
     .select({ repoId: githubRepoConnection.repoId, autoImport: githubRepoConnection.autoImport })
@@ -390,14 +394,17 @@ test('a project member sees the auto-import choice read-only', async ({ browser 
     await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
     const card = page.getByTestId('task-github-repos')
     const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
-    await expect(web.getByTestId('task-github-repo-auto')).toHaveText(
-      'Imports issues assigned to project members automatically',
-      { timeout: 90_000 }
-    )
+    await expect(web.getByTestId('task-github-repo-summary')).toContainText('imports assigned issues', {
+      timeout: 90_000,
+    })
     await expect(
-      card.getByTestId(`task-github-repo-${repo.no.full_name}`).getByTestId('task-github-repo-auto')
-    ).toHaveText('Does not import issues automatically')
-    await expect(card.getByTestId('task-github-repo-auto-yes')).toHaveCount(0)
+      card.getByTestId(`task-github-repo-${repo.no.full_name}`).getByTestId('task-github-repo-summary')
+    ).toContainText('no automatic import')
+    // The settings dialog is read-only for members.
+    await web.getByTestId('task-github-repo-settings-open').click()
+    const settings = page.getByTestId('task-github-repo-settings')
+    await expect(settings.getByTestId('task-github-repo-settings-auto')).toBeDisabled()
+    await expect(settings.getByTestId('task-github-repo-settings-save')).toHaveCount(0)
   } finally {
     await context.close()
   }

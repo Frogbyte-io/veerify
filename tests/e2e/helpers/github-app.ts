@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { request as playwrightRequest, test } from '@playwright/test'
+import { request as playwrightRequest, test, type Locator, type Page } from '@playwright/test'
 
 /**
  * The throwaway GitHub App the e2e server always runs with (playwright.config.ts), whatever GITHUB_APP_* a local
@@ -132,8 +132,33 @@ function issueRoute(
   repositories: FakeRepository[],
   method: string,
   path: string,
-  body: any
+  body: any,
+  query: URLSearchParams = new URLSearchParams()
 ): { status: number; body: unknown } | null {
+  if (method === 'GET' && path === '/search/issues') {
+    // The picker's search (Stage 07C): `repo:`, `is:open`, `assignee:`, `no:assignee` and quoted words.
+    const q = query.get('q') ?? ''
+    const words = [...q.matchAll(/"([^"]*)"/g)].map((match) => match[1]!.toLowerCase())
+    const qualifiers = q
+      .replace(/"[^"]*"/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+    const repoName =
+      qualifiers
+        .find((item) => item.startsWith('repo:'))
+        ?.slice(5)
+        .toLowerCase() ?? ''
+    const items = [...(store.issues.get(repoName)?.values() ?? [])]
+      .filter((issue) => !qualifiers.includes('is:open') || issue.state === 'open')
+      .filter((issue) => !qualifiers.includes('no:assignee') || issue.assignees.length === 0)
+      .filter((issue) => words.every((word) => `${issue.title} ${issue.body ?? ''}`.toLowerCase().includes(word)))
+      .sort((a, b) => b.number - a.number)
+      .map((issue) => ({ ...issue, repository_url: `${E2E_GITHUB.apiUrl}/repos/${repoName}` }))
+    return {
+      status: 200,
+      body: { total_count: items.length, items: items.slice(0, Number(query.get('per_page') || 30)) },
+    }
+  }
   const byId = /^\/repositories\/(\d+)$/.exec(path)
   if (byId && method === 'GET') {
     const repo = repositories.find((item) => item.id === Number(byId[1]))
@@ -164,7 +189,20 @@ function issueRoute(
     return { status: 200, body: issue }
   }
   if (rest === '/issues' && method === 'GET') {
-    return { status: 200, body: [...issues.values()].sort((a, b) => b.number - a.number) }
+    const assignee = query.get('assignee')
+    const page = Number(query.get('page') || 1)
+    const perPage = Number(query.get('per_page') || 100)
+    const list = [...issues.values()]
+      .filter((issue) => query.get('state') !== 'open' || issue.state === 'open')
+      .filter((issue) =>
+        !assignee
+          ? true
+          : assignee === 'none'
+            ? issue.assignees.length === 0
+            : issue.assignees.some((item) => item.login.toLowerCase() === assignee.toLowerCase())
+      )
+      .sort((a, b) => b.number - a.number)
+    return { status: 200, body: list.slice((page - 1) * perPage, page * perPage) }
   }
   if (rest === '/issues' && method === 'POST') {
     const number = Math.max(0, ...issues.keys()) + 1
@@ -309,7 +347,14 @@ export async function startFakeGithubApi(
       req.on('data', (chunk) => (raw += chunk))
       req.on('end', () => {
         const parsed = raw ? JSON.parse(raw) : undefined
-        const answer = issueRoute(store, Object.values(repositories).flat(), req.method ?? 'GET', url.pathname, parsed)
+        const answer = issueRoute(
+          store,
+          Object.values(repositories).flat(),
+          req.method ?? 'GET',
+          url.pathname,
+          parsed,
+          url.searchParams
+        )
         if (!answer) return send(404, { message: 'Not Found' })
         if (answer.status === 204) {
           res.writeHead(204)
@@ -346,4 +391,25 @@ export const FAKE_GITHUB_WAIT_MS = 5 * 60_000
 
 export function stopFakeGithubApi(server: Server | null) {
   return new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()))
+}
+
+/**
+ * Opens a connected repository's Settings dialog (Tasks settings → GitHub, Stage 07C), lets `change` edit it, saves
+ * and waits for the dialog to close.
+ */
+export async function editRepoSettings(page: Page, row: Locator, change: (dialog: Locator) => Promise<void>) {
+  await row.getByTestId('task-github-repo-settings-open').click()
+  const dialog = page.getByTestId('task-github-repo-settings')
+  await dialog.waitFor()
+  await change(dialog)
+  await dialog.getByTestId('task-github-repo-settings-save').click()
+  await dialog.waitFor({ state: 'detached' })
+}
+
+/** Turns a repository's automatic import on or off in its Settings dialog. */
+export async function setRepoAutoImport(page: Page, row: Locator, on: boolean) {
+  await editRepoSettings(page, row, async (dialog) => {
+    const toggle = dialog.getByTestId('task-github-repo-settings-auto')
+    if ((await toggle.getAttribute('data-state')) !== (on ? 'checked' : 'unchecked')) await toggle.click()
+  })
 }

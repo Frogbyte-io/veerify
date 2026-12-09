@@ -21157,7 +21157,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost })"
+          "description": "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost, autoImport, visibility, contentShared, syncDirection, defaultType, defaultPriority })"
         },
         "401": {
           "description": "Not authenticated"
@@ -21313,7 +21313,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a GitHub repository connection",
-      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become visible to everyone who can open the project, which its sync needs. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become visible to everyone who can open the project, which its sync needs. `syncDirection` is `both` (two-way) or `from_github` (GitHub → Veerify only: Veerify never writes to the repository). `defaultType` and `defaultPriority` are what imported issues without a `type:*` / `priority:*` label get. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskGithubConnection",
       "security": [
         {
@@ -21367,6 +21367,31 @@ export const openapiPaths = {
                   "enum": [
                     true
                   ]
+                },
+                "syncDirection": {
+                  "type": "string",
+                  "enum": [
+                    "both",
+                    "from_github"
+                  ]
+                },
+                "defaultType": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "story",
+                    "task"
+                  ]
+                },
+                "defaultPriority": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "urgent"
+                  ]
                 }
               }
             }
@@ -21391,6 +21416,180 @@ export const openapiPaths = {
         },
         "409": {
           "description": "The GitHub account was disconnected or suspended, or the app lost access to the repository (make default)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/issues": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List open GitHub issues to import",
+      "description": "One page (50) of open issues of one of the project's connected repositories, newest first, read with the GitHub app's installation token. `filter` is `all` (default), `unassigned`, or `mine` (issues assigned to the caller's connected GitHub account; 400 without one). `q` searches titles and bodies (plain words). Each issue says what importing it would do: `importable`; `linked` (already a task the caller can open, with its key); `linked_elsewhere` (already a task in a project the caller cannot open, unnamed); `routed_elsewhere` (another project's label filter or default takes it, unnamed). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskGithubPickerIssues",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "connectionId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "filter",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "all",
+              "unassigned",
+              "mine"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "schema": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "repository { connectionId, fullName }, issues[] ({ number, title, url, labels, assignees, author, createdAt, status, task }), page, hasMore, viewerLogin"
+        },
+        "400": {
+          "description": "Validation failed",
+          "or `mine` without a connected GitHub account": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The repository cannot be read now (access lost, the app suspended, sharing not confirmed)"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/github/issues/import": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Import picked GitHub issues as tasks",
+      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the key when the caller can open it), `routed_elsewhere`, `closed`, `not_found` or `not_syncing`. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "importTaskGithubIssues",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "connectionId",
+                "numbers"
+              ],
+              "properties": {
+                "connectionId": {
+                  "type": "string"
+                },
+                "numbers": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 50,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "results[] ({ number, outcome, task? })"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The repository cannot be read now (access lost, the app suspended, sharing not confirmed)"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
