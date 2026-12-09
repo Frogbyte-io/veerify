@@ -30,7 +30,6 @@
  */
 import {
   isSingleProjectFilter,
-  migrateLegacyViewConfig,
   viewStateFromConfig,
   type TaskViewConfig,
 } from '~/lib/task-view-config'
@@ -85,7 +84,7 @@ export default defineEventHandler(async (event) => {
     // The same visibility rules as opening the view; another workspace's views are not counted here.
     const view = await getTaskView(userId, id)
     if (!view || view.organizationId !== organizationId) continue
-    views[id] = await countFor(migrateLegacyViewConfig(view.scope, view.projectId, view.config))
+    views[id] = await countFor(view.config)
   }
   const projects = await countOpenTasksBySpace({ projectIds: all.projectIds, personalOwnerId: userId })
   for (const id of [...all.projectIds, 'personal']) projects[id] ??= 0

@@ -136,13 +136,10 @@ describe('cross-project query input', () => {
 })
 
 describe('task view input', () => {
-  it('needs projectId for a project view and refuses it otherwise', async () => {
-    const { createTaskViewSchema, taskViewListQuerySchema } = await import('../server/utils/task-input')
-    expect(taskViewListQuerySchema.safeParse({ scope: 'project' }).success).toBe(false)
-    expect(taskViewListQuerySchema.safeParse({ scope: 'project', projectId: 'p1' }).success).toBe(true)
-    expect(taskViewListQuerySchema.safeParse({ scope: 'mine', projectId: 'p1' }).success).toBe(false)
-    expect(taskViewListQuerySchema.safeParse({ scope: 'other' }).success).toBe(false)
-    expect(createTaskViewSchema.safeParse({ scope: 'all', name: 'x', config: {} }).data?.visibility).toBe('private')
+  it('defaults a new view to private and ignores the old scope fields', async () => {
+    const { createTaskViewSchema } = await import('../server/utils/task-input')
+    const parsed = createTaskViewSchema.safeParse({ scope: 'all', projectId: 'p1', name: 'x', config: {} })
+    expect(parsed.data).toEqual({ name: 'x', visibility: 'private', config: {} })
   })
 
   it('bounds the name and needs a change on update', async () => {

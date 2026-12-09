@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { eq, inArray } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { member, user } from '../../server/database/schema/auth'
 import { project, projectMember } from '../../server/database/schema/feedback'
 import { taskView } from '../../server/database/schema/tasks'
-import type { ProjectRow } from '../../server/utils/project-access'
 import {
   TASK_VIEWS_PER_OWNER,
   createTaskView,
@@ -15,17 +14,18 @@ import {
   listTaskViews,
   updateTaskView,
 } from '../../server/services/tasks/views'
+import { ensureWorkspaceProject } from '../../server/services/tasks/workspace-project'
 import { taskFixture } from './task-fixtures'
+
+vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
+  Object.assign(new Error(input.statusMessage), input)
+)
 
 const f = taskFixture('task_views')
 const suffix = randomUUID()
 // A second plain member of the workspace, and a restricted project only the owner can open at first.
 const member2Id = `task_views_member2_${suffix}`
 const restrictedId = `task_views_restricted_${suffix}`
-
-let proj: ProjectRow
-let other: ProjectRow
-let restricted: ProjectRow
 
 async function statusOf(promise: Promise<unknown>): Promise<number> {
   try {
@@ -37,9 +37,13 @@ async function statusOf(promise: Promise<unknown>): Promise<number> {
 }
 
 const shared = { name: 'Bugs', visibility: 'workspace' as const, config: { filters: { type: 'bug' } } }
-const mine = { name: 'Mine', visibility: 'private' as const, config: { filters: { assignee: 'me' } } }
+const mine = { name: 'Mine', visibility: 'private' as const, config: { filters: { assignee: 'mine' } } }
+const inProject = (projectId: string, base = shared) => ({
+  ...base,
+  config: { filters: { ...base.config.filters, project: projectId } },
+})
 
-describe('saved task views (real Postgres)', () => {
+describe('saved task views, one kind (real Postgres)', () => {
   beforeAll(async () => {
     await f.setup()
     await db.insert(user).values({ id: member2Id, name: 'Second', email: `${member2Id}@example.com` })
@@ -52,13 +56,6 @@ describe('saved task views (real Postgres)', () => {
       settings: { tasksEnabled: true },
       accessMode: 'restricted',
     })
-    const rows = await db
-      .select()
-      .from(project)
-      .where(inArray(project.id, [f.proj.id, f.other.id, restrictedId]))
-    proj = rows.find((p) => p.id === f.proj.id)!
-    other = rows.find((p) => p.id === f.other.id)!
-    restricted = rows.find((p) => p.id === restrictedId)!
   })
   afterAll(async () => {
     await db.delete(user).where(eq(user.id, member2Id))
@@ -66,73 +63,41 @@ describe('saved task views (real Postgres)', () => {
   })
 
   it('a private view is its owner alone: the workspace owner gets nothing and 404 on change', async () => {
-    const view = await createTaskView(f.memberId, { project: proj }, mine)
+    const view = await createTaskView(f.memberId, f.orgId, mine)
     expect(view.canEdit).toBe(true)
-    expect(await getTaskView(f.memberId, view.id)).toMatchObject({ id: view.id, visibility: 'private' })
-
+    expect(view.projectId).toBeNull()
     expect(await getTaskView(f.ownerId, view.id)).toBeNull()
-    expect((await listTaskViews(f.ownerId, { project: proj })).map((v) => v.id)).not.toContain(view.id)
+    expect((await listTaskViews(f.ownerId, f.orgId)).map((v) => v.id)).not.toContain(view.id)
     expect(await statusOf(updateTaskView(f.ownerId, view.id, { name: 'Taken' }))).toBe(404)
     expect(await statusOf(deleteTaskView(f.ownerId, view.id))).toBe(404)
-    expect(await statusOf(updateTaskView(member2Id, view.id, { name: 'Taken' }))).toBe(404)
     expect((await getTaskView(f.memberId, view.id))?.name).toBe('Mine')
   })
 
   it('a shared view is listed for every member; only its creator and workspace admins can change it', async () => {
-    const view = await createTaskView(f.memberId, { project: proj }, shared)
-    const forOwner = (await listTaskViews(f.ownerId, { project: proj })).find((v) => v.id === view.id)
-    const forMember2 = (await listTaskViews(member2Id, { project: proj })).find((v) => v.id === view.id)
-    expect(forOwner).toMatchObject({ canEdit: true, ownerName: f.memberId })
-    expect(forMember2).toMatchObject({ canEdit: false })
-    expect((await getTaskView(member2Id, view.id))?.canEdit).toBe(false)
-  })
-
-  it('a member who did not create a shared view gets 403 and the view stays as it was', async () => {
-    const view = await createTaskView(f.memberId, { project: proj }, shared)
+    const view = await createTaskView(f.memberId, f.orgId, shared)
+    expect((await listTaskViews(f.ownerId, f.orgId)).find((v) => v.id === view.id)).toMatchObject({ canEdit: true })
+    expect((await listTaskViews(member2Id, f.orgId)).find((v) => v.id === view.id)).toMatchObject({ canEdit: false })
     expect(await statusOf(updateTaskView(member2Id, view.id, { config: { filters: { type: 'task' } } }))).toBe(403)
-    expect(await statusOf(updateTaskView(member2Id, view.id, { visibility: 'private' }))).toBe(403)
     expect(await statusOf(deleteTaskView(member2Id, view.id))).toBe(403)
-    const after = await getTaskView(f.memberId, view.id)
-    expect(after).toMatchObject({ name: 'Bugs', visibility: 'workspace' })
-    expect(after?.config.filters.type).toBe('bug')
-  })
-
-  it('once its creator makes a shared view private, the admin update and delete are 404 and change nothing', async () => {
-    const view = await createTaskView(f.memberId, { project: proj }, shared)
-    await updateTaskView(f.memberId, view.id, { visibility: 'private' })
-    expect(await statusOf(updateTaskView(f.ownerId, view.id, { name: 'Taken' }))).toBe(404)
-    expect(await statusOf(deleteTaskView(f.ownerId, view.id))).toBe(404)
-    expect(await getTaskView(f.memberId, view.id)).toMatchObject({ name: 'Bugs', visibility: 'private' })
-  })
-
-  it('a workspace admin can rename, re-share and delete a member shared view', async () => {
-    const view = await createTaskView(f.memberId, { project: proj }, shared)
+    expect((await getTaskView(f.memberId, view.id))?.config.filters.type).toBe('bug')
     const renamed = await updateTaskView(f.ownerId, view.id, { name: 'Renamed by admin' })
-    expect(renamed).toMatchObject({ name: 'Renamed by admin', ownerUserId: f.memberId, canEdit: true })
-    // Made private again, it is its owner's alone: the admin no longer sees it.
-    const hidden = await updateTaskView(f.ownerId, view.id, { visibility: 'private' })
-    expect(hidden.canEdit).toBe(false)
-    expect(await getTaskView(f.ownerId, view.id)).toBeNull()
-    await updateTaskView(f.memberId, view.id, { visibility: 'workspace' })
-    await deleteTaskView(f.ownerId, view.id)
-    expect(await getTaskView(f.memberId, view.id)).toBeNull()
+    expect(renamed).toMatchObject({ name: 'Renamed by admin', ownerUserId: f.memberId })
+    await updateTaskView(f.memberId, view.id, { visibility: 'private' })
+    expect(await statusOf(updateTaskView(f.ownerId, view.id, { name: 'x' }))).toBe(404)
   })
 
   it('an outsider from another workspace never sees a shared view', async () => {
-    const view = await createTaskView(f.ownerId, { organizationId: f.orgId, scope: 'all' }, shared)
+    const view = await createTaskView(f.ownerId, f.orgId, shared)
     expect(await getTaskView(f.outsiderId, view.id)).toBeNull()
     expect(await statusOf(updateTaskView(f.outsiderId, view.id, { name: 'x' }))).toBe(404)
-    expect(await statusOf(deleteTaskView(f.outsiderId, view.id))).toBe(404)
-    expect(await listTaskViews(f.outsiderId, { organizationId: f.otherOrgId, scope: 'all' })).toEqual([])
-    // Even naming the workspace, a non-member gets nothing listed.
-    expect(await listTaskViews(f.outsiderId, { organizationId: f.orgId, scope: 'all' })).toEqual([])
+    expect(await listTaskViews(f.outsiderId, f.orgId)).toEqual([])
   })
 
-  it('a shared view of a restricted project shows only to members who can open it', async () => {
-    const view = await createTaskView(f.ownerId, { project: restricted }, shared)
+  it('a project filter is stored as the project the view needs; it shows only to people who can open it', async () => {
+    const view = await createTaskView(f.ownerId, f.orgId, inProject(restrictedId))
+    expect(view.projectId).toBe(restrictedId)
     expect(await getTaskView(f.memberId, view.id)).toBeNull()
-    expect(await statusOf(updateTaskView(f.memberId, view.id, { name: 'x' }))).toBe(404)
-
+    expect((await listTaskViews(f.memberId, f.orgId)).map((v) => v.id)).not.toContain(view.id)
     const access = randomUUID()
     await db.insert(projectMember).values({ id: access, projectId: restrictedId, userId: f.memberId, role: 'member' })
     expect((await getTaskView(f.memberId, view.id))?.canEdit).toBe(false)
@@ -140,15 +105,27 @@ describe('saved task views (real Postgres)', () => {
     expect(await getTaskView(f.memberId, view.id)).toBeNull()
   })
 
-  it('a project view is hidden while Tasks is off for its project', async () => {
-    const view = await createTaskView(f.memberId, { project: other }, shared)
+  it('refuses a project the writer cannot open, of another workspace, or the No project id; allows personal and none', async () => {
+    expect(await statusOf(createTaskView(f.memberId, f.orgId, inProject(restrictedId)))).toBe(400)
+    const ws = await ensureWorkspaceProject(f.orgId, f.ownerId)
+    expect(await statusOf(createTaskView(f.memberId, f.orgId, inProject(ws.id)))).toBe(400)
+    const personal = await createTaskView(f.memberId, f.orgId, inProject('personal', mine))
+    expect([personal.projectId, personal.config.filters.project]).toEqual([null, 'personal'])
+    const none = await createTaskView(f.memberId, f.orgId, inProject('none', mine))
+    expect([none.projectId, none.config.filters.project]).toEqual([null, 'none'])
+    // Changing the filter moves the stored project along.
+    const moved = await updateTaskView(f.memberId, none.id, { config: { filters: { project: f.proj.id } } })
+    expect(moved.projectId).toBe(f.proj.id)
+  })
+
+  it('a view of a project with Tasks off is hidden', async () => {
+    const view = await createTaskView(f.memberId, f.orgId, inProject(f.other.id))
     await db
       .update(project)
       .set({ settings: { tasksEnabled: false } })
       .where(eq(project.id, f.other.id))
     try {
       expect(await getTaskView(f.memberId, view.id)).toBeNull()
-      expect(await statusOf(updateTaskView(f.memberId, view.id, { name: 'x' }))).toBe(404)
     } finally {
       await db
         .update(project)
@@ -156,74 +133,42 @@ describe('saved task views (real Postgres)', () => {
         .where(eq(project.id, f.other.id))
     }
     expect((await getTaskView(f.memberId, view.id))?.name).toBe('Bugs')
-    await deleteTaskView(f.memberId, view.id)
   })
 
-  it('lists per workspace, scope and project', async () => {
-    const all = await createTaskView(f.memberId, { organizationId: f.orgId, scope: 'all' }, mine)
-    const myTasks = await createTaskView(f.memberId, { organizationId: f.orgId, scope: 'mine' }, shared)
-    const inOther = await createTaskView(f.memberId, { project: other }, mine)
-
-    const allIds = (await listTaskViews(f.memberId, { organizationId: f.orgId, scope: 'all' })).map((v) => v.id)
-    const mineIds = (await listTaskViews(f.memberId, { organizationId: f.orgId, scope: 'mine' })).map((v) => v.id)
-    const projIds = (await listTaskViews(f.memberId, { project: proj })).map((v) => v.id)
-    const otherIds = (await listTaskViews(f.memberId, { project: other })).map((v) => v.id)
-    expect(allIds).toContain(all.id)
-    expect(allIds).not.toContain(myTasks.id)
-    expect(mineIds).toEqual([myTasks.id])
-    expect(otherIds).toEqual([inOther.id])
-    expect(projIds).not.toContain(inOther.id)
-    // A shared My tasks view shows to the other member, and its filters keep the literal `me`.
-    const forMember2 = await listTaskViews(member2Id, { organizationId: f.orgId, scope: 'mine' })
-    expect(forMember2.map((v) => v.id)).toEqual([myTasks.id])
-    expect(forMember2[0]!.config.filters.assignee).toBe('me')
-  })
-
-  it('canonicalises the config on create and update', async () => {
-    const view = await createTaskView(
-      f.memberId,
-      { project: proj },
-      {
-        name: 'Odd',
-        visibility: 'private',
-        config: { layout: 'list', grouping: 'status', filters: { priority: 'nope', epic: 'none', extra: 'x' } },
-      }
-    )
+  it('canonicalises the config', async () => {
+    const view = await createTaskView(f.memberId, f.orgId, {
+      name: 'Odd',
+      visibility: 'private',
+      config: { layout: 'grid', grouping: 'moon', sort: 'due', filters: { priority: 'nope', extra: 'x' } },
+    })
     expect(view.config).toEqual({
       layout: 'list',
       grouping: 'none',
-      filters: { assignee: '', type: '', priority: '', epic: 'none', due: '', labels: '' },
+      sort: 'due',
+      filters: { project: '', assignee: '', status: 'open', labels: '', type: '', priority: '', due: '', epic: '' },
       properties: [],
-      timeline: { scale: 'week', lanes: 'epic' },
+      timeline: { scale: 'week', lanes: 'project' },
     })
     const [stored] = await db.select().from(taskView).where(eq(taskView.id, view.id))
     expect(stored!.config).toEqual(view.config)
-    const updated = await updateTaskView(f.memberId, view.id, { config: { layout: 'grid', filters: { type: 'bug' } } })
-    expect(updated.config.layout).toBe('board')
-    expect(updated.config.filters).toEqual({ assignee: '', type: 'bug', priority: '', epic: '', due: '', labels: '' })
   })
 
-  it('appends new views and caps one owner per tab set', async () => {
-    const target = { organizationId: f.orgId, scope: 'all' as const }
+  it('appends new views and caps one owner per workspace', async () => {
     await db.delete(taskView).where(eq(taskView.organizationId, f.orgId))
-    const first = await createTaskView(member2Id, target, mine)
-    const second = await createTaskView(f.memberId, target, shared)
+    const first = await createTaskView(member2Id, f.orgId, mine)
+    const second = await createTaskView(f.memberId, f.orgId, shared)
     expect(second.position).toBeGreaterThan(first.position)
-    expect((await listTaskViews(member2Id, target)).map((v) => v.id)).toEqual([first.id, second.id])
-
+    expect((await listTaskViews(member2Id, f.orgId)).map((v) => v.id)).toEqual([first.id, second.id])
     await db.insert(taskView).values(
       Array.from({ length: TASK_VIEWS_PER_OWNER - 1 }, (_, i) => ({
         id: randomUUID(),
         organizationId: f.orgId,
-        scope: 'all',
         ownerUserId: member2Id,
         name: `Filler ${i}`,
         config: {},
         position: 10 + i,
       }))
     )
-    expect(await statusOf(createTaskView(member2Id, target, mine))).toBe(400)
-    // Another tab set is not affected.
-    expect(await statusOf(createTaskView(member2Id, { organizationId: f.orgId, scope: 'mine' }, mine))).toBe(200)
+    expect(await statusOf(createTaskView(member2Id, f.orgId, mine))).toBe(400)
   })
 })

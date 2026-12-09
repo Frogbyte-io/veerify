@@ -445,10 +445,11 @@ export const taskKeyRedirect = pgTable(
 )
 
 /**
- * A saved view: a scope (one project, All projects or My tasks), layout, grouping, filters and shown properties
- * (`lib/task-views.ts`), shown as a tab on its page. A query, not a list: viewers only ever see tasks they can open.
- * `private` views are their owner's alone; `workspace` views show to every member of `organizationId` (who can open
- * the project, for a project view). Only the owner and workspace owners/admins change a shared view.
+ * A saved view of the Tasks page (Stage 11, one kind): name, layout, grouping, sort, filters and shown properties
+ * (`lib/task-view-config.ts`). A query, not a list: viewers only ever see tasks they can open. `projectId` is set when
+ * the project filter names a project and then means "needs access to this project". `private` views are their
+ * owner's alone; `workspace` views show to every member of `organizationId` (who can open `projectId`, when set).
+ * Only the owner and workspace owners/admins change a shared view.
  */
 export const taskView = pgTable(
   'task_view',
@@ -458,8 +459,6 @@ export const taskView = pgTable(
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
     projectId: text('project_id').references(() => project.id, { onDelete: 'cascade' }),
-    // 'project' | 'all' | 'mine'
-    scope: text('scope').notNull(),
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -476,13 +475,8 @@ export const taskView = pgTable(
       .notNull(),
   },
   (table) => ({
-    tabsIdx: index('task_view_tabs_idx').on(table.organizationId, table.scope, table.projectId),
-    scopeCheck: check('task_view_scope_check', sql`${table.scope} in ('project','all','mine')`),
+    listIdx: index('task_view_list_idx').on(table.organizationId, table.position),
     visibilityCheck: check('task_view_visibility_check', sql`${table.visibility} in ('private','workspace')`),
-    projectCheck: check(
-      'task_view_project_check',
-      sql`(${table.scope} = 'project') = (${table.projectId} is not null)`
-    ),
   })
 )
 

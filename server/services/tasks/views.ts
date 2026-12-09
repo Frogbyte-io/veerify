@@ -1,35 +1,40 @@
+/**
+ * Saved views of the Tasks page (Stage 11: one kind). A view belongs to a workspace and holds a config
+ * (`lib/task-view-config.ts`); its project filter, when it names a project, is also stored as `projectId` and then
+ * means "needs access to this project". Private views are their owner's; shared ones are seen by every member of the
+ * workspace who can open `projectId` (when set). The owner, and workspace owners/admins for shared views, change them.
+ */
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
+import { and, asc, count, eq, max, or, type SQL } from 'drizzle-orm'
 import { isModuleEnabled } from '~/lib/modules'
-import { and, asc, count, eq, inArray, isNull, max, or, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { taskLabel, taskView, type TaskViewRow } from '~/server/database/schema/tasks'
+import { taskView, type TaskViewRow } from '~/server/database/schema/tasks'
 import {
+  isProjectIdFilter,
   parseViewConfig,
   splitViewSet,
   type TaskViewConfig,
-  type TaskViewScope,
   type TaskViewVisibility,
-} from '~/lib/task-views'
+} from '~/lib/task-view-config'
 import {
   getOrganizationRole,
   getProjectById,
   isOrganizationAdminRole,
   resolveProjectRole,
-  type ProjectRow,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import type { Tx } from './counter'
+import { labelsAmong, sanitizeFor, visibleTaskProjectIds } from './view-scope'
 
-/** Views one owner may keep in one tab set (a project's Tasks page, All projects or My tasks of a workspace). */
+/** Views one owner may keep in one workspace. */
 export const TASK_VIEWS_PER_OWNER = 50
 
 export type TaskViewDto = {
   id: string
   organizationId: string
+  /** The project the view's filter names (and that a viewer must be able to open), or null. */
   projectId: string | null
-  scope: TaskViewScope
   ownerUserId: string
   ownerName: string
   visibility: TaskViewVisibility
@@ -42,32 +47,8 @@ export type TaskViewDto = {
   canEdit: boolean
 }
 
-/** Where views live: a project's Tasks page, or All projects / My tasks of a workspace. */
-export type TaskViewTarget = { project: ProjectRow } | { organizationId: string; scope: 'all' | 'mine' }
-
 export type TaskViewInput = { name: string; visibility: TaskViewVisibility; config: unknown }
 export type TaskViewPatch = Partial<TaskViewInput>
-
-/**
- * A project view's config as stored: `parseViewConfig`, then its `labels` filter keeps only labels the project still
- * has (a deleted label drops out the next time the view is saved; reads ignore it meanwhile).
- */
-async function storedConfig(
-  scope: TaskViewScope,
-  projectId: string | null,
-  raw: unknown,
-  executor: Tx | typeof db = db
-): Promise<TaskViewConfig> {
-  const config = parseViewConfig(scope, raw)
-  const ids = splitViewSet(config.filters.labels)
-  if (scope !== 'project' || !projectId || !ids.length || ids[0] === 'none') return config
-  const known = await executor
-    .select({ id: taskLabel.id })
-    .from(taskLabel)
-    .where(and(eq(taskLabel.projectId, projectId), inArray(taskLabel.id, ids)))
-  const keep = new Set(known.map((row) => row.id))
-  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
-}
 
 function viewNotFound(): never {
   throw createError({
@@ -77,19 +58,42 @@ function viewNotFound(): never {
   })
 }
 
-function targetOf(target: TaskViewTarget): { organizationId: string; scope: TaskViewScope; projectId: string | null } {
-  if ('project' in target) {
-    return { organizationId: target.project.organizationId, scope: 'project', projectId: target.project.id }
-  }
-  return { organizationId: target.organizationId, scope: target.scope, projectId: null }
+function badRequest(message: string): never {
+  throw createError({
+    statusCode: 400,
+    statusMessage: 'Bad Request',
+    data: createErrorResponse(ErrorCode.VALIDATION_ERROR, message),
+  })
 }
 
-function tabSetWhere(tab: { organizationId: string; scope: TaskViewScope; projectId: string | null }): SQL {
-  return and(
-    eq(taskView.organizationId, tab.organizationId),
-    eq(taskView.scope, tab.scope),
-    tab.projectId ? eq(taskView.projectId, tab.projectId) : isNull(taskView.projectId)
-  ) as SQL
+/**
+ * A config as stored for `userId` in the workspace: canonical; a project filter must name a project of the workspace
+ * they can open with Tasks on (400 otherwise; No project is `none`, never its id); labels only of projects they can
+ * open. Returns the config and the project id it needs.
+ */
+async function storedConfig(
+  userId: string,
+  organizationId: string,
+  raw: unknown
+): Promise<{ config: TaskViewConfig; projectId: string | null }> {
+  const config = parseViewConfig(raw)
+  const visible = await visibleTaskProjectIds(organizationId, userId)
+  const projectFilter = config.filters.project
+  let projectId: string | null = null
+  if (isProjectIdFilter(projectFilter)) {
+    const proj = await getProjectById(projectFilter)
+    if (!proj || proj.kind === 'workspace' || !visible.includes(proj.id)) {
+      badRequest('The project filter names a project you cannot open in this workspace')
+    }
+    projectId = proj.id
+  }
+  const ids = splitViewSet(config.filters.labels)
+  if (!ids.length || ids[0] === 'none') return { config, projectId }
+  const keep = await labelsAmong(ids, visible)
+  return {
+    config: { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } },
+    projectId,
+  }
 }
 
 /** Owners and admins of the workspace may change shared views; private ones stay their owner's alone. */
@@ -98,18 +102,16 @@ function canEditView(row: TaskViewRow, userId: string, organizationRole: string 
   return row.visibility === 'workspace' && isOrganizationAdminRole(organizationRole)
 }
 
-function toDto(row: TaskViewRow, ownerName: string | null, canEdit: boolean): TaskViewDto {
-  const scope = row.scope as TaskViewScope
+function toDto(row: TaskViewRow, ownerName: string | null, canEdit: boolean, config: TaskViewConfig): TaskViewDto {
   return {
     id: row.id,
     organizationId: row.organizationId,
     projectId: row.projectId,
-    scope,
     ownerUserId: row.ownerUserId,
     ownerName: ownerName ?? '',
     visibility: row.visibility as TaskViewVisibility,
     name: row.name,
-    config: parseViewConfig(scope, row.config),
+    config,
     position: row.position,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -117,10 +119,25 @@ function toDto(row: TaskViewRow, ownerName: string | null, canEdit: boolean): Ta
   }
 }
 
+/** Configs as a reader may see them: no label of a project they cannot open (a shared view keeps its own). */
+async function readableConfigs(
+  userId: string,
+  organizationId: string,
+  rows: TaskViewRow[]
+): Promise<Map<string, TaskViewConfig>> {
+  const visible = await visibleTaskProjectIds(organizationId, userId)
+  const parsed = rows.map((row) => [row, parseViewConfig(row.config)] as const)
+  const labels = await labelsAmong(
+    parsed.flatMap(([, config]) => splitViewSet(config.filters.labels)),
+    visible
+  )
+  return new Map(parsed.map(([row, config]) => [row.id, sanitizeFor(config, visible, labels)]))
+}
+
 /**
- * The view if `userId` may see it now, with whether they may change it: a member of its workspace, its owner or
- * it is shared, and for a project view someone who can open the project. Null otherwise (callers answer 404, so
- * private views and other workspaces are never revealed).
+ * The view if `userId` may see it now (a member of its workspace; its owner or it is shared; who can open its project
+ * with Tasks on, when it names one), with whether they may change it. Null otherwise (callers answer 404, so private
+ * views and other workspaces are never revealed).
  */
 async function loadVisibleView(userId: string, viewId: string) {
   const [found] = await db
@@ -134,76 +151,87 @@ async function loadVisibleView(userId: string, viewId: string) {
   if (row.ownerUserId !== userId && row.visibility !== 'workspace') return null
   const organizationRole = await getOrganizationRole(row.organizationId, userId)
   if (!organizationRole) return null
-  if (row.projectId) {
-    const proj = await getProjectById(row.projectId)
-    if (!proj || !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) return null
-    if (!(await resolveProjectRole(proj, userId))) return null
-  }
+  if (row.projectId && !(await canOpenTasksIn(row.projectId, userId))) return null
   return { row, ownerName: found.ownerName, canEdit: canEditView(row, userId, organizationRole) }
+}
+
+async function canOpenTasksIn(projectId: string, userId: string): Promise<boolean> {
+  const proj = await getProjectById(projectId)
+  if (!proj || !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) return false
+  return Boolean(await resolveProjectRole(proj, userId))
 }
 
 export async function getTaskView(userId: string, viewId: string): Promise<TaskViewDto | null> {
   const found = await loadVisibleView(userId, viewId)
-  return found ? toDto(found.row, found.ownerName, found.canEdit) : null
+  if (!found) return null
+  const configs = await readableConfigs(userId, found.row.organizationId, [found.row])
+  return toDto(found.row, found.ownerName, found.canEdit, configs.get(found.row.id)!)
 }
 
-/** The caller's own and the shared views of one tab set, in tab order. The caller has checked access to it. */
-export async function listTaskViews(userId: string, target: TaskViewTarget): Promise<TaskViewDto[]> {
-  const tab = targetOf(target)
-  const [rows, organizationRole] = await Promise.all([
+/** The caller's own and the shared views of a workspace they may see, in list order. */
+export async function listTaskViews(userId: string, organizationId: string): Promise<TaskViewDto[]> {
+  const [rows, organizationRole, visible] = await Promise.all([
     db
       .select({ row: taskView, ownerName: user.name })
       .from(taskView)
       .leftJoin(user, eq(user.id, taskView.ownerUserId))
-      .where(and(tabSetWhere(tab), or(eq(taskView.ownerUserId, userId), eq(taskView.visibility, 'workspace'))))
+      .where(
+        and(
+          eq(taskView.organizationId, organizationId),
+          or(eq(taskView.ownerUserId, userId), eq(taskView.visibility, 'workspace'))
+        )
+      )
       .orderBy(asc(taskView.position), asc(taskView.createdAt)),
-    getOrganizationRole(tab.organizationId, userId),
+    getOrganizationRole(organizationId, userId),
+    visibleTaskProjectIds(organizationId, userId),
   ])
   if (!organizationRole) return []
-  return rows.map(({ row, ownerName }) => toDto(row, ownerName, canEditView(row, userId, organizationRole)))
+  const shown = rows.filter(({ row }) => !row.projectId || visible.includes(row.projectId))
+  const configs = await readableConfigs(
+    userId,
+    organizationId,
+    shown.map(({ row }) => row)
+  )
+  return shown.map(({ row, ownerName }) =>
+    toDto(row, ownerName, canEditView(row, userId, organizationRole), configs.get(row.id)!)
+  )
 }
 
-/** A new view of the caller's, last in its tab set. The caller has checked access to the target. */
+/** A new view of the caller's in the workspace, last in the list. The caller is a member of the workspace. */
 export async function createTaskView(
   userId: string,
-  target: TaskViewTarget,
+  organizationId: string,
   input: TaskViewInput
 ): Promise<TaskViewDto> {
-  const tab = targetOf(target)
+  const inWorkspace = eq(taskView.organizationId, organizationId)
   const [owned] = await db
     .select({ n: count() })
     .from(taskView)
-    .where(and(tabSetWhere(tab), eq(taskView.ownerUserId, userId)))
-  if ((owned?.n ?? 0) >= TASK_VIEWS_PER_OWNER) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Bad Request',
-      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, `You can keep up to ${TASK_VIEWS_PER_OWNER} views here`),
-    })
-  }
+    .where(and(inWorkspace, eq(taskView.ownerUserId, userId)))
+  if ((owned?.n ?? 0) >= TASK_VIEWS_PER_OWNER) badRequest(`You can keep up to ${TASK_VIEWS_PER_OWNER} views here`)
+  const { config, projectId } = await storedConfig(userId, organizationId, input.config)
   const [last] = await db
     .select({ position: max(taskView.position) })
     .from(taskView)
-    .where(tabSetWhere(tab))
+    .where(inWorkspace)
   const now = new Date()
   const [row] = await db
     .insert(taskView)
     .values({
       id: randomUUID(),
-      organizationId: tab.organizationId,
-      projectId: tab.projectId,
-      scope: tab.scope,
+      organizationId,
+      projectId,
       ownerUserId: userId,
       visibility: input.visibility,
       name: input.name,
-      config: await storedConfig(tab.scope, tab.projectId, input.config),
+      config,
       position: (last?.position ?? 0) + 1,
       createdAt: now,
       updatedAt: now,
     })
     .returning()
   const [owner] = await db.select({ name: user.name }).from(user).where(eq(user.id, userId)).limit(1)
-  return toDto(row!, owner?.name ?? '', true)
+  return toDto(row!, owner?.name ?? '', true, config)
 }
 
 /** Loads a view the caller may change: 404 when they cannot see it, 403 when they can but may not change it. */
@@ -221,15 +249,13 @@ async function requireEditableView(userId: string, viewId: string) {
 }
 
 /**
- * The row as it was authorized: same workspace, scope and project, and for anyone but its creator still shared. A
- * view made private or moved meanwhile matches nothing, so the write answers 404 instead of landing anyway.
+ * The row as it was authorized: same workspace and project, and for anyone but its creator still shared. A view made
+ * private or moved meanwhile matches nothing, so the write answers 404 instead of landing anyway.
  */
 function authorizedRowWhere(row: TaskViewRow, userId: string): SQL {
   return and(
     eq(taskView.id, row.id),
     eq(taskView.organizationId, row.organizationId),
-    eq(taskView.scope, row.scope),
-    row.projectId ? eq(taskView.projectId, row.projectId) : isNull(taskView.projectId),
     row.ownerUserId === userId ? eq(taskView.ownerUserId, userId) : eq(taskView.visibility, 'workspace')
   ) as SQL
 }
@@ -239,30 +265,18 @@ export async function updateTaskView(userId: string, viewId: string, patch: Task
   const values: Partial<typeof taskView.$inferInsert> = { updatedAt: new Date() }
   if (patch.name !== undefined) values.name = patch.name
   if (patch.visibility !== undefined) values.visibility = patch.visibility
-  const scope = found.row.scope as TaskViewScope
-  const row = await db.transaction(async (tx) => {
-    // Every save stores a canonical config: a rename or re-share also drops labels deleted since. Without a new
-    // config, the stored one is read under a row lock, so a concurrent config save is never written back over.
-    const [locked] = await tx
-      .select({ config: taskView.config })
-      .from(taskView)
-      .where(authorizedRowWhere(found.row, userId))
-      .for('update')
-    if (!locked) viewNotFound()
-    values.config = await storedConfig(
-      scope,
-      found.row.projectId,
-      patch.config !== undefined ? patch.config : locked.config,
-      // The transaction's own connection: a second one while holding the row lock could starve the pool.
-      tx
-    )
-    const [updated] = await tx.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
-    if (!updated) viewNotFound()
-    return updated
-  })
+  if (patch.config !== undefined) {
+    // A new config is checked against the person saving it; a rename or re-share keeps the stored one as it is.
+    const stored = await storedConfig(userId, found.row.organizationId, patch.config)
+    values.config = stored.config
+    values.projectId = stored.projectId
+  }
+  const [row] = await db.update(taskView).set(values).where(authorizedRowWhere(found.row, userId)).returning()
+  if (!row) viewNotFound()
   // Re-shared as private by an admin: it is the owner's alone from now on.
   const organizationRole = await getOrganizationRole(row.organizationId, userId)
-  return toDto(row, found.ownerName, canEditView(row, userId, organizationRole))
+  const configs = await readableConfigs(userId, row.organizationId, [row])
+  return toDto(row, found.ownerName, canEditView(row, userId, organizationRole), configs.get(row.id)!)
 }
 
 export async function deleteTaskView(userId: string, viewId: string): Promise<void> {
