@@ -3,7 +3,7 @@ import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
 import { safeErrorFields } from '~/server/utils/safe-error'
-import { filterProjectAccess } from '~/server/utils/project-access'
+import { filterProjectAccess, hasProjectAccess } from '~/server/utils/project-access'
 import { projectChannel, publishRealtime, userChannel } from '~/server/services/realtime'
 import { followersToNotify, mayNotifyAboutTask } from '~/server/services/tasks/followers'
 import { toSpace, type SpaceRef } from '~/server/services/tasks/space'
@@ -21,6 +21,8 @@ export async function notifyTaskAssigned(params: {
   const { task, projectId, actor } = params
   for (const userId of params.assigneeIds) {
     if (userId === actor.id) continue
+    // Checked again after the write: someone who lost access since is not told the task's title.
+    if (!(await hasProjectAccess(projectId, userId))) continue
     try {
       await notifyUser(userId, {
         type: 'task_assigned',

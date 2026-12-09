@@ -76,17 +76,17 @@ export default defineEventHandler(async (event) => {
   const { to, expectedPlan, assigneeIds } = await validateBody(event, transferTaskSchema)
   if (assigneeIds?.length && to === PERSONAL_SPACE) badRequest('Personal tasks have no assignees')
   const actor = { id: session.user.id, name: session.user.name }
-  const before = new Set((task.assignees ?? []).map((person) => person.id))
-  /** People the move assigned are told once it has committed. */
+  // Filled by the move with who it really assigned (read under its locks), once it has committed.
+  const result = { addedAssigneeIds: [] as string[] }
   async function notifyAssigned(moved: TaskDto, projectId: string) {
-    const added = (assigneeIds ?? []).filter((id) => !before.has(id))
+    const added = result.addedAssigneeIds
     if (added.length) await notifyTaskAssigned({ task: moved, projectId, assigneeIds: added, actor })
   }
 
   if (!project) {
     if (to === PERSONAL_SPACE) badRequest('The task is already a personal task')
     const target = await requireMoveTarget(session.user.id, to)
-    const moved = await transferToProject(session.user.id, task.id, target, { assigneeIds })
+    const moved = await transferToProject(session.user.id, task.id, target, { assigneeIds, result })
     await publishTasksChanged(space)
     await publishTasksChanged(target.id)
     await notifyAssigned(moved, target.id)
@@ -98,6 +98,7 @@ export default defineEventHandler(async (event) => {
     const moved = await transferBetweenProjects(project.id, task.id, target, session.user.id, {
       expectedPlan,
       assigneeIds,
+      result,
     })
     await publishTasksChanged(project.id)
     await publishTasksChanged(target.id)

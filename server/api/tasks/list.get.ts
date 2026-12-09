@@ -67,13 +67,14 @@
  *         name: offset
  *         schema: { type: integer, minimum: 0, default: 0 }
  *     responses:
- *       200: { description: "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project); `people`: `{ id, name, image }`" }
+ *       200: { description: "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`" }
  *       400: { description: Invalid query parameters }
  *       401: { description: Not authenticated }
  *       403: { description: "`project` is not a project the caller can open with Tasks on" }
  *       409: { description: No workspace yet }
  */
 import { isProjectIdFilter } from '~/lib/task-view-config'
+import { PERSONAL_SPACE, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { listTaskProjectRefs, listTasksAcross } from '~/server/services/tasks/tasks'
 import { WORKSPACE_PROJECT_NAME } from '~/server/services/tasks/workspace-project'
 import { requireAuthWithOrganization } from '~/server/utils/project-context'
@@ -116,10 +117,14 @@ export default defineEventHandler(async (event) => {
     query.people === '1' ? listTaskPeople(organizationId, scope, query.project) : Promise.resolve(undefined),
   ])
   const workspaceId = scope.workspaceProject?.id
-  const projects = refs.map((ref) =>
-    ref.id === workspaceId
-      ? { ...ref, name: WORKSPACE_PROJECT_NAME, isWorkspace: true }
-      : { ...ref, isWorkspace: false }
-  )
+  const projects = [
+    ...refs.map((ref) =>
+      ref.id === workspaceId
+        ? { ...ref, name: WORKSPACE_PROJECT_NAME, isWorkspace: true, isPersonal: false }
+        : { ...ref, isWorkspace: false, isPersonal: false }
+    ),
+    // The caller's personal tasks, as the project filter and the task rows name them.
+    { id: PERSONAL_SPACE, name: 'Personal', key: PERSONAL_TASK_KEY, isWorkspace: false, isPersonal: true },
+  ]
   return createSuccessResponse({ tasks, projects, ...(people ? { people } : {}), hasMore })
 })

@@ -18,7 +18,7 @@ export async function requireTaskViewTarget(
 ): Promise<{ userId: string; target: TaskViewTarget }> {
   if (input.scope === 'project') {
     const session = await requireAuth(event)
-    const { project } = await requireProjectRole(input.projectId ?? '', session.user.id)
+    const { project } = await requireProjectRole(input.projectId ?? '', session.user.id, { allowWorkspace: true })
     if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
       throw createError({
         statusCode: 403,

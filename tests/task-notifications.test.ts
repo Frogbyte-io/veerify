@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   mayNotifyAboutTask: vi.fn<typeof import('~/server/services/tasks/followers').mayNotifyAboutTask>(async () => true),
 }))
 
-vi.mock('~/server/utils/project-access', () => ({ filterProjectAccess: mocks.filterProjectAccess }))
+vi.mock('~/server/utils/project-access', () => ({
+  filterProjectAccess: mocks.filterProjectAccess,
+  hasProjectAccess: async (_projectId: string, userId: string) => userId !== 'gone',
+}))
 
 vi.mock('~/server/utils/notifications', () => ({ notifyUser: mocks.notifyUser }))
 vi.mock('~/server/services/tasks/followers', () => ({
@@ -57,6 +60,12 @@ describe('notifyTaskAssigned', () => {
       actorName: 'Mara',
     })
     expect(mocks.notifyUser).toHaveBeenCalledWith('u2', expect.objectContaining({ link: '/tasks/VEER-3' }))
+  })
+
+  it('skips someone who lost access to the project since the write', async () => {
+    await notifyTaskAssigned({ task, projectId: 'p1', assigneeIds: ['gone', 'u1'], actor })
+    expect(mocks.notifyUser).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyUser).toHaveBeenCalledWith('u1', expect.anything())
   })
 
   it('does not reject when notifying throws', async () => {

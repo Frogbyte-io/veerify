@@ -1,0 +1,202 @@
+import { randomUUID } from 'node:crypto'
+import { and, eq } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { db } from '../../server/database/drizzle'
+import { member, organization, user } from '../../server/database/schema/auth'
+import { project, projectMember } from '../../server/database/schema/feedback'
+import { createLabel } from '../../server/services/tasks/labels'
+import { listBuiltinViews, saveBuiltinView } from '../../server/services/tasks/builtin-views'
+import { runTaskBulk } from '../../server/services/tasks/bulk'
+import { createPersonalTask, createTask, getTask, listTasksAcross, updateTask } from '../../server/services/tasks/tasks'
+import { lockTaskSpaces, personalSpace, projectSpace } from '../../server/services/tasks/space'
+import { transferToProject } from '../../server/services/tasks/transfer'
+import { ensureWorkspaceProject, workspaceProjectsWithTasks } from '../../server/services/tasks/workspace-project'
+import { bulkTasksSchema, taskListQuerySchema } from '../../server/utils/task-input'
+import { requireProjectAdmin, requireProjectRole, resolvePublicProject } from '../../server/utils/project-access'
+import { resolveTaskListScope } from '../../server/utils/task-list-scope'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
+
+vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
+  Object.assign(new Error(input.statusMessage), input)
+)
+vi.mock('../../server/utils/task-realtime', async (orig) => ({
+  ...((await orig()) as object),
+  notifyAfterTaskUpdate: vi.fn(async () => undefined),
+  publishTasksChanged: vi.fn(async () => undefined),
+}))
+
+const f = taskFixture('task_11a_races')
+const annId = `task_11a_races_ann_${randomUUID()}`
+const statusOfError = (result: PromiseSettledResult<unknown>) =>
+  result.status === 'rejected' ? (result.reason as { statusCode?: number }).statusCode : 200
+
+async function statusOf(promise: Promise<unknown>): Promise<number> {
+  try {
+    await promise
+    return 200
+  } catch (err) {
+    return (err as { statusCode?: number }).statusCode ?? 500
+  }
+}
+
+async function addAnn() {
+  await db
+    .insert(member)
+    .values({ id: randomUUID(), organizationId: f.orgId, userId: annId, role: 'member' })
+    .onConflictDoNothing()
+}
+const removeAnn = (tx: typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0]) =>
+  tx.delete(member).where(and(eq(member.organizationId, f.orgId), eq(member.userId, annId)))
+
+describe('Stage 11A review: access under locks, No project writes, contracts (real Postgres)', () => {
+  beforeAll(async () => {
+    await f.setup()
+    await db.insert(user).values({ id: annId, name: 'Ann', email: `${annId}@example.com` })
+  })
+  beforeEach(addAnn)
+  afterAll(async () => {
+    await db.delete(user).where(eq(user.id, annId))
+    await f.teardown()
+  })
+
+  it('PATCH: someone removed from the workspace while the write waited for the task lock is not assigned', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Race' })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [projectSpace(f.proj.id)])
+        await removeAnn(tx)
+      },
+      () => updateTask(f.proj.id, t.id, f.ownerId, { addAssigneeIds: [annId] })
+    )
+    expect(statusOfError(settled)).toBe(400)
+    expect((await getTask(f.proj.id, t.id))?.assignees).toEqual([])
+  })
+
+  it('bulk: the same race fails the item and assigns nobody', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Bulk race' })
+    const input = bulkTasksSchema.parse({
+      action: 'update',
+      patch: { addAssigneeIds: [annId] },
+      items: [{ projectId: f.proj.id, taskId: t.id }],
+    })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [projectSpace(f.proj.id)])
+        await removeAnn(tx)
+      },
+      () => runTaskBulk({ id: f.ownerId, name: 'Owner' }, input)
+    )
+    expect(settled.status).toBe('fulfilled')
+    const [result] = (settled as PromiseFulfilledResult<Awaited<ReturnType<typeof runTaskBulk>>>).value
+    expect(result?.ok).toBe(false)
+    expect((await getTask(f.proj.id, t.id))?.assignees).toEqual([])
+  })
+
+  it('bulk: a merged patch that adds and removes the same person is refused, as a single PATCH is', async () => {
+    const input = bulkTasksSchema.parse({
+      action: 'update',
+      patch: { addAssigneeIds: [annId] },
+      items: [{ projectId: f.proj.id, taskId: randomUUID(), patch: { removeAssigneeIds: [annId] } }],
+    })
+    expect(await statusOf(runTaskBulk({ id: f.ownerId, name: 'Owner' }, input))).toBe(400)
+  })
+
+  it('a personal task refuses removal-only deltas too', async () => {
+    const mine = await createPersonalTask(f.ownerId, { title: 'Mine' })
+    expect(
+      await statusOf(updateTask(personalSpace(f.ownerId), mine.id, f.ownerId, { removeAssigneeIds: [annId] }))
+    ).toBe(400)
+  })
+
+  it('move and assign: a removal while the move waited refuses the whole move', async () => {
+    const ws = await ensureWorkspaceProject(f.orgId)
+    const mine = await createPersonalTask(f.ownerId, { title: 'Hand over' })
+    const settled = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [personalSpace(f.ownerId), projectSpace(ws.id)])
+        await removeAnn(tx)
+      },
+      () => transferToProject(f.ownerId, mine.id, ws, { assigneeIds: [annId] })
+    )
+    expect(statusOfError(settled)).toBe(400)
+    expect((await getTask(personalSpace(f.ownerId), mine.id))?.projectId).toBeNull()
+  })
+
+  it('no other tool may write into No project; its slug is not public, even once it exists', async () => {
+    const [org] = await db.select().from(organization).where(eq(organization.id, f.orgId))
+    expect(await statusOf(resolvePublicProject(org!.slug!, '_workspace'))).toBe(404)
+    const ws = await ensureWorkspaceProject(f.orgId)
+    // Feedback, Inbox and sending domains authorize through these: a 404 for No project.
+    expect(await statusOf(requireProjectRole(ws.id, f.memberId))).toBe(404)
+    expect(await statusOf(requireProjectAdmin(ws.id, f.ownerId))).toBe(404)
+    expect((await requireProjectRole(ws.id, f.memberId, { allowWorkspace: true })).role).toBe('member')
+    expect(await statusOf(resolvePublicProject(org!.slug!, '_workspace'))).toBe(404)
+  })
+
+  it('No project counts for Tasks presence only once it holds a task', async () => {
+    const otherOrg = `task_11a_races_presence_${randomUUID()}`
+    await db.insert(organization).values({ id: otherOrg, name: 'Presence', slug: otherOrg.replace(/_/g, '-') })
+    try {
+      const ws = await ensureWorkspaceProject(otherOrg)
+      expect(await workspaceProjectsWithTasks([ws.id])).toEqual(new Set())
+      await createTask(ws, f.ownerId, { title: 'First' })
+      expect(await workspaceProjectsWithTasks([ws.id])).toEqual(new Set([ws.id]))
+    } finally {
+      await db.delete(organization).where(eq(organization.id, otherOrg))
+    }
+  })
+
+  it('built-in views never hand out a label or project the reader cannot open', async () => {
+    const secret = `task_11a_races_secret_${randomUUID()}`
+    await db.insert(project).values({
+      id: secret,
+      organizationId: f.orgId,
+      name: 'Secret',
+      slug: `secret-${randomUUID()}`,
+      settings: { tasksEnabled: true },
+      accessMode: 'restricted',
+    })
+    await db.insert(projectMember).values({ id: randomUUID(), projectId: secret, userId: f.memberId, role: 'member' })
+    const hidden = (await createLabel(secret, f.ownerId, { name: 'secret', color: '#ef4444' })).id
+    const open = (await createLabel(f.proj.id, f.ownerId, { name: 'open', color: '#3b82f6' })).id
+
+    // An admin's workspace default with a restricted label: Ann (no access) gets only the open one.
+    await saveBuiltinView(f.ownerId, f.orgId, 'all', { filters: { labels: `${hidden},${open}` } }, 'workspace')
+    const ann = (await listBuiltinViews(annId, f.orgId)).find((v) => v.key === 'all')!
+    expect(ann.workspaceConfig.filters.labels).toBe(open)
+    expect(ann.config.filters.labels).toBe(open)
+    // The member can open it and sees both.
+    const memberView = (await listBuiltinViews(f.memberId, f.orgId)).find((v) => v.key === 'all')!
+    expect(memberView.config.filters.labels.split(',').sort()).toEqual([hidden, open].sort())
+
+    // Ann cannot save a label she cannot open; a member who loses access no longer gets the project back.
+    const saved = await saveBuiltinView(annId, f.orgId, 'my', { filters: { labels: `${hidden},${open}` } }, 'me')
+    expect(saved.config.filters.labels).toBe(open)
+    await saveBuiltinView(f.memberId, f.orgId, 'my', { filters: { project: secret } }, 'me')
+    await db.delete(projectMember).where(and(eq(projectMember.projectId, secret), eq(projectMember.userId, f.memberId)))
+    const after = (await listBuiltinViews(f.memberId, f.orgId)).find((v) => v.key === 'my')!
+    expect(after.config.filters.project).toBe('')
+  })
+
+  it('search matches part of a task key; empty filters mean no filter', async () => {
+    const t = await createTask(f.other, f.ownerId, { title: 'Keyed' })
+    const scope = await resolveTaskListScope(f.orgId, f.ownerId, undefined)
+    const search = async (q: string) =>
+      (
+        await listTasksAcross({
+          projectIds: scope.projectIds,
+          personalOwnerId: f.ownerId,
+          actorUserId: f.ownerId,
+          filters: { q },
+          limit: 50,
+          offset: 0,
+        })
+      ).tasks.map((task) => task.id)
+    const prefix = t.key.split('-')[0]!
+    expect(await search(`${prefix}-`)).toContain(t.id)
+    expect(await search(t.key.toLowerCase())).toContain(t.id)
+    const parsed = taskListQuerySchema.parse({ project: '', assignee: '', epic: '' })
+    expect([parsed.project, parsed.assignee, parsed.epic]).toEqual([undefined, undefined, undefined])
+  })
+})

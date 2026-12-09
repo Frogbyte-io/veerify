@@ -22,7 +22,7 @@ export async function requireMoveTarget(
   projectId: string,
   sameWorkspaceAs?: { id: string; organizationId: string }
 ) {
-  const { project } = await requireProjectRole(projectId, userId)
+  const { project } = await requireProjectRole(projectId, userId, { allowWorkspace: true })
   if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
     refuse(403, 'Tasks is not enabled for this project')
   }

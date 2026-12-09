@@ -35,6 +35,7 @@ import {
 import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
+import { lockAccessSnapshot, roleIn } from './access-lock'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import type { TaskLabelRef } from '~/lib/task-labels'
@@ -204,7 +205,13 @@ function assertPersonalFields(input: {
   epicId?: string | null
   feedbackId?: string
 }) {
-  if (input.assigneeIds?.length || input.addAssigneeIds?.length || input.epicId || input.feedbackId) {
+  if (
+    input.assigneeIds?.length ||
+    input.addAssigneeIds?.length ||
+    input.removeAssigneeIds?.length ||
+    input.epicId ||
+    input.feedbackId
+  ) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
   }
   if (input.labelIds?.length || input.addLabelIds?.length || input.removeLabelIds?.length) {
@@ -572,8 +579,7 @@ export async function updateTask(
 }> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null
-  if (projectId) await assertAssignable(projectId, [...(patch.assigneeIds ?? []), ...(patch.addAssigneeIds ?? [])])
-  else assertPersonalFields(patch)
+  if (!projectId) assertPersonalFields(patch)
 
   const {
     assigneeIds: sentAssigneeIds,
@@ -608,6 +614,16 @@ export async function updateTask(
         ? [...new Set([...current, ...(addAssigneeIds ?? [])])].filter((id) => !removeAssigneeIds?.includes(id))
         : undefined)
     if (assigneeIds && assigneeIds.length > ASSIGNEES_MAX) badRequest(`At most ${ASSIGNEES_MAX} assignees`)
+    if (projectId && assigneeIds) {
+      // Who is added is decided on share-locked access rows, so a revocation waits for this write instead of
+      // landing between the check and the insert (and the assignment notification). People who stay are not checked
+      // again: an edit of another field must not fail because a current assignee lost access.
+      const adding = assigneeIds.filter((id) => !current.includes(id))
+      if (adding.length) {
+        const access = await lockAccessSnapshot(tx, [projectId], adding)
+        if (adding.some((id) => !roleIn(access, projectId, id))) badRequest('Assignee cannot open this project')
+      }
+    }
     const [updated] = await tx
       .update(task)
       .set({
@@ -891,7 +907,7 @@ export type AcrossFilters = {
    * them, in any project in view. Only labels of projects in view count, so an id of another project matches nothing.
    */
   labels?: string[] | 'none'
-  /** Title contains (ignoring case), or the task key (`VEER-31`, `ME-4`). */
+  /** Title or task key (`VEER-31`, `ME-4`) contains this, ignoring case. */
   q?: string
 }
 
@@ -955,16 +971,9 @@ function acrossConditions(params: AcrossScope): SQL | null {
     const text = filters.q.trim()
     const pattern = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
     const byTitle = sql`${task.title} ilike ${pattern}`
-    const key = /^([A-Za-z][A-Za-z0-9]{0,9})-(\d{1,9})$/.exec(text)
-    if (key) {
-      const prefix = key[1]!.toUpperCase()
-      const number = Number(key[2])
-      const byKey =
-        prefix === PERSONAL_TASK_KEY
-          ? and(isNull(task.projectId), eq(task.number, number))
-          : and(eq(taskProjectSettings.key, prefix), eq(task.number, number))
-      conditions.push(or(byTitle, byKey)!)
-    } else conditions.push(byTitle)
+    // The formatted key (VEER-31, ME-4): a part of it matches too (`VEER-`, `-31`).
+    const byKey = sql`(coalesce(${taskProjectSettings.key}, ${PERSONAL_TASK_KEY}) || '-' || ${task.number}) ilike ${pattern}`
+    conditions.push(or(byTitle, byKey)!)
   }
   if (filters.board) {
     // Stored timestamps are UTC wall times (`timestamp` without zone), so the cutoff is computed the same way.

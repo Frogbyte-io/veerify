@@ -18438,7 +18438,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Open-task counts for the Tasks page sidebar",
-      "description": "Open tasks in the active workspace for the Tasks page's sidebar: `views` has the built-in views as the caller sees them (`my`, `all`), `projects` each project the caller can open with Tasks on (No project under its id, and `personal` for the caller's own personal tasks). A view that filters Done counts its Done tasks. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Open tasks in the active workspace for the Tasks page's sidebar: `views` has the built-in views as the caller sees them (`my`, `all`) and each saved view asked for with `views` (comma-separated ids, at most 25; views the caller cannot see or of another workspace are left out), `projects` each project the caller can open with Tasks on (No project under its id, and `personal` for the caller's own personal tasks). A view that filters Done counts its Done tasks. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "countTasksPage",
       "security": [
         {
@@ -18448,9 +18448,31 @@ export const openapiPaths = {
           "userApiKeyAuth": []
         }
       ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "views",
+          "schema": {
+            "type": "string",
+            "description": "Saved view ids, comma separated, at most 25"
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date due filters are measured from"
+          }
+        }
+      ],
       "responses": {
         "200": {
-          "description": "`{ views: { my, all }, projects: { [projectId or personal]: number } }`"
+          "description": "`{ views: { my, all, [viewId]: number }, projects: { [projectId or personal]: number } }`"
+        },
+        "400": {
+          "description": "Invalid query parameters"
         },
         "401": {
           "description": "Not authenticated"
@@ -18642,7 +18664,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project); `people`: `{ id, name, image }`"
+          "description": "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
         },
         "400": {
           "description": "Invalid query parameters"

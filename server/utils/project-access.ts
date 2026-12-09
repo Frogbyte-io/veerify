@@ -183,13 +183,17 @@ export async function requireProjectAccess(projectId: string, userId: string): P
   return proj
 }
 
-/** Like requireProjectAccess but also returns the caller's effective role. */
+/**
+ * Like requireProjectAccess but also returns the caller's effective role. The workspace's hidden No project (Stage 11)
+ * is a 404 here unless `allowWorkspace` (Tasks only): no other tool may write into it.
+ */
 export async function requireProjectRole(
   projectId: string,
-  userId: string
+  userId: string,
+  options: { allowWorkspace?: boolean } = {}
 ): Promise<{ project: ProjectRow; role: ProjectRole }> {
   const proj = await getProjectById(projectId)
-  if (!proj) notFound('Project not found')
+  if (!proj || (isWorkspaceProject(proj) && !options.allowWorkspace)) notFound('Project not found')
   const role = await resolveProjectRole(proj, userId)
   if (!role) forbidden('You do not have access to this project')
   return { project: proj, role }
@@ -425,7 +429,7 @@ export async function resolvePublicProject(orgSlug: string, projectSlug: string)
   const [proj] = await db
     .select()
     .from(project)
-    .where(and(eq(project.organizationId, org.id), eq(project.slug, projectSlug)))
+    .where(and(eq(project.organizationId, org.id), eq(project.slug, projectSlug), standardProjectsOnly))
     .limit(1)
   if (!proj) notFound('Project not found')
   if (!proj.isPublic) forbidden('This project is not publicly accessible')

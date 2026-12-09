@@ -310,8 +310,19 @@ export const allTasksQuerySchema = listTasksQuerySchema
 /** The Tasks page's list (Stage 11): the filters of `lib/task-view-config.ts`, plus search, sort and paging. */
 export const taskListQuerySchema = z
   .object({
-    project: z.string().min(1).max(200).optional(),
-    assignee: z.string().min(1).max(200).optional(),
+    // `''` is "no filter", as in a view's URL.
+    project: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
+    assignee: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
     status: z.enum(['open', 'any', 'done', ...TASK_STATUSES.filter((s) => s !== 'done')]).default('open'),
     labels: z
       .string()
@@ -331,13 +342,32 @@ export const taskListQuerySchema = z
     priority: z.enum(TASK_PRIORITIES).optional(),
     due: z.enum(DUE_FILTERS).optional(),
     today: calendarDate.optional(),
-    epic: z.string().min(1).max(200).optional(),
+    epic: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
     q: z.string().trim().min(2).max(100).optional(),
     sort: z.enum(VIEW_SORTS).default('updated'),
     board: z.enum(['1']).optional(),
     people: z.enum(['1']).optional(),
   })
   .extend(paging)
+
+/** Sidebar counts: up to 25 saved view ids, and the viewer's date for due filters. */
+export const taskCountsQuerySchema = z.object({
+  views: z
+    .string()
+    .max(2000)
+    .optional()
+    .transform((value, ctx) => {
+      const ids = [...new Set((value ?? '').split(',').map((id) => id.trim()))].filter(Boolean)
+      if (ids.length > 25) ctx.addIssue({ code: 'custom', message: 'At most 25 views' })
+      return ids
+    }),
+  today: calendarDate.optional(),
+})
 
 export const updateTaskSettingsSchema = z
   .object({

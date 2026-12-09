@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { project } from '~/server/database/schema/feedback'
 import { taskLabel, taskViewBuiltin } from '~/server/database/schema/tasks'
 import {
   BUILTIN_VIEW_KEYS,
@@ -19,10 +18,12 @@ import {
   type BuiltinViewKey,
   type TaskViewConfig,
 } from '~/lib/task-view-config'
+import { isModuleEnabled } from '~/lib/modules'
 import {
   getOrganizationRole,
   getProjectById,
   isOrganizationAdminRole,
+  listAccessibleProjects,
   resolveProjectRole,
 } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
@@ -66,18 +67,24 @@ async function loadRows(userId: string, organizationId: string) {
 }
 
 export async function listBuiltinViews(userId: string, organizationId: string): Promise<BuiltinViewDto[]> {
-  const [rows, role] = await Promise.all([
+  const [rows, role, visible] = await Promise.all([
     loadRows(userId, organizationId),
     getOrganizationRole(organizationId, userId),
+    visibleTaskProjectIds(organizationId, userId),
   ])
+  const labelIds = rows.flatMap((row) => splitViewSet(parseViewConfig(row.config).filters.labels))
+  const visibleLabels = await labelsAmong(labelIds, visible)
+  // What a reader gets never names a project or label they cannot open (a default an admin saved, or their own row
+  // after they lost access).
+  const forReader = (config: TaskViewConfig) => sanitizeFor(config, visible, visibleLabels)
   return BUILTIN_VIEW_KEYS.map((key) => {
     const own = rows.find((row) => row.builtin === key && row.userId === userId)
     const workspace = rows.find((row) => row.builtin === key && row.userId === null)
-    const workspaceConfig = workspace ? parseViewConfig(workspace.config) : builtinViewConfig(key)
+    const workspaceConfig = workspace ? forReader(parseViewConfig(workspace.config)) : builtinViewConfig(key)
     return {
       key,
       name: BUILTIN_VIEW_NAMES[key],
-      config: own ? parseViewConfig(own.config) : workspaceConfig,
+      config: own ? forReader(parseViewConfig(own.config)) : workspaceConfig,
       workspaceConfig,
       customized: Boolean(own),
       workspaceCustomized: Boolean(workspace),
@@ -118,13 +125,40 @@ async function storedConfig(
   }
   const ids = splitViewSet(config.filters.labels)
   if (!ids.length || ids[0] === 'none') return config
-  const known = await db
+  // Only labels of projects the writer can open with Tasks on (in this workspace): a view never names others.
+  const keep = await labelsAmong(ids, await visibleTaskProjectIds(organizationId, userId))
+  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
+}
+
+/** Projects of the workspace the user can open with Tasks on (No project included). */
+async function visibleTaskProjectIds(organizationId: string, userId: string): Promise<string[]> {
+  const projects = await listAccessibleProjects(organizationId, userId, { includeWorkspace: true })
+  return projects
+    .filter((p) => isModuleEnabled(p.settings as Record<string, unknown> | null, 'tasksEnabled'))
+    .map((p) => p.id)
+}
+
+/** The ids among `ids` that are labels of these projects. */
+async function labelsAmong(ids: string[], projectIds: string[]): Promise<Set<string>> {
+  const wanted = ids.filter((id) => id !== 'none')
+  if (!wanted.length || !projectIds.length) return new Set()
+  const rows = await db
     .select({ id: taskLabel.id })
     .from(taskLabel)
-    .innerJoin(project, eq(project.id, taskLabel.projectId))
-    .where(and(eq(project.organizationId, organizationId), inArray(taskLabel.id, ids)))
-  const keep = new Set(known.map((row) => row.id))
-  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
+    .where(and(inArray(taskLabel.id, wanted), inArray(taskLabel.projectId, projectIds)))
+  return new Set(rows.map((row) => row.id))
+}
+
+/** A config without a project filter, epic or labels the reader cannot open. */
+function sanitizeFor(config: TaskViewConfig, visibleProjects: string[], visibleLabels: Set<string>): TaskViewConfig {
+  const filters = { ...config.filters }
+  if (isProjectIdFilter(filters.project) && !visibleProjects.includes(filters.project)) {
+    filters.project = ''
+    filters.epic = ''
+  }
+  const labels = splitViewSet(filters.labels)
+  if (labels.length && labels[0] !== 'none') filters.labels = labels.filter((id) => visibleLabels.has(id)).join(',')
+  return { ...config, filters }
 }
 
 /** Saves the caller's own adjustment (`me`) or the workspace default (`workspace`, owners/admins). */

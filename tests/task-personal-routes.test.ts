@@ -144,7 +144,7 @@ describe('transfer', () => {
     mocks.requireProjectRole.mockResolvedValue({ project: { ...project, id: 'p2', settings: {} }, role: 'member' })
     const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
     await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 })
-    expect(mocks.requireProjectRole).toHaveBeenCalledWith('p2', 'u1')
+    expect(mocks.requireProjectRole).toHaveBeenCalledWith('p2', 'u1', { allowWorkspace: true })
     expect(mocks.transferToProject).not.toHaveBeenCalled()
   })
 
@@ -162,7 +162,10 @@ describe('transfer', () => {
     mocks.transferToProject.mockResolvedValue({ ...personalTask, projectId: 'p1', key: 'VEER-9' })
     const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
     await expect(handler(event)).resolves.toMatchObject({ data: { key: 'VEER-9' } })
-    expect(mocks.transferToProject).toHaveBeenCalledWith('u1', 't1', project, { assigneeIds: undefined })
+    expect(mocks.transferToProject).toHaveBeenCalledWith('u1', 't1', project, {
+      assigneeIds: undefined,
+      result: { addedAssigneeIds: [] },
+    })
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith(me)
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
   })
@@ -188,7 +191,11 @@ describe('transfer', () => {
       mocks.transferBetweenProjects.mockResolvedValue({ id: 't3', projectId: 'p2', key: 'OPS-1' })
       const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
       await expect(handler(event)).resolves.toMatchObject({ data: { key: 'OPS-1' } })
-      expect(mocks.transferBetweenProjects).toHaveBeenCalledWith('p1', 't3', other, 'u1', { expectedPlan: undefined })
+      expect(mocks.transferBetweenProjects).toHaveBeenCalledWith('p1', 't3', other, 'u1', {
+        expectedPlan: undefined,
+        assigneeIds: undefined,
+        result: { addedAssigneeIds: [] },
+      })
       expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
       expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p2')
     })

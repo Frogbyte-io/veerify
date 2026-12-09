@@ -76,7 +76,7 @@ describe('task view routes', () => {
     state.query = { scope: 'project', projectId: 'p1' }
     mocks.listTaskViews.mockResolvedValue([view])
     const result = await (await route('index.get'))(event)
-    expect(mocks.requireProjectRole).toHaveBeenCalledWith('p1', 'u1')
+    expect(mocks.requireProjectRole).toHaveBeenCalledWith('p1', 'u1', { allowWorkspace: true })
     expect(mocks.listTaskViews).toHaveBeenCalledWith('u1', { project })
     expect(result).toMatchObject({ data: [view] })
   })

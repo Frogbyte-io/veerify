@@ -6,9 +6,10 @@
  * other tools and can never become the active project. Created on first use.
  */
 import { randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { product, project } from '~/server/database/schema/feedback'
+import { task } from '~/server/database/schema/tasks'
 import type { ProjectRow } from '~/server/utils/project-access'
 import { ensureTaskSettings } from './settings'
 
@@ -95,4 +96,14 @@ export type WorkspaceProjectDto = { id: string; name: string; key: string; organ
 export async function workspaceProjectDto(proj: ProjectRow): Promise<WorkspaceProjectDto> {
   const settings = await ensureTaskSettings(proj)
   return { id: proj.id, name: WORKSPACE_PROJECT_NAME, key: settings.key, organizationId: proj.organizationId }
+}
+
+/** The ones among these No project ids that hold at least one live task. */
+export async function workspaceProjectsWithTasks(projectIds: string[]): Promise<Set<string>> {
+  if (!projectIds.length) return new Set()
+  const rows = await db
+    .selectDistinct({ projectId: task.projectId })
+    .from(task)
+    .where(and(inArray(task.projectId, projectIds), isNull(task.deletedAt)))
+  return new Set(rows.map((row) => row.projectId!))
 }
