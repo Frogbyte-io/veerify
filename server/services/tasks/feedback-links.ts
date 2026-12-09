@@ -172,7 +172,7 @@ export async function completeFeedbackForGithubClose(
       )
     )
     .orderBy(asc(taskFeedbackLink.createdAt))
-    .for('update', { of: feedback })
+    .for('no key update', { of: feedback })
   const changes: { before: FeedbackRow; updated: FeedbackRow }[] = []
   for (const { post } of pending) {
     const updated = await writeFeedbackStatus(tx, post, status, { onlyFromCurrent: true })

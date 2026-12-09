@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { githubIntegration, githubIssueLink, project } from '~/server/database/schema/feedback'
 import {
@@ -14,6 +14,7 @@ import { installationAuth } from './actor-token'
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { getIssue, type CallContext } from './issues-api'
+import { linkNamesIssue } from './legacy-link'
 import { feedbackConnectionProblem } from './feedback-issues'
 import { completeForClose } from './feedback-issue-sync'
 import type { GithubIssuePayload } from './mapping'
@@ -59,21 +60,20 @@ interface MigrationRecord {
 }
 
 async function recordAttempt(integrationId: string, record: MigrationRecord, extra: Record<string, unknown> = {}) {
-  const [row] = await db
-    .select({ settings: githubIntegration.settings })
-    .from(githubIntegration)
-    .where(eq(githubIntegration.id, integrationId))
+  // One statement, never over a finished move: a late report of an earlier attempt cannot reopen the old integration.
   await db
     .update(githubIntegration)
-    .set({ settings: { ...(row?.settings ?? {}), appMigration: record }, ...extra, updatedAt: new Date() })
-    .where(eq(githubIntegration.id, integrationId))
-}
-
-/** Whether an old link's stored URL is the issue `number` of repository `fullName` (any host). */
-export function linkNamesIssue(url: string, fullName: string, number: number): boolean {
-  const match = /\/([^/]+)\/([^/]+)\/issues\/(\d+)\/?$/.exec(url ?? '')
-  if (!match) return false
-  return `${match[1]}/${match[2]}`.toLowerCase() === fullName.toLowerCase() && Number(match[3]) === number
+    .set({
+      settings: sql`jsonb_set(coalesce(${githubIntegration.settings}, '{}'::jsonb), '{appMigration}', ${JSON.stringify(record)}::jsonb)`,
+      ...extra,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(githubIntegration.id, integrationId),
+        sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
+      )
+    )
 }
 
 /** Old links whose post has no App link yet (written after a move, by a request that was in flight). */

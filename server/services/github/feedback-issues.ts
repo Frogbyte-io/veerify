@@ -28,6 +28,7 @@ import { lastPosition } from '~/server/services/tasks/tasks'
 import { installationAuth } from './actor-token'
 import { attemptListingSince, attemptMarkerOf, withAttemptMarker, writtenByAttempt } from './attempts'
 import { readGithubAppConfig, type GithubAppConfig } from './config'
+import { linkNamesIssue } from './legacy-link'
 import { announceAfter, applyFeedbackIssueState, linkFeedbackIssue, type FeedbackChange } from './feedback-issue-sync'
 import { issueStates } from './graphql'
 import { applyAsInstallation } from './sync-apply'
@@ -478,7 +479,7 @@ export async function recordLegacyIssueOnApp(
     integrationId: string
     projectId: string
     feedbackId: string
-    issue: { id?: number; node_id?: string; number: number; state: string }
+    issue: { id?: number; node_id?: string; number: number; state: string; html_url?: string }
   }
 ): Promise<boolean> {
   const [active] = await tx
@@ -495,10 +496,11 @@ export async function recordLegacyIssueOnApp(
     .select()
     .from(githubRepoConnection)
     .where(eq(githubRepoConnection.id, record.connectionId))
+  // The repository the issue was really created in (GitHub's answer), not the old row's current one.
   if (
     !connection ||
     connection.projectId !== input.projectId ||
-    connection.repoFullName.toLowerCase() !== `${active!.owner}/${active!.repo}`.toLowerCase()
+    !linkNamesIssue(input.issue.html_url ?? '', connection.repoFullName, input.issue.number)
   ) {
     return false
   }
@@ -614,7 +616,7 @@ async function linkCreated(
     await lockWorkspaceRepositories(tx, ctx.organizationId, [ctx.row.repoId])
     await lockGithubIssues(tx, [{ repoId: ctx.row.repoId, number: issue.number }])
     // The post before its link row (a deletion locks them in that order).
-    await tx.select({ id: feedback.id }).from(feedback).where(eq(feedback.id, ctx.row.feedbackId)).for('update')
+    await tx.select({ id: feedback.id }).from(feedback).where(eq(feedback.id, ctx.row.feedbackId)).for('no key update')
     const [current] = await tx
       .select()
       .from(feedbackGithubIssue)
@@ -736,12 +738,24 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
       if (!writesToGithub(now)) throw new OneWayError()
     },
   }
-  const answer = await createIssue(write, connection.repoId, {
-    title: marked[0]!.title ?? ctx.post.title.slice(0, GITHUB_TITLE_MAX),
-    body: withAttemptMarker(feedbackIssueBody(ctx.post), attemptId),
-    labels: [],
-    assignees: [],
-  })
+  let answer: GithubIssuePayload
+  try {
+    answer = await createIssue(write, connection.repoId, {
+      title: marked[0]!.title ?? ctx.post.title.slice(0, GITHUB_TITLE_MAX),
+      body: withAttemptMarker(feedbackIssueBody(ctx.post), attemptId),
+      labels: [],
+      assignees: [],
+    })
+  } catch (error) {
+    // Stopped before the POST (one-way): this attempt sent nothing, so it is forgotten and the filing may move.
+    if (error instanceof OneWayError) {
+      await db
+        .update(feedbackGithubIssue)
+        .set({ createAttemptAt: null, createAttemptBy: null, createAttemptId: null, createAttemptTitle: null })
+        .where(and(eq(feedbackGithubIssue.id, ctx.row.id), eq(feedbackGithubIssue.createAttemptId, attemptId)))
+    }
+    throw error
+  }
   await linkCreated(op, ctx, answer, found.full_name)
   return DONE
 }
@@ -927,7 +941,11 @@ export async function reconcileFeedbackIssues(
         { repository: { id: row.repoId, full_name: row.repoFullName } },
         async (tx, ctx) => {
           await lockGithubIssues(tx, [{ repoId: row.repoId, number: row.issueNumber! }])
-          await tx.select({ id: feedback.id }).from(feedback).where(eq(feedback.id, row.feedbackId)).for('update')
+          await tx
+            .select({ id: feedback.id })
+            .from(feedback)
+            .where(eq(feedback.id, row.feedbackId))
+            .for('no key update')
           const [current] = await tx
             .select()
             .from(feedbackGithubIssue)

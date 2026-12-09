@@ -871,7 +871,13 @@ async function recoverEarlierCreate(
 export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'pending_create') return DONE
-  if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  if (sync.paused) {
+    // Its repository is gone or unreachable: say so, so the post's list offers Retry (which can move it, 07C2).
+    if (sync.paused === 'not_connected' || sync.paused === 'access_lost') {
+      await setSyncError(sync.task.id, 'The repository is no longer connected, so the issue was not created.')
+    }
+    return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  }
   // Asked for just before the repository was switched to one-way: switching back queues the create again.
   if (sync.oneWay) throw new OneWayError()
   const { link } = sync
@@ -942,12 +948,23 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     })
     // Adopted or removed meanwhile: post nothing.
     if (!marked.length) return null
-    return createIssue(ctx, link.repoId, {
-      title: local.title,
-      body: withAttemptMarker(local.description, attemptId),
-      labels,
-      assignees: [...logins.values()],
-    })
+    try {
+      return await createIssue(ctx, link.repoId, {
+        title: local.title,
+        body: withAttemptMarker(local.description, attemptId),
+        labels,
+        assignees: [...logins.values()],
+      })
+    } catch (error) {
+      // Stopped before the POST (one-way, 07C2): this attempt sent nothing, so it is forgotten and may move.
+      if (error instanceof OneWayError) {
+        await db
+          .update(taskGithubIssue)
+          .set({ createAttemptAt: null, createAttemptBy: null, createAttemptId: null })
+          .where(and(eq(taskGithubIssue.id, link.id), eq(taskGithubIssue.createAttemptId, attemptId)))
+      }
+      throw error
+    }
   })
   if (!answer) return DONE
   let feedbackChanges: FeedbackChange[] = []

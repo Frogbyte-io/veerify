@@ -355,11 +355,14 @@ export default defineEventHandler(async (event) => {
         }
 
         // Auto-create on the App, after any old-integration link (which it then sees: one issue per post), written with the post, sent by the worker after commit (never calls GitHub here).
-        filedOnGithub = await autoFileNewFeedback(tx, {
-          project: proj,
-          post: created,
-          actorUserId: session?.user?.id ?? null,
-        })
+        // Not after a successful old-integration create: that is this post's issue (and filing would take the
+        // repository lock while this transaction holds the old row).
+        if (!createdIssue)
+          filedOnGithub = await autoFileNewFeedback(tx, {
+            project: proj,
+            post: created,
+            actorUserId: session?.user?.id ?? null,
+          })
 
         return {
           createdFeedback: created,

@@ -617,18 +617,81 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
         settings: { appMigration: { status: 'migrated', connectionId: conn.two } },
       })
       try {
-        const issue = { id: 1, node_id: `I_legacy_${randomUUID()}`, number: 4242, state: 'open' }
-        // The move went to acme/web, the issue is in acme/elsewhere: not recorded there.
+        const issue = {
+          id: 1,
+          node_id: `I_legacy_${randomUUID()}`,
+          number: 4242,
+          state: 'open',
+          html_url: 'https://github.com/acme/elsewhere/issues/4242',
+        }
+        // The move went to acme/web, the issue was created in acme/elsewhere: not recorded there.
         const recorded = await db.transaction((tx) =>
           recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
         )
         expect(recorded).toBe(false)
+        // Even with the old row pointed at acme/web now: GitHub's answer decides.
         await db.update(githubIntegration).set({ repo: 'web' }).where(eq(githubIntegration.id, legacyId))
+        expect(
+          await db.transaction((tx) =>
+            recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
+          )
+        ).toBe(false)
         const same = await db.transaction((tx) =>
-          recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
+          recordLegacyIssueOnApp(tx, {
+            integrationId: legacyId,
+            projectId: fx.proj.id,
+            feedbackId: row.id,
+            issue: { ...issue, html_url: 'https://github.com/acme/web/issues/4242' },
+          })
         )
         expect(same).toBe(true)
         expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', issueNumber: 4242, connectionId: conn.two })
+      } finally {
+        await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
+      }
+    })
+  })
+
+  describe('round 5 fixes', () => {
+    it('a create stopped by one-way right before its POST forgets its attempt, so the filing can move', async () => {
+      const row = await post('Stopped before POST')
+      await file(row, 'issue_only')
+      github.beforeAnswer(
+        // The repository read right before the attempt is reserved: the switch lands between the two.
+        (call) => call.method === 'GET' && call.path === `/repositories/${repoId}`,
+        async () => {
+          await db
+            .update(githubRepoConnection)
+            .set({ syncDirection: 'from_github' })
+            .where(eq(githubRepoConnection.id, conn.two))
+        }
+      )
+      try {
+        await runWorker()
+        expect(github.writes().filter((call) => call.method === 'POST')).toHaveLength(0)
+        expect(await issueRowOf(row.id)).toMatchObject({ state: 'pending_create', createAttemptAt: null })
+      } finally {
+        await db
+          .update(githubRepoConnection)
+          .set({ syncDirection: 'both' })
+          .where(eq(githubRepoConnection.id, conn.two))
+      }
+    })
+
+    it('the old integration never gets its token back, and a late report never reopens a move', async () => {
+      const legacyId = randomUUID()
+      await db.insert(githubIntegration).values({
+        id: legacyId,
+        projectId: fx.other.id,
+        owner: 'acme',
+        repo: 'moved',
+        settings: { appMigration: { status: 'migrated', at: new Date().toISOString(), linked: 0, missing: 0 } },
+      })
+      try {
+        const { persistGithubIntegrationAccessToken } = await import('../../server/utils/github-integration')
+        expect(await persistGithubIntegrationAccessToken(fx.other.id, 'late-oauth-token')).toBe(false)
+        const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, legacyId))
+        expect(row!.accessToken).toBeNull()
       } finally {
         await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
       }

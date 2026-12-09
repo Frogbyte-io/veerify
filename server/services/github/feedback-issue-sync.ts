@@ -43,7 +43,7 @@ async function lockPosts(tx: Tx, feedbackIds: string[]) {
     .from(feedback)
     .where(inArray(feedback.id, ids))
     .orderBy(feedback.id)
-    .for('update')
+    .for('no key update')
 }
 
 /**
@@ -100,7 +100,7 @@ export async function markFeedbackInProgress(tx: Tx, feedbackIds: string[]): Pro
     .select()
     .from(feedback)
     .where(and(inArray(feedback.id, feedbackIds), eq(feedback.status, 'open')))
-    .for('update')
+    .for('no key update')
   const changes: FeedbackChange[] = []
   for (const post of posts) {
     if (!(await allowedFeedbackStatuses(post.projectId, tx)).includes('in_progress')) continue
@@ -116,7 +116,7 @@ export async function completeForClose(
   feedbackId: string,
   stateReason: string | null
 ): Promise<FeedbackChange[]> {
-  const [post] = await tx.select().from(feedback).where(eq(feedback.id, feedbackId)).for('update')
+  const [post] = await tx.select().from(feedback).where(eq(feedback.id, feedbackId)).for('no key update')
   if (!post || post.status === COMPLETED || post.status === 'closed') return []
   const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
   if (!(await allowedFeedbackStatuses(post.projectId, tx)).includes(status)) return []

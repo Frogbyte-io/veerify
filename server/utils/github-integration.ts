@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '../database/drizzle'
 import { githubIntegration } from '../database/schema/feedback'
 
@@ -27,7 +27,13 @@ export async function persistGithubIntegrationAccessToken(
       accessToken,
       updatedAt,
     })
-    .where(eq(githubIntegration.projectId, projectId))
+    // Never on a project that moved to the GitHub App (07C2): its token is gone for good.
+    .where(
+      and(
+        eq(githubIntegration.projectId, projectId),
+        sql`coalesce(${githubIntegration.settings} -> 'appMigration' ->> 'status', '') <> 'migrated'`
+      )
+    )
     .returning({ id: githubIntegration.id })
 
   return updated.length > 0

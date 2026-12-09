@@ -471,6 +471,27 @@ decides that the sections above left open:
 - **07D notes stay as planned;** in addition it removes `components/feedback/settings/FeedbackSettingsGithub.vue`'s old
   section and `WorkspaceGithubLegacy.vue`, and `yarn github:legacy-migrate`.
 
+## 07C2 review rounds (Sol, 2026-12-09; five rounds, fixed after the last)
+
+- **One issue per post:** App filings and the old integration's manual action take one per-post claim (an advisory
+  lock) and check every kind of link; the old manual action holds it (and the old row) while it creates the issue.
+  A new post's old-integration create skips App auto-filing; one created while the project moved is recorded on the
+  move's own connection, only when GitHub's answer names that repository.
+- **Every route that creates posts** files through one helper (board, public board, app keys), behind a savepoint;
+  posts made from Inbox conversations are not filed automatically (support text).
+- **Privacy:** imported issues link only posts of the task's project; GitHub details in the feedback list only for
+  project members.
+- **Retry:** a refused create (422) or one stopped before its POST forgets its attempt; retry may move either kind of
+  unsent filing to the chosen repository (conditional updates; workers reserve only where they read). Refusals,
+  one-way stops and a lost repository show a reason, and the list offers Retry.
+- **Closes:** first-seen-closed issues complete their posts (issue-only, task-backed through the normal close, and the
+  move); the reconcile rotates and isolates failing batches.
+- **Lock order:** a delivery locks every post it can change (`no key update`, sorted) right after the issue lock and
+  before the task space; posts before their issue-only links everywhere.
+- **The move:** links verified by their stored URL; App left `off` becomes issue only; target re-checked under the
+  cutover lock (one-way / unreachable reported); links written meanwhile retried; the old token can never come back
+  (guarded PUT, OAuth write and attempt reports); feedback issues are created as the app (`create_as_app`).
+
 ## Open questions for 07C (recommendations)
 
 1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the

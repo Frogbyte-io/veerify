@@ -498,8 +498,8 @@ async function linkAccess(
 }
 
 /**
- * An `issues` delivery. Feedback work (07C2) runs last, after the task's own changes: posts are locked after the task
- * space, as the task's close does, so two deliveries never wait on each other through a post and a task space.
+ * An `issues` delivery. Every post it can change is locked first, in one order, right after the issue lock and before
+ * the task space (`lockDeliveryPosts`, 07C2); feedback work then runs last, after the task's own changes.
  */
 export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
   ctx.feedbackWork = []
