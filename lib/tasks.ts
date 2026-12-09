@@ -105,3 +105,6 @@ export function positionBetween(before: number | null, after: number | null): nu
 export function needsRebalance(before: number | null, after: number | null): boolean {
   return before !== null && after !== null && after - before < 1e-6
 }
+
+/** People a move into a project may assign at once (Stage 11, `POST …/transfer` `assigneeIds`). */
+export const TASK_MOVE_ASSIGNEES_MAX = 10

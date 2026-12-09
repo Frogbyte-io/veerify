@@ -8,6 +8,7 @@ import { appDomains } from '~/server/utils/public-host'
 import { feedbackIdFromRef, type PublicPage } from '~/lib/public-site-path'
 import { loadPublicFeedbackPost, loadPublicProjectSnapshot, type PublicProjectSnapshot } from './snapshot'
 import type { OrgProjectLink, ProjectUrls } from './render'
+import { standardProjectsOnly } from '~/server/utils/project-access'
 
 /** Request origin as the visitor sees it (TLS usually terminates at the proxy). */
 export function requestOrigin(event: H3Event) {
@@ -59,7 +60,7 @@ export async function loadPublicOrganization(event: H3Event, orgSlug: string) {
   const projects = await db
     .select()
     .from(project)
-    .where(and(eq(project.organizationId, org.id), eq(project.isPublic, true)))
+    .where(and(eq(project.organizationId, org.id), eq(project.isPublic, true), standardProjectsOnly))
     .orderBy(project.createdAt)
   const links: Array<OrgProjectLink & { slug: string }> = projects.map((p) => ({
     name: p.name,

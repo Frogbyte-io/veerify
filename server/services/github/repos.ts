@@ -17,7 +17,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { task } from '~/server/database/schema/tasks'
 import { importDefaultsOf, syncDirectionOf, type SyncDirection } from '~/lib/github-repo-settings'
 import type { TaskPriority, TaskType } from '~/lib/tasks'
-import { resolveProjectRole } from '~/server/utils/project-access'
+import { isWorkspaceProject, resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
@@ -120,11 +120,19 @@ async function listWorkspaceRepositories(config: GithubAppConfig, organizationId
   return listed
 }
 
+/** No project (the workspace's hidden project, Stage 11) has no repositories: its tasks move to a project first. */
+export function requireGithubConnectableProject(proj: { kind?: string | null }): void {
+  if (isWorkspaceProject(proj)) {
+    fail(400, ErrorCode.VALIDATION_ERROR, 'Tasks without a project cannot be connected to GitHub')
+  }
+}
+
 /** The repository picker: what the project's workspace can connect, marked when already connected here. */
 export async function listAvailableRepositories(
   config: GithubAppConfig,
-  proj: { id: string; organizationId: string }
+  proj: { id: string; organizationId: string; kind?: string | null }
 ): Promise<AvailableRepository[]> {
+  requireGithubConnectableProject(proj)
   const listed = await fromGithub(() => listWorkspaceRepositories(config, proj.organizationId))
   const connected = new Set(
     (
@@ -283,7 +291,7 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
 class AccessChanged extends Error {}
 
 interface ConnectInput {
-  project: { id: string; organizationId: string }
+  project: { id: string; organizationId: string; kind?: string | null }
   userId: string
   repoId: number
   autoImport: boolean
@@ -311,6 +319,7 @@ export async function connectRepository(config: GithubAppConfig, input: ConnectI
 }
 
 async function connectListedRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
+  requireGithubConnectableProject(input.project)
   const listed = await fromGithub(() => listWorkspaceRepositories(config, input.project.organizationId))
   const repo = listed.find((item) => item.repoId === input.repoId)
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')

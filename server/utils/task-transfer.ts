@@ -22,7 +22,7 @@ export async function requireMoveTarget(
   projectId: string,
   sameWorkspaceAs?: { id: string; organizationId: string }
 ) {
-  const { project } = await requireProjectRole(projectId, userId)
+  const { project } = await requireProjectRole(projectId, userId, { allowWorkspace: true })
   // Where first, then whether Tasks is on there: the same order (and answers) as the move's own checks.
   if (sameWorkspaceAs) {
     if (project.id === sameWorkspaceAs.id) refuse(400, 'The task is already in this project')

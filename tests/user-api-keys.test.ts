@@ -33,7 +33,12 @@ vi.mock('~/server/utils/response', () => ({
 const getOrganizationRole = vi.hoisted(() => vi.fn(async () => state.orgRole))
 const resolveProjectRole = vi.hoisted(() => vi.fn(async () => state.projectRole))
 const getProjectById = vi.hoisted(() => vi.fn(async (id: string) => state.projectsById[id] ?? null))
-vi.mock('~/server/utils/project-access', () => ({ getOrganizationRole, resolveProjectRole, getProjectById }))
+vi.mock('~/server/utils/project-access', () => ({
+  getOrganizationRole,
+  resolveProjectRole,
+  getProjectById,
+  isWorkspaceProject: (p: { kind?: string } | null) => p?.kind === 'workspace',
+}))
 
 const requireRateLimit = vi.hoisted(() => vi.fn(async () => undefined))
 vi.mock('~/server/utils/rate-limit', () => ({ requireRateLimit }))

@@ -69,7 +69,25 @@ function itemError(error: unknown, item: { projectId: string; taskId: string }):
  */
 export async function runTaskBulk(actor: Actor, input: BulkTasksInput): Promise<BulkItemResult[]> {
   if (input.action === 'update') {
+    // A full set of assignees only makes sense within one project; deltas are checked per task.
     const withAssignees = input.items.filter((item) => ({ ...input.patch, ...item.patch }).assigneeIds !== undefined)
+    // The merged patch follows the single-task rules: a full set or deltas, and nobody both added and removed.
+    const mixed = input.items.some((item) => {
+      const merged = { ...input.patch, ...item.patch }
+      const removed = new Set(merged.removeAssigneeIds ?? [])
+      return (
+        (merged.assigneeIds !== undefined &&
+          (merged.addAssigneeIds !== undefined || merged.removeAssigneeIds !== undefined)) ||
+        (merged.addAssigneeIds ?? []).some((id) => removed.has(id))
+      )
+    })
+    if (mixed) {
+      refuse(
+        400,
+        ErrorCode.VALIDATION_ERROR,
+        'Send assigneeIds, or addAssigneeIds / removeAssigneeIds, never adding and removing the same person'
+      )
+    }
     const spaces = new Set(input.items.map((item) => item.projectId))
     if (withAssignees.length && (spaces.size > 1 || spaces.has(PERSONAL_SPACE))) {
       refuse(400, ErrorCode.VALIDATION_ERROR, 'Assignees can only be set on tasks of one project')

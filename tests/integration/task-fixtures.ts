@@ -16,11 +16,15 @@ import { lockTaskSpaces, projectSpace, spaceLockKey } from '../../server/service
  */
 export async function settleBlockedBehind<T>(
   hold: (tx: Tx) => Promise<void>,
-  contender: () => Promise<T>
+  contender: () => Promise<T>,
+  /** Runs in the holder's transaction once the contender is seen waiting, before it commits (lock-order tests). */
+  thenInHolder?: (tx: Tx) => Promise<void>
 ): Promise<PromiseSettledResult<T>> {
   if (resolvePoolMax() < 3) throw new Error('settleBlockedBehind needs PG_POOL_MAX of at least 3')
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
+  // Set only once the contender is seen waiting: a failed wait releases the holder without running `thenInHolder`.
+  let reached = false
   let holderPid!: (pid: number) => void
   const pid = new Promise<number>((resolve) => (holderPid = resolve))
   const holding = db.transaction(async (tx) => {
@@ -28,6 +32,7 @@ export async function settleBlockedBehind<T>(
     await hold(tx)
     holderPid(Number(result.rows[0]?.pid))
     await released
+    if (thenInHolder && reached) await thenInHolder(tx)
   })
   // A failure before the pid is known must end the wait below instead of hanging it.
   const holderReady = Promise.race([pid, holding.then(() => Promise.reject(new Error('hold ended early')))])
@@ -45,7 +50,10 @@ export async function settleBlockedBehind<T>(
       const blocked = await db.execute<{ n: number }>(
         sql`select count(*)::int as n from pg_stat_activity where ${holder} = any(pg_blocking_pids(pid))`
       )
-      if ((blocked.rows[0]?.n ?? 0) > 0) break
+      if ((blocked.rows[0]?.n ?? 0) > 0) {
+        reached = true
+        break
+      }
       if (Date.now() > deadline) throw new Error('the contender was never seen waiting for the open transaction')
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
