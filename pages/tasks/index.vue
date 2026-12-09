@@ -88,6 +88,53 @@
                 <Icon :name="option.icon" class="h-4 w-4" />
               </button>
             </div>
+            <!-- Tasks settings and GitHub repositories, for people who can change them (project admins). -->
+            <Button v-if="settingsLink" as-child variant="ghost" size="icon" class="h-8 w-8" title="Tasks settings">
+              <NuxtLink :to="settingsLink" aria-label="Tasks settings" data-testid="tasks-settings-link">
+                <Icon name="lucide:settings" class="h-4 w-4" />
+              </NuxtLink>
+            </Button>
+            <DropdownMenu v-else-if="manageableProjects.length">
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="h-8 w-8"
+                  title="Tasks settings"
+                  aria-label="Tasks settings"
+                  data-testid="tasks-settings-menu"
+                >
+                  <Icon name="lucide:settings" class="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="max-h-80 w-64 overflow-y-auto">
+                <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">Tasks settings</DropdownMenuLabel>
+                <DropdownMenuItem v-for="project in manageableProjects" :key="project.id" as-child>
+                  <NuxtLink
+                    :to="{ path: '/tasks/settings', query: { project: project.id } }"
+                    :data-testid="`tasks-settings-project-${project.id}`"
+                  >
+                    <Icon name="lucide:settings" class="mr-2 h-4 w-4" />
+                    <span class="truncate">{{ project.name }}</span>
+                  </NuxtLink>
+                </DropdownMenuItem>
+                <template v-if="githubSettingsProjects.length">
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel class="text-xs font-normal text-muted-foreground">
+                    GitHub repositories
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem v-for="project in githubSettingsProjects" :key="`gh-${project.id}`" as-child>
+                    <NuxtLink
+                      :to="{ path: '/tasks/settings', query: { project: project.id, tab: 'github' } }"
+                      :data-testid="`tasks-settings-github-${project.id}`"
+                    >
+                      <Icon name="lucide:github" class="mr-2 h-4 w-4" />
+                      <span class="truncate">{{ project.name }}</span>
+                    </NuxtLink>
+                  </DropdownMenuItem>
+                </template>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               variant="ghost"
               size="icon"
@@ -604,6 +651,24 @@ export default {
     },
     realProjects() {
       return this.projects.filter((project) => !project.isPersonal)
+    },
+    /** Projects in view whose Tasks settings the person may change (project admins). */
+    manageableProjects() {
+      return this.realProjects.filter((project) => project.canManage)
+    },
+    /** Projects that can be connected to GitHub (No project cannot). */
+    githubSettingsProjects() {
+      return this.manageableProjects.filter((project) => !project.isWorkspace)
+    },
+    /**
+     * One project to set up: the filtered one when the person manages it, else the only one they manage. Several:
+     * the settings menu lists them instead.
+     */
+    settingsLink() {
+      const filtered = this.manageableProjects.find((project) => project.id === this.state.project)
+      const only = this.manageableProjects.length === 1 ? this.manageableProjects[0] : null
+      const project = filtered || only
+      return project ? { path: '/tasks/settings', query: { project: project.id } } : null
     },
     /** A project shortcut is open: All tasks with only a project filter on top. */
     projectShortcut() {
