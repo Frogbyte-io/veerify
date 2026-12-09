@@ -443,6 +443,85 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **`repo_read`** applies the visibility GitHub returns both ways; a connection that may share its issues again queues
   `issue_read` for its links.
 
+## 07B2 final check (Sol, 2026-12-09)
+
+- **Changed versions (U1):** the walk applies an issue once per state, not per id and `updated_at`: a version that changed
+  within the same second (an assignment) is run through the import rule again.
+- **Tied seconds (U2):** pages within one tied second (more than 100 issues updated in it) do not count against the
+  10-page budget (up to 100 more pages); leaving a tie, full page or not, lists everything after the tied second again
+  from its start, so an issue an edit shifted onto a page already read is not skipped.
+- **Tied seconds that shift (X2, review of the PR fixes; second check):** before a tied second is left (or the walk
+  ends in it), its pages are read again until a pass lists exactly the issue versions up to that second, in the same
+  order, as the read before it (at most three passes, within their own 100 pages per walk); an issue closed or edited
+  while they were read can shift another one onto a page already read, even twice. Issues after the tie do not count,
+  so one that keeps changing does not hold the tie. Still shifting, or out of pages: the checkpoint stays at the tied
+  second and the next sweep reads it again.
+- **After a tied second (V1, final check 5):** the next page is asked from the tied second itself, not the one after: if
+  GitHub lists the tied second again (its `since` includes the second asked for), the next second is asked for by
+  itself. Either way the second after a tie is never left out.
+- **Settings changed during a walk (U3, V3):** checkpoints move only when no connection of the repository through the
+  installation (not only the walked ones: an older one can take the routing while its project briefly has Tasks on) and
+  none of their projects changed (`updated_at`), and none was added or removed, since the walk started: an import rule
+  that skipped issues meanwhile is listed again. Declined (second check): a connection created and
+  removed again within one walk (seconds) is not noticed; a routing revision that survives deletes is not worth it.
+- **Migrations (U4):** `0096` is kept as first pushed (`since_swept_at`, `since_cursor`) and `0097` drops
+  `since_cursor`, so a database migrated at any pushed 07B2 tip upgrades. Only agent databases applied the regenerated
+  `0096` of `47b230e2`; `0097` drops the column only if it exists (V4), so those upgrade too (Drizzle skips the older
+  restored `0096` there, whose column they already have).
+
+## 07B2 since sweep by keyset (extra Sol check, 2026-12-08)
+
+- **Keyset paging (T2, S2):** the since walk lists open issues by `updated_at` ascending and asks each next page from
+  the newest `updated_at` seen, never by page number, each page asked from one second before that cursor (GitHub's
+  `since` may leave the exact second out, and an issue edited during the walk can land in the cursor's second), so an
+  issue edited during the walk only moves later (it is seen again; the same id and `updated_at` is applied once) and
+  nothing slips behind the cursor; no window is replayed forever. A walk reads at most 10 pages per sweep. The
+  checkpoint (`since_swept_at`) is the newest `updated_at` fully processed, in GitHub's clock (the next walk starts
+  there); after an issue that could not be applied it is that issue's `updated_at`. `since_cursor` is dropped again by `0097` (U4).
+- **Identical timestamps:** a page filled by one single `updated_at` (the cursor's own) continues by page number within
+  that timestamp (see "07B2 final check", U2). Known limit: more than 10,000 issues updated in one second would keep
+  the walk on that second.
+- **Visibility per group (S1):** each checkpoint group reads the repository's visibility right before its own listing
+  and uses it for eligibility; after every page the visibility is read again and the strictest seen applies.
+
+## 07B2 review round 3 (Sol, 2026-12-08; last round, fixed after it)
+
+- **Checkpoints per connection (T1):** connections of a repository are listed together only when they stopped at the same
+  point (cursor and watermark); one that becomes eligible later starts from its own watermark.
+- **Pages that moved (T2):** replaced by keyset paging (below).
+- **Public again (T3):** when GitHub reports public and an auto-import connection the since sweep covers still stores
+  something stricter, the sweep queues that connection's `repo_read` (revision-checked), the only path back to public.
+
+## 07B2 review round 2 (Sol, 2026-12-08)
+
+- **Since cursor (S1):** replaced by keyset paging (below). The installation listing follows every page (up to 1,000).
+- **Per-connection watermark (S2):** only connections that could take every listed issue (still of the installation,
+  reaching the repository, importing automatically, Tasks on, allowed to share the content as listed), both when the
+  listing started and when the watermark is written, move on; the others keep theirs and list again.
+- **Stricter visibility (S3):** the since sweep applies the stricter of the visibility read before and after the listing,
+  and only connections whose confirmation covers the first one are listed at all.
+- **Failed batches (S4)** write their retry state under the link's locks, only while the link is still where it was.
+- **Renames (S5)** from the installation listing apply only where the stored name is still the one read before
+  listing; a delivery's newer name stays.
+
+## 07B2 review round 1 (Sol, 2026-12-08)
+
+- **Since sweep visibility (R1):** the repository's visibility is read again after the listing and applied with it; a
+  repository that cannot be read then is skipped.
+- **Lock order (R2):** fingerprint write-backs take the workspace repository lock, the issue lock and the link row (still
+  linked at that address through this installation) before queueing reads.
+- **Stale listings (R3):** the installation's `repository_access_revision` is read before listing and compared under the
+  lock; a listing older than a delivery is not applied. A listing that changes access bumps the revision.
+- **Installation row last check (R4):** once the installation row is locked (`for update`), every repository it touches
+  must be among the locks held, and it must be the row they were taken for; otherwise the transaction runs again
+  (deliveries, relink, unlink).
+- **Watermark (R5):** the checkpoint moves only as far as issues were applied by an active installation, under the
+  repository lock and the installation row, and only for connections still of that installation and reachable.
+- **Pagination (R6):** replaced by keyset paging ("07B2 since sweep by keyset").
+- **Fair polling (R7):** Tasks-off projects are filtered before the limit; links are taken never-looked-at first, then by
+  `next_read_at` (open issues are due "now" after each look, so the longest waiting come first).
+- **Read on open (R8):** queued only when no read is pending, so an op that is running or backing off is left alone.
+
 ## Verified against GitHub (2026-12-08)
 
 - **Writes by repository id work** (user check on Frogbyte-io/sandbox through the production App): `POST
@@ -455,6 +534,34 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Realtime in Playwright:** the Playwright-started test server logged Redis publish errors and open pages did not
   refresh on `tasks.changed`; the GitHub specs reload, and the task page re-checks while its issue is being created.
   Find out why the test server's realtime does not reach pages (outside Stage 07).
+
+## Decisions made while building 07B2 (2026-12-08)
+
+- **Pacing** (the sweep runs every 10 minutes, so "every 5 minutes" for quiet open issues cannot happen): open or
+  recently active (updated in the last 30 minutes) issues are looked at every sweep; closed ones every 30 minutes;
+  closed for more than a day not at all (webhooks still apply); a batch that could not be read waits 15 minutes.
+- **Fingerprints** compare with what the link applied last (`remote_state` and `remote_updated_at`) until a fingerprint
+  is stored, so the first sweep reads nothing that did not change. A different status fingerprint queues `issue_read`,
+  a different comment fingerprint (or an issue active in the last 30 minutes whose comments were last read fully more
+  than 30 minutes ago) `comments_read`; the worker does the reads with everything 07B checks (visibility, markers,
+  locks). An unknown node queues `issue_read`, which tells deleted, moved and renamed apart.
+- **"Since" sweep** per auto-import repository: open issues updated since each connection's checkpoint (a day back the
+  first time), each applied like an `opened` delivery (routing, the import rule, adoption of pending creates by their
+  marker, the visibility GitHub reports now); the checkpoint `since_swept_at` (migration `0096`) follows the keyset
+  walk ("07B2 since sweep by keyset").
+- **The installation's listing** (`GET /installation/repositories`, ETag) applies renames, access restored or (with a
+  complete listing) lost, and moves connections stranded under another installation of the workspace (S9), under the
+  workspace repository locks and then the installation rows of the move.
+- **Access restored** (a repository added back or moved here, an unsuspended installation, the listing): the links are
+  read again at once (`issue_read` and `comments_read`).
+- **Read on open:** opening a task queues an `issue_read` unless the link synced in the last minute; several viewers
+  fold into one op.
+- **Lifecycle hardening:** deliveries other than issues and comments, unlink and relink lock every workspace repository
+  of the installation (connections and links, S21), read the set again under the locks, lock repositories that appeared
+  meanwhile when they sort after every one held, and otherwise run the whole transaction again (S20). `findLink` never
+  locks another workspace's link (it only reads that one exists, S13). Relink locks the lifecycle row and the
+  installation row before the membership (S17). The transfer-vs-move test strands the destination connection so the
+  move adopts it (S23).
 
 ## 07B review-thread fixes, Sol check (2026-12-09)
 
@@ -809,7 +916,7 @@ tests `tests/integration/github-task-dto.test.ts`, `tests/integration/github-rep
       GitHub and tasks integration tests, `tests/e2e/tasks-github*.spec.ts` and `tests/e2e/tasks.spec.ts` with
       `--workers=2`.
 
-# Part 07B — outbound sync and conflicts (`agent/TASKS-07B-push`, stacked on 07A; Task 4 → 07B2)
+# Part 07B — outbound sync and conflicts (`agent/TASKS-07B-push`, stacked on 07A; Task 4 is 07B2, `agent/TASKS-07B2-reconcile`)
 
 ### Task 1: Outbox, worker, tokens and limits
 
@@ -853,9 +960,10 @@ via `auth.api.getAccessToken`), `server/services/github/quota.ts`, `server/servi
 
 ### Task 4: Reconcile (ships in 07B2, `agent/TASKS-07B2-reconcile`; see "Decisions made while building 07B2")
 
-**Files:** `server/services/github/reconcile.ts` (`fingerprintBatch`, `reconcileSweep`, `sinceSweep`),
-`server/services/scheduler/tasks/github-reconcile.ts`, a read-on-open hook in the task GET route; tests
-`tests/github-reconcile.test.ts`, `tests/integration/github-reconcile.test.ts`.
+**Files (as built):** `server/services/github/reconcile.ts` (`reconcileSweep`, `nodeFingerprint`,
+`appliedFingerprint`; the fingerprint, since and installation-listing passes inside), `server/services/github/graphql.ts`,
+`server/services/scheduler/tasks/github-reconcile.ts`, the read-on-open hook in the task GET route
+(`requestFreshRead`); tests `tests/integration/github-reconcile.test.ts`.
 
 - [ ] Tests: unchanged fingerprints cause no full read and no write; a missed `edited` is applied; a missed `opened`
       assigned to a member is imported by the since sweep; batches of 25 and one failing alias only affect its issue;

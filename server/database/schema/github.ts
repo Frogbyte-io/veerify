@@ -141,6 +141,12 @@ export const githubRepoConnection = pgTable(
      * the value it saw before asking GitHub, so a late "public" never undoes a newer "private".
      */
     visibilityRevision: integer('visibility_revision').notNull().default(0),
+    /**
+     * The reconcile's "since" checkpoint (Stage 07B2): the newest `updated_at` (GitHub's own clock) up to which every open
+     * issue of the repository was run through the import rule for this connection. The next sweep lists from it
+     * (inclusive), page by page with the newest `updated_at` seen as the next `since`, so nothing slips behind it.
+     */
+    sinceSweptAt: timestamp('since_swept_at'),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')

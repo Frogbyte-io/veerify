@@ -1338,6 +1338,7 @@ describe('GitHub inbound sync (real Postgres)', () => {
     it('a transfer racing a repository move and a settings write completes all three', async () => {
       const destinationRepo = { id: base + 23, full_name: 'acme/dest-race', visibility: 'public' }
       const destinationId = randomUUID()
+      // Stranded under the second installation (it lost the repository): the `added` through ours adopts it (S23).
       await db.insert(githubRepoConnection).values({
         id: destinationId,
         projectId: fx.proj.id,
@@ -1346,6 +1347,7 @@ describe('GitHub inbound sync (real Postgres)', () => {
         repoFullName: destinationRepo.full_name,
         autoImport: true,
         repoVisibility: 'public',
+        accessLostAt: new Date(),
       })
       const issue = newIssue({ assignees: [member] })
       await issuesEvent('opened', issue)
@@ -1366,7 +1368,19 @@ describe('GitHub inbound sync (real Postgres)', () => {
         }),
       ])
       expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
-      expect(await linkOf(moved)).toMatchObject({ repoId: destinationRepo.id })
+      // The move adopted the stranded connection, whichever ran first.
+      const [adopted] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, destinationId))
+      expect(adopted).toMatchObject({ installationRowId: rows.mine, accessLostAt: null, labelFilter: 'race' })
+      // The transfer either followed the issue (the move came first) or broke the link (it came after): one task.
+      const followed = await linkOf(moved)
+      const original = await linkOf(issue)
+      if (followed) expect(followed).toMatchObject({ repoId: destinationRepo.id, state: 'linked' })
+      else expect(original).toMatchObject({ state: 'broken', brokenReason: 'transferred' })
+      const links = await db
+        .select()
+        .from(taskGithubIssue)
+        .where(inArray(taskGithubIssue.issueNodeId, [issue.node_id, moved.node_id]))
+      expect(links).toHaveLength(1)
     })
 
     it('a transfer to another installation’s repository does not deadlock with a settings change there', async () => {

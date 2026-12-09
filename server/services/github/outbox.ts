@@ -124,6 +124,29 @@ export async function enqueueCommentSync(
   return true
 }
 
+/** How long a task page's look at its issue counts as fresh. */
+export const FRESH_READ_MS = 60_000
+
+/**
+ * A task page opened (Stage 07B2): its issue is read right away unless it was synced in the last minute. Several
+ * viewers fold into one pending read. Returns whether a read was queued (the caller kicks the worker).
+ */
+export async function requestFreshRead(taskId: string, now = new Date()): Promise<boolean> {
+  const [link] = await db
+    .select({ state: taskGithubIssue.state, syncedAt: taskGithubIssue.syncedAt })
+    .from(taskGithubIssue)
+    .where(eq(taskGithubIssue.taskId, taskId))
+  if (!link || link.state !== 'linked') return false
+  if (link.syncedAt && link.syncedAt.getTime() > now.getTime() - FRESH_READ_MS) return false
+  // Only when no read is queued: one pending, running or backing off after a failure is left exactly as it is.
+  const inserted = await db
+    .insert(githubSyncOp)
+    .values({ id: randomUUID(), kind: 'issue_read', taskId, notBefore: now })
+    .onConflictDoNothing()
+    .returning({ id: githubSyncOp.id })
+  return inserted.length > 0
+}
+
 /**
  * A comment's GitHub copy is to be deleted (the comment became internal or was deleted), recorded with that change: the
  * copy's delete delivery then only completes it, and the worker deletes it on GitHub (a copy still being posted is
@@ -305,4 +328,43 @@ export async function deferOp(op: SyncOpRow, at: Date, reason: string | null = n
       updatedAt: new Date(),
     })
     .where(mine(op))
+}
+
+/**
+ * Access restored (a repository added back or moved here, an unsuspended installation): its linked issues are read
+ * again right away, so both sides merge through the snapshot.
+ */
+export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?: number[]) {
+  if (repoIds && !repoIds.length) return
+  const linked = and(
+    eq(taskGithubIssue.installationRowId, installationRowId),
+    eq(taskGithubIssue.state, 'linked'),
+    ...(repoIds ? [inArray(taskGithubIssue.repoId, repoIds)] : [])
+  )
+  // One set-based statement for every link (the caller holds the installation and repository locks): both reads per
+  // link, folded into pending ones like `enqueueSyncOp`.
+  const queued = await tx.execute(sql`
+    insert into github_sync_op (id, kind, task_id, not_before, created_at, updated_at)
+    select gen_random_uuid()::text, reads.kind, ${taskGithubIssue.taskId}, now(), now(), now()
+    from ${taskGithubIssue} cross join (values ('issue_read'), ('comments_read')) as reads(kind)
+    where ${linked}
+    on conflict (kind, coalesce(task_id, ''), coalesce(feedback_id, ''), coalesce(task_comment_id, ''),
+      coalesce(connection_id, ''))
+    do update set
+      revision = github_sync_op.revision + 1,
+      not_before = case when github_sync_op.last_status in (403, 429)
+        then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
+      updated_at = now()
+  `)
+  if (queued.rowCount) {
+    await tx
+      .update(taskGithubIssue)
+      .set({ nextReadAt: null })
+      .where(
+        and(
+          eq(taskGithubIssue.installationRowId, installationRowId),
+          ...(repoIds ? [inArray(taskGithubIssue.repoId, repoIds)] : [])
+        )
+      )
+  }
 }

@@ -901,6 +901,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-github-reconcile": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Reconcile tasks with their GitHub issues (missed webhooks)",
+      "operationId": "cronTasksGithubReconcile",
+      "responses": {
+        "200": {
+          "description": "Reconcile pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/tasks-github-sync": {
     "get": {
       "tags": [

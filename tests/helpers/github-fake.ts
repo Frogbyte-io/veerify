@@ -87,7 +87,12 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   /** Comment ids left out of comment listings (as if a concurrent delete shifted them out of a page). */
   const hiddenFromListing = new Set<number>()
   /** GitHub drops labels and assignees of issues created by people without push access. */
-  const options2 = { dropForUsers: false }
+  const options2 = {
+    dropForUsers: false,
+    omitRepositoryList: false,
+    /** The issue listing's `since` leaves the second asked for out (`>` instead of `>=`). */
+    exclusiveSince: false,
+  }
 
   const tick = () => new Date((clock += 1000)).toISOString()
 
@@ -193,6 +198,50 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         expires_at: new Date(Date.now() + 3_600_000).toISOString(),
       })
     }
+    if (method === 'POST' && path === '/graphql') {
+      // The reconcile's fingerprint query: `nodes(ids:)` of issues.
+      const ids: string[] = call.body?.variables?.ids ?? []
+      const nodes = ids.map((id) => {
+        for (const repo of repos.values()) {
+          for (const issue of repo.issues.values()) {
+            if (issue.node_id !== id) continue
+            const comments = [...repo.comments.values()]
+              .filter((comment) => comment.issueNumber === issue.number)
+              .sort((a, b) => a.id - b.id)
+            const last = comments[comments.length - 1]
+            return {
+              id,
+              state: issue.state.toUpperCase(),
+              updatedAt: issue.updated_at,
+              assignees: { nodes: issue.assignees.map((item) => ({ databaseId: item.id })) },
+              labels: { nodes: issue.labels.map((label) => ({ name: label.name })) },
+              comments: {
+                totalCount: comments.length,
+                nodes: last ? [{ updatedAt: last.updated_at, lastEditedAt: null }] : [],
+              },
+            }
+          }
+        }
+        return null
+      })
+      return json(200, { data: { nodes } })
+    }
+    if (method === 'GET' && path === '/installation/repositories') {
+      const page = Number(call.query.get('page') || 1)
+      const perPage = Number(call.query.get('per_page') || 30)
+      if (options2.omitRepositoryList) return json(200, { total_count: repos.size })
+      return json(200, {
+        total_count: repos.size,
+        repositories: [...repos.values()]
+          .map((repo) => ({
+            id: repo.id,
+            full_name: repo.full_name,
+            private: repo.visibility !== 'public',
+            visibility: repo.visibility,
+          }))
+          .slice((page - 1) * perPage, page * perPage),
+      })
+    }
     const byId = /^\/repositories\/(\d+)$/.exec(path)
     const underId = /^\/repositories\/(\d+)(\/.*)$/.exec(path)
     if (method === 'GET' && byId) {
@@ -243,9 +292,15 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       const page = Number(call.query.get('page') || 1)
       const perPage = Number(call.query.get('per_page') || 30)
       const list = [...repo.issues.values()]
-        .filter((issue) => Date.parse(issue.updated_at) >= since)
+        .filter((issue) =>
+          options2.exclusiveSince ? Date.parse(issue.updated_at) > since : Date.parse(issue.updated_at) >= since
+        )
         .filter((issue) => call.query.get('state') !== 'open' || issue.state === 'open')
-        .sort((a, b) => Date.parse(b[key]) - Date.parse(a[key]) || b.number - a.number)
+        .sort((a, b) =>
+          call.query.get('direction') === 'asc'
+            ? Date.parse(a[key]) - Date.parse(b[key]) || a.number - b.number
+            : Date.parse(b[key]) - Date.parse(a[key]) || b.number - a.number
+        )
         .map(issueOut)
       return get(list.slice((page - 1) * perPage, page * perPage))
     }

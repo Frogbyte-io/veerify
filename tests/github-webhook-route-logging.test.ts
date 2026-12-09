@@ -68,5 +68,6 @@ describe('GitHub webhook route logging', () => {
       ],
     ])
     expect(JSON.stringify(state.logged)).not.toMatch(/Secret roadmap|Private issue body|duplicate key/)
-  })
+    // Importing the route loads the whole GitHub sync module graph, which can take over 5 s in a busy parallel run.
+  }, 20_000)
 })

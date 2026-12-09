@@ -40,7 +40,7 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 06C   | GitHub App: login on the App, encrypted tokens, Connected accounts                             | 06B        | [stage-06-github-app.md](stage-06-github-app.md)   | PR #150                   |
 | 07A   | GitHub sync: inbound issue and comment webhooks → tasks, snapshot, badges                      | 02, 06C    | [stage-07-github-sync.md](stage-07-github-sync.md) | Active                    |
 | 07B   | GitHub sync: outbox worker, outbound pushes, create issue, conflicts and resolve dialog        | 07A        | [stage-07-github-sync.md](stage-07-github-sync.md) | Active                    |
-| 07B2  | GitHub sync: reconcile job and since sweep, installation lifecycle hardening                   | 07B        | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned                   |
+| 07B2  | GitHub sync: reconcile job and since sweep, installation lifecycle hardening                   | 07B        | [stage-07-github-sync.md](stage-07-github-sync.md) | Active                    |
 | 07C   | GitHub sync: import picker, feedback → task + issue or issue only on the App, legacy migration | 07B2       | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned                   |
 | 07D   | GitHub sync: remove the old feedback GitHub integration and `GITHUB_CLIENT_*`                  | 07C        | [stage-07-github-sync.md](stage-07-github-sync.md) | Planned (after migration) |
 

@@ -195,6 +195,15 @@ change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`
 - **Conflicts** (a field changed on both sides) notify the task's assignees ("GitHub sync" notification setting) and
   are resolved on the task page: keep Veerify's value, take GitHub's, or write a new title or description.
 
+## Reconcile (missed webhooks)
+
+`tasks:github-reconcile` (every 10 minutes, or `GET /api/cron/tasks-github-reconcile`; `server/services/github/reconcile.ts`)
+catches what webhooks missed, cheaply: per installation it fingerprints up to 2,000 eligible linked issues due a look
+(GraphQL, 25 per request; open issues every sweep, the longest waiting first) and reads only the ones that changed; lists recently updated open issues of auto-import repositories, so an
+issue whose `opened` or `assigned` delivery was lost is still imported; and applies renames, restored or lost access and
+repositories moved between installations of the workspace from the installation's repository list. Opening a task also
+reads its issue (at most once a minute). Below 10% of an installation's rate limit it waits for the reset.
+
 ## Local development
 
 Register a separate dev App with `http://localhost:3000/...` callback and setup URLs, and forward webhooks to your

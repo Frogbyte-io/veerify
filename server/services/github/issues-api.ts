@@ -211,3 +211,43 @@ export async function listIssuesCreatedSince(ctx: CallContext, repoId: number, s
   }
   return { issues, complete: false }
 }
+
+export const ISSUE_PAGE_SIZE = 100
+
+/**
+ * One page of the repository's open issues updated since `since`, oldest first (pull requests are in the list too).
+ * The "since" sweep pages by keyset: the next request asks from the newest `updated_at` seen (minus a second, as GitHub
+ * may leave the exact second out), so an issue edited meanwhile only moves later and nothing slips behind; `page` is
+ * used only within a single timestamp that fills a whole page.
+ */
+export async function listOpenIssuesPage(ctx: CallContext, repoId: number, since: Date, page = 1) {
+  return (
+    (await cachedGet<GithubIssuePayload[]>(ctx, `${repoPath(repoId)}/issues`, {
+      state: 'open',
+      since: since.toISOString(),
+      sort: 'updated',
+      direction: 'asc',
+      per_page: ISSUE_PAGE_SIZE,
+      page,
+    })) ?? []
+  )
+}
+
+/** The repositories the installation token can reach (`GET /installation/repositories`); `complete` when all pages fit. */
+export async function listInstallationRepositories(ctx: CallContext, maxPages = 1_000) {
+  const repositories: { id: number; full_name: string; private?: boolean; visibility?: string }[] = []
+  for (let page = 1; page <= maxPages; page++) {
+    const data = await cachedGet<{ repositories?: typeof repositories }>(ctx, '/installation/repositories', {
+      per_page: 100,
+      page,
+    })
+    // An answer without the list is not "no repositories": it makes the listing incomplete, so nothing is marked lost.
+    if (!Array.isArray(data?.repositories)) return { repositories, complete: false }
+    const batch = data.repositories.filter(
+      (repo) => Number.isSafeInteger(repo?.id) && typeof repo?.full_name === 'string'
+    )
+    repositories.push(...batch)
+    if (data.repositories.length < 100) return { repositories, complete: true }
+  }
+  return { repositories, complete: false }
+}
