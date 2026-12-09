@@ -22,6 +22,7 @@
             :select-mode="selectMode"
             :selected="selectedIds.includes(task.id)"
             :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
+            :show-labels="showLabels"
             @toggle-done="$emit('toggle-done', $event)"
             @done="$emit('done', $event)"
             @select="$emit('select', $event)"
@@ -53,6 +54,8 @@ export default {
     quickDone: { type: Boolean, default: false },
     selectMode: { type: Boolean, default: false },
     selectedIds: { type: Array, default: () => [] },
+    // Each row's label chips (the project list grouped by label).
+    showLabels: { type: Boolean, default: false },
   },
   emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
   methods: {

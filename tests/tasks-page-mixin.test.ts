@@ -66,3 +66,29 @@ describe('switchToAllProjects', () => {
     expect(dispatchEvent).not.toHaveBeenCalled()
   })
 })
+
+describe('labels', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('a label list read started before a picker create never drops the new label', async () => {
+    const stale = { data: [{ id: 'a', name: 'A', color: '#000000', taskCount: 0 }] }
+    const fresh = { data: [...stale.data, { id: 'b', name: 'B', color: '#ffffff', taskCount: 0 }] }
+    let releaseStale!: (value: unknown) => void
+    const responses = [new Promise((resolve) => (releaseStale = resolve)), Promise.resolve(fresh)]
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(() => responses.shift())
+    )
+    const self: Record<string, any> = { project: { id: 'p1' }, isPersonal: false, labels: [], labelsRequest: 0 }
+    self.tasksApi = (path = '') => `/api/tasks/projects/p1${path}`
+    self.loadLabels = () => methods.loadLabels.call(self)
+
+    const before = self.loadLabels()
+    methods.onLabelCreated.call(self, { id: 'b', name: 'B', color: '#ffffff' })
+    expect(self.labels.map((l: { id: string }) => l.id)).toEqual(['b'])
+    releaseStale(stale)
+    await before
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(self.labels.map((l: { id: string }) => l.id)).toEqual(['a', 'b'])
+  })
+})

@@ -58,6 +58,9 @@ export default {
       isHydrated: false,
     }
   },
+  created() {
+    useHead({ title: 'Reset password' })
+  },
   mounted() {
     this.isHydrated = true
   },

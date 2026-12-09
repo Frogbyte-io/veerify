@@ -64,6 +64,17 @@
           >{{ task.title }}</NuxtLink
         >
       </h4>
+      <div v-if="task.labels?.length" class="flex flex-wrap items-center gap-1" data-testid="task-card-labels">
+        <TaskLabelChip v-for="label in shownLabels" :key="label.id" :label="label" />
+        <span
+          v-if="hiddenLabels.length"
+          class="text-xs text-muted-foreground"
+          :title="hiddenLabels.map((label) => label.name).join(', ')"
+          data-testid="task-card-labels-more"
+          >+{{ hiddenLabels.length }}</span
+        >
+      </div>
+      <TaskGithubBadges v-if="task.github" :github="task.github" />
       <div v-if="task.epic || task.assignees.length || task.dueDate" class="flex items-center justify-between gap-2">
         <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
         <span
@@ -82,6 +93,8 @@
 <script>
 import { LONG_PRESS_MS, longPressMoved, TASK_CARD_CHOSEN_CLASS, TASK_DRAG_START } from '~/lib/task-gestures'
 import { describeRecurrence, parseRecurrence } from '~/lib/task-recurrence'
+
+const CARD_LABELS = 3
 
 /** A task on the board, in the feedback kanban's card style. */
 export default {
@@ -196,6 +209,13 @@ export default {
     },
   },
   computed: {
+    /** Up to three chips, then `+N`. */
+    shownLabels() {
+      return (this.task.labels || []).slice(0, CARD_LABELS)
+    },
+    hiddenLabels() {
+      return (this.task.labels || []).slice(CARD_LABELS)
+    },
     repeatLabel() {
       return describeRecurrence(parseRecurrence(this.task.recurrence), { dated: Boolean(this.task.dueDate) })
     },

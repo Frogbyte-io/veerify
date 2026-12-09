@@ -141,7 +141,68 @@ Repositories removed from the app's access on GitHub show "Access lost" and rout
 
 `POST /api/github/app/webhook` checks `X-Hub-Signature-256` on the raw body (HMAC-SHA256, constant-time) before
 parsing, and applies each `X-GitHub-Delivery` once (`github_webhook_delivery`); a failed delivery can be redelivered
-from the App's **Advanced** tab. Issue and comment events are acknowledged with 202 until Stage 07 handles them.
+from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliveries are kept 7 days
+(`tasks:github-deliveries-prune`, daily; GitHub redelivers for 3).
+
+## Issue sync (GitHub → Veerify)
+
+`issues` and `issue_comment` deliveries sync into tasks (`server/services/github/sync-inbound.ts`):
+
+- **Import.** Repositories connect with automatic import off; a project admin turns it on per repository in Tasks
+  settings → GitHub repositories (connections made before automatic import existed have no answer and count as off). An
+  open issue that routes to a project with automatic import and is assigned to someone who can open that project becomes
+  a Backlog task with its title, body, `type:*` / `priority:*` labels and those assignees. An issue assigned or labeled
+  later is imported then. One task per issue, always.
+- **Updates.** Title, body, open / closed (closed → Done, reopened → Todo), type, priority and assignees follow
+  GitHub, merged against the last synced snapshot: a field changed on both sides is a conflict and neither side is
+  overwritten. Comments sync both ways; GitHub comments arrive as public task comments, never internal ones. An issue
+  closed on GitHub completes the feedback linked to its task (`closed` for "not planned").
+- **Deleted and transferred issues** keep their task with a broken-link badge, unless the issue moved to another
+  repository connected to the same project, which the task follows.
+- **Private and internal repositories.** Synced issue titles, bodies and comments are visible to everyone who can open
+  the project. For anything but a public repository a project admin must confirm that when connecting it (or later,
+  from the banner in Tasks settings); until then nothing of it is imported or synced. Connections made before this
+  have an unknown visibility and need the same confirmation. A repository made private stops syncing until confirmed.
+  Webhooks only ever make a stored visibility more restrictive; a repository becomes public again in Veerify only from
+  GitHub itself (the repository picker, or a read of the repository) or an admin's confirmation.
+- **Paused.** A task syncs only while its project has Tasks on and the repository connected with access; otherwise it
+  shows "Not syncing" and deliveries are ignored. Disconnecting never changes anything on GitHub.
+- GitHub users are matched to Veerify users by their GitHub account (Settings → Security or GitHub sign-in).
+
+## Issue sync (Veerify → GitHub)
+
+Task and comment changes on a linked task go to its issue through an outbox (`github_sync_op`, written with the
+change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`):
+
+- **Worker.** Runs right after a change commits (in-process) and every minute (`tasks:github-sync`, or
+  `GET /api/cron/tasks-github-sync`). Ops are claimed with `for update skip locked`, so several instances never send
+  one twice; a burst of edits is one op, and title / description edits wait 3 seconds. Each push reads the issue
+  first, applies GitHub's changes to the task, and writes only what is left (labels and assignees are added and
+  removed one by one, never replaced; GitHub-only assignees and other labels stay).
+- **Which token.** A change goes out with the GitHub token of the person who made it (a comment: its author) when they
+  signed in with GitHub, else with the App's installation token; comments sent with the installation token start with
+  `**Name** (via Veerify):`. Reads, label creation and repository reads always use the installation token. User tokens
+  stay encrypted in Better Auth's account rows (older plaintext rows are encrypted at startup) and installation
+  tokens only in memory; neither is copied to logs,
+  outbox rows or responses.
+- **Failures** retry with GitHub's `Retry-After` / rate-limit reset, else 60 s doubling to 15 minutes, and are never
+  dropped; the task shows "Sync pending" with the reason. A change GitHub refuses (422, or a title over 256
+  characters) is not retried and shows until the field changes. Below 10% of an installation's rate limit, background
+  reads wait for the reset; pushes still go.
+- **Create GitHub issue** on a task (task page, or "Also create GitHub issue" in quick-create) creates and links an
+  issue in one of the project's connected repositories. Deleting a linked task closes its issue (not planned).
+  Internal comments never leave; making a synced comment internal deletes it on GitHub.
+- **Conflicts** (a field changed on both sides) notify the task's assignees ("GitHub sync" notification setting) and
+  are resolved on the task page: keep Veerify's value, take GitHub's, or write a new title or description.
+
+## Reconcile (missed webhooks)
+
+`tasks:github-reconcile` (every 10 minutes, or `GET /api/cron/tasks-github-reconcile`; `server/services/github/reconcile.ts`)
+catches what webhooks missed, cheaply: per installation it fingerprints up to 2,000 eligible linked issues due a look
+(GraphQL, 25 per request; open issues every sweep, the longest waiting first) and reads only the ones that changed; lists recently updated open issues of auto-import repositories, so an
+issue whose `opened` or `assigned` delivery was lost is still imported; and applies renames, restored or lost access and
+repositories moved between installations of the workspace from the installation's repository list. Opening a task also
+reads its issue (at most once a minute). Below 10% of an installation's rate limit it waits for the reset.
 
 ## Local development
 

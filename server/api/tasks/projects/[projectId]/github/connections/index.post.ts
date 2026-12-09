@@ -7,7 +7,11 @@
  *     description: >
  *       Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on
  *       GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a
- *       repository becomes its default project. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
+ *       repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this
+ *       project and assigned to someone who can open it become tasks by themselves. A private or internal repository
+ *       syncs only with `confirmPrivate: true`, the admin's confirmation that its issue titles, bodies and comments
+ *       become visible to everyone who can open the project; without it the repository connects but nothing of it
+ *       syncs until confirmed (PATCH). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
  *       key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: connectTaskGithubRepository
  *     security:
@@ -24,9 +28,11 @@
  *         application/json:
  *           schema:
  *             type: object
- *             required: [repoId]
+ *             required: [repoId, autoImport]
  *             properties:
  *               repoId: { type: integer }
+ *               autoImport: { type: boolean, description: Import routed issues assigned to project members automatically }
+ *               confirmPrivate: { type: boolean, description: "Share a private or internal repository's issues with everyone who can open the project" }
  *     responses:
  *       201: { description: The connection }
  *       400: { description: Validation failed }
@@ -44,13 +50,24 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 import { validateBody } from '~/server/utils/validation'
 
-const bodySchema = z.object({ repoId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) })
+const bodySchema = z.object({
+  repoId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  // Asked explicitly when connecting: no default.
+  autoImport: z.boolean({ error: 'Choose whether issues are imported automatically' }),
+  confirmPrivate: z.boolean().optional(),
+})
 
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireTasksAccess(event, { admin: true })
-  const { repoId } = await validateBody(event, bodySchema)
+  const { repoId, autoImport, confirmPrivate } = await validateBody(event, bodySchema)
   const config = requireGithubApp()
-  const connection = await connectRepository(config, { project, userId: session.user.id, repoId })
+  const connection = await connectRepository(config, {
+    project,
+    userId: session.user.id,
+    repoId,
+    autoImport,
+    confirmPrivate,
+  })
   setResponseStatus(event, 201)
   return createSuccessResponse(connection)
 })

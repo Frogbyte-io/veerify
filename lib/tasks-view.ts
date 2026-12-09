@@ -26,6 +26,10 @@ export type TaskFilters = {
   epic: string
   /** '' (any) or a due bucket (`lib/task-due.ts`) */
   due: DueFilter | ''
+  /** '' (any), 'none' (no labels) or sorted, comma-separated label ids (any of them) */
+  labels: string
+  /** The list layout's grouping; the board and timeline ignore it. */
+  group: 'none' | 'label'
   /** Timeline scale and lanes. */
   scale: 'week' | 'month'
   lanes: 'epic' | 'assignee'
@@ -48,8 +52,31 @@ export function taskListParams(filters: TaskFilters, today?: string): Record<str
   if (filters.priority) params.priority = filters.priority
   if (filters.epic) params.epic = filters.epic
   Object.assign(params, dueParams(filters.due, today))
+  if (filters.labels) params.labels = filters.labels
   if (filters.layout !== 'list') params.board = '1'
   return params
+}
+
+/**
+ * The list grouped by label: one group per label some task carries, by name, then "No label" last. A task with
+ * several labels is listed under each of them; tasks keep their order within a group.
+ */
+export function groupTasksByLabel<T extends { labels?: { id: string; name: string; color: string }[] }>(
+  tasks: T[]
+): { id: string; label: string; color: string | null; tasks: T[] }[] {
+  const byId = new Map<string, { id: string; label: string; color: string | null; tasks: T[] }>()
+  const unlabelled: T[] = []
+  for (const task of tasks) {
+    if (!task.labels?.length) unlabelled.push(task)
+    for (const label of task.labels ?? []) {
+      const group = byId.get(label.id) ?? { id: label.id, label: label.name, color: label.color, tasks: [] }
+      group.tasks.push(task)
+      byId.set(label.id, group)
+    }
+  }
+  const groups = [...byId.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
+  if (unlabelled.length) groups.push({ id: 'none', label: 'No label', color: null, tasks: unlabelled })
+  return groups
 }
 
 export function groupBoardColumns<T extends { status: TaskStatus; position: number; number?: number }>(

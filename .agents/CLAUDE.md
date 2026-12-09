@@ -269,8 +269,15 @@ creation from feedback onto the App.
 - `/api/github/app/webhook` verifies `X-Hub-Signature-256` on the raw body before parsing and applies each
   `X-GitHub-Delivery` once (`github_webhook_delivery`, written in the same transaction as the effect).
 - Repository connections (`repos.ts`, `github_repo_connection`): connect only repositories an installation of the
-  project's own workspace lists on GitHub; every write locks the `github_installation` row first and re-checks the
+  project's own workspace lists on GitHub; every write takes the repository lock (below), then locks the `github_installation` row and re-checks the
   project admin in the transaction. One default project per repository. Issue routing: `routing.ts`.
+- Issue sync (Stage 07, `sync-inbound.ts`): `issues` / `issue_comment` deliveries import and update tasks inside the
+  delivery's transaction and never call GitHub (reads are queued in `github_sync_op`). One task per issue
+  (`task_github_issue` unique constraints). Per issue, `lockGithubIssues` (`issue-lock.ts`) before the task space
+  lock; changes merge against the link's snapshot (`merge.ts`, mapping in `mapping.ts`); notifications and realtime
+  run after commit. A task's GitHub state on the task DTO: `task-state.ts`.
+- Any code that reads and then writes a repository's connections, visibility or issue links takes
+  `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 
 ### Status monitors
 

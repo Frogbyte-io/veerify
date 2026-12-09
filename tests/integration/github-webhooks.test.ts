@@ -246,12 +246,17 @@ describe('GitHub App webhook deliveries (real Postgres)', () => {
     expect(row.accountId).toBe(String(githubUserId))
   })
 
-  it('acknowledges issue events without storing them', async () => {
+  it('records issue events once (Stage 07 applies them), and ignores events it does not handle', async () => {
     const id = randomUUID()
-    await expect(deliver('issues', { action: 'opened', installation: { id: linked } }, id)).resolves.toBe('ignored')
-    expect(await db.select().from(githubWebhookDelivery).where(eq(githubWebhookDelivery.deliveryId, id))).toHaveLength(
-      0
+    await expect(deliver('issues', { action: 'opened', installation: { id: linked } }, id)).resolves.toBe('processed')
+    await expect(deliver('issues', { action: 'opened', installation: { id: linked } }, id)).resolves.toBe('duplicate')
+    const other = randomUUID()
+    await expect(deliver('pull_request', { action: 'opened', installation: { id: linked } }, other)).resolves.toBe(
+      'ignored'
     )
+    expect(
+      await db.select().from(githubWebhookDelivery).where(eq(githubWebhookDelivery.deliveryId, other))
+    ).toHaveLength(0)
   })
 
   it('removes the installation when it is uninstalled on GitHub', async () => {

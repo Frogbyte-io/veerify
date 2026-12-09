@@ -2,6 +2,7 @@ import { TASK_STATUS_LABELS } from '~/lib/tasks'
 import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { projectChannel, publishRealtime, userChannel } from '~/server/services/realtime'
 import { followersToNotify, mayNotifyAboutTask } from '~/server/services/tasks/followers'
@@ -33,7 +34,7 @@ export async function notifyTaskAssigned(params: {
     } catch (error) {
       logger.error('Failed to notify task assignee', {
         userId,
-        error: error instanceof Error ? error.message : String(error),
+        ...safeErrorFields(error),
       })
     }
   }
@@ -69,7 +70,7 @@ export async function notifyTaskMentioned(params: {
   } catch (error) {
     logger.error('Failed to check access of mentioned users', {
       projectId,
-      error: error instanceof Error ? error.message : String(error),
+      ...safeErrorFields(error),
     })
     return
   }
@@ -87,7 +88,7 @@ export async function notifyTaskMentioned(params: {
     } catch (error) {
       logger.error('Failed to notify mentioned user', {
         userId,
-        error: error instanceof Error ? error.message : String(error),
+        ...safeErrorFields(error),
       })
     }
   }
@@ -138,14 +139,14 @@ export async function notifyTaskFollowers(params: {
       } catch (error) {
         logger.error('Failed to notify task follower', {
           userId,
-          error: error instanceof Error ? error.message : String(error),
+          ...safeErrorFields(error),
         })
       }
     }
   } catch (error) {
     logger.error('Failed to notify task followers', {
       taskId: task.id,
-      error: error instanceof Error ? error.message : String(error),
+      ...safeErrorFields(error),
     })
   }
 }

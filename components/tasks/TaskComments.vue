@@ -57,9 +57,19 @@
             <Switch v-model="editing.internal" />
             Internal
           </label>
-          <Button size="sm" :disabled="saving || !editing.body.trim()" @click="saveEdit">Save</Button>
+          <Button
+            size="sm"
+            :disabled="saving || !editing.body.trim()"
+            data-testid="task-comment-save"
+            @click="saveEdit"
+          >
+            {{ confirmInternal ? 'Make internal' : 'Save' }}
+          </Button>
           <Button size="sm" variant="ghost" @click="editing = null">Cancel</Button>
         </div>
+        <p v-if="confirmInternal" class="text-xs text-destructive" data-testid="task-comment-internal-warning">
+          This comment is on {{ githubIssue }}. Making it internal deletes it there.
+        </p>
       </div>
       <TaskMentionText v-else :text="comment.body" :members="members" />
     </article>
@@ -101,6 +111,8 @@ export default {
     /** Set on a personal task: the owner. Other people's comments (from its project days) are marked. */
     personalOwnerId: { type: String, default: '' },
     mentionNote: { type: String, default: '' },
+    /** The linked GitHub issue (`acme/web#12`) whose comments mirror the public ones (07B), or empty. */
+    githubIssue: { type: String, default: '' },
   },
   data() {
     return {
@@ -113,11 +125,16 @@ export default {
       internal: false,
       posting: false,
       editing: null,
+      // A public comment of a task with a GitHub issue is being made internal: the next Save confirms it.
+      confirmInternal: false,
       saving: false,
       deleting: [],
     }
   },
   watch: {
+    'editing.internal'(value) {
+      if (!value) this.confirmInternal = false
+    },
     api() {
       this.comments = []
       this.error = null
@@ -180,10 +197,17 @@ export default {
       await this.load()
     },
     startEdit(comment) {
-      this.editing = { id: comment.id, body: comment.body, internal: comment.internal }
+      this.editing = { id: comment.id, body: comment.body, internal: comment.internal, wasInternal: comment.internal }
+      this.confirmInternal = false
     },
     async saveEdit() {
-      const { id, body, internal } = this.editing
+      const { id, body, internal, wasInternal } = this.editing
+      // Hiding a comment GitHub shows deletes it there: say so once before saving.
+      if (this.githubIssue && internal && !wasInternal && !this.confirmInternal) {
+        this.confirmInternal = true
+        return
+      }
+      this.confirmInternal = false
       this.saving = true
       try {
         await $fetch(`${this.api}/comments/${id}`, { method: 'PATCH', body: { body, internal } })

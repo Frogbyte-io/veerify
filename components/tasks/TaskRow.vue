@@ -81,11 +81,22 @@
             class="max-w-[45%] shrink-0 truncate rounded-full border px-2 py-px text-[11px] leading-4 text-muted-foreground"
             >{{ secondary }}</span
           >
+          <TaskLabelChip
+            v-for="label in phoneLabels"
+            :key="label.id"
+            :label="label"
+            class="max-w-[30%] shrink-0"
+            data-testid="task-row-label"
+          />
+          <span v-if="moreLabels" class="shrink-0 text-[11px] text-muted-foreground">+{{ moreLabels }}</span>
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" class="shrink-0" />
           <TaskDueDate :date="task.dueDate" :status="task.status" class="shrink-0" />
           <TaskAssignees v-if="task.assignees?.length" :assignees="task.assignees" class="ml-auto shrink-0" />
         </div>
       </div>
+      <span v-if="showLabels && task.labels?.length" class="hidden shrink-0 flex-wrap gap-1 sm:flex">
+        <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
+      </span>
       <span v-if="secondary" class="hidden shrink-0 whitespace-nowrap text-muted-foreground sm:inline">
         {{ secondary }}
       </span>
@@ -136,6 +147,8 @@ export default {
     /** Shown on wider screens: the project or the status. */
     secondary: { type: String, default: '' },
     testid: { type: String, default: '' },
+    /** Label chips on wider screens too (phones always show up to two on the meta line). */
+    showLabels: { type: Boolean, default: false },
     linkTestid: { type: String, default: '' },
   },
   emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
@@ -154,9 +167,19 @@ export default {
     age() {
       return shortAge(this.task.updatedAt)
     },
+    phoneLabels() {
+      return (this.task.labels || []).slice(0, 2)
+    },
+    moreLabels() {
+      return Math.max(0, (this.task.labels || []).length - 2)
+    },
     hasMeta() {
       return Boolean(
-        this.secondary || this.task.priority !== 'none' || this.task.dueDate || this.task.assignees?.length
+        this.secondary ||
+        this.task.labels?.length ||
+        this.task.priority !== 'none' ||
+        this.task.dueDate ||
+        this.task.assignees?.length
       )
     },
   },

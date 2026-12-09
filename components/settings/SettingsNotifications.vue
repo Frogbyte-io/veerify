@@ -123,6 +123,17 @@
             @update:model-value="updatePreference('taskDueReminders', $event)"
           />
         </SettingsRow>
+        <SettingsRow
+          label="GitHub sync"
+          description="GitHub issues imported as tasks for you, and conflicts between your tasks and their issues"
+        >
+          <Switch
+            :model-value="preferences.githubSync"
+            aria-label="GitHub sync notifications"
+            data-testid="pref-github-sync"
+            @update:model-value="updatePreference('githubSync', $event)"
+          />
+        </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Marketing</p>
         <SettingsRow label="Marketing digest" description="Daily email with new mentions of your products">
           <Switch
@@ -159,6 +170,7 @@ export default {
         taskMentions: true,
         taskFollowing: true,
         taskDueReminders: true,
+        githubSync: true,
         taskReminderHour: 9,
         taskReminderTimeZone: null,
         marketingDigest: true,

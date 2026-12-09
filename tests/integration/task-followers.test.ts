@@ -37,7 +37,7 @@ describe('following tasks (real Postgres)', () => {
     expect(ids(await getTaskFollowState(created.id, f.ownerId))).toEqual([f.ownerId])
 
     const updated = await updateTask(f.proj.id, created.id, f.ownerId, { assigneeIds: [f.memberId] })
-    expect(updated.changed).toEqual({ status: false, assignees: true })
+    expect(updated.changed).toEqual({ status: false, assignees: true, labels: false })
     await updateTask(f.proj.id, created.id, f.ownerId, { assigneeIds: [] })
     expect((await getTaskFollowState(created.id, f.memberId)).following).toBe(true)
 

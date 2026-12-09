@@ -1538,6 +1538,9 @@ export default {
     },
   },
 
+  created() {
+    useHead({ title: 'Inbox settings' })
+  },
   async mounted() {
     await this.initPage()
     if (import.meta.client) {
