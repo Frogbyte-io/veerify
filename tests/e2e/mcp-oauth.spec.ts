@@ -102,11 +102,19 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
     expect(url.searchParams.get('iss')).toBe(new URL(baseURL!).origin)
     await route.fulfill({ status: 200, contentType: 'text/plain', body: 'connected' })
   })
-  await page.goto(provider.authorizationUrl!.toString())
+  const consentResponse = await page.goto(provider.authorizationUrl!.toString())
+  // The authorize redirect lands on the consent page, which must never be framed.
+  expect(consentResponse?.headers()['x-frame-options']).toBe('DENY')
   await expect(page.getByTestId('oauth-consent-request')).toBeVisible()
   await expect(page.getByTestId('oauth-client-name')).toHaveText('Veerify e2e dot')
   await expect(page.getByTestId('oauth-client-unverified')).toBeVisible()
   const allow = page.getByTestId('oauth-allow')
+  // Sending Inbox replies is opt-in: unticked until the user ticks it.
+  await expect(page.getByTestId('oauth-scope-inbox:send').getByRole('checkbox')).toHaveAttribute(
+    'aria-checked',
+    'false'
+  )
+  await expect(page.getByTestId('oauth-scope-inbox:read').getByRole('checkbox')).toHaveAttribute('aria-checked', 'true')
   await expect(allow).toBeDisabled()
   await page.getByTestId('oauth-scope-agents:handoff').getByRole('checkbox').click()
   await page.locator('[data-testid^="oauth-project-"]', { hasText: 'Demo Project' }).getByRole('checkbox').click()
@@ -126,6 +134,8 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   expect(tools).toEqual(expect.arrayContaining(['list_projects', 'list_recent_feedback', 'create_task']))
   expect(tools).not.toContain('hand_off_to_agent')
   expect(tools).not.toContain('call_api')
+  expect(tools).toContain('suggest_reply')
+  expect(tools).not.toContain('send_reply')
 
   const projects = json(await client.callTool({ name: 'list_projects', arguments: {} }))
   const demo = projects.projects.find((p: { name: string }) => p.name === 'Demo Project')
@@ -171,6 +181,12 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   await expect(page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' })).toHaveCount(0)
 
   await expect(client.callTool({ name: 'list_projects', arguments: {} })).rejects.toThrow()
+
+  // Workspace settings → Agents: the connected-apps policy and the handoff webhook.
+  await page.goto('/workspace?tab=agents')
+  await expect(page.getByTestId('connected-apps-policy-send')).toBeVisible()
+  await expect(page.getByTestId('agent-handoff-form')).toBeVisible()
+  await page.screenshot({ path: `${SCREENSHOTS}/workspace-agents.png`, fullPage: true })
   await client.close().catch(() => {})
 })
 

@@ -194,8 +194,8 @@ export default {
     async load() {
       const error = this.$route.query.error
       if (typeof error === 'string') {
-        const description = this.$route.query.error_description
-        this.fatalError = ERROR_TEXT[error] || (typeof description === 'string' ? description : 'The request failed.')
+        // Only our own wording: the query is attacker-controlled, so free text from it is never shown.
+        this.fatalError = ERROR_TEXT[error] || 'The app sent a request Veerify cannot accept. Start again from the app.'
         this.isLoading = false
         return
       }

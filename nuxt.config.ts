@@ -257,6 +257,15 @@ export default defineNuxtConfig({
     '/device': {
       headers: { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" },
     },
+    // Same for the OAuth consent screen (Allow grants a connected app access).
+    '/oauth/consent': {
+      headers: {
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      },
+    },
   },
   scalar: {
     url: '/api/openapi.json',

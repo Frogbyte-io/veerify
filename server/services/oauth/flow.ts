@@ -75,6 +75,9 @@ export async function startAuthorization(params: Record<string, unknown>): Promi
     }
   }
   const state = param(params, 'state')
+  if (state && state.length > 1000) {
+    return { kind: 'error', error: 'invalid_request', description: 'state is too long' }
+  }
   const fail = (error: string, description: string): AuthorizeOutcome => ({
     kind: 'redirect',
     url: buildRedirect(redirectUri, { error, error_description: description, state }),
