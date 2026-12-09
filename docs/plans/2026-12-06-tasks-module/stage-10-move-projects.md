@@ -80,7 +80,10 @@ Nothing is created in the target (no labels, no epics). People who keep access k
 - **Repeating tasks:** a next occurrence created in the target restores mention rows only for people who can open it,
   so the move's removals stay removed. A completed occurrence that already has a successor keeps its link to it
   (`previousTaskId` across projects): the series continues in the source and the moved occurrence never spawns a
-  second one (one successor per task, ever).
+  second one (one successor per task, ever). If the source project is then deleted, the successor goes with it, and
+  completing the moved occurrence again starts the series anew in its new project: accepted, the old series is gone.
+- Task data read through a project shows only assignees of tasks still in that project, so a read that raced a move
+  never shows the new project's assignees (labels already worked this way).
 
 ### Activity, realtime, notifications
 
@@ -108,7 +111,7 @@ Nothing is created in the target (no labels, no epics). People who keep access k
   `{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees: [{ id, name }],
 droppedFollowers: [{ id, name }], keptLabels: string[], droppedLabels: string[], droppedFeedback: [{ id, title }],
 inboxUnlinked: boolean, droppedMentions: number, droppedReminders: number, planToken }`. Mentions and reminders
-  are counts (reminder owners and times are private); the token covers whose and which. Nothing is written but the target's task settings on first use. Personal tasks and `to: personal` are 400 here (their dialogs already
+  are counts (reminder owners and times are private); the token covers whose and which. Nothing is written but the target's task settings on first use, and those only for an allowed move, inside its transaction after the checks (the move does the same). Personal tasks and `to: personal` are 400 here (their dialogs already
   state the fixed rules).
 
 ### UI

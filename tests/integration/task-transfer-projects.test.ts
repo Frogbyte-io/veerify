@@ -14,6 +14,7 @@ import {
   taskKeyRedirect,
   taskLabelAssignment,
   taskMention,
+  taskProjectSettings,
   taskReminder,
 } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
@@ -24,9 +25,9 @@ import { createEpic } from '../../server/services/tasks/epics'
 import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
 import { createLabel, deleteLabel } from '../../server/services/tasks/labels'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
-import { createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
+import { createTask, getTask, taskToDto, updateTask } from '../../server/services/tasks/tasks'
 import { previewProjectMove, transferBetweenProjects, transferToPersonal } from '../../server/services/tasks/transfer'
-import { personalSpace } from '../../server/services/tasks/space'
+import { personalSpace, projectSpace } from '../../server/services/tasks/space'
 import { formatMention } from '../../lib/task-mentions'
 import { raceBehindLock, settleBlockedBehind, taskFixture } from './task-fixtures'
 
@@ -523,9 +524,8 @@ describe('moving tasks between projects (real Postgres)', () => {
       { ...a, slug: `${orgId}-a`, settings: { tasksEnabled: true } },
       { ...b, slug: `${orgId}-b`, settings: { tasksEnabled: true } },
     ])
+    // B has never used Tasks: its settings would be created by the move, only after its locks and checks.
     const t = await createTask(a, f.ownerId, { title: 'Doomed task' })
-    // B has its task settings already, so the move reaches its transaction (and its locks).
-    await createTask(b, f.ownerId, { title: 'B exists' })
     const settled = await settleBlockedBehind(
       async (tx) => {
         await tx.delete(organization).where(eq(organization.id, orgId))
@@ -536,6 +536,32 @@ describe('moving tasks between projects (real Postgres)', () => {
     expect(settled.status).toBe('rejected')
     expect([403, 404], String((settled as PromiseRejectedResult).reason)).toContain(
       (settled as PromiseRejectedResult).reason.statusCode
+    )
+  })
+
+  it('a task row read before a move shows none of the assignees it got in its new project', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Stale read' })
+    const stale = await taskRow(t.id)
+    await transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)
+    await updateTask(f.other.id, t.id, f.ownerId, { assigneeIds: [f.memberId] })
+    // What a read through the old project that loaded the row just before the move would answer.
+    expect((await taskToDto(projectSpace(f.proj.id), stale)).assignees).toEqual([])
+    expect((await getTask(f.other.id, t.id))?.assignees.map((a) => a.id)).toEqual([f.memberId])
+  })
+
+  it('a refused move creates nothing in a target that never used Tasks', async () => {
+    const fresh = { id: `task_move_proj_fresh_${randomUUID()}`, organizationId: f.orgId, name: 'Fresh' }
+    await db.insert(project).values({ ...fresh, slug: `fresh-${randomUUID()}`, settings: { tasksEnabled: true } })
+    const t = await createTask(f.proj, f.ownerId, { title: 'Not yours to move' })
+    await expect(transferBetweenProjects(f.proj.id, t.id, fresh, f.memberId)).rejects.toMatchObject(refused(403))
+    await expect(previewProjectMove(f.proj.id, t.id, fresh, f.memberId)).rejects.toMatchObject(refused(403))
+    expect(await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, fresh.id))).toEqual([])
+    // An allowed move creates them, inside the move.
+    await expect(transferBetweenProjects(f.proj.id, t.id, fresh, f.ownerId)).resolves.toMatchObject({
+      projectId: fresh.id,
+    })
+    expect(await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, fresh.id))).toHaveLength(
+      1
     )
   })
 })
