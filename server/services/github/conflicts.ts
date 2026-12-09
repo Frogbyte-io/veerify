@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -6,7 +5,6 @@ import { project } from '~/server/database/schema/feedback'
 import { taskGithubIssue } from '~/server/database/schema/github'
 import { task, type TaskConflict, type TaskRow, type TaskSyncField } from '~/server/database/schema/tasks'
 import { diffTaskActivity } from '~/lib/task-activity'
-import { mentionSegments } from '~/lib/task-mentions'
 import { positionBetween, TASK_PRIORITIES, TASK_TYPES, type TaskStatus } from '~/lib/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
@@ -66,26 +64,13 @@ function snapshotFor(field: keyof ConflictResolutions, github: unknown): Partial
 }
 
 /**
- * GitHub-form text in Veerify form: `@login` mentions of people in the project become mentions. Veerify-form mentions
- * already in the text (typed into the edit) are kept exactly: a `@login` inside one's display name is never converted.
+ * GitHub-form text in Veerify form: `@login` mentions of people in the project become mentions. `typed` (an edit made
+ * in Veerify): Veerify-form mentions already in it are kept exactly (never for text from GitHub, where that form would
+ * let anyone there mention any user).
  */
-async function veerifyMarkdown(tx: Tx, projectId: string, githubText: string): Promise<string> {
-  const nonce = randomUUID()
-  const kept: string[] = []
-  const masked = mentionSegments(githubText)
-    .map((segment) => {
-      if (segment.type === 'text') return segment.text
-      const { kind, id, name } = segment.mention
-      kept.push(`@[${name}](${kind}:${id})`)
-      return `\uE000${nonce}:${kept.length - 1}\uE001`
-    })
-    .join('')
-  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(masked))
-  const converted = fromGithubMarkdown(masked, (login) => users.get(login) ?? null)
-  return converted.replace(
-    new RegExp(`\uE000${nonce}:(\\d+)\uE001`, 'g'),
-    (_whole, index: string) => kept[Number(index)]!
-  )
+async function veerifyMarkdown(tx: Tx, projectId: string, githubText: string, typed = false): Promise<string> {
+  const users = await projectUsersByLogin(tx, projectId, githubMentionLogins(githubText))
+  return fromGithubMarkdown(githubText, (login) => users.get(login) ?? null, { keepMentions: typed })
 }
 
 /**
@@ -110,7 +95,7 @@ async function valueFor(
       if (resolution.value.length > 50_000) fail(400, 'The description is too long')
       // The dialog offers the GitHub-form text (`@login`) to edit: mentions of people in the project become mentions
       // again (Veerify-form mentions typed in are left as they are).
-      return { description: await veerifyMarkdown(tx, row.projectId!, resolution.value) }
+      return { description: await veerifyMarkdown(tx, row.projectId!, resolution.value, true) }
     }
     fail(400, `Only the title and the description can be edited`)
   }

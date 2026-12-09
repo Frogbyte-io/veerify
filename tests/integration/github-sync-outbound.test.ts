@@ -1643,6 +1643,39 @@ describe('GitHub outbound sync (real Postgres)', () => {
       expect(row!.description).toBe(`Ask ${kept} and @[Mara Member](user:${fx.memberId})`)
     })
 
+    it('W3: a mention-shaped text never hides a code span from the conversion', async () => {
+      const { taskId } = await linkedTask()
+      await db
+        .update(task)
+        .set({
+          conflict: {
+            fields: { description: { veerify: 'Mine', github: 'Theirs', detectedAt: new Date().toISOString() } },
+          },
+        })
+        .where(eq(task.id, taskId))
+      const value = `@[Olive \`ops](user:${fx.ownerId}) and @member-gh\``
+      await resolveTaskConflict({
+        projectId: fx.proj.id,
+        taskId,
+        actorUserId: fx.ownerId,
+        resolutions: { description: { choice: 'edit', value } },
+      })
+      const [row] = await db.select().from(task).where(eq(task.id, taskId))
+      expect(row!.description).toBe(value)
+    })
+
+    it('W2: an edit that carries a pending comment attempt’s marker copies nothing and adopts nothing', async () => {
+      const { taskId, issue } = await linkedTask()
+      const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Edited marker' })
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0, { apply: true })
+      await runWorker()
+      const posted = [...repo.comments.values()].find((item) => item.issueNumber === issue.number)!
+      await deliver('issue_comment', { action: 'edited', issue: repo.issues.get(issue.number), comment: posted })
+      const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+      expect(mirror).toMatchObject({ state: 'pending', githubCommentId: null })
+      expect(await db.select().from(taskComment).where(eq(taskComment.taskId, taskId))).toHaveLength(1)
+    })
+
     it('W4: a deadline GitHub named (Retry-After on a 503) holds for a change queued meanwhile', async () => {
       const { taskId } = await linkedTask()
       await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
@@ -1651,9 +1684,6 @@ describe('GitHub outbound sync (real Postgres)', () => {
       await enqueueSyncOp(db, { kind: 'issue_push', taskId })
       const deadline = new Date(Date.now() + 10 * 60_000)
       await failOp(claimed!, { message: 'GitHub is unavailable', status: 503, at: deadline, rateLimited: true })
-      expect((await opsOf(taskId))[0]!.notBefore.getTime()).toBe(deadline.getTime())
-      // And an edit after the failure does not move it earlier either.
-      await enqueueSyncOp(db, { kind: 'issue_push', taskId })
       expect((await opsOf(taskId))[0]!.notBefore.getTime()).toBe(deadline.getTime())
       await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
     })

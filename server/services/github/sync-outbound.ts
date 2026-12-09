@@ -754,7 +754,7 @@ async function recoverEarlierCreate(
     (item) => attemptMarkerOf(item.body) === link.createAttemptId && writtenByAttempt(item, link.createAttemptBy)
   )
   // More than one carries the marker (someone copied it): which one is ours cannot be told, so the create waits.
-  if (matches.length > 1) return 'unknown'
+  if (new Set(matches.map((item) => item.id)).size > 1) return 'unknown'
   const ours = matches[0]
   if (ours) {
     // Its visibility again, after the listing: content listed after a change to private is never applied.
@@ -1019,7 +1019,7 @@ async function findPostedComment(
   )
   // More than one carries the marker (someone copied it): which one is ours cannot be told, so nothing is posted again
   // and nothing is adopted until a person looks.
-  if (matches.length > 1) return 'unknown'
+  if (new Set(matches.map((item) => item.id)).size > 1) return 'unknown'
   if (matches[0]) return matches[0]
   return complete ? 'absent' : 'unknown'
 }

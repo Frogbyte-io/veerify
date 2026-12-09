@@ -517,7 +517,9 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   let link: TaskGithubIssueRow | null = found
   // The echo of an issue Veerify is creating (07B): its `pending_create` link adopts it instead of an import.
   if (!link && ctx.action !== 'deleted' && ctx.action !== 'transferred') {
-    link = await adoptPendingCreate(tx, ctx.installation, issue, repo)
+    const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, ctx.action)
+    if (adopted === 'held') return
+    link = adopted
   }
   if (!link) {
     if (ctx.action === 'closed' || ctx.action === 'deleted' || ctx.action === 'reopened') {
@@ -558,8 +560,9 @@ export async function adoptPendingCreate(
   tx: Tx,
   installation: Pick<GithubInstallationRow, 'organizationId'>,
   issue: GithubIssuePayload,
-  repo: Pick<Repository, 'id' | 'fullName'>
-): Promise<TaskGithubIssueRow | null> {
+  repo: Pick<Repository, 'id' | 'fullName'>,
+  action?: string | null
+): Promise<TaskGithubIssueRow | 'held' | null> {
   const candidates = await tx
     .select({ link: taskGithubIssue })
     .from(taskGithubIssue)
@@ -577,14 +580,12 @@ export async function adoptPendingCreate(
   // Only the attempt that made this issue: its body carries that attempt's marker.
   const marker = attemptMarkerOf(issue.body)
   const pending = marker
-    ? candidates.find(
-        ({ link }) =>
-          link.createAttemptId === marker &&
-          writtenByAttempt(issue, link.createAttemptBy) &&
-          createdAfterAttempt(issue, link.createAttemptAt)
-      )
+    ? candidates.find(({ link }) => link.createAttemptId === marker && writtenByAttempt(issue, link.createAttemptBy))
     : undefined
   if (!pending) return null
+  // An edit (the marker may have been added by it) or an issue created before the attempt (or our clock is off): it is
+  // neither adopted nor imported here; the create's own answer or its recovery listing decides.
+  if (action === 'edited' || !createdAfterAttempt(issue, pending.link.createAttemptAt)) return 'held'
   const labels = labelNames(issue)
   const [adopted] = await tx
     .update(taskGithubIssue)
@@ -1407,13 +1408,11 @@ export async function applyCommentEvent(tx: Tx, ctx: DeliveryContext): Promise<v
         )
         .for('update')
     : []
-  // ... and only when whom that attempt posted as wrote it, after the attempt (the marker alone is readable by anyone,
-  // and an older comment someone edited it into is not the one posted).
-  if (
-    pending &&
-    writtenByAttempt(comment, pending.postAttemptBy) &&
-    createdAfterAttempt(comment, pending.postAttemptAt)
-  ) {
+  // ... and only when whom that attempt posted as wrote it (the marker alone is readable by anyone). An edit (the marker
+  // may have been added by it) or a comment created before the attempt (or our clock is off) is neither adopted nor
+  // copied here: the post's own answer or its recovery listing decides.
+  if (pending && writtenByAttempt(comment, pending.postAttemptBy)) {
+    if (ctx.action === 'edited' || !createdAfterAttempt(comment, pending.postAttemptAt)) return
     // Ours, posted by 07B's worker: link it, create nothing and tell no one. One hidden meanwhile stays `deleting`, and
     // its delete is queued, so the copy goes from GitHub again.
     const hidden = pending.state === 'deleting'

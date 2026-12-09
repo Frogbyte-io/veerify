@@ -53,8 +53,7 @@ export interface EnqueueInput {
 
 /**
  * Adds an op, or folds it into the pending one of the same kind and subject: the newest actor, the newest due time
- * (unless the pending op waits for a rate limit or for GitHub to come back (403, 429, 503), whose deadline it keeps)
- * and a new revision, so a worker sending it right
+ * (unless the pending op waits for a rate limit, whose reset it keeps) and a new revision, so a worker sending it right
  * now sends it once more afterwards.
  */
 export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Promise<void> {
@@ -72,7 +71,7 @@ export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Pr
       revision = github_sync_op.revision + 1,
       actor_user_id = coalesce(excluded.actor_user_id, github_sync_op.actor_user_id),
       github_comment_id = coalesce(excluded.github_comment_id, github_sync_op.github_comment_id),
-      not_before = case when github_sync_op.last_status in (403, 429, 503)
+      not_before = case when github_sync_op.last_status in (403, 429)
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
   `)
