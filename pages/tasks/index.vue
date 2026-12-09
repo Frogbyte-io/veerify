@@ -412,6 +412,7 @@
       :project-id="createOverride || createProjectId"
       allow-personal
       :project-choices="createChoices"
+      :workspace-id="listOrganizationId"
       :lists-project-id="''"
       @created="onCreated"
     />
@@ -490,6 +491,10 @@ export default {
       routeSearch: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
+      listOrganizationId: '',
+      // A saved-view link being looked up in another workspace, and workspace switches seen (newest wins).
+      resolvingView: '',
+      workspaceGeneration: 0,
       // Where this opening of New task puts the task when it is not the filter's project (New personal task).
       createOverride: '',
       showSave: false,
@@ -673,7 +678,16 @@ export default {
     showCreate(open) {
       if (!open) this.createOverride = ''
     },
-    '$route.query'() {
+    '$route.query'(next, previous) {
+      // Another view picked (or navigation to one): a search still being typed for the old one is dropped.
+      if ((next?.view || '') !== (previous?.view || '')) {
+        clearTimeout(this.searchTimer)
+        const search = typeof next?.q === 'string' ? next.q : ''
+        if (this.searchText.trim() !== search) {
+          this.searchText = search
+          this.$nextTick(() => clearTimeout(this.searchTimer))
+        }
+      }
       this.syncViewState()
     },
     // A view saved, renamed or deleted: its count (and the others) follow.
@@ -754,6 +768,12 @@ export default {
     /** The URL's view or filters changed (a view picked, back/forward, a link). */
     syncViewState() {
       if (this.$route.path !== '/tasks' || !this.started) return
+      // A saved view this workspace does not list (a link followed inside the app): find its workspace first,
+      // instead of loading the fallback filters.
+      if (this.taskViewsLoaded && !this.isBuiltinKey(this.activeViewKey) && !this.activeTaskView) {
+        this.resolveUnknownView()
+        return
+      }
       const next = this.viewStateFromRoute()
       const search = this.currentSearch()
       if (search !== this.routeSearch) {
@@ -791,10 +811,25 @@ export default {
       this.$router.replace({ query })
     },
 
-    onWorkspaceChanged() {
+    /** `followViewWorkspace` for a view link opened after the first load; a view nowhere to be found is dropped. */
+    async resolveUnknownView() {
+      const key = this.activeViewKey
+      if (this.resolvingView === key) return
+      this.resolvingView = key
+      try {
+        const switched = await this.followViewWorkspace()
+        // Switched: onWorkspaceChanged reloads the views and the list. Else the list is read again (a view shared
+        // a moment ago), and a view still missing is dropped with a notice.
+        if (!switched && this.activeViewKey === key && !this.left) await this.loadTaskViews()
+      } finally {
+        if (this.resolvingView === key) this.resolvingView = ''
+      }
+    },
+
+    async onWorkspaceChanged() {
       // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
       if (!this.started) return
-      this.loadTaskViews({ quiet: true })
+      const generation = ++this.workspaceGeneration
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
@@ -802,6 +837,27 @@ export default {
       this.labelsRequest++
       this.epicsRequest++
       this.peopleLoading = this.labelsLoading = this.epicsLoading = false
+      this.request++
+      this.loading = true
+      // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
+      await this.loadTaskViews({ quiet: true })
+      if (generation !== this.workspaceGeneration || this.left) return
+      // A project or epic of the old workspace in the URL means nothing here.
+      const query = { ...this.$route.query }
+      let stale = false
+      if (isProjectIdFilter(String(query.project || ''))) {
+        delete query.project
+        stale = true
+      }
+      if (query.epic) {
+        delete query.epic
+        stale = true
+      }
+      if (stale) {
+        await this.$router.replace({ query })
+        if (generation !== this.workspaceGeneration || this.left) return
+      }
+      this.state = this.viewStateFromRoute()
       this.load()
       this.loadCounts()
     },
@@ -885,6 +941,8 @@ export default {
     apply(data) {
       this.tasks = data?.tasks || []
       this.projects = data?.projects || []
+      // The workspace these projects belong to: No project is made there, whatever another tab switched to.
+      this.listOrganizationId = data?.organizationId || ''
       this.hasMore = Boolean(data?.hasMore)
       this.pruneTaskSelection()
       this.startRealtime()
@@ -920,15 +978,19 @@ export default {
 
     async loadPeople() {
       const key = this.state.project
-      if (this.peopleFor === key && !this.peopleError) return
       const request = ++this.peopleRequest
+      if (this.peopleFor === key && !this.peopleError) {
+        // A lookup for another scope still running must not replace these.
+        this.peopleLoading = false
+        return
+      }
       this.peopleLoading = true
       this.peopleError = ''
       try {
         const response = await $fetch('/api/tasks/list', {
           query: { people: '1', limit: '1', ...(key ? { project: key } : {}) },
         })
-        if (request !== this.peopleRequest || this.left) return
+        if (request !== this.peopleRequest || this.left || this.state.project !== key) return
         this.people = response?.data?.people || []
         this.peopleFor = key
       } catch (err) {
@@ -938,19 +1000,26 @@ export default {
       }
     },
 
+    labelProjectIds() {
+      return this.singleProjectId ? [this.singleProjectId] : this.realProjects.map((project) => project.id)
+    },
+
     /** Labels of the projects in view (one request per project; labels match by name across them). */
     async loadLabels() {
-      const ids = this.singleProjectId ? [this.singleProjectId] : this.realProjects.map((project) => project.id)
+      const ids = this.labelProjectIds()
       const key = ids.join(',')
-      if (this.labelsFor === key && !this.labelsError) return
       const request = ++this.labelsRequest
+      if (this.labelsFor === key && !this.labelsError) {
+        this.labelsLoading = false
+        return
+      }
       this.labelsLoading = true
       this.labelsError = ''
       try {
         const lists = await Promise.all(
           ids.slice(0, 30).map((id) => $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/labels`))
         )
-        if (request !== this.labelsRequest || this.left) return
+        if (request !== this.labelsRequest || this.left || this.labelProjectIds().join(',') !== key) return
         this.labels = lists.flatMap((response) => response?.data || [])
         this.labelsFor = key
       } catch (err) {
@@ -962,13 +1031,16 @@ export default {
 
     async loadEpics() {
       const id = this.singleProjectId
-      if (!id || (this.epicsFor === id && !this.epicsError)) return
       const request = ++this.epicsRequest
+      if (!id || (this.epicsFor === id && !this.epicsError)) {
+        this.epicsLoading = false
+        return
+      }
       this.epicsLoading = true
       this.epicsError = ''
       try {
         const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(id)}/epics`)
-        if (request !== this.epicsRequest || this.left) return
+        if (request !== this.epicsRequest || this.left || this.singleProjectId !== id) return
         this.epics = response?.data || []
         this.epicsFor = id
       } catch (err) {
@@ -1019,7 +1091,9 @@ export default {
       await this.taskActionTransfer(to, async (wanted) => {
         if (wanted !== PROJECT_FILTER_NONE) return wanted
         try {
-          const response = await $fetch('/api/tasks/workspace-project', { method: 'POST' })
+          const organizationId = this.listOrganizationId
+          if (!organizationId) return null
+          const response = await $fetch('/api/tasks/workspace-project', { method: 'POST', body: { organizationId } })
           return response.data.id
         } catch (err) {
           toast.error(apiErrorMessage(err, 'Could not move the task'))

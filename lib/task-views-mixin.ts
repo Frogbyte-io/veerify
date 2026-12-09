@@ -132,24 +132,27 @@ const taskViewsMixin = {
     /**
      * A link to a saved view of another of the caller's workspaces switches to that workspace first, so the view is
      * among the views (the page works in the active workspace). A view the caller cannot see is left to
-     * `dropUnknownView`. Nothing happens when the URL names another view by the time the answers arrive.
+     * `dropUnknownView`. Nothing happens when the URL names another view by the time the answers arrive. True when
+     * it switched.
      */
-    async followViewWorkspace(this: Host) {
+    async followViewWorkspace(this: Host): Promise<boolean> {
       const key = this.activeViewKey
-      if (this.isBuiltinKey(key)) return
+      if (this.isBuiltinKey(key)) return false
       try {
         const [response, context]: any[] = await Promise.all([
           $fetch(`/api/tasks/views/${encodeURIComponent(key)}`),
           loadActiveProject(),
         ])
         const organizationId = response?.data?.organizationId || ''
-        if (!organizationId || organizationId === context?.organization?.id) return
-        if (this.activeViewKey !== key || this.left) return
+        if (!organizationId || organizationId === context?.organization?.id) return false
+        if (this.activeViewKey !== key || this.left) return false
         await $fetch('/api/organizations/active', { method: 'POST', body: { organizationId } })
         clearDashboardBootstrapCache()
         window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { organizationId } }))
+        return true
       } catch {
         // The views load decides: a view it does not list is dropped from the URL.
+        return false
       }
     },
 

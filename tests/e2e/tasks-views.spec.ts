@@ -24,6 +24,8 @@ let sharedViewId = ''
 let highKey = ''
 let bugKey = ''
 let otherMember: WorkspaceMemberFixture | null = null
+// Workspace W2 (made by the cross-workspace link test): its project, a task there and a saved view.
+const w2 = { orgId: '', projectId: '', taskKey: '', viewId: '' }
 
 test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT })
 
@@ -63,6 +65,10 @@ async function saveView(page: Page, name: string, shared = false) {
   await expect.poll(() => new URL(page.url()).searchParams.get('view')).toMatch(/^[0-9a-f-]{36}$/)
   return new URL(page.url()).searchParams.get('view') as string
 }
+
+/** A task as a list row or a board card (All tasks is a board by now: the workspace default test set it). */
+const shown = (page: Page, key: string) =>
+  page.locator(`[data-testid="task-row-${key}"], [data-testid="task-card-${key}"]`)
 
 const params = (page: Page) => Object.fromEntries(new URL(page.url()).searchParams.entries())
 
@@ -223,11 +229,11 @@ test('a link to a saved view of another of my workspaces switches there and open
   try {
     const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: orgId } })
     expect(toW2.ok(), await toW2.text()).toBeTruthy()
-    const w2 = await page.request.post('/api/projects', {
+    const madeW2 = await page.request.post('/api/projects', {
       data: { name: `E2E W2 ${RUN}`, slug: `e2e-views-w2p-${RUN}` },
     })
-    expect(w2.status(), await w2.text()).toBe(201)
-    const w2Id = (await w2.json()).data.project.id as string
+    expect(madeW2.status(), await madeW2.text()).toBe(201)
+    const w2Id = (await madeW2.json()).data.project.id as string
     const on = await page.request.put(`/api/projects/e2e-views-w2p-${RUN}`, {
       data: { settings: { tasksEnabled: true } },
     })
@@ -238,6 +244,7 @@ test('a link to a saved view of another of my workspaces switches there and open
     })
     expect(created.status(), await created.text()).toBe(201)
     const viewId = (await created.json()).data.id as string
+    Object.assign(w2, { orgId, projectId: w2Id, taskKey: inW2.key, viewId })
 
     // Back in the first workspace, the link moves to W2 with the view open instead of dropping it.
     const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
@@ -249,6 +256,65 @@ test('a link to a saved view of another of my workspaces switches there and open
     expect(params(page)).toEqual({ view: viewId })
     const active = (await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()).data
     expect(active.organization.id).toBe(orgId)
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
+
+test('the same link followed inside the app switches too; a switch back drops the old project filter', async ({
+  page,
+}) => {
+  test.slow()
+  await login(page)
+  try {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    await page.goto(`/tasks?view=all&project=${projectA}`, { waitUntil: 'domcontentloaded' })
+    await expect(shown(page, highKey)).toBeVisible({ timeout: PAGE_LOAD })
+    // A client-side navigation (the page instance is reused) to W2's view.
+    await page.evaluate(async (viewId) => {
+      const host = document.querySelector('#__nuxt') as unknown as {
+        __vue_app__: { config: { globalProperties: { $router: { push: (to: string) => Promise<unknown> } } } }
+      }
+      await host.__vue_app__.config.globalProperties.$router.push(`/tasks?view=${viewId}`)
+    }, w2.viewId)
+    await expect(page.getByTestId('tasks-view-title')).toContainText(`W2 urgent ${RUN}`, { timeout: PAGE_LOAD })
+    await expect(shown(page, w2.taskKey)).toBeVisible({ timeout: PAGE_LOAD })
+    const active = (await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()).data
+    expect(active.organization.id).toBe(w2.orgId)
+
+    // W2's project shortcut, then another tab switches back to the first workspace.
+    await page.getByTestId(`task-project-shortcut-${w2.projectId}`).click()
+    await expect.poll(() => params(page)).toEqual({ view: 'all', project: w2.projectId })
+    const back = await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    expect(back.ok(), await back.text()).toBeTruthy()
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: {} })))
+    await expect.poll(() => params(page)).toEqual({ view: 'all' })
+    await expect(shown(page, highKey)).toBeVisible({ timeout: PAGE_LOAD })
+    await expect(page.getByTestId('tasks-error')).toHaveCount(0)
+  } finally {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  }
+})
+
+test('New task in No project lands in the workspace shown, even after another tab switched', async ({ page }) => {
+  await login(page)
+  try {
+    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+    await page.goto('/tasks?view=all&project=none&layout=list', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('tasks-empty')).toBeVisible({ timeout: PAGE_LOAD })
+    // Another tab makes W2 active; this page still shows the first workspace.
+    const toW2 = await page.request.post('/api/organizations/active', { data: { organizationId: w2.orgId } })
+    expect(toW2.ok(), await toW2.text()).toBeTruthy()
+    await page.getByTestId('tasks-new').click()
+    await expect(page.getByTestId('task-create-project')).toHaveValue('none')
+    await page.getByTestId('task-create-title').fill(`Here ${RUN}`)
+    const created = page.waitForResponse(
+      (r) => /\/api\/tasks\/projects\/[0-9a-f-]{36}$/.test(r.url()) && r.request().method() === 'POST'
+    )
+    await page.getByTestId('task-create-submit').click()
+    const task = (await (await created).json()).data as { projectId: string }
+    const info = await page.request.get(`/api/tasks/projects/${task.projectId}/info`, { maxRetries: 1 })
+    expect((await info.json()).data.organizationId).toBe(owner.organizationId)
   } finally {
     await page.request.post('/api/projects/active', { data: { projectId: projectA } })
   }
