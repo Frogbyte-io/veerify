@@ -82,12 +82,12 @@ describe('groupTasksForView', () => {
 })
 
 describe('legacyTasksLocation', () => {
-  it('My tasks keeps its filters; assignee=me is now the default, anyone means no filter', () => {
+  it('My tasks keeps its filters; an explicit me is kept as mine, anyone means no filter', () => {
     expect(
       legacyTasksLocation('/tasks/mine', { assignee: 'me', project: 'p1', status: 'todo', layout: 'board' }, null)
     ).toEqual({
       path: '/tasks',
-      query: { view: 'my', project: 'p1', status: 'todo', layout: 'board' },
+      query: { view: 'my', project: 'p1', status: 'todo', layout: 'board', assignee: 'mine' },
     })
     expect(legacyTasksLocation('/tasks/mine', { assignee: 'anyone', view: 'v1' }, null)).toEqual({
       path: '/tasks',

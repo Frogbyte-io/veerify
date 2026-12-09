@@ -105,6 +105,17 @@ test('a row opens the detail panel: Mark done, an internal comment, the full pag
   await expect.poll(() => new URL(page.url()).searchParams.get('task')).toBeNull()
 })
 
+test("a panel link names the task's project, so it opens that task even when the list does not show it", async ({
+  page,
+}) => {
+  await login(page)
+  const task = await createTask(page.request, projectId, { title: `Linked ${RUN}` })
+  // My tasks does not list this unassigned task, so the panel reads it through the project in the link.
+  await page.goto(`/tasks?task=${task.key}&taskProject=${projectId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-detail-title')).toContainText(`Linked ${RUN}`, { timeout: PAGE_LOAD })
+  await expect(page.getByTestId(`task-row-${task.key}`)).toHaveCount(0)
+})
+
 test('People board: moving a card from Unassigned to me assigns me', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, projectId, { title: `Nobody yet ${RUN}` })

@@ -100,7 +100,7 @@ const taskViewsMixin = {
       const query: Record<string, string> = { view: viewKey }
       for (const key of changedViewKeys(state, this.viewBase)) query[key] = state[key] ?? ''
       // Keep the open task and the search, which are not part of a view.
-      for (const key of ['task', 'q']) {
+      for (const key of ['task', 'taskProject', 'q']) {
         const value = this.$route.query?.[key]
         if (typeof value === 'string' && value) query[key] = value
       }

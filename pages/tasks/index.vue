@@ -456,6 +456,7 @@
       :open="Boolean(openTaskKey)"
       :task-key="openTaskKey"
       :hint="openTaskHint"
+      :task-project="openTaskProject"
       :projects="realProjects"
       @close="closeTaskPanel"
       @changed="onPanelChanged"
@@ -721,6 +722,10 @@ export default {
     openTaskKey() {
       const key = this.$route.query.task
       return typeof key === 'string' ? key : ''
+    },
+    openTaskProject() {
+      const space = this.$route.query.taskProject
+      return typeof space === 'string' ? space : ''
     },
     openTaskHint() {
       return this.tasks.find((task) => task.key === this.openTaskKey) || null
@@ -1036,7 +1041,13 @@ export default {
       this.projects = data?.projects || []
       if (data?.people) this.boardPeople = data.people
       // The workspace these projects belong to: No project is made there, whatever another tab switched to.
-      this.listOrganizationId = data?.organizationId || ''
+      const organizationId = data?.organizationId || ''
+      if (organizationId !== this.listOrganizationId) {
+        // Dialogs opened for the old workspace (its views, its projects) close rather than act on the new one.
+        if (this.personalAssign && !this.assigning) this.personalAssign = null
+        if (this.showSave) this.showSave = false
+      }
+      this.listOrganizationId = organizationId
       this.hasMore = Boolean(data?.hasMore)
       this.pruneTaskSelection()
       this.startRealtime()
@@ -1251,18 +1262,23 @@ export default {
 
     /** Rows and cards open the task's detail panel on this page (`?task=<key>`), keeping the view and filters. */
     taskLink(task) {
-      return { path: '/tasks', query: { ...this.$route.query, task: task.key } }
+      return {
+        path: '/tasks',
+        query: { ...this.$route.query, task: task.key, taskProject: task.projectId || 'personal' },
+      }
     },
     /** The task's own page (Move, and the panel's Open full page). */
     taskPageLink(task) {
       const query = { ...this.$route.query }
       delete query.task
+      delete query.taskProject
       const from = this.$router.resolve({ path: '/tasks', query }).fullPath
       return taskHref(task, from)
     },
     closeTaskPanel() {
       const query = { ...this.$route.query }
       delete query.task
+      delete query.taskProject
       this.$router.replace({ query })
     },
     /**
@@ -1276,7 +1292,13 @@ export default {
       if (!task.projectId) {
         if (to === this.userId) return
         const person = this.boardPeople.find((item) => item.id === to)
-        this.personalAssign = { task, to, toName: to === 'none' ? '' : person?.name || 'them' }
+        // The workspace (and its choices) the picker offers: a later workspace switch cancels it.
+        this.personalAssign = {
+          task,
+          to,
+          toName: to === 'none' ? '' : person?.name || 'them',
+          organizationId: this.listOrganizationId,
+        }
         this.personalAssignProject = this.createChoices[0]?.id || ''
         return
       }
@@ -1315,13 +1337,18 @@ export default {
     async confirmPersonalAssign() {
       const pending = this.personalAssign
       if (!pending || this.assigning) return
+      if (!pending.organizationId || pending.organizationId !== this.listOrganizationId) {
+        this.personalAssign = null
+        toast.error('The workspace changed. Move the task again.')
+        return
+      }
       this.assigning = true
       try {
         let to = this.personalAssignProject
         if (to === PROJECT_FILTER_NONE) {
           const made = await $fetch('/api/tasks/workspace-project', {
             method: 'POST',
-            body: { organizationId: this.listOrganizationId },
+            body: { organizationId: pending.organizationId },
           })
           to = made.data.id
         }
