@@ -1307,18 +1307,8 @@ export async function importPickedIssue(
     )
   )
   publishProjectsAfter(ctx, await refreshRepositoryName(tx, ctx.installation.id, repo))
-  await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
-  const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
-  if (found === 'foreign') return { outcome: 'already_linked', taskId: null }
-  if (found) return { outcome: 'already_linked', taskId: found.taskId }
-  // An issue Veerify is creating right now (07B) is its task's already.
-  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read')
-  if (adopted === 'held') return { outcome: 'already_linked', taskId: null }
-  if (adopted) return { outcome: 'already_linked', taskId: adopted.taskId }
-  if (issue.state === 'closed') return { outcome: 'closed' }
-  // A transferred issue whose task stayed elsewhere, or a close seen after this read.
-  if (!(await mayCreateFromDelivery(tx, issue, repo))) return { outcome: 'already_linked', taskId: null }
-
+  // The requested connection still exists, reaches the repository and may share its content, before anything is
+  // looked up, adopted or created through it.
   const [connection] = await tx
     .select({
       projectId: githubRepoConnection.projectId,
@@ -1349,6 +1339,18 @@ export async function importPickedIssue(
   ) {
     return { outcome: 'not_syncing' }
   }
+  await lockGithubIssues(tx, [{ repoId: repo.id, number: issue.number }])
+  const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
+  if (found === 'foreign') return { outcome: 'already_linked', taskId: null }
+  if (found) return { outcome: 'already_linked', taskId: found.taskId }
+  // An issue Veerify is creating right now (07B) is its task's already.
+  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read')
+  if (adopted === 'held') return { outcome: 'already_linked', taskId: null }
+  if (adopted) return { outcome: 'already_linked', taskId: adopted.taskId }
+  if (issue.state === 'closed') return { outcome: 'closed' }
+  // A transferred issue whose task stayed elsewhere, or a close seen after this read.
+  if (!(await mayCreateFromDelivery(tx, issue, repo))) return { outcome: 'already_linked', taskId: null }
+
   const route = await resolveIssueProject(ctx.installation.installationId, repo.id, labelNames(issue), tx)
   if (route.connection && route.connection.projectId !== input.projectId) return { outcome: 'routed_elsewhere' }
   const mapped = await projectUsersByGithubId(tx, input.projectId, issueToFields(issue).assignees)

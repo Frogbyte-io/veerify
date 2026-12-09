@@ -393,6 +393,47 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(linked!.state).toBe('linked')
   })
 
+  it('round 4: text edited in one-way is never sent by the sync after switching back', async () => {
+    const { taskId } = await linkedTask()
+    github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0)
+    const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Original text' })
+    await runWorker()
+    await setDirection('from_github')
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { body: 'Edited in one-way' })
+    await setDirection('both')
+    await runWorker()
+    await runWorker()
+    // The lost attempt never landed: nothing is posted, the pending mirror is forgotten.
+    expect(repo.comments.size).toBe(0)
+    expect(
+      await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    ).toHaveLength(0)
+    // A fresh two-way edit posts the comment as it is then.
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { body: 'Edited in two-way' })
+    await runWorker()
+    const bodies = [...repo.comments.values()].map((item) => stripAttemptMarker(item.body))
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toContain('Edited in two-way')
+  })
+
+  it('round 4: a post that landed with its answer lost is adopted after switching back, without the one-way edit', async () => {
+    const { taskId } = await linkedTask()
+    github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0, { apply: true })
+    const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Landed text' })
+    await runWorker()
+    await setDirection('from_github')
+    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { body: 'Edited in one-way' })
+    await setDirection('both')
+    await runWorker()
+    await runWorker()
+    const bodies = [...repo.comments.values()].map((item) => stripAttemptMarker(item.body))
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toContain('Landed text')
+    expect(github.writes().filter((call) => call.method === 'PATCH')).toHaveLength(0)
+    const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
+    expect(mirror!.state).toBe('linked')
+  })
+
   it('round 3: in one-way a marker left by a stopped push does not hide a GitHub edit', async () => {
     const { taskId, issue } = await linkedTask('Snap A')
     await setDirection('from_github')

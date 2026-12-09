@@ -150,6 +150,18 @@ export async function linkWritesToGithub(executor: Executor, taskId: string): Pr
 
 export type LinkDirection = { syncDirection: string; directionRevision: number }
 
+/**
+ * Records on the comment's mirror (if any) whether its latest change was made in one-way (07C): set in one-way, cleared
+ * by a change in two-way, so a sync after switching back never sends text changed in one-way.
+ */
+export async function noteMirrorChange(tx: Tx, taskCommentId: string, direction: LinkDirection | null) {
+  if (!direction) return
+  await tx
+    .update(taskGithubComment)
+    .set({ oneWayChangedAt: direction.syncDirection === 'from_github' ? new Date() : null })
+    .where(eq(taskGithubComment.taskCommentId, taskCommentId))
+}
+
 /** The direction and its revision of the connection the task's issue link syncs through; null without one. */
 export async function linkDirection(executor: Executor, taskId: string): Promise<LinkDirection | null> {
   const [row] = await executor

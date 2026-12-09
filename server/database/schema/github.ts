@@ -346,6 +346,11 @@ export const taskGithubComment = pgTable(
     postAttemptBy: text('post_attempt_by'),
     /** The attempt's id, carried in the posted text as a hidden marker. */
     postAttemptId: text('post_attempt_id'),
+    /**
+     * Set when the comment was edited, hidden or deleted while its repository synced one-way (07C); cleared by its next
+     * change in two-way. While set, a sync only settles an earlier post attempt and sends nothing newer.
+     */
+    oneWayChangedAt: timestamp('one_way_changed_at'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),

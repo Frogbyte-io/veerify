@@ -343,6 +343,26 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     }
   })
 
+  it('round 4: a connection lost while GitHub is read imports and adopts nothing', async () => {
+    const issue = github.addIssue(repo, { title: 'Lost meanwhile' })
+    github.beforeAnswer(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues/${issue.number}`,
+      async () => {
+        await db
+          .update(githubRepoConnection)
+          .set({ accessLostAt: new Date() })
+          .where(eq(githubRepoConnection.id, conn.proj))
+      }
+    )
+    try {
+      const [result] = await importNumbers([issue.number])
+      expect(result).toMatchObject({ outcome: 'not_syncing' })
+      expect(await linkOf(issue.node_id)).toBeUndefined()
+    } finally {
+      await db.update(githubRepoConnection).set({ accessLostAt: null }).where(eq(githubRepoConnection.id, conn.proj))
+    }
+  })
+
   it('a connection of another project, or a lost one, cannot be used', async () => {
     await expect(
       listPickerIssues(config, {

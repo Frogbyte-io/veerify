@@ -1186,6 +1186,17 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
       row = { ...row, state: state ?? row.state, githubCommentId: found.id, snapBody: found.body ?? '' }
     }
   }
+  // Changed while the repository synced one-way (07C): only the earlier attempt is settled above; nothing newer is
+  // sent until the comment changes again in two-way. A post that never landed is forgotten (a later two-way change
+  // posts it then).
+  if (row?.oneWayChangedAt) {
+    if (!row.githubCommentId) {
+      await db
+        .delete(taskGithubComment)
+        .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), isNull(taskGithubComment.githubCommentId)))
+    }
+    return DONE
+  }
   if (row && !row.githubCommentId && (row.state === 'deleting' || (row.state === 'pending' && !wanted))) {
     await db
       .delete(taskGithubComment)

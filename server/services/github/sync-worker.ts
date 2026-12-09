@@ -170,6 +170,19 @@ async function settleStoppedOp(op: SyncOpRow) {
   try {
     // Only while this worker still holds the op: another worker that took it over decides for itself.
     await db.transaction(async (tx) => {
+      // The link (and mirror) rows before the op row, as deliveries and write-backs lock them.
+      await tx
+        .select({ id: taskGithubIssue.id })
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.taskId, taskId))
+        .for('update')
+      if (op.taskCommentId) {
+        await tx
+          .select({ id: taskGithubComment.taskCommentId })
+          .from(taskGithubComment)
+          .where(eq(taskGithubComment.taskCommentId, op.taskCommentId))
+          .for('update')
+      }
       await assertLeaseIn(tx, op)
       await settleStoppedOpIn(tx, op, taskId)
     })
