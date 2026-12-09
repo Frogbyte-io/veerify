@@ -41,12 +41,13 @@ Deterministic workflows for assistants working in this repository.
   folder (`veerify-e2e/<worktree>-<path hash>/test-results`), outside the dev server's file watcher.
 - Every spec signs in from 127.0.0.1, and Better-Auth's own limiter allows 3 sign-ins per 10 s per client IP. The
   server Playwright starts (and the CI E2E job) sets `E2E_DISABLE_AUTH_RATE_LIMIT=1`, which turns Better-Auth's limiter
-  off (`lib/e2e-auth-rate-limit.ts`; the server logs a warning when it is active). It is honoured only when
+  off (`lib/e2e-auth-rate-limit.ts`; the server logs a warning when it is active). It must be set when the server is
+  built (it is compiled in only then; deployed builds never have it) and again at runtime, where it is honoured only when
   `BETTER_AUTH_URL` is plain http on localhost, 127.0.0.1 or ::1 and, on a production build (`yarn preview`), `CI` is
   `1` or `true` as well, and `APP_DOMAIN` is unset or a loopback host; otherwise it is ignored. Even then only requests
   sent straight to a loopback address skip the limit. The app's own limiter (`server/utils/rate-limit.ts`) is unchanged.
-  When you start the preview server yourself (`PLAYWRIGHT_BASE_URL`), export `E2E_DISABLE_AUTH_RATE_LIMIT=1 CI=1`
-  for it, or specs after the third sign-in fail with "Sign-in failed: Too many requests". Never set it on a deployed
+  When you build and start the preview server yourself (`PLAYWRIGHT_BASE_URL`), export
+  `E2E_DISABLE_AUTH_RATE_LIMIT=1 CI=1` for both `yarn build` and `yarn preview`, or specs after the third sign-in fail with "Sign-in failed: Too many requests". Never set it on a deployed
   server.
 
 ## UI Change Policy

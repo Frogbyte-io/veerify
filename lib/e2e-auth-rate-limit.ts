@@ -6,7 +6,9 @@
  * own IP, so production keeps the limiter. The app's own limiter (`server/utils/rate-limit.ts`) is not
  * affected by this switch.
  *
- * Every condition must hold, so the switch cannot be turned on by one stray variable:
+ * The switch is compiled in only when the server itself was built with `E2E_DISABLE_AUTH_RATE_LIMIT=1`
+ * (`nitro.replace` in nuxt.config.ts): Playwright's own server and CI's E2E build. A deployed build never has it, so
+ * no runtime variable can turn it on there. In such a build, every condition below must also hold:
  * - `E2E_DISABLE_AUTH_RATE_LIMIT` is exactly `1`;
  * - the app URL (`BETTER_AUTH_URL`) is plain http on a loopback host (localhost, 127.0.0.1, ::1);
  * - `APP_DOMAIN` (the hosts Better-Auth serves) is unset or a loopback host, so a deployment that serves a public
@@ -44,8 +46,15 @@ function isLoopbackHttpUrl(value: string | undefined): boolean {
   }
 }
 
+declare const __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__: boolean | undefined
+
+/** Whether this server was built for an end-to-end run (replaced at build time; undefined outside a Nitro build). */
+const bypassBuiltIn: boolean =
+  typeof __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__ !== 'undefined' && __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__ === true
+
 /** Whether Better-Auth's rate limiter is switched off for an end-to-end run (see the module comment). */
-export function isAuthRateLimitDisabledForE2e(env: Env = process.env): boolean {
+export function isAuthRateLimitDisabledForE2e(env: Env = process.env, builtForE2e: boolean = bypassBuiltIn): boolean {
+  if (!builtForE2e) return false
   if (env.E2E_DISABLE_AUTH_RATE_LIMIT !== '1') return false
   if (!isLoopbackHttpUrl(env.BETTER_AUTH_URL)) return false
   if (env.APP_DOMAIN && !LOOPBACK_HOSTS.has(env.APP_DOMAIN)) return false

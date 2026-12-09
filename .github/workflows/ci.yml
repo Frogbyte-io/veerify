@@ -76,7 +76,11 @@ jobs:
 
       - run: yarn install --frozen-lockfile
 
+      # Only the E2E job serves this build (it is never deployed), so it carries the test-only rate-limit bypass;
+      # see lib/e2e-auth-rate-limit.ts.
       - run: yarn build
+        env:
+          E2E_DISABLE_AUTH_RATE_LIMIT: '1'
 
       # The E2E job (push only) serves this build instead of building again.
       # Tarred so permissions and symlinks survive, and because .output is a hidden path.

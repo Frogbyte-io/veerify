@@ -9,24 +9,31 @@ const e2eRun = {
 }
 
 describe('isAuthRateLimitDisabledForE2e', () => {
+  it('is always off in a server not built for end-to-end runs', () => {
+    expect(isAuthRateLimitDisabledForE2e(e2eRun, false)).toBe(false)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development' }, false)).toBe(false)
+    // Outside a Nitro build (this test) the build-time marker is absent, so the default is off.
+    expect(isAuthRateLimitDisabledForE2e(e2eRun)).toBe(false)
+  })
+
   it('is on for a CI end-to-end run against a production build', () => {
-    expect(isAuthRateLimitDisabledForE2e(e2eRun)).toBe(true)
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, CI: 'true' })).toBe(true)
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL: 'http://127.0.0.1:4173' })).toBe(true)
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL: 'http://[::1]:4173' })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e(e2eRun, true)).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, CI: 'true' }, true)).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL: 'http://127.0.0.1:4173' }, true)).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL: 'http://[::1]:4173' }, true)).toBe(true)
   })
 
   it('is on in development and test without CI', () => {
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', CI: undefined })).toBe(true)
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'test', CI: undefined })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', CI: undefined }, true)).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'test', CI: undefined }, true)).toBe(true)
   })
 
   it('is ignored in production without the CI marker', () => {
     for (const CI of [undefined, '', '0', 'false', 'yes']) {
-      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, CI })).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, CI }, true)).toBe(false)
     }
     // Unset NODE_ENV counts as production.
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: undefined, CI: undefined })).toBe(false)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: undefined, CI: undefined }, true)).toBe(false)
   })
 
   it('is ignored for any app URL that is not loopback http', () => {
@@ -41,23 +48,23 @@ describe('isAuthRateLimitDisabledForE2e', () => {
       'http://10.0.0.5:3000',
       'http://preview-org.localhost:4173',
     ]) {
-      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL })).toBe(false)
-      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', BETTER_AUTH_URL })).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, BETTER_AUTH_URL }, true)).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', BETTER_AUTH_URL }, true)).toBe(false)
     }
   })
 
   it('is ignored when the app serves a public domain', () => {
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN: 'localhost' })).toBe(true)
-    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN: '127.0.0.1' })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN: 'localhost' }, true)).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN: '127.0.0.1' }, true)).toBe(true)
     for (const APP_DOMAIN of ['veerify.io', 'staging.example.com', 'localhost.evil.com']) {
-      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN })).toBe(false)
-      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', APP_DOMAIN })).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN }, true)).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', APP_DOMAIN }, true)).toBe(false)
     }
   })
 
   it('needs the flag to be exactly 1', () => {
     for (const E2E_DISABLE_AUTH_RATE_LIMIT of [undefined, '', '0', 'true', ' 1', 'yes']) {
-      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, E2E_DISABLE_AUTH_RATE_LIMIT })).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, E2E_DISABLE_AUTH_RATE_LIMIT }, true)).toBe(false)
     }
   })
 })
