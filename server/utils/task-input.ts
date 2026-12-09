@@ -374,6 +374,7 @@ export const taskViewListQuerySchema = z
 const viewConfig = z.object({
   layout: z.string().max(20).optional(),
   grouping: z.string().max(20).optional(),
+  sort: z.string().max(20).optional(),
   filters: z
     // A `labels` filter holds up to 20 comma-separated ids.
     .record(z.string().max(40), z.string().max(2000))
@@ -407,6 +408,14 @@ export const updateTaskViewSchema = z
   .object(viewFields)
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+/** A built-in view (My tasks, All tasks) saved for oneself (`me`) or as the workspace default (`workspace`). */
+export const saveBuiltinViewSchema = z.object({
+  config: viewConfig,
+  target: z.enum(['me', 'workspace']).default('me'),
+})
+
+export const resetBuiltinViewQuerySchema = z.object({ target: z.enum(['me', 'workspace']).default('me') })
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>

@@ -22219,6 +22219,236 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/views/builtin": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Built-in task views",
+      "description": "The built-in views of the active workspace's Tasks page: `my` (My tasks: assigned to the caller plus their personal tasks, open only) and `all` (All tasks: everything the caller can open, open only). `config` is what the caller sees: their own adjustment, else the workspace default, else the built-in default (`workspaceConfig` is the workspace default). `canEditDefault`: the caller may change the workspace default (workspace owners and admins). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listBuiltinTaskViews",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Views: key (my or all), name, config { layout, grouping, sort, filters, properties, timeline }, workspaceConfig, customized, workspaceCustomized, canEditDefault"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/views/builtin/{key}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Reset a built-in task view",
+      "description": "Drops the caller's own adjustment of a built-in view (`target=me`: back to the workspace default), or the workspace default (`target=workspace`, workspace owners and admins: back to the built-in default). Answers the view as the caller now sees it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "resetBuiltinTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "key",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "my",
+              "all"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "target",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "me",
+              "workspace"
+            ],
+            "default": "me"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The built-in view, as in the list"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Only workspace owners and admins change the workspace default"
+        },
+        "404": {
+          "description": "No such built-in view"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Adjust a built-in task view",
+      "description": "Saves the config of a built-in view of the active workspace (`my` or `all`): for the caller only (`target: me`, anyone in the workspace) or as the workspace default everyone sees unless they adjusted it themselves (`target: workspace`, workspace owners and admins; 403 otherwise). The config is canonicalised; label ids that are not labels of the workspace are dropped. A project filter must name a project of the workspace the caller can open, and a workspace default cannot be filtered to one project (400). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "saveBuiltinTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "key",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "my",
+              "all"
+            ]
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "config"
+              ],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "me",
+                    "workspace"
+                  ],
+                  "default": "me"
+                },
+                "config": {
+                  "type": "object",
+                  "properties": {
+                    "layout": {
+                      "type": "string",
+                      "enum": [
+                        "list",
+                        "board",
+                        "people",
+                        "timeline"
+                      ]
+                    },
+                    "grouping": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "mine",
+                        "project",
+                        "status",
+                        "due",
+                        "label",
+                        "assignee"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "created",
+                        "due",
+                        "priority",
+                        "key"
+                      ]
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      "description": "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels (ids, comma separated, or none), type, priority, due, epic"
+                    },
+                    "timeline": {
+                      "type": "object",
+                      "properties": {
+                        "scale": {
+                          "type": "string",
+                          "enum": [
+                            "week",
+                            "month"
+                          ]
+                        },
+                        "lanes": {
+                          "type": "string",
+                          "enum": [
+                            "project",
+                            "assignee",
+                            "epic"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The built-in view, as in the list"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Only workspace owners and admins change the workspace default"
+        },
+        "404": {
+          "description": "No such built-in view"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
   "/api/user/api-keys": {
     "get": {
       "tags": [

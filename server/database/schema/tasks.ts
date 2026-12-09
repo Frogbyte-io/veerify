@@ -486,6 +486,34 @@ export const taskView = pgTable(
   })
 )
 
+/**
+ * An adjusted built-in view (Stage 11: `my` = My tasks, `all` = All tasks; `lib/task-view-config.ts`). `userId` null is
+ * the workspace default, set by workspace owners/admins; a row with `userId` is that person's own adjustment. The
+ * effective config is the person's row, else the workspace row, else the code default. No row means no change.
+ */
+export const taskViewBuiltin = pgTable(
+  'task_view_builtin',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    // 'my' | 'all'
+    builtin: text('builtin').notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    oneEach: unique('task_view_builtin_one_idx')
+      .on(table.organizationId, table.builtin, table.userId)
+      .nullsNotDistinct(),
+    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all')`),
+  })
+)
+
 export type TaskRow = typeof task.$inferSelect
 export type EpicRow = typeof epic.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
@@ -493,4 +521,5 @@ export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
 export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
+export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect

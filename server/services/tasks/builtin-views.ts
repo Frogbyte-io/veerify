@@ -1,0 +1,176 @@
+/**
+ * Built-in views (Stage 11): My tasks and All tasks exist in every workspace. Their config is the code default
+ * (`builtinViewConfig`), unless the workspace has a default (set by workspace owners/admins) or the person adjusted it
+ * for themselves (`task_view_builtin`). They cannot be renamed, shared or deleted.
+ */
+import { randomUUID } from 'node:crypto'
+import { createError } from 'h3'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { project } from '~/server/database/schema/feedback'
+import { taskLabel, taskViewBuiltin } from '~/server/database/schema/tasks'
+import {
+  BUILTIN_VIEW_KEYS,
+  BUILTIN_VIEW_NAMES,
+  builtinViewConfig,
+  isProjectIdFilter,
+  parseViewConfig,
+  splitViewSet,
+  type BuiltinViewKey,
+  type TaskViewConfig,
+} from '~/lib/task-view-config'
+import {
+  getOrganizationRole,
+  getProjectById,
+  isOrganizationAdminRole,
+  resolveProjectRole,
+} from '~/server/utils/project-access'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+
+export type BuiltinViewTarget = 'me' | 'workspace'
+
+export type BuiltinViewDto = {
+  key: BuiltinViewKey
+  name: string
+  /** What the caller sees: their own adjustment, else the workspace default, else the code default. */
+  config: TaskViewConfig
+  /** The workspace default (or the code default when the workspace has none). */
+  workspaceConfig: TaskViewConfig
+  /** The caller adjusted it for themselves. */
+  customized: boolean
+  /** The workspace has its own default. */
+  workspaceCustomized: boolean
+  /** The caller may change the workspace default (workspace owners and admins). */
+  canEditDefault: boolean
+}
+
+function refuse(statusCode: 400 | 403, message: string): never {
+  throw createError({
+    statusCode,
+    statusMessage: statusCode === 400 ? 'Bad Request' : 'Forbidden',
+    data: createErrorResponse(statusCode === 400 ? ErrorCode.VALIDATION_ERROR : ErrorCode.FORBIDDEN, message),
+  })
+}
+
+/** The caller's and the workspace's rows of the built-ins. */
+async function loadRows(userId: string, organizationId: string) {
+  return db
+    .select()
+    .from(taskViewBuiltin)
+    .where(
+      and(
+        eq(taskViewBuiltin.organizationId, organizationId),
+        or(isNull(taskViewBuiltin.userId), eq(taskViewBuiltin.userId, userId))
+      )
+    )
+}
+
+export async function listBuiltinViews(userId: string, organizationId: string): Promise<BuiltinViewDto[]> {
+  const [rows, role] = await Promise.all([
+    loadRows(userId, organizationId),
+    getOrganizationRole(organizationId, userId),
+  ])
+  return BUILTIN_VIEW_KEYS.map((key) => {
+    const own = rows.find((row) => row.builtin === key && row.userId === userId)
+    const workspace = rows.find((row) => row.builtin === key && row.userId === null)
+    const workspaceConfig = workspace ? parseViewConfig(workspace.config) : builtinViewConfig(key)
+    return {
+      key,
+      name: BUILTIN_VIEW_NAMES[key],
+      config: own ? parseViewConfig(own.config) : workspaceConfig,
+      workspaceConfig,
+      customized: Boolean(own),
+      workspaceCustomized: Boolean(workspace),
+      canEditDefault: isOrganizationAdminRole(role),
+    }
+  })
+}
+
+async function requireTargetRights(userId: string, organizationId: string, target: BuiltinViewTarget) {
+  const role = await getOrganizationRole(organizationId, userId)
+  if (!role) refuse(403, 'You are not a member of this workspace')
+  if (target === 'workspace' && !isOrganizationAdminRole(role)) {
+    refuse(403, "Only workspace owners and admins change the workspace's default views")
+  }
+}
+
+/**
+ * The config as stored: canonical; a workspace default has no single-project filter; a project filter must be a project of this workspace that the caller can open
+ * (400 otherwise, so a default never points elsewhere); label ids that are not labels of this workspace are dropped.
+ */
+async function storedConfig(
+  userId: string,
+  organizationId: string,
+  raw: unknown,
+  target: BuiltinViewTarget
+): Promise<TaskViewConfig> {
+  const config = parseViewConfig(raw)
+  const projectFilter = config.filters.project
+  // A workspace default is for everyone: one project (which some members may not open) is not a default.
+  if (target === 'workspace' && isProjectIdFilter(projectFilter)) {
+    refuse(400, 'A workspace default cannot be filtered to one project')
+  }
+  if (isProjectIdFilter(projectFilter)) {
+    const proj = await getProjectById(projectFilter)
+    if (!proj || proj.organizationId !== organizationId || !(await resolveProjectRole(proj, userId))) {
+      refuse(400, 'The project filter names a project you cannot open in this workspace')
+    }
+  }
+  const ids = splitViewSet(config.filters.labels)
+  if (!ids.length || ids[0] === 'none') return config
+  const known = await db
+    .select({ id: taskLabel.id })
+    .from(taskLabel)
+    .innerJoin(project, eq(project.id, taskLabel.projectId))
+    .where(and(eq(project.organizationId, organizationId), inArray(taskLabel.id, ids)))
+  const keep = new Set(known.map((row) => row.id))
+  return { ...config, filters: { ...config.filters, labels: ids.filter((id) => keep.has(id)).join(',') } }
+}
+
+/** Saves the caller's own adjustment (`me`) or the workspace default (`workspace`, owners/admins). */
+export async function saveBuiltinView(
+  userId: string,
+  organizationId: string,
+  key: BuiltinViewKey,
+  rawConfig: unknown,
+  target: BuiltinViewTarget
+): Promise<BuiltinViewDto> {
+  await requireTargetRights(userId, organizationId, target)
+  const config = await storedConfig(userId, organizationId, rawConfig, target)
+  const now = new Date()
+  await db
+    .insert(taskViewBuiltin)
+    .values({
+      id: randomUUID(),
+      organizationId,
+      builtin: key,
+      userId: target === 'me' ? userId : null,
+      config,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [taskViewBuiltin.organizationId, taskViewBuiltin.builtin, taskViewBuiltin.userId],
+      set: { config, updatedAt: now },
+    })
+  return (await listBuiltinViews(userId, organizationId)).find((view) => view.key === key)!
+}
+
+/** Drops the caller's adjustment (back to the workspace default) or the workspace default (back to the code's). */
+export async function resetBuiltinView(
+  userId: string,
+  organizationId: string,
+  key: BuiltinViewKey,
+  target: BuiltinViewTarget
+): Promise<BuiltinViewDto> {
+  await requireTargetRights(userId, organizationId, target)
+  await db
+    .delete(taskViewBuiltin)
+    .where(
+      and(
+        eq(taskViewBuiltin.organizationId, organizationId),
+        eq(taskViewBuiltin.builtin, key),
+        target === 'me' ? eq(taskViewBuiltin.userId, userId) : isNull(taskViewBuiltin.userId)
+      )
+    )
+  return (await listBuiltinViews(userId, organizationId)).find((view) => view.key === key)!
+}
