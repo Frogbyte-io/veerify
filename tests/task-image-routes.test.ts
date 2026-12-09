@@ -125,7 +125,7 @@ describe('GET /api/tasks/images/:id', () => {
     expect(state.responseHeaders).toMatchObject({
       'content-type': 'image/png',
       'x-content-type-options': 'nosniff',
-      'cache-control': 'private, max-age=300',
+      'cache-control': 'private, no-store',
       'content-disposition': 'inline; filename="a_b.png"',
     })
   })

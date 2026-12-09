@@ -132,6 +132,35 @@ test('a pasted image goes in at the caret; other files are refused', async ({ pa
   await expect(page.getByText(/Only PNG, JPEG, WebP and GIF images/).first()).toBeVisible()
 })
 
+test('text typed while an image uploads is kept; the image takes its placeholder', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page, `Slow upload ${RUN}`)
+  await page.goto(`/tasks/${task.key}?project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  const editor = page.getByTestId('task-description')
+  await expect(editor).toBeVisible({ timeout: PAGE_LOAD })
+  await editor.fill('Start')
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(`**/api/tasks/projects/${projectId}/${task.id}/images**`, async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.getByTestId('task-description-image-input').setInputFiles({
+    name: 'slow.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(PNG_BASE64, 'base64'),
+  })
+  await expect(editor).toHaveValue(/Uploading slow\.png/)
+  await editor.press('End')
+  await editor.pressSequentially(' typed meanwhile')
+  release()
+  await expect.poll(async () => imageIdIn(await storedDescription(page, task.id)), { timeout: PAGE_LOAD }).not.toBe('')
+  const stored = await storedDescription(page, task.id)
+  expect(stored).toContain('typed meanwhile')
+  expect(stored).not.toContain('Uploading')
+  await page.unroute(`**/api/tasks/projects/${projectId}/${task.id}/images**`)
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 

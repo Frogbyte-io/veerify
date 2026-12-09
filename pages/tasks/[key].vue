@@ -484,7 +484,14 @@ import {
   resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
-import { hasTaskImages, insertOnOwnLine, TASK_IMAGE_ACCEPT, taskImageProblem } from '~/lib/task-images'
+import {
+  hasTaskImages,
+  imageUploadPlaceholder,
+  insertOnOwnLine,
+  replacePlaceholder,
+  TASK_IMAGE_ACCEPT,
+  taskImageProblem,
+} from '~/lib/task-images'
 import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
@@ -1061,15 +1068,27 @@ export default {
       if (!this.task) return
       const epoch = this.taskEpoch
       const url = this.tasksApi(`/${this.task.id}/images`)
-      let at = { start, end }
+      const accepted = files.filter((file) => {
+        const problem = taskImageProblem(file)
+        if (problem) toast.error(`${file.name || 'Image'}: ${problem}`)
+        return !problem
+      })
+      if (!accepted.length) return
+      // A placeholder per image goes in at the caret now, so text typed while uploading is never overwritten: each
+      // upload then replaces its own placeholder (or, when it fails, removes it).
+      const uploads = accepted.map((file) => ({ file, placeholder: imageUploadPlaceholder(file.name) }))
+      const text = this.draft.description || ''
+      const inserted = insertOnOwnLine(
+        text,
+        Math.min(start, text.length),
+        Math.min(end, text.length),
+        uploads.map((upload) => upload.placeholder).join('\n')
+      )
+      this.draft = { ...this.draft, description: inserted.text }
       this.imageUploads++
       try {
-        for (const file of files) {
-          const problem = taskImageProblem(file)
-          if (problem) {
-            toast.error(`${file.name || 'Image'}: ${problem}`)
-            continue
-          }
+        for (const { file, placeholder } of uploads) {
+          let markdown = ''
           try {
             const response = await $fetch(url, {
               method: 'POST',
@@ -1077,25 +1096,19 @@ export default {
               headers: { 'content-type': file.type },
               query: { name: file.name || 'image' },
             })
-            if (epoch !== this.taskEpoch) return
-            const text = this.draft.description || ''
-            const result = insertOnOwnLine(
-              text,
-              Math.min(at.start, text.length),
-              Math.min(at.end, text.length),
-              response.data.markdown
-            )
-            this.draft = { ...this.draft, description: result.text }
-            at = { start: result.caret, end: result.caret }
+            markdown = response.data.markdown
           } catch (err) {
             if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not upload the image'))
           }
+          if (epoch !== this.taskEpoch) return
+          this.draft = {
+            ...this.draft,
+            description: replacePlaceholder(this.draft.description || '', placeholder, markdown),
+          }
         }
       } finally {
-        if (epoch === this.taskEpoch) {
-          this.imageUploads--
-          this.saveDescription()
-        }
+        this.imageUploads--
+        if (epoch === this.taskEpoch) this.saveDescription()
       }
     },
 

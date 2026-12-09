@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { member } from '../../server/database/schema/auth'
+import { projectMember } from '../../server/database/schema/feedback'
 import { loginViaProgrammaticPage } from './helpers/auth'
 import { db } from './helpers/db'
 import {
@@ -86,6 +87,22 @@ test('a plain member sees no settings entry', async ({ page }) => {
   await expect(page.getByTestId('tasks-layout-list')).toBeVisible()
   await expect(page.getByTestId('tasks-settings-link')).toHaveCount(0)
   await expect(page.getByTestId('tasks-settings-menu')).toHaveCount(0)
+})
+
+test('an admin of one project gets no gear while another project (or Personal) is filtered', async ({ page }) => {
+  await db
+    .insert(projectMember)
+    .values({ id: randomUUID(), projectId: projects.alpha, userId: teammate.userId, role: 'admin' })
+  await openAs(page, teammate)
+  await page.goto(`/tasks?view=all&project=${projects.beta}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-layout-list')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('tasks-settings-link')).toHaveCount(0)
+  await expect(page.getByTestId('tasks-settings-menu')).toHaveCount(0)
+  await page.goto('/tasks?view=all&project=personal', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-layout-list')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId('tasks-settings-menu')).toHaveCount(0)
+  await page.goto(`/tasks?view=all&project=${projects.alpha}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-settings-link')).toBeVisible({ timeout: PAGE_LOAD })
 })
 
 test.describe('on a phone', () => {

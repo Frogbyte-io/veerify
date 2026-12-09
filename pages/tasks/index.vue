@@ -94,7 +94,7 @@
                 <Icon name="lucide:settings" class="h-4 w-4" />
               </NuxtLink>
             </Button>
-            <DropdownMenu v-else-if="manageableProjects.length">
+            <DropdownMenu v-else-if="showSettingsMenu">
               <DropdownMenuTrigger as-child>
                 <Button
                   variant="ghost"
@@ -661,14 +661,20 @@ export default {
       return this.manageableProjects.filter((project) => !project.isWorkspace)
     },
     /**
-     * One project to set up: the filtered one when the person manages it, else the only one they manage. Several:
-     * the settings menu lists them instead.
+     * The view shows one project (or No project): the gear goes straight to its settings when the person manages it,
+     * and is not shown when they do not. Personal tasks have no Tasks settings.
      */
     settingsLink() {
-      const filtered = this.manageableProjects.find((project) => project.id === this.state.project)
-      const only = this.manageableProjects.length === 1 ? this.manageableProjects[0] : null
-      const project = filtered || only
-      return project ? { path: '/tasks/settings', query: { project: project.id } } : null
+      const id = this.singleProjectId
+      if (!id) return null
+      return this.manageableProjects.some((project) => project.id === id)
+        ? { path: '/tasks/settings', query: { project: id } }
+        : null
+    },
+    /** Every project or several in view: the menu, with each managed project's settings and GitHub repositories. */
+    showSettingsMenu() {
+      const scoped = this.singleProjectId || this.state.project === 'personal'
+      return !scoped && this.manageableProjects.length > 0
     },
     /** A project shortcut is open: All tasks with only a project filter on top. */
     projectShortcut() {

@@ -56,8 +56,8 @@ export default defineEventHandler(async (event) => {
     'x-content-type-options': 'nosniff',
     'content-security-policy': "default-src 'none'; sandbox",
     'cross-origin-resource-policy': 'same-origin',
-    // Private: access is checked on every request, and can end (the task moves, someone loses access).
-    'cache-control': 'private, max-age=300',
+    // Never cached: access is checked on every request and can end (the task moves, someone loses access).
+    'cache-control': 'private, no-store',
   })
   return buffer
 })
