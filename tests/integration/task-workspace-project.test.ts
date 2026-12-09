@@ -100,7 +100,7 @@ describe('No project, the hidden workspace project (real Postgres)', () => {
     expect((await workspaceProjectDto(ws)).key).toBe('TEAM2')
   })
 
-  it('someone removed from the workspace creates nothing', async () => {
+  it('a non-member creates nothing', async () => {
     const orgId = `task_ws_project_gone_${suffix}`
     const { organization } = await import('../../server/database/schema/auth')
     await db.insert(organization).values({ id: orgId, name: 'Gone org', slug: `gone-org-${suffix}` })
