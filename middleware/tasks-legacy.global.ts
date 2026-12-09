@@ -1,0 +1,22 @@
+import { loadActiveProject } from '~/lib/active-project'
+import { legacyTasksLocation } from '~/lib/task-page'
+
+/**
+ * Old Tasks URLs (before Stage 11) open the one Tasks page with the matching view and filters: `/tasks/mine`,
+ * `/tasks/personal`, and an old project board link (`/tasks?epic=…` in one project). See `legacyTasksLocation`.
+ */
+export default defineNuxtRouteMiddleware(async (to) => {
+  if (import.meta.server) return
+  if (to.path !== '/tasks' && to.path !== '/tasks/' && to.path !== '/tasks/mine' && to.path !== '/tasks/personal') {
+    return
+  }
+  const quick = legacyTasksLocation(to.path, to.query, null)
+  if (quick) return navigateTo(quick, { replace: true })
+  // Only an old project board link needs the active project (the board it showed).
+  if (to.path.startsWith('/tasks') && !to.query.view && !to.query.project && Object.keys(to.query).length) {
+    const context = await loadActiveProject().catch(() => null)
+    const activeProjectId = context && context.scope !== 'all' ? (context.project?.id ?? null) : null
+    const location = legacyTasksLocation(to.path, to.query, activeProjectId)
+    if (location) return navigateTo(location, { replace: true })
+  }
+})

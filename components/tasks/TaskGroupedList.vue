@@ -8,7 +8,10 @@
       :data-testid="`task-group-${group.id}`"
     >
       <CardContent class="p-0">
-        <div class="flex items-center justify-between border-b px-4 py-2 max-sm:bg-muted/40 max-sm:py-1">
+        <div
+          v-if="group.label"
+          class="flex items-center justify-between border-b px-4 py-2 max-sm:bg-muted/40 max-sm:py-1"
+        >
           <h3 class="text-sm font-semibold max-sm:text-xs max-sm:text-muted-foreground">{{ group.label }}</h3>
           <Badge variant="secondary" class="font-mono">{{ group.tasks.length }}</Badge>
         </div>
@@ -27,7 +30,7 @@
             @done="$emit('done', $event)"
             @select="$emit('select', $event)"
             @actions="$emit('actions', $event)"
-            @delete="$emit('delete', $event)"
+            @assign="$emit('assign', $event)"
           />
         </ul>
       </CardContent>
@@ -57,7 +60,7 @@ export default {
     // Each row's label chips (the project list grouped by label).
     showLabels: { type: Boolean, default: false },
   },
-  emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
+  emits: ['assign', 'toggle-done', 'done', 'select', 'actions'],
   methods: {
     link(task) {
       return taskHref(task, this.$route.fullPath)

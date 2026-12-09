@@ -348,7 +348,7 @@ export default {
       const projectId = this.destination
       const request = ++this.githubRequest
       this.githubConnections = []
-      if (!projectId || projectId === 'personal') return
+      if (!projectId || projectId === 'personal' || projectId === 'none') return
       const usable = usableGithubConnections(await loadGithubConnections(projectId))
       if (request !== this.githubRequest || projectId !== this.destination) return
       this.githubConnections = usable
@@ -394,7 +394,8 @@ export default {
       // Any answer still on its way is for a project no longer picked (or the dialog closed): it is dropped.
       const request = ++this.listsRequest
       this.listsError = ''
-      if (!projectId || projectId === 'personal' || this.usesPropLists) return
+      // No project before it exists (`none`) has no epics or people to load yet.
+      if (!projectId || projectId === 'personal' || projectId === 'none' || this.usesPropLists) return
       this.listsFor = ''
       try {
         const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
@@ -448,9 +449,14 @@ export default {
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
-      const destination = this.destination
+      let destination = this.destination
       const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
       try {
+        // No project is created the first time a task goes there (Stage 11).
+        if (destination === 'none') {
+          const created = await $fetch('/api/tasks/workspace-project', { method: 'POST' })
+          destination = created.data.id
+        }
         // Personal tasks have no assignees, labels or epic.
         const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',

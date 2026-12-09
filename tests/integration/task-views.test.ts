@@ -36,9 +36,13 @@ async function statusOf(promise: Promise<unknown>): Promise<number> {
   }
 }
 
-const shared = { name: 'Bugs', visibility: 'workspace' as const, config: { filters: { type: 'bug' } } }
-const mine = { name: 'Mine', visibility: 'private' as const, config: { filters: { assignee: 'mine' } } }
-const inProject = (projectId: string, base = shared) => ({
+const shared: { name: string; visibility: 'private' | 'workspace'; config: { filters: Record<string, string> } } = {
+  name: 'Bugs',
+  visibility: 'workspace',
+  config: { filters: { type: 'bug' } },
+}
+const mine: typeof shared = { name: 'Mine', visibility: 'private', config: { filters: { assignee: 'mine' } } }
+const inProject = (projectId: string, base: typeof shared = shared) => ({
   ...base,
   config: { filters: { ...base.config.filters, project: projectId } },
 })

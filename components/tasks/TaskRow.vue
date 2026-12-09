@@ -4,7 +4,7 @@
     :data-task-id="task.id"
     :data-testid="testid || `task-row-${task.key}`"
   >
-    <!-- Revealed under the row while it is swiped: Done on the left, Delete on the right. -->
+    <!-- Revealed under the row while it is swiped: Done on the left, Assign on the right (Stage 11). -->
     <div v-if="offset !== 0" class="absolute inset-0 flex" aria-hidden="true" data-testid="task-swipe-actions">
       <div
         v-if="offset > 0"
@@ -14,16 +14,16 @@
         <Icon name="lucide:check" class="h-4 w-4 shrink-0" />
         <span class="truncate">Done</span>
       </div>
-      <div v-else class="ml-auto flex items-center justify-end bg-destructive" :style="{ width: `${-offset}px` }">
+      <div v-else class="ml-auto flex items-center justify-end bg-primary" :style="{ width: `${-offset}px` }">
         <button
           type="button"
           tabindex="-1"
-          class="flex h-full items-center gap-2 px-4 text-sm font-medium text-white"
-          :data-testid="`task-swipe-delete-${task.key}`"
-          @click.stop="commitDelete"
+          class="flex h-full items-center gap-2 px-4 text-sm font-medium text-primary-foreground"
+          :data-testid="`task-swipe-assign-${task.key}`"
+          @click.stop="commitAssign"
         >
-          <Icon name="lucide:trash-2" class="h-4 w-4 shrink-0" />
-          <span class="truncate">Delete</span>
+          <Icon name="lucide:user-plus" class="h-4 w-4 shrink-0" />
+          <span class="truncate">Assign</span>
         </button>
       </div>
     </div>
@@ -81,6 +81,16 @@
             class="max-w-[45%] shrink-0 truncate rounded-full border px-2 py-px text-[11px] leading-4 text-muted-foreground"
             >{{ secondary }}</span
           >
+          <a
+            v-if="githubRef"
+            :href="task.github.url"
+            target="_blank"
+            rel="noopener"
+            class="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground"
+            :data-testid="`task-github-link-phone-${task.key}`"
+            @click.stop
+            ><Icon name="lucide:github" class="h-3 w-3" />{{ githubRef }}</a
+          >
           <TaskLabelChip
             v-for="label in phoneLabels"
             :key="label.id"
@@ -103,6 +113,29 @@
       <span class="hidden shrink-0 md:inline-flex"><TaskMeta :priority="task.priority" only="priority" labels /></span>
       <span class="hidden shrink-0 sm:inline-flex"><TaskDueDate :date="task.dueDate" :status="task.status" /></span>
       <span class="hidden shrink-0 sm:flex"><TaskAssignees :assignees="task.assignees || []" /></span>
+      <a
+        v-if="githubRef"
+        :href="task.github.url"
+        target="_blank"
+        rel="noopener"
+        class="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline sm:inline-flex"
+        :title="`${task.github.repoFullName}#${task.github.number}`"
+        :data-testid="`task-github-link-${task.key}`"
+        @click.stop
+      >
+        <Icon name="lucide:github" class="h-3.5 w-3.5" />{{ githubRef }}
+      </a>
+      <Button
+        v-if="canAssign"
+        variant="ghost"
+        size="icon"
+        class="hidden h-7 w-7 shrink-0 text-muted-foreground opacity-0 focus:opacity-100 group-hover:opacity-100 sm:inline-flex"
+        :aria-label="`Assign ${task.key}`"
+        :data-testid="`task-assign-${task.key}`"
+        @click.stop.prevent="$emit('assign', task)"
+      >
+        <Icon name="lucide:user-plus" class="h-4 w-4" />
+      </Button>
       <!-- Phones reach these through a long press; the button stays for keyboards and screen readers. -->
       <Button
         variant="ghost"
@@ -131,8 +164,8 @@ import {
 import { shortAge } from '~/lib/tasks-view'
 
 /**
- * One task row of a list. Touch only: swipe right marks it done (a Done task stays Done), swipe left past 60 % deletes it and
- * a shorter swipe leaves its Delete button showing; a long press (or "…", or a right-click) asks for the action
+ * One task row of a list. Touch only: swipe right marks it done (a Done task stays Done), swipe left past 60 % asks to
+ * assign it and a shorter swipe leaves its Assign button showing; a long press (or "…", or a right-click) asks for the action
  * sheet. A swipe locks to one axis after 10 px, so vertical scrolling is never taken over. The checkbox and the "…"
  * menu do the same things for pointers and keyboards.
  */
@@ -151,7 +184,7 @@ export default {
     showLabels: { type: Boolean, default: false },
     linkTestid: { type: String, default: '' },
   },
-  emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
+  emits: ['toggle-done', 'done', 'select', 'actions', 'assign'],
   data() {
     return {
       offset: 0,
@@ -164,6 +197,16 @@ export default {
     }
   },
   computed: {
+    /** `repo#123` of a linked issue (Stage 11: always visible, opens the issue); null without one or while creating it. */
+    githubRef() {
+      const github = this.task.github
+      if (!github?.number || !github.url) return null
+      return `${github.repoFullName.split('/').pop()}#${github.number}`
+    },
+    /** Personal tasks have no assignees; their Assign is the move-and-assign flow (Stage 11C). */
+    canAssign() {
+      return Boolean(this.task.projectId)
+    },
     age() {
       return shortAge(this.task.updatedAt)
     },
@@ -176,6 +219,7 @@ export default {
     hasMeta() {
       return Boolean(
         this.secondary ||
+        this.githubRef ||
         this.task.labels?.length ||
         this.task.priority !== 'none' ||
         this.task.dueDate ||
@@ -282,19 +326,18 @@ export default {
         // Always Done (a Done task stays Done); reopening is the checkbox's job.
         this.$emit('done', this.task)
       } else if (outcome === 'delete') {
-        this.commitDelete()
+        // A full swipe left assigns (the long-press sheet keeps Delete).
+        this.commitAssign()
       } else if (outcome === 'reveal') {
         this.offset = -SWIPE_REVEAL_PX
       } else {
         this.offset = 0
       }
     },
-    commitDelete() {
+    commitAssign() {
       this.animate()
-      this.offset = -this.width()
-      this.$emit('delete', this.task)
-      // The row leaves the list; if the delete is refused it comes back closed.
-      setTimeout(() => this.reset(), 250)
+      this.offset = 0
+      this.$emit('assign', this.task)
     },
     /**
      * While a gesture runs, a second finger anywhere on the screen (another row, the header) cancels it; those

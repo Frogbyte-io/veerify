@@ -1,0 +1,180 @@
+/**
+ * Pure helpers of the one Tasks page (Stage 11): the list request a view state asks for, how the list is grouped, and
+ * where the old Tasks URLs go.
+ */
+import { groupTasksByDue } from '~/lib/task-due'
+import { listFiltersFromState, PROJECT_FILTER_NONE, type ViewState } from '~/lib/task-view-config'
+import { PERSONAL_SPACE } from '~/lib/tasks'
+import { groupTasksByLabel, groupTasksByProject, groupTasksByStatus, type TaskGroup } from '~/lib/tasks-view'
+
+/** Rows per page of the list. */
+export const TASK_PAGE_SIZE = 100
+
+/** The `/api/tasks/list` query for a view state. */
+export function taskListQuery(
+  state: ViewState,
+  options: { offset?: number; limit?: number; today: string; q?: string; people?: boolean }
+): Record<string, string> {
+  const query: Record<string, string> = {
+    ...listFiltersFromState(state),
+    sort: state.sort || 'updated',
+    today: options.today,
+    limit: String(options.limit ?? TASK_PAGE_SIZE),
+    offset: String(options.offset ?? 0),
+  }
+  // Boards show recently done tasks in their Done column (each project's retention); the server keeps them for `board`.
+  if (state.layout === 'board' || state.layout === 'people') query.board = '1'
+  if (options.q && options.q.trim().length >= 2) query.q = options.q.trim()
+  if (options.people || state.layout === 'people') query.people = '1'
+  return query
+}
+
+/** What changes the request (so a change of only these keys re-groups without loading). */
+export function listQueryKey(state: ViewState, q = ''): string {
+  return JSON.stringify(taskListQuery(state, { today: '', q }))
+}
+
+type GroupableTask = {
+  id: string
+  projectId: string | null
+  status: string
+  number: number
+  dueDate?: string | null
+  labels?: { id: string; name: string; color: string }[]
+  assignees?: { id: string; name: string }[]
+}
+
+type ProjectRef = { id: string; name: string; isWorkspace?: boolean; isPersonal?: boolean }
+
+/**
+ * The list's groups for a view's `group`. `mine`: "Assigned to you" (project tasks) then "Personal"; `assignee`: one
+ * group per person (a task with two assignees in both), "Unassigned" last, personal tasks under "Personal"; `none`:
+ * one group without a title.
+ */
+export function groupTasksForView<T extends GroupableTask>(
+  tasks: readonly T[],
+  group: string,
+  projects: readonly ProjectRef[],
+  today: string
+): TaskGroup<T>[] {
+  const realProjects = projects.filter((project) => !project.isPersonal)
+  switch (group) {
+    case 'mine': {
+      const groups = [
+        { id: 'assigned', label: 'Assigned to you', tasks: tasks.filter((task) => task.projectId !== null) },
+        { id: PERSONAL_SPACE, label: 'Personal', tasks: tasks.filter((task) => task.projectId === null) },
+      ]
+      return groups.filter((g) => g.tasks.length > 0)
+    }
+    case 'project':
+      return groupTasksByProject(tasks, realProjects)
+    case 'status':
+      return groupTasksByStatus(tasks)
+    case 'due':
+      return groupTasksByDue(tasks as unknown as (T & { dueDate: string | null })[], today) as TaskGroup<T>[]
+    case 'label':
+      return groupTasksByLabel([...tasks]).map(({ id, label, tasks: list }) => ({ id, label, tasks: list }))
+    case 'assignee': {
+      const byPerson = new Map<string, TaskGroup<T>>()
+      const unassigned: T[] = []
+      const personal: T[] = []
+      for (const task of tasks) {
+        if (task.projectId === null) personal.push(task)
+        else if (!task.assignees?.length) unassigned.push(task)
+        for (const person of task.projectId === null ? [] : (task.assignees ?? [])) {
+          const entry = byPerson.get(person.id) ?? { id: person.id, label: person.name, tasks: [] }
+          entry.tasks.push(task)
+          byPerson.set(person.id, entry)
+        }
+      }
+      const groups = [...byPerson.values()].sort((a, b) => a.label.localeCompare(b.label))
+      if (unassigned.length) groups.push({ id: 'none', label: 'Unassigned', tasks: unassigned })
+      if (personal.length) groups.push({ id: PERSONAL_SPACE, label: 'Personal', tasks: personal })
+      return groups
+    }
+    default:
+      return tasks.length ? [{ id: 'all', label: '', tasks: [...tasks] }] : []
+  }
+}
+
+/** The name a project filter value shows: Personal, No project, a project's name, or "Any project". */
+export function projectFilterLabel(value: string, projects: readonly ProjectRef[]): string {
+  if (!value) return 'Any project'
+  if (value === PERSONAL_SPACE) return 'Personal'
+  if (value === PROJECT_FILTER_NONE) return 'No project'
+  return projects.find((project) => project.id === value)?.name ?? 'Project'
+}
+
+// Old URLs (before Stage 11) ------------------------------------------------------------------------------------
+
+/** Query keys of the old project board (`/tasks` in one project), All projects and My tasks pages. */
+const LEGACY_PROJECT_KEYS = [
+  'layout',
+  'assignee',
+  'type',
+  'priority',
+  'epic',
+  'due',
+  'labels',
+  'group',
+  'scale',
+  'lanes',
+]
+
+function pick(query: Record<string, unknown>, keys: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const key of keys) {
+    const value = query[key]
+    if (typeof value === 'string') out[key] = value
+  }
+  return out
+}
+
+/** An old `assignee` value in the new filter: `me` → `mine`, `anyone` → no filter. */
+function legacyAssignee(value: string): string {
+  if (value === 'me') return 'mine'
+  if (value === 'anyone') return ''
+  return value
+}
+
+/**
+ * Where an old Tasks URL goes now, or null when it is not an old one. `activeProjectId` is the dashboard's single
+ * active project (null in All projects): the old `/tasks` showed that project's board.
+ *
+ * - `/tasks/mine?…` → My tasks with its filters (`assignee=me` is My tasks' own default);
+ * - `/tasks/personal?…` → All tasks filtered to Personal (`new=1` kept);
+ * - `/tasks?<old project keys>` without `view`/`project` → All tasks filtered to the active project, any status;
+ * - `/tasks?view=<id>` and `/tasks` keep working as they are.
+ */
+export function legacyTasksLocation(
+  path: string,
+  query: Record<string, unknown>,
+  activeProjectId: string | null
+): { path: string; query: Record<string, string> } | null {
+  if (path === '/tasks/mine' || path === '/tasks/mine/') {
+    const view = typeof query.view === 'string' && query.view ? query.view : 'my'
+    const next: Record<string, string> = { view }
+    const kept = pick(query, ['project', 'status', 'type', 'due', 'group', 'layout', 'scale', 'lanes'])
+    Object.assign(next, kept)
+    if (typeof query.assignee === 'string' && query.assignee !== 'me') next.assignee = legacyAssignee(query.assignee)
+    if (query.new === '1') next.new = '1'
+    return { path: '/tasks', query: next }
+  }
+  if (path === '/tasks/personal' || path === '/tasks/personal/') {
+    const next: Record<string, string> = { view: 'all', project: PERSONAL_SPACE }
+    if (query.new === '1') next.new = '1'
+    return { path: '/tasks', query: next }
+  }
+  if (path === '/tasks' || path === '/tasks/') {
+    if (typeof query.view === 'string' || typeof query.project === 'string') return null
+    const old = pick(query, LEGACY_PROJECT_KEYS)
+    if (!Object.keys(old).length || !activeProjectId) return null
+    const next: Record<string, string> = { view: 'all', project: activeProjectId, status: '', ...old }
+    if (old.assignee !== undefined) next.assignee = legacyAssignee(old.assignee)
+    // The old project page grouped the list by label or not at all.
+    if (old.group !== undefined && old.group !== 'label') next.group = 'none'
+    if (old.layout === undefined) next.layout = 'board'
+    return { path: '/tasks', query: next }
+  }
+  return null
+}

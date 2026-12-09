@@ -101,7 +101,7 @@ const tasksPageMixin = {
           ? PERSONAL_SPACE
           : this.resolveWantedProjectId
             ? await this.resolveWantedProjectId()
-            : null
+            : this.projectFromQuery()
         if (stale() || this.redirecting) return
         if (wanted === PERSONAL_SPACE) {
           await this.loadMe()
@@ -115,10 +115,11 @@ const tasksPageMixin = {
         }
         let context = await loadActiveProject()
         if (stale()) return
-        // Opened from All projects or My tasks: show the task in its own project and leave the session where
-        // it is, so Back returns to the combined list. Only for projects of the active workspace (they are
-        // listed in the context); others still switch.
-        const visited = wanted ? this.visitedProject(context, wanted) : null
+        // Stage 11: the Tasks page works across the workspace, so a project other than the active one is shown
+        // without switching to it (No project can never be the active project).
+        const visited =
+          wanted && wanted !== ALL_PROJECTS && wanted !== context?.project?.id ? await this.visitProject(wanted) : null
+        if (stale()) return
         if (visited) {
           this.project = visited
           this.organizationRole = String(context?.organization?.role || '')
@@ -221,16 +222,23 @@ const tasksPageMixin = {
       return `/api/tasks/projects/${this.project.id}${path}`
     },
 
-    /**
-     * The project to show without switching to it: when the session is in All projects, or the page was opened
-     * from My tasks, and the project is one the active workspace lists. Null means switch as usual.
-     */
-    visitedProject(this: Host, context: any, wanted: string) {
-      const from = this.$route?.query?.from
-      const fromMyTasks = typeof from === 'string' && /^\/tasks\/mine(\?|$)/.test(from)
-      if (context?.scope !== 'all' && !fromMyTasks) return null
-      if (context?.scope !== 'all' && context?.project?.id === wanted) return null
-      return (context?.projects || []).find((project: { id: string }) => project.id === wanted) || null
+    /** `?project=` of the settings and epics pages (their ⋯ link from the Tasks page names the project). */
+    projectFromQuery(this: Host): string | null {
+      const project = this.$route?.query?.project
+      return typeof project === 'string' && project ? project : null
+    },
+
+    /** The project as Tasks shows it, without switching the active project; Tasks off → `modules.tasksEnabled`. */
+    async visitProject(this: Host, projectId: string) {
+      try {
+        const response: any = await $fetch(`/api/tasks/projects/${encodeURIComponent(projectId)}/info`)
+        return response?.data || null
+      } catch (err) {
+        if (apiErrorStatus(err) === 403 && /not enabled/i.test(apiErrorMessage(err, ''))) {
+          return { id: projectId, name: '', slug: '', role: 'member', modules: { tasksEnabled: false } }
+        }
+        throw err
+      }
     },
 
     /** The signed-in user, once per page. */
@@ -250,12 +258,13 @@ const tasksPageMixin = {
           : []
         return
       }
-      if (!this.project?.slug) return
+      if (!this.project?.id) return
       // A slower response for a project the page has since left must not replace the current list.
       const run = this.bootstrapRun
       try {
-        const response: any = await $fetch(`/api/projects/${encodeURIComponent(this.project.slug)}/members`)
-        if (run === this.bootstrapRun) this.members = response?.data?.members || []
+        // People who can open the project (No project has no slug route: every Tasks page reads them here).
+        const response: any = await $fetch(this.tasksApi('/assignees'))
+        if (run === this.bootstrapRun) this.members = response?.data || []
       } catch {
         // Assignee choices stay empty; the board itself still works.
         if (run === this.bootstrapRun) this.members = []

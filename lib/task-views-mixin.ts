@@ -1,55 +1,71 @@
 import { toast } from 'vue-sonner'
 import {
   applyViewQuery,
+  BUILTIN_VIEW_KEYS,
   changedViewKeys,
   defaultViewState,
-  viewQuery,
+  isBuiltinViewKey,
   viewStateFromConfig,
-  type TaskViewScope,
   type ViewState,
-} from '~/lib/task-views'
+} from '~/lib/task-view-config'
 
 /**
- * Saved view tabs for a Tasks page (project board, All projects, My tasks). The host provides:
- *
- * - `taskViewTarget()`: `{ scope, projectId? }` of the tab set, or null while there is none (loading, a gate,
- *   the Personal page);
- * - `syncViewState()`: re-reads its state from `viewStateFromRoute()` and reloads when it changed. Called when the
- *   URL's view or the views themselves change; the host also calls it from its own `$route.query` watcher.
- *
- * The URL holds `view` (the open view's id) plus only what differs from it, so `viewStateFromRoute()` is the view
- * with the URL's changes on top, and an unsaved change is just a URL that differs from the view.
+ * Views of the one Tasks page (Stage 11): the built-in My tasks and All tasks plus saved views of the active
+ * workspace. The URL holds `view` (plain `/tasks` is My tasks) plus only what differs from the open view, so an
+ * unsaved change is just a URL that differs from it. The host provides `syncViewState()`, called when the open view
+ * or the views themselves change (it re-reads `viewStateFromRoute()` and reloads when needed).
  */
 // Options API mixins have no useful `this` type outside a component.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Host = any
 
-type ViewTarget = { scope: TaskViewScope; projectId?: string }
+export type BuiltinView = {
+  key: string
+  name: string
+  config: Record<string, unknown>
+  workspaceConfig: Record<string, unknown>
+  customized: boolean
+  workspaceCustomized: boolean
+  canEditDefault: boolean
+}
+
+export const DEFAULT_VIEW_KEY = 'my'
 
 const taskViewsMixin = {
   data() {
     return {
+      builtinViews: [] as BuiltinView[],
       taskViews: [] as Array<Record<string, any>>,
       taskViewsLoaded: false,
-      // Bumped by every load: an answer for an older tab set (another project) is dropped.
+      // Bumped by every load: an answer for another workspace (switched meanwhile) is dropped.
       taskViewsRequest: 0,
     }
   },
 
   computed: {
-    taskViewScope(this: Host): TaskViewScope {
-      return this.taskViewTarget()?.scope ?? 'project'
-    },
-    activeViewId(this: Host): string | null {
+    activeViewKey(this: Host): string {
       const id = this.$route?.query?.view
-      return typeof id === 'string' && id ? id : null
+      return typeof id === 'string' && id ? id : DEFAULT_VIEW_KEY
+    },
+    activeBuiltin(this: Host): BuiltinView | null {
+      return this.builtinViews.find((view: BuiltinView) => view.key === this.activeViewKey) || null
     },
     activeTaskView(this: Host): Record<string, any> | null {
-      return this.taskViews.find((view: { id: string }) => view.id === this.activeViewId) || null
+      return this.taskViews.find((view: { id: string }) => view.id === this.activeViewKey) || null
+    },
+    /** The open view as shown in the header: its name and whether it is built in. */
+    activeViewName(this: Host): string {
+      if (this.activeBuiltin) return this.activeBuiltin.name
+      if (this.activeTaskView) return this.activeTaskView.name
+      return this.activeViewKey === 'all' ? 'All tasks' : 'My tasks'
     },
     viewBase(this: Host): ViewState {
-      const view = this.activeTaskView
-      return view ? viewStateFromConfig(this.taskViewScope, view.config) : defaultViewState(this.taskViewScope)
+      if (this.activeBuiltin) return viewStateFromConfig(this.activeBuiltin.config)
+      if (this.activeTaskView) return viewStateFromConfig(this.activeTaskView.config)
+      // Before the views arrive: the built-in defaults, so the first load is right for My tasks / All tasks.
+      const state = defaultViewState()
+      if (this.activeViewKey === 'all') return { ...state, group: 'project' }
+      return { ...state, assignee: 'mine', group: 'mine' }
     },
     viewBaseKey(this: Host): string {
       return JSON.stringify(this.viewBase)
@@ -62,80 +78,80 @@ const taskViewsMixin = {
     },
   },
 
-  // A tabs answer that lands after the page left must not touch the next page's URL.
   beforeUnmount(this: Host) {
     this.taskViewsRequest++
   },
 
   methods: {
-    /** The page state the URL asks for: the open view (or the default) with the URL's changes on top. */
+    /** The page state the URL asks for: the open view with the URL's changes on top. */
     viewStateFromRoute(this: Host): ViewState {
-      return applyViewQuery(this.taskViewScope, this.viewBase, this.$route.query || {})
+      return applyViewQuery(this.viewBase, this.$route.query || {})
     },
 
-    viewChanged(this: Host, state: ViewState): boolean {
-      return changedViewKeys(this.taskViewScope, state, this.viewBase).length > 0
+    changedViewKeys(this: Host, state: ViewState): string[] {
+      return changedViewKeys(state, this.viewBase)
+    },
+
+    viewQueryFor(this: Host, state: ViewState, viewKey: string = this.activeViewKey): Record<string, string> {
+      // `view` is always written once anything changes, so a filtered URL is never mistaken for an old project board
+      // link (`legacyTasksLocation`); plain `/tasks` is My tasks.
+      const query: Record<string, string> = { view: viewKey }
+      for (const key of changedViewKeys(state, this.viewBase)) query[key] = state[key] ?? ''
+      // Keep the open task and the search, which are not part of a view.
+      for (const key of ['task', 'q']) {
+        const value = this.$route.query?.[key]
+        if (typeof value === 'string' && value) query[key] = value
+      }
+      return query
     },
 
     /** Records `state` in the URL on top of the open view. */
     writeViewState(this: Host, state: ViewState) {
-      this.$router.replace({ query: viewQuery(this.taskViewScope, state, this.viewBase, this.activeViewId) })
+      this.$router.replace({ query: this.viewQueryFor(state) })
     },
 
-    /**
-     * `quiet`: a view of the URL that is gone leaves without a toast (the caller already said why). `replace`: the
-     * tabs shown belong elsewhere (another workspace), so a failed load clears them instead of keeping them.
-     */
-    async loadTaskViews(this: Host, options: { quiet?: boolean; replace?: boolean } = {}) {
-      const target: ViewTarget | null = this.taskViewTarget()
+    async loadTaskViews(this: Host, options: { quiet?: boolean } = {}) {
       const request = ++this.taskViewsRequest
-      if (!target) {
-        this.taskViews = []
-        this.taskViewsLoaded = false
-        return
-      }
-      let views: Array<Record<string, any>>
       try {
-        const response: any = await $fetch('/api/tasks/views', { query: target })
-        views = response?.data || []
+        const [builtin, saved]: any[] = await Promise.all([
+          $fetch('/api/tasks/views/builtin'),
+          $fetch('/api/tasks/views'),
+        ])
+        if (request !== this.taskViewsRequest) return
+        this.builtinViews = builtin?.data || []
+        this.taskViews = saved?.data || []
+        this.taskViewsLoaded = true
+        this.dropUnknownView(options.quiet)
       } catch {
-        // Tabs are extra: the page works without them, and a view in the URL stays until the list is known.
-        if (options.replace && request === this.taskViewsRequest) {
-          this.taskViews = []
-          this.taskViewsLoaded = false
-        }
-        return
+        // The page works with the built-in defaults; a view in the URL stays until the list is known.
       }
-      if (request !== this.taskViewsRequest) return
-      const current: ViewTarget | null = this.taskViewTarget()
-      if (!current || JSON.stringify(current) !== JSON.stringify(target)) return
-      this.taskViews = views
-      this.taskViewsLoaded = true
-      this.dropUnknownView(options.quiet)
     },
 
-    /** A `view` in the URL that is not one of this page's views (deleted, private, elsewhere) is dropped. */
+    /** A `view` in the URL that is not one of this workspace's views (deleted, private, elsewhere) is dropped. */
     dropUnknownView(this: Host, quiet = false) {
-      if (!this.taskViewsLoaded || !this.activeViewId || this.activeTaskView) return
+      const key = this.activeViewKey
+      if (!this.taskViewsLoaded || isBuiltinViewKey(key) || this.activeTaskView) return
       if (!quiet) toast.error('This view is not available')
-      const query = { ...this.$route.query }
-      delete query.view
+      this.selectTaskView(DEFAULT_VIEW_KEY)
+    },
+
+    /** Opens a view (built-in key or saved id) with nothing changed, or a project shortcut (All tasks + project). */
+    selectTaskView(this: Host, key: string, extra: Record<string, string> = {}) {
+      const query: Record<string, string> = { ...extra }
+      if (key !== DEFAULT_VIEW_KEY || Object.keys(extra).length) query.view = key
       this.$router.replace({ query })
     },
 
-    selectTaskView(this: Host, id: string | null) {
-      this.$router.replace({ query: id ? { view: id } : {} })
-    },
-
     resetTaskView(this: Host) {
-      this.selectTaskView(this.activeViewId)
+      this.selectTaskView(this.activeViewKey)
     },
 
-    /**
-     * `keepQuery`: only the name or visibility changed, so unsaved changes in the URL still apply. `sentQuery`: the
-     * URL query when the save was sent; the page opens the saved view only if the user has not moved on since.
-     */
-    onTaskViewSaved(this: Host, view: Record<string, any>, options: { keepQuery?: boolean; sentQuery?: string } = {}) {
+    onBuiltinSaved(this: Host, view: BuiltinView) {
+      this.builtinViews = this.builtinViews.map((item: BuiltinView) => (item.key === view.key ? view : item))
+      this.selectTaskView(view.key)
+    },
+
+    onTaskViewSaved(this: Host, view: Record<string, any>, options: { open?: boolean } = { open: true }) {
       // An admin made someone else's view private: it is theirs alone now.
       if (view.visibility === 'private' && !view.canEdit) {
         this.onTaskViewDeleted(view.id)
@@ -144,13 +160,16 @@ const taskViewsMixin = {
       const index = this.taskViews.findIndex((item: { id: string }) => item.id === view.id)
       if (index === -1) this.taskViews = [...this.taskViews, view]
       else this.taskViews = this.taskViews.map((item: { id: string }) => (item.id === view.id ? view : item))
-      const unchanged = options.sentQuery === undefined || options.sentQuery === JSON.stringify(this.$route.query)
-      if (!options.keepQuery && unchanged) this.selectTaskView(view.id)
+      if (options.open !== false) this.selectTaskView(view.id)
     },
 
     onTaskViewDeleted(this: Host, id: string) {
       this.taskViews = this.taskViews.filter((item: { id: string }) => item.id !== id)
-      if (this.activeViewId === id) this.selectTaskView(null)
+      if (this.activeViewKey === id) this.selectTaskView(DEFAULT_VIEW_KEY)
+    },
+
+    isBuiltinKey(this: Host, key: string): boolean {
+      return (BUILTIN_VIEW_KEYS as readonly string[]).includes(key)
     },
   },
 }

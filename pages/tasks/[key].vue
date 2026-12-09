@@ -539,7 +539,7 @@ export default {
     backTo() {
       const from = this.$route.query.from
       if (typeof from === 'string' && isTasksViewPath(from)) return from
-      return this.isPersonal ? '/tasks/personal' : '/tasks'
+      return '/tasks'
     },
     mentionNote() {
       return this.isPersonal ? "Personal tasks can't mention people. Move it to a project first." : ''
@@ -808,6 +808,7 @@ export default {
       if (!this.task) {
         this.draft = { title: task.title, description: task.description }
         this.task = task
+        this.openMoveFromLink()
         return
       }
       const draft = { ...this.draft }
@@ -819,6 +820,18 @@ export default {
       }
       this.draft = draft
       this.task = task
+    },
+
+    /** `?move=1` (the Tasks page's Move on a project task): opens the Move dialog once the task is shown. */
+    openMoveFromLink() {
+      if (this.$route.query.move !== '1') return
+      const query = { ...this.$route.query }
+      delete query.move
+      this.$router.replace({ query })
+      this.$nextTick(() => {
+        if (this.canMove) this.openMove()
+        else if (this.isPersonal) this.openMoveToProject()
+      })
     },
 
     isEditingText() {
@@ -1168,7 +1181,7 @@ export default {
         // Whatever is still in flight belongs to the task under its old key.
         this.detachTask()
         this.closeMoveDialogs()
-        const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: '/tasks/personal' }
+        const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: this.backTo }
         await navigateTo({ path: `/tasks/${moved.key}`, query }, { replace: true })
       } catch (err) {
         if (epoch !== this.taskEpoch) return
