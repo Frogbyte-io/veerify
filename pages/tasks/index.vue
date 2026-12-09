@@ -467,7 +467,7 @@
       :state="state"
       :changed="changedKeys.length > 0"
       :organization-id="listOrganizationId"
-      :workspace-generation="viewsWorkspaceGeneration"
+      :workspace-generation="switchGeneration"
       @builtin-saved="onBuiltinSaved"
       @saved="onTaskViewSaved"
       @deleted="onTaskViewDeleted"
@@ -515,6 +515,7 @@
       :tasks="moveTasks"
       :destinations="moveDestinations"
       :organization-id="listOrganizationId || ''"
+      :switch-generation="switchGeneration"
       :initial="moveInitial"
       @close="closeMoveDialog"
       @moved="onTasksMoved"
@@ -544,7 +545,7 @@ import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
-import { queueTaskSave, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
 import {
@@ -615,9 +616,9 @@ export default {
       // A saved-view link being looked up in another workspace, and workspace switches seen (newest wins).
       resolvingView: '',
       workspaceGeneration: 0,
-      // Moves when the page starts showing another workspace (before its views arrive): view saves made for the old
-      // one are dropped.
-      viewsWorkspaceGeneration: 0,
+      // Moves as soon as a workspace switch is announced (before the new context or views arrive): answers of view
+      // saves and Move batches started before it are not applied, and a Move batch stops.
+      switchGeneration: 0,
       // The People board: who the list offers, a reassignment in flight, a personal task waiting for a project.
       boardPeople: [],
       assigning: false,
@@ -1037,17 +1038,21 @@ export default {
       if (!this.started) return
       const generation = ++this.workspaceGeneration
       const stale = () => generation !== this.workspaceGeneration || this.left
+      // Announced at once, before the new context is known: answers of view saves and moves made so far are not
+      // applied to whatever this page shows next (a same-workspace event only costs them a reload below).
+      this.switchGeneration++
       // Another active project in the same workspace changes nothing here (project is a filter on this page).
       const context = await loadActiveProject({ force: true }).catch(() => null)
       if (stale()) return
       const organizationId = context?.organization?.id || ''
       if (organizationId && organizationId === this.listOrganizationId) {
-        // Back to the workspace the list shows (A → B → A) while B's views were loading: those answers are for B,
-        // so this workspace's views are read again (the newer load wins).
-        if (this.taskViewsLoading) await this.loadTaskViews({ quiet: true })
+        // Back to the workspace the list shows (A → B → A): B's answers are stale, so this workspace's views are read
+        // again (also showing a view whose save answer was dropped above), and a list load B interrupted runs again.
+        await this.loadTaskViews({ quiet: true })
+        if (stale()) return
+        if (this.loading) this.load()
         return
       }
-      this.viewsWorkspaceGeneration++
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
@@ -1376,14 +1381,21 @@ export default {
     async saveTaskDates(task, dates) {
       const space = task.projectId || PERSONAL_SPACE
       // Queued (lib/task-save-queue.ts): drags of the same bar land in the order made, and a stuck save times out.
-      const response = await queueTaskSave((signal) =>
-        $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
-          method: 'PATCH',
-          body: dates,
-          signal,
-          headers: TASK_SAVE_HEADERS,
-        })
-      )
+      let response
+      try {
+        response = await queueTaskSave((signal) =>
+          $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
+            method: 'PATCH',
+            body: dates,
+            signal,
+            ...taskSaveFetchOptions(),
+          })
+        )
+      } catch (err) {
+        // A timed-out save may have been applied: the list shows what the server has.
+        if (isUnknownSaveOutcome(err) && !this.left) this.refresh()
+        throw err
+      }
       const updated = response.data
       if (this.left) return
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
@@ -1465,7 +1477,7 @@ export default {
               expectAssigned: from,
             },
             signal,
-            headers: TASK_SAVE_HEADERS,
+            ...taskSaveFetchOptions(),
           })
         )
         this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))

@@ -128,7 +128,13 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
-import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
+import {
+  isUnknownSaveOutcome,
+  noteServerClock,
+  queueTaskSave,
+  taskSaveFetchOptions,
+  taskSaveQueue,
+} from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 
@@ -333,7 +339,7 @@ export default {
      */
     async readTask(base, ref, key, space) {
       try {
-        return await $fetch(`${base}/${encodeURIComponent(ref)}`)
+        return await $fetch(`${base}/${encodeURIComponent(ref)}`, { onResponse: noteServerClock })
       } catch (err) {
         // Gone from that space (404), or the space is closed to the caller now (403, e.g. Tasks switched off there
         // after the move): the resolver finds where the task is now, only if the caller can open it there.
@@ -363,7 +369,7 @@ export default {
       // In the shared save queue, so a later save from the task page lands after this one.
       try {
         const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body: { status }, signal, headers: TASK_SAVE_HEADERS })
+          $fetch(url, { method: 'PATCH', body: { status }, signal, ...taskSaveFetchOptions() })
         )
         if (this.task?.id === task.id) this.task = response.data
         this.$emit('changed', response.data)
@@ -390,7 +396,7 @@ export default {
       this.busyFields = { ...this.busyFields, ...Object.fromEntries(fields.map((field) => [field, true])) }
       try {
         const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body: patch, signal, headers: TASK_SAVE_HEADERS })
+          $fetch(url, { method: 'PATCH', body: patch, signal, ...taskSaveFetchOptions() })
         )
         if (this.task?.id === task.id && this.taskApi === url) this.task = response.data
         this.$emit('changed', response.data)

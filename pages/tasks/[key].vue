@@ -485,16 +485,36 @@ import {
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
 import {
+  appendLine,
   hasTaskImages,
+  stripUploadPlaceholders,
   imageUploadPlaceholder,
   insertOnOwnLine,
   replacePlaceholder,
   TASK_IMAGE_ACCEPT,
   taskImageProblem,
 } from '~/lib/task-images'
-import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
+import {
+  isUnknownSaveOutcome,
+  noteServerClock,
+  queueTaskSave,
+  taskSaveFetchOptions,
+  taskSaveQueue,
+} from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
+
+/**
+ * An image uploaded after the page left its task: its link goes at the end of the stored description, read and
+ * written in the task save queue (after the left task's own queued edits).
+ */
+function appendImageToStoredDescription(taskUrl, markdown, key) {
+  queueTaskSave(async (signal) => {
+    const current = await $fetch(taskUrl, { signal })
+    const description = appendLine(stripUploadPlaceholders(current.data.description || ''), markdown)
+    await $fetch(taskUrl, { method: 'PATCH', body: { description }, signal, ...taskSaveFetchOptions() })
+  }).catch((err) => toast.error(apiErrorMessage(err, `Could not add the image to ${key}`)))
+}
 
 // This page's field saves run one PATCH at a time, in the order made, across visits to the page: a save still queued
 // when the user leaves and reopens a task reaches the server before the newer one, and before the reopened page (or
@@ -869,7 +889,7 @@ export default {
       try {
         // A save still queued from an earlier visit to the page reaches the server first (see taskSaveQueue).
         await taskSaveQueue.current
-        const response = await $fetch(this.tasksApi(`/${this.taskId}`))
+        const response = await $fetch(this.tasksApi(`/${this.taskId}`), { onResponse: noteServerClock })
         if (request !== this.readRequest || epoch !== this.taskEpoch) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
           // Read again: now if nothing is being typed or saved, else when that ends.
@@ -959,7 +979,7 @@ export default {
       const url = this.tasksApi(`/${this.task.id}`)
       try {
         const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+          $fetch(url, { method: 'PATCH', body, signal, ...taskSaveFetchOptions() })
         )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
@@ -1026,7 +1046,7 @@ export default {
           // down with it): the shared queue keeps them in order, and a page or panel that reads this task next waits
           // for them all.
           queueTaskSave((signal) =>
-            $fetch(url, { method: 'PATCH', body: { [field]: value }, signal, headers: TASK_SAVE_HEADERS })
+            $fetch(url, { method: 'PATCH', body: { [field]: value }, signal, ...taskSaveFetchOptions() })
           ).catch((err) => {
             toast.error(apiErrorMessage(err, `Could not save ${key}`))
           })
@@ -1057,7 +1077,8 @@ export default {
     },
 
     saveDescription() {
-      this.commitField('description', this.draft.description)
+      // Images still uploading are not saved as their placeholders (each puts its link in when it is done).
+      this.commitField('description', stripUploadPlaceholders(this.draft.description))
     },
 
     /**
@@ -1067,7 +1088,9 @@ export default {
     async onDescriptionImages({ files, start, end }) {
       if (!this.task) return
       const epoch = this.taskEpoch
-      const url = this.tasksApi(`/${this.task.id}/images`)
+      const taskUrl = this.tasksApi(`/${this.task.id}`)
+      const url = `${taskUrl}/images`
+      const key = this.task.key
       const accepted = files.filter((file) => {
         const problem = taskImageProblem(file)
         if (problem) toast.error(`${file.name || 'Image'}: ${problem}`)
@@ -1098,9 +1121,13 @@ export default {
             })
             markdown = response.data.markdown
           } catch (err) {
-            if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not upload the image'))
+            toast.error(apiErrorMessage(err, 'Could not upload the image'))
           }
-          if (epoch !== this.taskEpoch) return
+          if (epoch !== this.taskEpoch) {
+            // The page left the task while it uploaded: its link still goes into the stored description.
+            if (markdown) appendImageToStoredDescription(taskUrl, markdown, key)
+            continue
+          }
           this.draft = {
             ...this.draft,
             description: replacePlaceholder(this.draft.description || '', placeholder, markdown),

@@ -111,7 +111,7 @@
         size="icon"
         class="h-6 w-6"
         aria-label="Clear the due date"
-        :disabled="disabled"
+        :disabled="disabled || busy.due"
         data-testid="task-detail-due-clear"
         @click="change({ dueDate: null })"
       >

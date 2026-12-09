@@ -46,7 +46,7 @@
                 type="button"
                 class="ml-1 underline underline-offset-2 hover:text-foreground"
                 data-testid="task-create-write-title"
-                @click="requestSuggestion"
+                @click="requestSuggestion({ retry: true })"
               >
                 Write title
               </button>
@@ -426,8 +426,7 @@ export default {
       // The choices now belong to another workspace: nothing chosen for the old one is kept, and no title request
       // for the old one runs on (or is charged to) the new one.
       this.openedWorkspaceId = value
-      this.suggestRequest++
-      this.suggestPending = null
+      this.cancelSuggestion()
       this.suggesting = false
       this.aiSuggestion = null
       if (this.destination !== 'personal') {
@@ -440,8 +439,7 @@ export default {
       if (!value) {
         this.listsRequest++
         this.githubRequest++
-        this.suggestRequest++
-        this.suggestPending = null
+        this.cancelSuggestion()
         return
       }
       this.aiSuggestion = null
@@ -609,15 +607,25 @@ export default {
      * with the title left empty), never while typing. Answers for an older text are dropped; a failure leaves the
      * first sentence (the server falls back to it itself when the AI cannot answer).
      */
-    requestSuggestion() {
+    /** Stops a title request in flight (the server then stops asking the provider) and forgets it. */
+    cancelSuggestion() {
+      this.suggestRequest++
+      this.suggestPending?.controller.abort()
+      this.suggestPending = null
+      this.suggesting = false
+    },
+    requestSuggestion(options = {}) {
       const text = this.description.trim()
       // Only for a confirmed destination: its workspace's key and budget are used.
       if (!text || !this.open || !this.destination || this.destinationStale) return Promise.resolve()
-      if (this.aiSuggestion?.for === text) return Promise.resolve()
+      // An AI title for this text is kept; Write title again after a fallback asks again.
+      const cached = this.aiSuggestion?.for === text
+      if (cached && !(options.retry && this.aiSuggestion.source !== 'ai')) return Promise.resolve()
       const key = `${this.destination}|${text}`
       if (this.suggestPending?.key === key) return this.suggestPending.promise
       const request = ++this.suggestRequest
       this.suggesting = true
+      const controller = new AbortController()
       const promise = $fetch('/api/tasks/title-suggestion', {
         method: 'POST',
         body: {
@@ -626,6 +634,7 @@ export default {
           ...(this.openedWorkspaceId ? { organizationId: this.openedWorkspaceId } : {}),
         },
         timeout: SUGGEST_WAIT_MS,
+        signal: controller.signal,
       })
         .then((response) => {
           if (request !== this.suggestRequest) return
@@ -641,7 +650,7 @@ export default {
             this.suggestPending = null
           }
         })
-      this.suggestPending = { key, promise }
+      this.suggestPending = { key, promise, controller }
       return promise
     },
     async submit() {
@@ -649,6 +658,8 @@ export default {
       // No title typed: the suggestion for exactly this description, asked now if it is not here yet. If the text
       // changes while it is written, nothing is created: the person sees the new suggestion and presses Create again.
       const asked = this.description.trim()
+      // The workspace this Create is for: a switch while it waits (title, No project) stops it.
+      const workspace = this.openedWorkspaceId
       if (!this.title.trim() && asked && this.aiSuggestion?.for !== asked) {
         this.saving = true
         try {
@@ -656,7 +667,7 @@ export default {
         } finally {
           this.saving = false
         }
-        if (this.description.trim() !== asked) return
+        if (this.description.trim() !== asked || this.openedWorkspaceId !== workspace) return
       }
       const title = this.finalTitle
       // What was typed when Create was pressed (the fields stay editable while No project is made).
@@ -671,11 +682,13 @@ export default {
         // No project is created the first time a task goes there (Stage 11).
         if (destination === 'none') {
           // The workspace the choice was offered for, never whatever another tab made active since.
-          if (!this.openedWorkspaceId) throw new Error('No project is not ready yet. Try again.')
+          if (!workspace) throw new Error('No project is not ready yet. Try again.')
           const created = await $fetch('/api/tasks/workspace-project', {
             method: 'POST',
-            body: { organizationId: this.openedWorkspaceId },
+            body: { organizationId: workspace },
           })
+          if (this.openedWorkspaceId !== workspace)
+            throw new Error('The workspace changed. Choose where the task goes again.')
           destination = created.data.id
         }
         // Personal tasks have no assignees, labels or epic.
