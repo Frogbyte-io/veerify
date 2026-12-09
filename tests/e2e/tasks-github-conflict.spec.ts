@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
+import { openProjectTasks } from './helpers/tasks-user'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { eq, inArray } from 'drizzle-orm'
 import { project } from '../../server/database/schema/feedback'
@@ -153,7 +154,7 @@ test('a task creates its GitHub issue from the task page and from quick-create',
   })
 
   // Quick-create with "Also create GitHub issue".
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await page.getByTestId('tasks-new').click({ timeout: 90_000 })
   await page.getByTestId('task-create-title').fill('Quick one with an issue')
   await page.getByTestId('task-create-github-issue').check()
@@ -187,7 +188,7 @@ test('a conflict shows on the card and the dialog resolves it on both sides', as
   })
   const read = await page.request.get(`/api/tasks/projects/${projectId}/${linked!.task.id}`)
   const key = (await read.json()).data.key as string
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   const card = page.getByTestId(`task-card-${key}`)
   await expect(card.getByTestId('task-github-badge-conflict')).toBeVisible({ timeout: 90_000 })
 

@@ -127,8 +127,8 @@ export const CREATE_ACTIONS: readonly CommandActionDefinition[] = [
     icon: 'lucide:square-check-big',
     keywords: ['issue', 'bug', 'story', 'todo'],
     requiresOrg: true,
-    // In All projects too: quick-create then asks which project.
-    module: 'tasksEnabled',
+    // Quick-create asks where; it starts at the Tasks page's project filter, else Personal.
+    requiresTasksAnywhere: true,
     run: { kind: 'handler', handler: 'tasks.new', fallback: '/tasks?new=1' },
   },
   {
@@ -137,7 +137,7 @@ export const CREATE_ACTIONS: readonly CommandActionDefinition[] = [
     icon: 'lucide:user-check',
     keywords: ['todo', 'private'],
     requiresTasksAnywhere: true,
-    run: { kind: 'handler', handler: 'tasks.new-personal', fallback: '/tasks/personal?new=1' },
+    run: { kind: 'handler', handler: 'tasks.new-personal', fallback: '/tasks?new=1&view=all&project=personal' },
   },
 ]
 
@@ -151,6 +151,16 @@ export const EXTRA_GOTO_ACTIONS: readonly CommandActionDefinition[] = [
     module: 'feedbackEnabled',
     hideInAllProjects: true,
     run: { kind: 'navigate', to: '/feedback?view=settings' },
+  },
+  {
+    // The Tasks page links a filtered project's settings from its ⋯ menu; this opens the active project's.
+    id: 'goto:/tasks/settings',
+    title: 'Tasks settings',
+    icon: 'lucide:settings',
+    requiresOrg: true,
+    module: 'tasksEnabled',
+    hideInAllProjects: true,
+    run: { kind: 'navigate', to: '/tasks/settings' },
   },
 ]
 

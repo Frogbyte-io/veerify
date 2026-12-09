@@ -67,6 +67,7 @@ vi.mock('~/server/utils/project-access', () => ({
   resolveProjectRole: async (p: { id: string }) => (state.projects[p.id] && !state.roleDenied ? 'member' : null),
   listAccessibleProjects: async (orgId: string) => state.accessible[orgId] ?? [],
   getOrganizationRole: async (orgId: string) => state.orgRoles[orgId] ?? null,
+  isWorkspaceProject: (p: { kind?: string } | null) => p?.kind === 'workspace',
 }))
 
 const KEY_TARGET = { kind: 'user_api_key' as const, id: 'k1', userId: 'u1' }

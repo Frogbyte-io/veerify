@@ -1,1 +1,0 @@
-ALTER TABLE "feedback_github_issue" ADD COLUMN "create_attempt_title" text;

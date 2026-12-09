@@ -14,10 +14,16 @@
       @keyup="onKeyup"
       @click="updatePicker"
       @blur="onBlur"
+      @paste="onPaste"
+      @dragover="onDragOver"
+      @drop="onDrop"
     />
     <p
       v-if="picker && mentionNote"
-      class="absolute left-0 top-full z-20 mt-1 w-72 rounded-md border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-md"
+      :class="[
+        'absolute left-0 z-20 w-72 rounded-md border bg-popover px-3 py-2 text-xs text-muted-foreground shadow-md',
+        pickerPlace,
+      ]"
       role="status"
       data-testid="mention-note"
     >
@@ -25,7 +31,7 @@
     </p>
     <div
       v-else-if="picker && matches.length"
-      class="absolute left-0 top-full z-20 mt-1 w-64 overflow-hidden rounded-md border bg-popover shadow-md"
+      :class="['absolute left-0 z-20 w-64 overflow-hidden rounded-md border bg-popover shadow-md', pickerPlace]"
       role="listbox"
       data-testid="mention-picker"
     >
@@ -66,12 +72,19 @@ export default {
     textareaClass: { type: String, default: '' },
     /** Shown instead of the picker when typing `@` cannot mention anyone (personal tasks). */
     mentionNote: { type: String, default: '' },
+    /** Opens the picker above the field (a composer pinned to the bottom of the screen). */
+    pickerAbove: { type: Boolean, default: false },
+    /** Pasted or dropped image files are handed to the parent (`images`) instead of being ignored. */
+    acceptImages: { type: Boolean, default: false },
   },
-  emits: ['update:modelValue', 'blur'],
+  emits: ['update:modelValue', 'blur', 'images'],
   data() {
     return { picker: null, active: 0 }
   },
   computed: {
+    pickerPlace() {
+      return this.pickerAbove ? 'bottom-full mb-1' : 'top-full mt-1'
+    },
     matches() {
       if (!this.picker) return []
       const query = this.picker.query.toLowerCase()
@@ -145,6 +158,32 @@ export default {
         el.focus()
         el.setSelectionRange(result.caret, result.caret)
       })
+    },
+    /** The image files of a paste or drop, with where the caret was (the parent inserts them there). */
+    emitImages(event, files) {
+      const images = [...(files || [])].filter((file) => file.type.startsWith('image/'))
+      if (!this.acceptImages || !images.length) return false
+      event.preventDefault()
+      const el = this.element()
+      const end = el ? (el.selectionEnd ?? el.value.length) : this.modelValue.length
+      const start = el ? (el.selectionStart ?? end) : end
+      this.$emit('images', { files: images, start, end })
+      return true
+    },
+    onPaste(event) {
+      this.emitImages(event, event.clipboardData?.files)
+    },
+    onDragOver(event) {
+      if (this.acceptImages && [...(event.dataTransfer?.types || [])].includes('Files')) event.preventDefault()
+    },
+    onDrop(event) {
+      this.emitImages(event, event.dataTransfer?.files)
+    },
+    /** Where the caret is now (for a picked file). */
+    selection() {
+      const el = this.element()
+      const end = el ? (el.selectionEnd ?? el.value.length) : this.modelValue.length
+      return { start: el ? (el.selectionStart ?? end) : end, end }
     },
     onBlur(event) {
       this.picker = null

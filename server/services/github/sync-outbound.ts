@@ -256,6 +256,14 @@ export class OneWayError extends Error {
   }
 }
 
+/** Thrown right before a write when the link's connection is gone: the op waits like a paused link's. */
+export class PausedError extends Error {
+  constructor() {
+    super('The repository is no longer connected')
+    this.name = 'PausedError'
+  }
+}
+
 export const ONE_WAY_CREATE_MESSAGE =
   'Not created: this repository syncs GitHub → Veerify only. Switch it back to two-way to create the issue.'
 
@@ -280,9 +288,12 @@ async function assertTwoWay(link: TaskGithubIssueRow, op: SyncOpRow): Promise<vo
       )
     )
     .where(eq(task.id, link.taskId))
-  if (row && !writesToGithub(row)) throw new OneWayError()
+  // Disconnected meanwhile: nothing is written; the op waits like any paused link's (never dropped).
+  if (!row) throw new PausedError()
+  if (!writesToGithub(row)) throw new OneWayError()
   // A comment op queued before the direction last changed (around a switch to one-way): never sent.
-  if (row && op.directionRevision !== null && op.directionRevision !== row.directionRevision) throw new OneWayError()
+  // Revisions only grow on a connection; a reconnected repository's new row starts again at 0 and is not a switch.
+  if (op.directionRevision !== null && op.directionRevision < row.directionRevision) throw new OneWayError()
 }
 
 /** Renews the op's lease and checks the direction: what runs right before every write to GitHub. */
@@ -1186,9 +1197,7 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   // wait for a create or a recovery listing (`settleStoppedOp`).
   if (
     sync.oneWay ||
-    (op.directionRevision !== null &&
-      sync.directionRevision !== null &&
-      op.directionRevision !== sync.directionRevision)
+    (op.directionRevision !== null && sync.directionRevision !== null && op.directionRevision < sync.directionRevision)
   ) {
     throw new OneWayError()
   }

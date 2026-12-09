@@ -412,8 +412,10 @@ decides that the sections above left open:
 - **Defaults for imported issues** (`default_type`, `default_priority`, nullable = `task` / `none`): the type and
   priority an imported issue gets (auto-import and picker) when it has no single `type:*` / `priority:*` label. The
   type's snapshot takes the same value, so nothing is pushed for it; GitHub reads "no priority label" as None, so the
-  priority's snapshot stays `none` and a two-way sync adds the default's `priority:*` label to the issue. Read "default
-  type / priority mapping" this way: the label convention itself stays fixed (decision 5).
+  priority's snapshot stays `none` and a two-way sync adds the default's `priority:*` label to the issue. This is an
+  intended exception to 07A's "a missing label pushes nothing" (which still holds for the type): a default priority is
+  a choice the admin made for the repository, so GitHub gets its label. Read "default type / priority mapping" this
+  way: the label convention itself stays fixed ("Decisions on the open questions", 5: `type:*` labels).
 - **Picker scope:** one repository at a time (the repository filter is a select of the project's connections, the
   first usable one preselected), so "Load more" is a GitHub page cursor and never merges listings. Search uses
   GitHub's issue search (`repo:… is:issue is:open in:title,body`), the filters use the issues listing
@@ -431,7 +433,7 @@ decides that the sections above left open:
   stopped there ends and undoes what it marked (push marker; a first-attempt comment delete's mirror). One-way merges
   use the stored snapshot. Residual accepted: a write already sent when one-way is saved can land.
 - **Comment ops carry the connection's `direction_revision`** (bumped by every direction change; coalescing keeps a
-  stamped value; ops from before `0099` get 0 in `0100`) and end unsent when it changed. One direction decision marks a
+  stamped value; ops from before `0105` get 0 in `0106`) and end unsent when it changed. One direction decision marks a
   mirror `deleting` and queues its delete; in one-way nothing is marked.
 - **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0107`): set by a real change of text or
   visibility in one-way, cleared by one in two-way. Switching back queues a sync for mirrors left `pending` or
@@ -498,8 +500,10 @@ decides that the sections above left open:
    snapshot still moves, and closing on GitHub would no longer complete feedback; nobody asked for it.
 2. **Picker across all repositories at once?** Recommended: no; one repository per listing keeps paging honest. Revisit
    if projects routinely connect many repositories.
-3. **Feedback issues on a one-way repository?** Recommended: refused (one-way means Veerify never writes there); the
-   Feedback settings list leaves such connections out and say why when the chosen one turns one-way.
+3. **Feedback issues on a one-way repository?** Decided: refused (one-way means Veerify never writes there). Feedback
+   settings cannot pick such a connection; when the chosen one turns one-way, new posts are still created, without an
+   issue (auto-create skips them, logged), the pending ones show "syncs GitHub → Veerify only" with Retry in the list,
+   and switching back to two-way creates them (07C2, `tests/integration/github-feedback-issues.test.ts`).
 
 ## Decisions made while building 07A (2026-12-08)
 

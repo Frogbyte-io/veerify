@@ -6,6 +6,7 @@ import { db } from '~/server/database/drizzle'
 import { member, organization, user } from '~/server/database/schema/auth'
 import { project } from '~/server/database/schema/feedback'
 import { createErrorResponse, ErrorCode } from './response'
+import { standardProjectsOnly } from './project-access'
 
 export type OrganizationMemberSummary = {
   id: string
@@ -151,7 +152,7 @@ export async function getOrganizationDetails(
   const [projectCountResult] = await db
     .select({ value: count() })
     .from(project)
-    .where(eq(project.organizationId, organizationId))
+    .where(and(eq(project.organizationId, organizationId), standardProjectsOnly))
   const projectCount = Number(projectCountResult?.value || 0)
 
   const members = await db

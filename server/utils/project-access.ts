@@ -14,7 +14,7 @@
  * `project.isPublic`, and a product's board is public when the project AND the
  * product are public.
  */
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, type SQL } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { member, organization } from '~/server/database/schema/auth'
 import {
@@ -28,6 +28,20 @@ import {
 import { createErrorResponse, ErrorCode } from './response'
 
 export type ProjectRow = typeof project.$inferSelect
+
+/**
+ * Leaves out the workspace's hidden No project (`project.kind = 'workspace'`, Stage 11): add it to every query that
+ * lists a workspace's projects. Lookups by id stay as they are; that is how Tasks reaches it.
+ */
+export const standardProjectsOnly: SQL = ne(project.kind, 'workspace')
+
+/** Whether a project is the workspace's hidden No project (Stage 11). */
+export function isWorkspaceProject(proj: { kind?: string | null } | null | undefined): boolean {
+  return proj?.kind === 'workspace'
+}
+
+/** Listing options: `includeWorkspace` adds the hidden No project (Tasks only). */
+export type ProjectListOptions = { includeWorkspace?: boolean }
 export type ProductRow = typeof product.$inferSelect
 export type OrganizationRole = 'owner' | 'admin' | 'member'
 
@@ -169,13 +183,17 @@ export async function requireProjectAccess(projectId: string, userId: string): P
   return proj
 }
 
-/** Like requireProjectAccess but also returns the caller's effective role. */
+/**
+ * Like requireProjectAccess but also returns the caller's effective role. The workspace's hidden No project (Stage 11)
+ * is a 404 here unless `allowWorkspace` (Tasks only): no other tool may write into it.
+ */
 export async function requireProjectRole(
   projectId: string,
-  userId: string
+  userId: string,
+  options: { allowWorkspace?: boolean } = {}
 ): Promise<{ project: ProjectRow; role: ProjectRole }> {
   const proj = await getProjectById(projectId)
-  if (!proj) notFound('Project not found')
+  if (!proj || (isWorkspaceProject(proj) && !options.allowWorkspace)) notFound('Project not found')
   const role = await resolveProjectRole(proj, userId)
   if (!role) forbidden('You do not have access to this project')
   return { project: proj, role }
@@ -209,7 +227,8 @@ export async function requireOrganizationMember(organizationId: string, userId: 
  */
 export async function listAccessibleProjects(
   organizationId: string,
-  userId: string
+  userId: string,
+  options: ProjectListOptions = {}
 ): Promise<Array<ProjectRow & { role: ProjectRole }>> {
   const orgRole = await getOrganizationRole(organizationId, userId)
   if (!orgRole) return []
@@ -217,7 +236,11 @@ export async function listAccessibleProjects(
   const projects = await db
     .select()
     .from(project)
-    .where(eq(project.organizationId, organizationId))
+    .where(
+      options.includeWorkspace
+        ? eq(project.organizationId, organizationId)
+        : and(eq(project.organizationId, organizationId), standardProjectsOnly)
+    )
     .orderBy(asc(project.createdAt), asc(project.id))
   if (projects.length === 0) return []
 
@@ -251,7 +274,8 @@ export async function listAccessibleProjects(
  * in three queries whatever the number of organizations (same rules as `listAccessibleProjects`).
  */
 export async function listAccessibleProjectsForUser(
-  userId: string
+  userId: string,
+  options: ProjectListOptions = {}
 ): Promise<Array<ProjectRow & { role: ProjectRole; organizationName: string }>> {
   const orgs = await db
     .select({ organizationId: member.organizationId, role: member.role, name: organization.name })
@@ -264,7 +288,11 @@ export async function listAccessibleProjectsForUser(
   const projects = await db
     .select()
     .from(project)
-    .where(inArray(project.organizationId, [...orgById.keys()]))
+    .where(
+      options.includeWorkspace
+        ? inArray(project.organizationId, [...orgById.keys()])
+        : and(inArray(project.organizationId, [...orgById.keys()]), standardProjectsOnly)
+    )
     .orderBy(asc(project.createdAt), asc(project.id))
   if (projects.length === 0) return []
 
@@ -401,7 +429,7 @@ export async function resolvePublicProject(orgSlug: string, projectSlug: string)
   const [proj] = await db
     .select()
     .from(project)
-    .where(and(eq(project.organizationId, org.id), eq(project.slug, projectSlug)))
+    .where(and(eq(project.organizationId, org.id), eq(project.slug, projectSlug), standardProjectsOnly))
     .limit(1)
   if (!proj) notFound('Project not found')
   if (!proj.isPublic) forbidden('This project is not publicly accessible')

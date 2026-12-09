@@ -33,6 +33,8 @@ import {
   DONE,
   ONE_WAY_CREATE_MESSAGE,
   OneWayError,
+  PAUSED_RETRY_MS,
+  PausedError,
   pushIssue,
   setSyncError,
   syncComment,
@@ -130,8 +132,15 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     // Another worker holds it now: it sends and finishes the op; this one leaves it alone.
     if (error instanceof LeaseLostError) return 'failed'
     // Switched to GitHub → Veerify only while the op ran (07C): nothing more is written, the op ends.
+    if (error instanceof PausedError) {
+      // Nothing was sent: the push marker goes, as for a one-way stop.
+      if (!(await settleStoppedOp(op))) return 'failed'
+      await deferOp(op, new Date(Date.now() + PAUSED_RETRY_MS), 'Not syncing')
+      return { kind: 'defer', at: new Date(), reason: 'Not syncing' }
+    }
     if (error instanceof OneWayError) {
-      await settleStoppedOp(op)
+      // Another worker took the op over meanwhile: it decides; this one writes nothing more.
+      if (!(await settleStoppedOp(op))) return 'failed'
       if (showsOnTask(op)) {
         await setSyncError(op.taskId, op.kind === 'issue_create' ? ONE_WAY_CREATE_MESSAGE : null, source)
       }
@@ -174,11 +183,11 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
 /**
  * An op stopped at the write boundary because the repository syncs one-way now (07C): what it marked for a write it
  * did not send is undone. The push marker goes (an echo of a value never sent must not hide a GitHub edit; a value
- * sent earlier and echoed later is GitHub's, which one-way keeps anyway). A comment delete that never reached GitHub
- * (first attempt, no earlier failure that could have been a lost answer) leaves its mirror linked again.
+ * sent earlier and echoed later is GitHub's, which one-way keeps anyway). A stopped comment delete keeps its mirror
+ * `deleting`, so switching back to two-way removes the copy. Also run when a disconnect pauses the op before a write.
  */
-async function settleStoppedOp(op: SyncOpRow) {
-  if (!op.taskId) return
+async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
+  if (!op.taskId) return true
   const taskId = op.taskId
   try {
     // Only while this worker still holds the op: another worker that took it over decides for itself.
@@ -201,27 +210,17 @@ async function settleStoppedOp(op: SyncOpRow) {
     })
   } catch (error) {
     if (!(error instanceof LeaseLostError)) throw error
+    return false
   }
+  return true
 }
 
 async function settleStoppedOpIn(tx: Tx, op: SyncOpRow, taskId: string) {
   if (op.kind === 'issue_push' || op.kind === 'issue_close' || op.kind === 'issue_create') {
     await tx.update(taskGithubIssue).set({ pushInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
   }
-  // A delete that may have landed (an earlier failure could have been a lost answer) keeps `deleting`; switching back
-  // to two-way queues a sync for it (`resumeTwoWay`), which settles it against GitHub.
-  if (op.kind === 'comment_delete' && op.taskCommentId && op.attempts === 0 && op.lastStatus === null) {
-    await tx
-      .update(taskGithubComment)
-      .set({ state: 'linked', updatedAt: new Date() })
-      .where(
-        and(
-          eq(taskGithubComment.taskCommentId, op.taskCommentId),
-          eq(taskGithubComment.state, 'deleting'),
-          isNotNull(taskGithubComment.githubCommentId)
-        )
-      )
-  }
+  // A stopped comment delete keeps its mirror `deleting`: switching back to two-way queues a sync for it
+  // (`resumeTwoWay`), which removes the copy from GitHub then (the comment was hidden or deleted in two-way).
 }
 
 /** Runs due ops until none are left or the run's time is up. */

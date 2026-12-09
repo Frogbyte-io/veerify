@@ -8,6 +8,8 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  chooseTaskChip,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -186,7 +188,7 @@ test('quick-create with a label; cards show the chips', async ({ page }) => {
   })
   expect(patched.ok(), await patched.text()).toBeTruthy()
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(card(page, betaKey)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(card(page, betaKey).getByTestId('task-label-chip-Frontend')).toBeVisible()
   await expect(card(page, betaKey).getByTestId('task-label-chip-Server')).toBeVisible()
@@ -208,21 +210,19 @@ test('quick-create with a label; cards show the chips', async ({ page }) => {
 
 test('filters by label, saves the view, and filters by No label', async ({ page }) => {
   await login(page)
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(card(page, plainKey)).toBeVisible({ timeout: PAGE_LOAD })
 
-  await page.getByTestId('tasks-filter-labels').click()
-  await page.getByTestId('tasks-filter-labels-option-Frontend').click()
+  await chooseTaskChip(page, 'labels', 'Frontend')
   await page.keyboard.press('Escape')
   await expect(card(page, plainKey)).toHaveCount(0, { timeout: PAGE_LOAD })
   await expect(card(page, alphaKey)).toBeVisible()
   await expect(card(page, betaKey)).toBeVisible()
-  await expect(page.getByTestId('tasks-filter-labels')).toContainText('Frontend')
+  await expect(page.getByTestId('task-chip-labels')).toContainText('Frontend')
 
-  await page.getByTestId('task-view-add').click()
-  await page.getByTestId('task-view-name').fill(`Frontend ${RUN}`)
-  await page.getByTestId('task-view-visibility-private').check()
-  await page.getByTestId('task-view-submit').click()
+  await page.getByTestId('tasks-save-view').click()
+  await page.getByTestId('task-view-new-name').fill(`Frontend ${RUN}`)
+  await page.getByTestId('task-view-new-save').click()
   await expect(page.getByTestId('task-view-dialog')).toBeHidden()
   await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBeTruthy()
   const viewId = new URL(page.url()).searchParams.get('view')!
@@ -230,13 +230,12 @@ test('filters by label, saves the view, and filters by No label', async ({ page 
   await page.goto(`/tasks?view=${viewId}`, { waitUntil: 'domcontentloaded' })
   await expect(card(page, alphaKey)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(card(page, plainKey)).toHaveCount(0)
-  await expect(page.getByTestId('tasks-filter-labels')).toContainText('Frontend')
+  await expect(page.getByTestId('task-chip-labels')).toContainText('Frontend')
 
-  // No label: only the task without labels (on the default tab).
-  await page.getByTestId('task-view-tab-default').click()
+  // No label: only the task without labels (the project's board again).
+  await openProjectTasks(page, projectId)
   await expect(card(page, plainKey)).toBeVisible({ timeout: PAGE_LOAD })
-  await page.getByTestId('tasks-filter-labels').click()
-  await page.getByTestId('tasks-filter-labels-none').click()
+  await chooseTaskChip(page, 'labels', 'No label')
   await page.keyboard.press('Escape')
   await expect(card(page, alphaKey)).toHaveCount(0, { timeout: PAGE_LOAD })
   await expect(card(page, plainKey)).toBeVisible()
@@ -245,10 +244,10 @@ test('filters by label, saves the view, and filters by No label', async ({ page 
 
 test('group by label lists a task with two labels under each', async ({ page }) => {
   await login(page)
-  await page.goto('/tasks?layout=list&group=label', { waitUntil: 'domcontentloaded' })
-  const grouped = page.getByTestId('tasks-list-grouped')
+  await openProjectTasks(page, projectId, { layout: 'list', extra: { group: 'label' } })
+  const grouped = page.getByTestId('task-groups')
   await expect(grouped).toBeVisible({ timeout: PAGE_LOAD })
-  await expect(page.getByTestId('tasks-group')).toHaveValue('label')
+  await expect(page.getByTestId('task-chip-group')).toContainText('Group: Label')
   const labels = await labelsByName(page.request)
   const frontend = page.getByTestId(`task-group-${labels.Frontend!.id}`)
   const server = page.getByTestId(`task-group-${labels.Server!.id}`)
@@ -272,7 +271,7 @@ test('deleting a label takes it off the cards', async ({ page }) => {
   await page.getByTestId('task-labels-delete-confirm').click()
   await expect(page.getByTestId('task-labels-row-Server')).toHaveCount(0, { timeout: PAGE_LOAD })
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(card(page, betaKey).getByTestId('task-label-chip-Frontend')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(card(page, betaKey).getByTestId('task-label-chip-Server')).toHaveCount(0)
 })

@@ -1,5 +1,5 @@
 {
-  "id": "c1130009-593e-4393-9797-bcb01fc5f7a5",
+  "id": "51837a73-6afc-4931-8d78-0e9f775e6d2b",
   "prevId": "df12545f-bbd8-4472-879c-cd9bd2592f88",
   "version": "7",
   "dialect": "postgresql",
@@ -18636,6 +18636,97 @@
       },
       "isRLSEnabled": false
     },
+    "public.task_view_builtin": {
+      "name": "task_view_builtin",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "builtin": {
+          "name": "builtin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "config": {
+          "name": "config",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "task_view_builtin_organization_id_organization_id_fk": {
+          "name": "task_view_builtin_organization_id_organization_id_fk",
+          "tableFrom": "task_view_builtin",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "task_view_builtin_user_id_user_id_fk": {
+          "name": "task_view_builtin_user_id_user_id_fk",
+          "tableFrom": "task_view_builtin",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "task_view_builtin_one_idx": {
+          "name": "task_view_builtin_one_idx",
+          "nullsNotDistinct": true,
+          "columns": [
+            "organization_id",
+            "builtin",
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "task_view_builtin_key_check": {
+          "name": "task_view_builtin_key_check",
+          "value": "\"task_view_builtin\".\"builtin\" in ('my','all')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.github_installation": {
       "name": "github_installation",
       "schema": "",
@@ -19062,32 +19153,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "sync_direction": {
-          "name": "sync_direction",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'both'"
-        },
-        "direction_revision": {
-          "name": "direction_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "default_type": {
-          "name": "default_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "default_priority": {
-          "name": "default_priority",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "content_shared_by_user_id": {
           "name": "content_shared_by_user_id",
           "type": "text",
@@ -19245,12 +19310,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "github_repo_connection_direction_check": {
-          "name": "github_repo_connection_direction_check",
-          "value": "\"github_repo_connection\".\"sync_direction\" in ('both','from_github')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.github_sync_op": {
@@ -19324,12 +19384,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "direction_revision": {
-          "name": "direction_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         },
         "last_error": {
           "name": "last_error",

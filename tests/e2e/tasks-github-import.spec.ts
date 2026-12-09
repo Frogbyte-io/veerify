@@ -225,3 +225,63 @@ test('pick and import: filter Unassigned, import two issues, they land in Backlo
   await picker.getByTestId('task-github-import-filter-all').click()
   await expect(picker.getByTestId(`task-github-import-status-${unassignedA.number}`)).toContainText('Already a task')
 })
+
+test('select all picks the importable issues the filter shows, then imports them together', async ({ page }) => {
+  test.slow()
+  await setup(page)
+  const first = addIssue(11, { title: 'Bulk crash one' })
+  const second = addIssue(12, { title: 'Bulk crash two' })
+  const taken = addIssue(13, {
+    title: 'Bulk taken',
+    assignees: [{ id: ownerGithub.id, login: ownerGithub.login }],
+  })
+
+  await page.goto(`/tasks/github/import?project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  const picker = page.getByTestId('task-github-import')
+  await expect(picker.getByTestId(`task-github-import-row-${taken.number}`)).toBeVisible({ timeout: 90_000 })
+  await picker.getByTestId('task-github-import-filter-unassigned').click()
+  await expect(picker.getByTestId(`task-github-import-row-${taken.number}`)).toHaveCount(0)
+  await expect(picker.getByTestId(`task-github-import-row-${first.number}`)).toBeVisible()
+
+  // One picked: select-all is partial; ticking it picks the rest of what is shown (not the assigned issue).
+  await picker.getByTestId(`task-github-import-pick-${first.number}`).check()
+  await expect(picker.getByTestId('task-github-import-select-all')).toHaveJSProperty('indeterminate', true)
+  await picker.getByTestId('task-github-import-select-all').check()
+  await expect(picker.getByTestId(`task-github-import-pick-${second.number}`)).toBeChecked()
+  const count = await picker.locator('[data-testid^="task-github-import-pick-"]:checked').count()
+  await expect(picker.getByTestId('task-github-import-count')).toHaveText(`${count} selected`)
+  await expect(picker.getByTestId('task-github-import-submit')).toHaveText(`Import ${count} to Backlog`)
+  // Unticking clears it.
+  await picker.getByTestId('task-github-import-select-all').uncheck()
+  await expect(picker.getByTestId('task-github-import-count')).toHaveText('0 selected')
+  await picker.getByTestId('task-github-import-select-all').check()
+  await picker.getByTestId('task-github-import-submit').click()
+  await expect(picker.getByTestId(`task-github-import-row-${first.number}`)).toHaveCount(0, { timeout: 30_000 })
+  await expect(picker.getByTestId(`task-github-import-row-${second.number}`)).toHaveCount(0)
+  const imported = await db
+    .select({ title: task.title })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(eq(task.projectId, projectId))
+  expect(imported.map((item) => item.title)).toEqual(expect.arrayContaining(['Bulk crash one', 'Bulk crash two']))
+  expect(imported.map((item) => item.title)).not.toContain('Bulk taken')
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('select all is a tap away and fits the screen', async ({ page }) => {
+    test.slow()
+    await setup(page)
+    const issue = addIssue(21, { title: 'Phone bulk issue' })
+    await page.goto(`/tasks/github/import?project=${projectId}`, { waitUntil: 'domcontentloaded' })
+    const picker = page.getByTestId('task-github-import')
+    await expect(picker.getByTestId(`task-github-import-row-${issue.number}`)).toBeVisible({ timeout: 90_000 })
+    await picker.getByTestId('task-github-import-select-all').tap()
+    await expect(picker.getByTestId(`task-github-import-pick-${issue.number}`)).toBeChecked()
+    const row = await picker.getByTestId('task-github-import-select-all-row').boundingBox()
+    expect((row?.x ?? 0) + (row?.width ?? 0)).toBeLessThanOrEqual(390)
+    await picker.getByTestId('task-github-import-select-all').tap()
+    await expect(picker.getByTestId('task-github-import-count')).toHaveText('0 selected')
+  })
+})

@@ -27,7 +27,8 @@ function fail(statusCode: 404 | 409, code: string, message: string): never {
  * connected repositories, which the worker creates (`issue_create`) with the person's GitHub token when Veerify has one,
  * else the installation token. The link is `pending_create` until GitHub answers, or until the issue's own `opened`
  * delivery adopts it. 409 `TASK_ALREADY_LINKED` when the task has an issue; 409 when the repository cannot sync now
- * (access lost, the app suspended, or a private repository whose sharing no admin confirmed).
+ * (access lost, the app suspended, a private repository whose sharing no admin confirmed, or the repository syncs
+ * GitHub → Veerify only).
  */
 export async function requestGithubIssue(input: {
   projectId: string

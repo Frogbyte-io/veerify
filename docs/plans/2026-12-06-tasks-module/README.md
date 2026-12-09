@@ -48,12 +48,16 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 09A   | Quick done, Undo, bulk select and edits, `X`/`D` shortcuts, project picker in quick-create     | 06C           | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active                    |
 | 09B   | Board on My tasks / All projects, swipe, long-press menu, pull to refresh, compact phone lists | 09A           | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active                    |
 | 10    | Move a task between projects of a workspace: new key + redirect, preview of what is dropped    | 08A           | [stage-10-move-projects.md](stage-10-move-projects.md) | Active                    |
+| 11A   | One page: one view config, built-in views, list endpoint, No project, assignee deltas          | 09B, 10       | [stage-11-one-page.md](stage-11-one-page.md)           | Active                    |
+| 11B   | One page: saved views migrated to one kind, `/tasks` with views, layouts, old URLs redirected  | 11A           | [stage-11-one-page.md](stage-11-one-page.md)           | Planned                   |
+| 11C   | One page: People board (assign by moving cards), task detail panel / full screen, Mark done    | 11B           | [stage-11-one-page.md](stage-11-one-page.md)           | Planned                   |
+| 11D   | One page: description-first New task, first-sentence and AI titles on the workspace's key      | 11C           | [stage-11-one-page.md](stage-11-one-page.md)           | Planned                   |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**
 (comments, mentions). **07 is the differentiator** next to Veerify's feedback.
 
 **08A has no GitHub dependency** and can be built alongside Stage 07, cut from `main` when it starts. **08B needs 07B**
-(the outbox and its `issue_labels` op kind), **07C** (the Repository settings dialog the mapping lives in) **and 08A**
+(the outbox; 08B adds the `issue_labels` op kind), **07C** (the Repository settings dialog the mapping lives in) **and 08A**
 (the labels it maps to).
 
 ## Open follow-ups
@@ -108,3 +112,8 @@ the App, migrating the old feedback integration's settings and links) and 07D (r
 a `labels` filter saved in views and group by label. 08B: a per-repository GitHub label ↔ Tasks label mapping in the
 Repository settings dialog, two-way for linked issues (only mapped labels), renames and deletes through the `label`
 webhook (decided 2026-12-08).
+
+**11 — One Tasks page.** `/tasks` becomes the only place: views (built-in My tasks and All tasks, plus saved views of
+one kind) decide what shows, project is a filter (Personal, No project, each project). Adds the People board, a task
+detail panel, description-first New task with AI titles, and No project as a hidden workspace project (decided
+2026-12-09).

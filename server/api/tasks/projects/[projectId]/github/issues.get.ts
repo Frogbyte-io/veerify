@@ -36,7 +36,7 @@
  *         schema: { type: integer, minimum: 1, maximum: 100 }
  *     responses:
  *       200: { description: "repository { connectionId, fullName }, issues[] ({ number, title, url, labels, assignees, author, createdAt, status, task }), page, hasMore, viewerLogin" }
- *       400: { description: Validation failed, or `mine` without a connected GitHub account }
+ *       400: { description: "Validation failed, `mine` without a connected GitHub account, or a search page past GitHub's 1,000 results" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project or connection not found }
@@ -47,7 +47,7 @@
 import { z } from 'zod'
 import { requireGithubApp } from '~/server/services/github/config'
 import { listPickerIssues } from '~/server/services/github/picker'
-import { createSuccessResponse } from '~/server/utils/response'
+import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTasksAccess } from '~/server/utils/task-access'
 import { validateQuery } from '~/server/utils/validation'
 
@@ -61,6 +61,14 @@ const querySchema = z.object({
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireTasksAccess(event)
   const query = validateQuery(event, querySchema)
+  // GitHub's search answers at most 1,000 results (20 pages of 50).
+  if (query.q.trim() && query.page > 20) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Search results go up to 1,000 issues; refine the search'),
+    })
+  }
   const config = requireGithubApp()
   const page = await listPickerIssues(config, {
     project,

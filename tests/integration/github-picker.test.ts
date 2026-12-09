@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto'
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
@@ -201,7 +201,7 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     }
   })
 
-  it('round 5: a deleted task is not linked to, and another repository’s reservation blocks nothing', async () => {
+  it('a deleted task is not linked to, and another repository’s reservation blocks nothing', async () => {
     const gone = github.addIssue(repo, { title: 'Task deleted later' })
     const free = github.addIssue(repo, { title: 'Same number elsewhere' })
     await importNumbers([gone.number])
@@ -283,6 +283,11 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
       ])
       const links = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
       expect(links).toHaveLength(1)
+      const raced = await db
+        .select()
+        .from(task)
+        .where(and(eq(task.projectId, fx.proj.id), eq(task.title, 'Raced')))
+      expect(raced).toHaveLength(1)
       expect(['imported', 'already_linked']).toContain(picked[0]!.outcome)
     } finally {
       await db.update(githubRepoConnection).set({ autoImport: false }).where(eq(githubRepoConnection.id, conn.proj))
@@ -300,7 +305,7 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     expect(row!.contentSharedAt).toBeNull()
   })
 
-  it('R2: a repository made private while its issues are listed shows nothing', async () => {
+  it('a repository made private while its issues are listed shows nothing', async () => {
     github.addIssue(repo, { title: 'Turning secret' })
     github.beforeAnswer(
       (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues`,
@@ -311,7 +316,7 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     await expect(list({})).rejects.toMatchObject({ statusCode: 409 })
   })
 
-  it('R2 (round 2): a repository disconnected during the last GitHub call shows nothing', async () => {
+  it('a repository disconnected during the last GitHub call shows nothing', async () => {
     github.addIssue(repo, { title: 'Disconnected meanwhile' })
     github.beforeAnswer(
       (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues`,
@@ -335,7 +340,7 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     }
   })
 
-  it('R2 (round 2): a caller removed during the listing gets nothing', async () => {
+  it('a caller removed during the listing gets nothing', async () => {
     github.beforeAnswer(
       (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues`,
       async () => {
@@ -349,7 +354,7 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     }
   })
 
-  it('R4: a caller who loses the project while GitHub is read imports nothing', async () => {
+  it('a caller who loses the project while GitHub is read imports nothing', async () => {
     const issue = github.addIssue(repo, { title: 'Access goes' })
     github.beforeAnswer(
       (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues/${issue.number}`,
@@ -366,7 +371,7 @@ describe('GitHub pick-and-import (real Postgres, fake GitHub)', () => {
     }
   })
 
-  it('round 4: a connection lost while GitHub is read imports and adopts nothing', async () => {
+  it('a connection lost while GitHub is read imports and adopts nothing', async () => {
     const issue = github.addIssue(repo, { title: 'Lost meanwhile' })
     github.beforeAnswer(
       (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/issues/${issue.number}`,

@@ -1,7 +1,7 @@
 /**
  * Response shapes for the project/product context (see docs/plans/2026-10-23-projects-products/design.md).
  */
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { member, organization, user } from '~/server/database/schema/auth'
 import { product, project, projectMember } from '~/server/database/schema/feedback'
@@ -16,6 +16,7 @@ import {
   type ProductRow,
   type ProjectRole,
   type ProjectRow,
+  standardProjectsOnly,
 } from './project-access'
 
 export type ProductSummary = {
@@ -63,7 +64,7 @@ export async function projectIdentityIndex(organizationId: string): Promise<Map<
   const rows = await db
     .select({ id: project.id })
     .from(project)
-    .where(eq(project.organizationId, organizationId))
+    .where(and(eq(project.organizationId, organizationId), standardProjectsOnly))
     .orderBy(asc(project.createdAt), asc(project.id))
   return new Map(rows.map((row, index) => [row.id, index]))
 }

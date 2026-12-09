@@ -1,1 +1,0 @@
-ALTER TABLE "task_github_issue" ADD COLUMN "create_as_app" boolean DEFAULT false NOT NULL;

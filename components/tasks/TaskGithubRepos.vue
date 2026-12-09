@@ -13,7 +13,7 @@
           </CardDescription>
         </div>
         <div class="flex shrink-0 flex-wrap justify-end gap-2">
-          <Button v-if="connections.length" as-child variant="outline" size="sm" data-testid="task-github-repos-import">
+          <Button v-if="hasImportable" as-child variant="outline" size="sm" data-testid="task-github-repos-import">
             <NuxtLink :to="{ path: '/tasks/github/import', query: { project: projectId } }">
               <Icon name="lucide:download" class="mr-2 h-4 w-4" />
               Import issues
@@ -335,7 +335,7 @@
 
     <TaskGithubRepoSettings
       :open="!!settingsConnection"
-      :connection="settingsConnection"
+      :connection="settingsConnection || lastSettingsConnection"
       :project-id="projectId"
       :can-manage="canManage"
       @update:open="settingsFor = $event ? settingsFor : null"
@@ -417,12 +417,18 @@ export default {
       batch: 0,
       /** The connection whose Repository settings dialog is open. */
       settingsFor: null,
+      /** The connection the dialog showed last: kept while it closes, so it does not blank out. */
+      lastSettingsConnection: null,
     }
   },
 
   computed: {
     settingsConnection() {
       return this.connections.find((connection) => connection.id === this.settingsFor) || null
+    },
+    /** Import issues is offered only when a repository can be read (reachable, sharing confirmed). */
+    hasImportable() {
+      return this.connections.some((connection) => !connection.accessLost && connection.contentShared)
     },
     api() {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
@@ -445,6 +451,9 @@ export default {
   },
 
   watch: {
+    settingsConnection(value) {
+      if (value) this.lastSettingsConnection = value
+    },
     projectId() {
       // The picker and the disconnect dialog belong to the previous project; a running batch stops.
       this.batch++

@@ -4,18 +4,54 @@
       <div class="space-y-4" data-testid="task-create-dialog">
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Press Enter to create. N opens this from any task list.</DialogDescription>
+          <DialogDescription>Ctrl/⌘+Enter creates. N opens this from any task list.</DialogDescription>
         </DialogHeader>
 
         <form class="space-y-4" @submit.prevent="submit">
-          <Input
-            ref="title"
-            v-model="title"
-            placeholder="Task title"
-            maxlength="300"
-            aria-label="Title"
-            data-testid="task-create-title"
+          <!-- Description first (Stage 11D): a title is suggested from it when none is typed. -->
+          <Textarea
+            ref="description"
+            v-model="description"
+            rows="4"
+            maxlength="50000"
+            placeholder="What needs doing? (Ctrl/⌘+Enter creates)"
+            aria-label="Description"
+            data-testid="task-create-description"
+            @keydown.enter.meta.prevent="submit"
+            @keydown.enter.ctrl.prevent="submit"
           />
+          <div class="space-y-1">
+            <Input
+              ref="title"
+              v-model="title"
+              :placeholder="suggestedTitle ? suggestedTitle : 'Title'"
+              maxlength="300"
+              aria-label="Title"
+              data-testid="task-create-title"
+            />
+            <p
+              v-if="!title.trim() && suggestedTitle"
+              class="flex items-center gap-1 text-xs text-muted-foreground"
+              data-testid="task-create-title-hint"
+            >
+              <Icon
+                :name="suggestionSource === 'ai' ? 'lucide:sparkles' : 'lucide:text'"
+                class="h-3.5 w-3.5 shrink-0"
+              />
+              <template v-if="suggesting">Writing a title…</template>
+              <template v-else-if="suggestionSource === 'ai'">Title written by AI. Type to change it.</template>
+              <template v-else>Title from your first sentence. Type to change it.</template>
+              <button
+                v-if="!suggesting && suggestionSource !== 'ai'"
+                type="button"
+                class="ml-1 underline underline-offset-2 hover:text-foreground"
+                data-testid="task-create-write-title"
+                @click="requestSuggestion"
+              >
+                Write title
+              </button>
+            </p>
+          </div>
 
           <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
             Project
@@ -159,7 +195,11 @@
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
-            <Button type="submit" :disabled="!title.trim() || saving || labelCreating" data-testid="task-create-submit">
+            <Button
+              type="submit"
+              :disabled="!finalTitle || saving || labelCreating || defaultsPending"
+              data-testid="task-create-submit"
+            >
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
@@ -171,6 +211,7 @@
 </template>
 
 <script>
+import { titleFromDescription } from '~/lib/task-title'
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage } from '~/lib/api-error'
 import {
@@ -198,6 +239,9 @@ const SELECT_CLASS =
  * epics, assignable people and labels itself, and drops choices the newly picked project does not have. The GitHub
  * repositories always follow the picked project.
  */
+/** The longest the dialog waits for a title (the server answers within its own 3 s deadline). */
+const SUGGEST_WAIT_MS = 5_000
+
 export default {
   name: 'TaskQuickCreateDialog',
   props: {
@@ -211,6 +255,8 @@ export default {
     /** Labels a new task starts with (e.g. the board's label filter). */
     defaultLabelIds: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
+    /** Label names to start with in a project whose lists the dialog loads itself (labels match by name). */
+    defaultLabelNames: { type: Array, default: () => [] },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
     allowPersonal: { type: Boolean, default: false },
@@ -223,6 +269,8 @@ export default {
     inboxConversationId: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
+    /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
+    workspaceId: { type: String, default: '' },
     /** The project `members`, `epics` and `labels` belong to; null means `projectId`, '' means none. */
     listsProjectId: { type: String, default: null },
   },
@@ -241,6 +289,15 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
+      description: '',
+      // The title suggested for a description (`{ for, title, source }`, POST /api/tasks/title-suggestion).
+      aiSuggestion: null,
+      suggesting: false,
+      // The request in flight (`{ key, promise }`): Create and Write title share it instead of asking twice.
+      suggestPending: null,
+      suggestRequest: 0,
+      // Whether the page's default epic and labels were offered for this opening (loaded lists only).
+      defaultsApplied: false,
       // Epics, assignable people and labels of a picked project other than `listsProjectId`.
       loadedEpics: [],
       loadedMembers: [],
@@ -276,6 +333,27 @@ export default {
     },
     propsProjectId() {
       return this.listsProjectId === null ? this.projectId : this.listsProjectId
+    },
+    /** The title the description gives when none is typed: the AI's for this exact text, else its first sentence. */
+    suggestedTitle() {
+      if (this.aiSuggestion && this.aiSuggestion.for === this.description.trim()) return this.aiSuggestion.title
+      return titleFromDescription(this.description)
+    },
+    suggestionSource() {
+      return this.aiSuggestion && this.aiSuggestion.for === this.description.trim() ? this.aiSuggestion.source : ''
+    },
+    /** What Create sends as the title: the typed one, else the description's first sentence. */
+    finalTitle() {
+      return this.title.trim() || this.suggestedTitle
+    },
+    /**
+     * The page's default epic or labels are still waiting for the opening project's lists: Create waits too, so the
+     * task does not leave the view it was made in.
+     */
+    defaultsPending() {
+      const wanted = Boolean(this.defaultEpicId) || this.defaultLabelNames.length > 0
+      const loads = this.destination && this.destination !== 'personal' && this.destination !== 'none'
+      return wanted && loads && !this.usesPropLists && this.destination === this.projectId && !this.defaultsApplied
     },
     usesPropLists() {
       return Boolean(this.propsProjectId) && this.destination === this.propsProjectId
@@ -319,9 +397,15 @@ export default {
       if (!value) {
         this.listsRequest++
         this.githubRequest++
+        this.suggestRequest++
+        this.suggestPending = null
         return
       }
+      this.aiSuggestion = null
+      this.suggesting = false
       this.destination = this.projectId
+      this.defaultsApplied = false
+      this.description = ''
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
@@ -339,8 +423,17 @@ export default {
       this.createIssue = false
       this.loadGithub()
       this.loadLists()
-      this.$nextTick(() => this.$refs.title?.$el?.focus?.())
+      // Lists already loaded for this project: the defaults apply now.
+      if (this.listsFor === this.destination) this.applyLoadedDefaults(this.destination)
+      this.$nextTick(() => {
+        // A prefilled title (an Inbox subject) keeps the title focused; otherwise writing starts with the description.
+        const field = this.title ? this.$refs.title : this.$refs.description
+        field?.$el?.focus?.()
+      })
     },
+  },
+  beforeUnmount() {
+    this.suggestRequest++
   },
   methods: {
     /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
@@ -348,7 +441,7 @@ export default {
       const projectId = this.destination
       const request = ++this.githubRequest
       this.githubConnections = []
-      if (!projectId || projectId === 'personal') return
+      if (!projectId || projectId === 'personal' || projectId === 'none') return
       const usable = usableGithubConnections(await loadGithubConnections(projectId))
       if (request !== this.githubRequest || projectId !== this.destination) return
       this.githubConnections = usable
@@ -388,13 +481,33 @@ export default {
       const labels = new Set((this.shownLabels || []).map((label) => label.id))
       this.labelIds = this.labelIds.filter((id) => labels.has(id))
     },
+    /**
+     * The page's default epic and labels (its filters), once the opening destination's lists are in: only those of
+     * that project, and only while nothing was picked yet.
+     */
+    applyLoadedDefaults(projectId) {
+      if (projectId !== this.projectId || this.defaultsApplied) return
+      this.defaultsApplied = true
+      if (!this.epicId && this.loadedEpics.some((epic) => epic.id === this.defaultEpicId)) {
+        this.epicId = this.defaultEpicId
+      }
+      if (!this.labelIds.length) {
+        const names = new Set(this.defaultLabelNames.map((name) => String(name).toLowerCase()))
+        const known = new Set(this.loadedLabels.map((label) => label.id))
+        this.labelIds = this.loadedLabels
+          .filter((label) => names.has(label.name.toLowerCase()) || this.defaultLabelIds.includes(label.id))
+          .map((label) => label.id)
+          .filter((id) => known.has(id))
+      }
+    },
     async loadLists(force = false) {
       const projectId = this.destination
       if (!force && projectId && this.listsFor === projectId && !this.listsError) return
       // Any answer still on its way is for a project no longer picked (or the dialog closed): it is dropped.
       const request = ++this.listsRequest
       this.listsError = ''
-      if (!projectId || projectId === 'personal' || this.usesPropLists) return
+      // No project before it exists (`none`) has no epics or people to load yet.
+      if (!projectId || projectId === 'personal' || projectId === 'none' || this.usesPropLists) return
       this.listsFor = ''
       try {
         const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
@@ -408,9 +521,12 @@ export default {
         this.loadedMembers = people?.data || []
         this.loadedLabels = labels?.data || []
         this.listsFor = projectId
+        this.applyLoadedDefaults(projectId)
         this.dropMissingChoices()
       } catch (err) {
         if (request !== this.listsRequest || this.destination !== projectId) return
+        // No lists, no defaults: Create is not held back for them.
+        this.defaultsApplied = true
         this.loadedEpics = []
         this.loadedMembers = []
         this.loadedLabels = []
@@ -443,19 +559,85 @@ export default {
         ? this.assigneeIds.filter((id) => id !== userId)
         : [...this.assigneeIds, userId]
     },
+    /**
+     * Asks the AI for a title for the description as it is now: only on the person's action (Write title, or Create
+     * with the title left empty), never while typing. Answers for an older text are dropped; a failure leaves the
+     * first sentence (the server falls back to it itself when the AI cannot answer).
+     */
+    requestSuggestion() {
+      const text = this.description.trim()
+      if (!text || !this.open) return Promise.resolve()
+      if (this.aiSuggestion?.for === text) return Promise.resolve()
+      const key = `${this.destination}|${text}`
+      if (this.suggestPending?.key === key) return this.suggestPending.promise
+      const request = ++this.suggestRequest
+      this.suggesting = true
+      const promise = $fetch('/api/tasks/title-suggestion', {
+        method: 'POST',
+        body: {
+          description: text,
+          ...(this.destination ? { projectId: this.destination } : {}),
+          ...(this.workspaceId ? { organizationId: this.workspaceId } : {}),
+        },
+        timeout: SUGGEST_WAIT_MS,
+      })
+        .then((response) => {
+          if (request !== this.suggestRequest) return
+          const { title, source } = response.data || {}
+          if (title) this.aiSuggestion = { for: text, title, source }
+        })
+        .catch(() => {
+          // The first sentence stays the suggestion.
+        })
+        .finally(() => {
+          if (request === this.suggestRequest) {
+            this.suggesting = false
+            this.suggestPending = null
+          }
+        })
+      this.suggestPending = { key, promise }
+      return promise
+    },
     async submit() {
-      if (!this.title.trim() || this.saving || this.labelCreating) return
+      if (this.saving || this.labelCreating || this.defaultsPending) return
+      // No title typed: the suggestion for exactly this description, asked now if it is not here yet. If the text
+      // changes while it is written, nothing is created: the person sees the new suggestion and presses Create again.
+      const asked = this.description.trim()
+      if (!this.title.trim() && asked && this.aiSuggestion?.for !== asked) {
+        this.saving = true
+        try {
+          await this.requestSuggestion()
+        } finally {
+          this.saving = false
+        }
+        if (this.description.trim() !== asked) return
+      }
+      const title = this.finalTitle
+      // What was typed when Create was pressed (the fields stay editable while No project is made).
+      const description = this.description.trim()
+      if (!title || this.saving || this.labelCreating || this.defaultsPending) return
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
-      const destination = this.destination
+      let destination = this.destination
       const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
       try {
+        // No project is created the first time a task goes there (Stage 11).
+        if (destination === 'none') {
+          // The workspace the choice was offered for, never whatever another tab made active since.
+          if (!this.workspaceId) throw new Error('No project is not ready yet. Try again.')
+          const created = await $fetch('/api/tasks/workspace-project', {
+            method: 'POST',
+            body: { organizationId: this.workspaceId },
+          })
+          destination = created.data.id
+        }
         // Personal tasks have no assignees, labels or epic.
         const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',
           body: {
-            title: this.title.trim(),
+            title,
+            ...(description ? { description } : {}),
             type: this.type,
             priority: this.priority,
             status: this.status,

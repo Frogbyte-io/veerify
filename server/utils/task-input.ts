@@ -3,8 +3,21 @@ import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
-import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
-import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
+import {
+  TASK_VIEW_NAME_MAX,
+  TASK_VIEW_VISIBILITIES,
+  VIEW_LABELS_MAX,
+  VIEW_PROPERTIES,
+  VIEW_SORTS,
+} from '~/lib/task-view-config'
+import {
+  EPIC_STATUSES,
+  TASK_LINK_KINDS,
+  TASK_MOVE_ASSIGNEES_MAX,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  TASK_TYPES,
+} from '~/lib/tasks'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -79,6 +92,40 @@ function labelsOneWay(
   }
 }
 
+/**
+ * Assignee changes relative to the current set (Stage 11's People board): applied under the task lock, so a move
+ * from one column to another never undoes someone else's change. Not together with `assigneeIds`.
+ */
+const assigneeDelta = {
+  addAssigneeIds: assigneeIds.optional(),
+  removeAssigneeIds: assigneeIds.optional(),
+}
+
+function assigneesOneWay(
+  value: { assigneeIds?: unknown; addAssigneeIds?: unknown; removeAssigneeIds?: unknown },
+  ctx: z.RefinementCtx
+) {
+  if (
+    value.assigneeIds !== undefined &&
+    (value.addAssigneeIds !== undefined || value.removeAssigneeIds !== undefined)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['assigneeIds'],
+      message: 'Send assigneeIds, or addAssigneeIds / removeAssigneeIds',
+    })
+  }
+  const added = Array.isArray(value.addAssigneeIds) ? value.addAssigneeIds : []
+  const removed = new Set(Array.isArray(value.removeAssigneeIds) ? value.removeAssigneeIds : [])
+  if (added.some((id) => removed.has(id))) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['removeAssigneeIds'],
+      message: 'A person cannot be added and removed at once',
+    })
+  }
+}
+
 function notEmpty(value: object, ctx: z.RefinementCtx) {
   if (Object.keys(value).length === 0) ctx.addIssue({ code: 'custom', message: 'Nothing to update' })
 }
@@ -110,10 +157,12 @@ export const updateTaskSchema = createTaskObject
   .extend({
     feedbackId: z.undefined({ error: 'Link feedback with the task feedback endpoint' }).optional(),
     ...labelDelta,
+    ...assigneeDelta,
   })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
   .superRefine(labelsOneWay)
+  .superRefine(assigneesOneWay)
 
 /**
  * A personal task's patch keeps `feedbackId` (with assignees and epic) so the service refuses project-only fields
@@ -122,7 +171,7 @@ export const updateTaskSchema = createTaskObject
 export const updatePersonalTaskSchema = createTaskObject
   .omit({ inboxConversationId: true })
   .partial()
-  .extend(labelDelta)
+  .extend({ ...labelDelta, ...assigneeDelta })
   .superRefine(notEmpty)
   .superRefine(datesInOrder)
   .superRefine(labelsOneWay)
@@ -145,9 +194,11 @@ const bulkPatch = z
     priority: taskFields.priority.optional(),
     dueDate: taskFields.dueDate.optional(),
     assigneeIds: taskFields.assigneeIds.optional(),
+    ...assigneeDelta,
     position: z.number().finite().optional(),
   })
   .strict()
+  .superRefine(assigneesOneWay)
 
 export const bulkTasksSchema = z
   .object({
@@ -200,6 +251,12 @@ export const transferTaskSchema = z.object({
   to: z.string().trim().min(1, 'Choose where to move the task'),
   // The preview's `planToken`: a move between projects then happens only if it would drop the same things.
   expectedPlan: z.string().trim().min(1).max(100).optional(),
+  // Assign these people right after a move into a project, in the same transaction (Stage 11).
+  assigneeIds: z
+    .array(z.string().min(1))
+    .max(TASK_MOVE_ASSIGNEES_MAX)
+    .refine((ids) => new Set(ids).size === ids.length, 'Assignees must be unique')
+    .optional(),
 })
 
 /** A due bucket and the viewer's calendar date it is measured from (the UTC date when missing). */
@@ -261,6 +318,72 @@ export const myTasksQuerySchema = z.object({
 export const allTasksQuerySchema = listTasksQuerySchema
   .omit({ epic: true, feedback: true, labels: true })
   .extend(paging)
+
+/** The Tasks page's list (Stage 11): the filters of `lib/task-view-config.ts`, plus search, sort and paging. */
+export const taskListQuerySchema = z
+  .object({
+    // `''` is "no filter", as in a view's URL.
+    project: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
+    assignee: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
+    // Omitted: open; `''`: any status (as a view's URL clears it).
+    status: z.preprocess(
+      (value) => (value === '' ? 'any' : value),
+      z.enum(['open', 'any', 'done', ...TASK_STATUSES.filter((s) => s !== 'done')]).default('open')
+    ),
+    labels: z
+      .string()
+      .max(2000)
+      .optional()
+      .transform((value, ctx) => {
+        if (!value) return undefined
+        const ids = [...new Set(value.split(',').map((id) => id.trim()))].filter(Boolean)
+        if (ids.includes('none')) {
+          if (ids.length > 1) ctx.addIssue({ code: 'custom', message: 'none cannot be combined with labels' })
+          return 'none' as const
+        }
+        if (ids.length > VIEW_LABELS_MAX) ctx.addIssue({ code: 'custom', message: 'Too many labels' })
+        return ids
+      }),
+    type: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_TYPES).optional()),
+    priority: z.preprocess((value) => (value === '' ? undefined : value), z.enum(TASK_PRIORITIES).optional()),
+    due: z.preprocess((value) => (value === '' ? undefined : value), z.enum(DUE_FILTERS).optional()),
+    today: calendarDate.optional(),
+    epic: z
+      .string()
+      .trim()
+      .max(200)
+      .optional()
+      .transform((value) => value || undefined),
+    q: z.string().trim().min(2).max(100).optional(),
+    sort: z.enum(VIEW_SORTS).default('updated'),
+    board: z.enum(['1']).optional(),
+    people: z.enum(['1']).optional(),
+  })
+  .extend(paging)
+
+/** Sidebar counts: up to 25 saved view ids, and the viewer's date for due filters. */
+export const taskCountsQuerySchema = z.object({
+  views: z
+    .string()
+    .max(2000)
+    .optional()
+    .transform((value, ctx) => {
+      const ids = [...new Set((value ?? '').split(',').map((id) => id.trim()))].filter(Boolean)
+      if (ids.length > 25) ctx.addIssue({ code: 'custom', message: 'At most 25 views' })
+      return ids
+    }),
+  today: calendarDate.optional(),
+})
 
 export const updateTaskSettingsSchema = z
   .object({
@@ -357,29 +480,17 @@ export const createTaskReminderSchema = z.object({
 })
 
 /** A project view names its project; All projects and My tasks views belong to the active workspace. */
-const viewTarget = <T extends { scope: string; projectId?: string }>(value: T, ctx: z.RefinementCtx) => {
-  if (value.scope === 'project' && !value.projectId) {
-    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'A project view needs projectId' })
-  }
-  if (value.scope !== 'project' && value.projectId) {
-    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'Only project views take projectId' })
-  }
-}
-
-export const taskViewListQuerySchema = z
-  .object({ scope: z.enum(TASK_VIEW_SCOPES), projectId: z.string().min(1).optional() })
-  .superRefine(viewTarget)
-
-/** The stored shape is canonicalised per scope by `parseViewConfig`; this only bounds what is sent. */
+/** The stored shape is canonicalised by `parseViewConfig`; this only bounds what is sent. */
 const viewConfig = z.object({
   layout: z.string().max(20).optional(),
   grouping: z.string().max(20).optional(),
+  sort: z.string().max(20).optional(),
   filters: z
     // A `labels` filter holds up to 20 comma-separated ids.
     .record(z.string().max(40), z.string().max(2000))
     .refine((filters) => Object.keys(filters).length <= 20, 'Too many filters')
     .optional(),
-  properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),
+  properties: z.array(z.enum(VIEW_PROPERTIES)).max(20).optional(),
   timeline: z.object({ scale: z.string().max(20).optional(), lanes: z.string().max(20).optional() }).optional(),
 })
 
@@ -393,20 +504,32 @@ const viewFields = {
   config: viewConfig,
 }
 
-export const createTaskViewSchema = z
-  .object({
-    scope: z.enum(TASK_VIEW_SCOPES),
-    projectId: z.string().min(1).optional(),
-    name: viewFields.name,
-    visibility: viewFields.visibility.default('private'),
-    config: viewFields.config,
-  })
-  .superRefine(viewTarget)
+/** The workspace the page shows, sent with workspace-scoped view writes (default: the active one). */
+const pageWorkspace = z.string().trim().min(1).max(200).optional()
+
+export const createTaskViewSchema = z.object({
+  organizationId: pageWorkspace,
+  name: viewFields.name,
+  visibility: viewFields.visibility.default('private'),
+  config: viewFields.config,
+})
 
 export const updateTaskViewSchema = z
   .object(viewFields)
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'Nothing to update')
+
+/** A built-in view (My tasks, All tasks) saved for oneself (`me`) or as the workspace default (`workspace`). */
+export const saveBuiltinViewSchema = z.object({
+  organizationId: pageWorkspace,
+  config: viewConfig,
+  target: z.enum(['me', 'workspace']).default('me'),
+})
+
+export const resetBuiltinViewQuerySchema = z.object({
+  organizationId: pageWorkspace,
+  target: z.enum(['me', 'workspace']).default('me'),
+})
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
@@ -415,6 +538,7 @@ export type BulkTasksInput = z.infer<typeof bulkTasksSchema>
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>
 export type MyTasksQuery = z.infer<typeof myTasksQuerySchema>
 export type AllTasksQuery = z.infer<typeof allTasksQuerySchema>
+export type TaskListQuery = z.infer<typeof taskListQuerySchema>
 export type UpdateTaskSettingsInput = z.infer<typeof updateTaskSettingsSchema>
 export type CreateEpicInput = z.infer<typeof createEpicSchema>
 export type UpdateEpicInput = z.infer<typeof updateEpicSchema>
@@ -422,6 +546,15 @@ export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
 export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
-export type TaskViewListQuery = z.infer<typeof taskViewListQuerySchema>
 export type CreateTaskViewInput = z.infer<typeof createTaskViewSchema>
 export type UpdateTaskViewInput = z.infer<typeof updateTaskViewSchema>
+
+/**
+ * `POST /api/tasks/title-suggestion`: the description to title, and where the task is being made (a project id, or
+ * none / `personal` / `none` for the page's workspace, `organizationId` naming it when the page shows another).
+ */
+export const taskTitleSuggestionSchema = z.object({
+  description: z.string().trim().min(1).max(50_000),
+  projectId: z.string().trim().min(1).max(200).optional(),
+  organizationId: pageWorkspace,
+})

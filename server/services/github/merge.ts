@@ -9,7 +9,8 @@ import { normalizeGithubText, sortedIds, type IssueFields } from './mapping'
  *   harmless: they carry the value the task already has);
  * - only `remote` differs from `base`: apply it to the task;
  * - only `local` differs from `base`: push it (07B), the snapshot stays until GitHub answers;
- * - both differ, from `base` and from each other: a conflict; neither side changes and the snapshot stays.
+ * - both differ, from `base` and from each other: a conflict; neither side changes and the snapshot stays (with
+ *   `remoteWins`, for a repository synced GitHub → Veerify only, GitHub's value is applied instead).
  * Assignees merge as sets, element by element, so they never conflict.
  */
 

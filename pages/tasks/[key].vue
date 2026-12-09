@@ -81,9 +81,11 @@
           <Label for="task-description">Description</Label>
           <TaskMentionTextarea
             id="task-description"
+            ref="descriptionEditor"
             v-model="draft.description"
             :members="isPersonal ? [] : members"
             :mention-note="mentionNote"
+            accept-images
             textarea-class="min-h-[240px]"
             :placeholder="
               isPersonal
@@ -92,7 +94,37 @@
             "
             testid="task-description"
             @blur="saveDescription"
+            @images="onDescriptionImages"
           />
+          <div class="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="h-7 px-2 text-xs text-muted-foreground"
+              :disabled="imageUploads > 0"
+              data-testid="task-description-add-image"
+              @click="$refs.imageInput?.click()"
+            >
+              <Icon
+                :name="imageUploads > 0 ? 'lucide:loader-2' : 'lucide:image-plus'"
+                :class="['mr-1.5 h-3.5 w-3.5', imageUploads > 0 ? 'animate-spin' : '']"
+              />
+              {{ imageUploads > 0 ? 'Uploading…' : 'Add image' }}
+            </Button>
+            <span class="text-xs text-muted-foreground">or paste or drop one into the description</span>
+            <input
+              ref="imageInput"
+              type="file"
+              :accept="imageAccept"
+              multiple
+              class="sr-only"
+              tabindex="-1"
+              aria-hidden="true"
+              data-testid="task-description-image-input"
+              @change="onPickImages"
+            />
+          </div>
           <TaskMentionText
             v-if="descriptionHasMentions"
             class="rounded-md bg-muted/40 p-2 text-muted-foreground"
@@ -291,7 +323,7 @@
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="showMoveToProject" @update:open="!moving && (showMoveToProject = $event)">
+    <Dialog :open="showMoveToProject" @update:open="!moving && !$event && closeMoveDialogs()">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle>Move to a project</DialogTitle>
@@ -301,7 +333,7 @@
           </DialogDescription>
         </DialogHeader>
         <Skeleton v-if="moveProjectsLoading" class="h-9 w-full" />
-        <p v-else-if="!moveProjects.length" class="text-sm text-muted-foreground">
+        <p v-else-if="!personalMoveOptions.length" class="text-sm text-muted-foreground">
           No project with Tasks switched on that you can open.
         </p>
         <select
@@ -311,18 +343,18 @@
           aria-label="Project"
           data-testid="task-move-project-select"
         >
-          <option v-for="option in moveProjects" :key="option.id" :value="option.id">
+          <option v-for="option in personalMoveOptions" :key="option.id" :value="option.id">
             {{ moveProjectLabel(option) }}
           </option>
         </select>
         <DialogFooter>
-          <Button variant="outline" :disabled="moving" @click="showMoveToProject = false">Cancel</Button>
+          <Button variant="outline" :disabled="moving" @click="closeMoveDialogs">Cancel</Button>
           <Button
-            :disabled="moving || busy || !moveProjectId"
+            :disabled="moving || busy || resolvingNoProject || !moveProjectId"
             data-testid="task-move-confirm"
-            @click="moveTo(moveProjectId)"
+            @click="confirmPersonalMove"
           >
-            <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            <Icon v-if="moving || resolvingNoProject" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
             Move
           </Button>
         </DialogFooter>
@@ -368,6 +400,7 @@
           <option v-for="option in workspaceMoveProjects" :key="option.id" :value="option.id">
             {{ option.name }}
           </option>
+          <option v-if="offerNoProject" :value="noProject">No project</option>
           <option :value="personalSpace">Personal tasks</option>
         </select>
         <p
@@ -429,6 +462,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { describeMoveLosses } from '~/lib/task-move'
+import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
@@ -450,13 +484,22 @@ import {
   resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
+import {
+  hasTaskImages,
+  imageUploadPlaceholder,
+  insertOnOwnLine,
+  replacePlaceholder,
+  TASK_IMAGE_ACCEPT,
+  taskImageProblem,
+} from '~/lib/task-images'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
 
-// Task PATCHes run one at a time, in the order made, across visits to the page: a save still queued
-// when the user leaves and reopens a task reaches the server before the newer one, and before the reopened
-// page reads the task.
-let patchQueue = Promise.resolve()
+// This page's field saves run one PATCH at a time, in the order made, across visits to the page: a save still queued
+// when the user leaves and reopens a task reaches the server before the newer one, and before the reopened page (or
+// the Tasks page's panel) reads the task (`lib/task-save-queue.ts`). Each queued save has a deadline, so a request
+// that never settles fails (and can be retried) instead of blocking later saves and reads.
 
 const SELECT_CLASS =
   'flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -475,6 +518,9 @@ export default {
       fieldSaves: { title: { sending: null, queued: null }, description: { sending: null, queued: null } },
       savesInFlight: 0,
       writeVersion: 0,
+      // Description images being uploaded (paste, drop or Add image).
+      imageUploads: 0,
+      imageAccept: TASK_IMAGE_ACCEPT,
       // Bumped by every task read: only the newest read is shown.
       readRequest: 0,
       refreshPending: false,
@@ -502,6 +548,10 @@ export default {
       moveProjectsError: '',
       moveProjectsRequest: 0,
       moveProjectId: '',
+      // No project of the chosen workspace being made (first use) before a personal task moves there.
+      resolvingNoProject: false,
+      // The caller's workspaces (`{ id, name }`): No project is offered in each, even with Tasks on nowhere there.
+      moveWorkspaces: [],
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
       // Route key this instance was created for (set in created).
@@ -530,8 +580,10 @@ export default {
       const github = this.task?.github
       return github && github.state === 'linked' && github.number ? `${github.repoFullName}#${github.number}` : ''
     },
+    /** The stored description has mentions or images: shown rendered below the editor. */
     descriptionHasMentions() {
-      return parseMentions(this.task?.description || '').length > 0
+      const text = this.task?.description || ''
+      return parseMentions(text).length > 0 || hasTaskImages(text)
     },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
@@ -540,7 +592,7 @@ export default {
     backTo() {
       const from = this.$route.query.from
       if (typeof from === 'string' && isTasksViewPath(from)) return from
-      return this.isPersonal ? '/tasks/personal' : '/tasks'
+      return '/tasks'
     },
     mentionNote() {
       return this.isPersonal ? "Personal tasks can't mention people. Move it to a project first." : ''
@@ -555,6 +607,37 @@ export default {
       return this.moveProjects.filter(
         (option) => option.organizationId === here.organizationId && option.id !== here.id
       )
+    },
+    /**
+     * Where a personal task can go: every project with Tasks on, plus No project of each of the caller's workspaces
+     * that has none yet (`none:<workspace id>`, made on first use), also one where Tasks is on nowhere.
+     */
+    personalMoveOptions() {
+      const options = [...this.moveProjects]
+      const workspaces = new Map(this.moveProjects.map((option) => [option.organizationId, option.organizationName]))
+      for (const workspace of this.moveWorkspaces) {
+        if (!workspaces.has(workspace.id)) workspaces.set(workspace.id, workspace.name)
+      }
+      for (const [organizationId, organizationName] of workspaces) {
+        if (this.moveProjects.some((item) => item.isWorkspace && item.organizationId === organizationId)) continue
+        options.push({
+          id: `${PROJECT_FILTER_NONE}:${organizationId}`,
+          name: 'No project',
+          organizationId,
+          organizationName,
+          isWorkspace: true,
+        })
+      }
+      return options
+    },
+    noProject() {
+      return PROJECT_FILTER_NONE
+    },
+    /** No project is offered before it exists (it is made on first use); once it does, it is one of the projects. */
+    offerNoProject() {
+      const here = this.moveProjects.find((option) => option.id === this.task?.projectId)
+      if (!here || here.isWorkspace) return false
+      return !this.moveProjects.some((option) => option.isWorkspace && option.organizationId === here.organizationId)
     },
     /** What the previewed move between projects leaves behind, one sentence each. */
     moveDrops() {
@@ -772,8 +855,11 @@ export default {
     async loadTasksData() {
       if (this.notFound || this.redirecting) return
       // Who is looking decides whether "Move to personal" shows; the page works without it.
-      if (!this.isPersonal) this.loadMe().catch(() => {})
+      const me = this.isPersonal ? Promise.resolve() : this.loadMe().catch(() => {})
       await Promise.all([this.fetchTask(), this.loadMembers(), this.loadEpics(), this.loadLabels()])
+      // `?move=` waits for the task and for who is looking (which decides whether Move is offered).
+      await me
+      this.openMoveFromLink()
     },
 
     async fetchTask() {
@@ -782,8 +868,8 @@ export default {
       const request = ++this.readRequest
       const epoch = this.taskEpoch
       try {
-        // A save still queued from an earlier visit to the page reaches the server first (see patchQueue).
-        await patchQueue
+        // A save still queued from an earlier visit to the page reaches the server first (see taskSaveQueue).
+        await taskSaveQueue.current
         const response = await $fetch(this.tasksApi(`/${this.taskId}`))
         if (request !== this.readRequest || epoch !== this.taskEpoch) return
         if (version !== this.writeVersion || this.savesInFlight > 0) {
@@ -822,6 +908,20 @@ export default {
       this.task = task
     },
 
+    /**
+     * `?move=<destination>` (the Tasks page's Move on a project task): opens the Move dialog once the task is shown
+     * with that destination (a project id, `none` for No project, `personal`) chosen; `1` chooses nothing.
+     */
+    openMoveFromLink() {
+      const wanted = this.$route.query.move
+      if (typeof wanted !== 'string' || !wanted || !this.task) return
+      const query = { ...this.$route.query }
+      delete query.move
+      this.$router.replace({ query })
+      if (this.canMove) this.openMove(wanted === '1' ? '' : wanted)
+      else if (this.isPersonal) this.openMoveToProject(wanted === '1' ? '' : wanted)
+    },
+
     isEditingText() {
       const active = document.activeElement
       return Boolean(active?.closest?.('[data-testid="task-title"], [data-testid="task-description"]'))
@@ -856,14 +956,12 @@ export default {
       const epoch = this.taskEpoch
       this.savesInFlight++
       this.writeVersion++
-      // One PATCH at a time (see patchQueue): the server keeps the last choice and its response is shown last.
+      // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
-      const previous = patchQueue
-      let release
-      patchQueue = new Promise((resolve) => (release = resolve))
       try {
-        await previous
-        const response = await $fetch(url, { method: 'PATCH', body })
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+        )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
@@ -874,9 +972,10 @@ export default {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
         // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
+        // A save that timed out may still have been applied: read the task again once saves settle.
+        if (isUnknownSaveOutcome(err)) this.refreshPending = true
         return false
       } finally {
-        release()
         if (epoch === this.taskEpoch) {
           this.savesInFlight--
           this.writeVersion++
@@ -934,9 +1033,11 @@ export default {
         const queued = this.detachedQueues[epoch]?.[field]
         if (queued === undefined) return
         this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
-        await $fetch(url, { method: 'PATCH', body: { [field]: queued } }).catch((err) => {
-          toast.error(apiErrorMessage(err, `Could not save ${key}`))
-        })
+        await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { [field]: queued }, signal })).catch(
+          (err) => {
+            toast.error(apiErrorMessage(err, `Could not save ${key}`))
+          }
+        )
         return
       }
       const next = finishFieldSave(this.fieldSaves[field])
@@ -959,6 +1060,67 @@ export default {
       this.commitField('description', this.draft.description)
     },
 
+    /**
+     * Pasted, dropped or picked images: each is uploaded for this task and its markdown inserted where the caret was
+     * (`start`..`end`), each on its own line; the description is then saved like a typed change.
+     */
+    async onDescriptionImages({ files, start, end }) {
+      if (!this.task) return
+      const epoch = this.taskEpoch
+      const url = this.tasksApi(`/${this.task.id}/images`)
+      const accepted = files.filter((file) => {
+        const problem = taskImageProblem(file)
+        if (problem) toast.error(`${file.name || 'Image'}: ${problem}`)
+        return !problem
+      })
+      if (!accepted.length) return
+      // A placeholder per image goes in at the caret now, so text typed while uploading is never overwritten: each
+      // upload then replaces its own placeholder (or, when it fails, removes it).
+      const uploads = accepted.map((file) => ({ file, placeholder: imageUploadPlaceholder(file.name) }))
+      const text = this.draft.description || ''
+      const inserted = insertOnOwnLine(
+        text,
+        Math.min(start, text.length),
+        Math.min(end, text.length),
+        uploads.map((upload) => upload.placeholder).join('\n')
+      )
+      this.draft = { ...this.draft, description: inserted.text }
+      this.imageUploads++
+      try {
+        for (const { file, placeholder } of uploads) {
+          let markdown = ''
+          try {
+            const response = await $fetch(url, {
+              method: 'POST',
+              body: file,
+              headers: { 'content-type': file.type },
+              query: { name: file.name || 'image' },
+            })
+            markdown = response.data.markdown
+          } catch (err) {
+            if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not upload the image'))
+          }
+          if (epoch !== this.taskEpoch) return
+          this.draft = {
+            ...this.draft,
+            description: replacePlaceholder(this.draft.description || '', placeholder, markdown),
+          }
+        }
+      } finally {
+        this.imageUploads--
+        if (epoch === this.taskEpoch) this.saveDescription()
+      }
+    },
+
+    onPickImages(event) {
+      const files = [...(event.target.files || [])]
+      event.target.value = ''
+      if (!files.length) return
+      const text = this.draft.description || ''
+      const at = this.$refs.descriptionEditor?.selection?.() || { start: text.length, end: text.length }
+      this.onDescriptionImages({ files, ...at })
+    },
+
     isAssigned(userId) {
       return (this.task?.assignees || []).some((person) => person.id === userId)
     },
@@ -975,10 +1137,9 @@ export default {
       this.saveLabels({ remove: [labelId] })
     },
 
+    /** Adds or removes one person against the stored set (like labels), so another tab's change is never undone. */
     toggleAssignee(userId) {
-      const current = this.task.assignees.map((person) => person.id)
-      const next = current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId]
-      this.save({ assigneeIds: next })
+      this.save(this.isAssigned(userId) ? { removeAssigneeIds: [userId] } : { addAssigneeIds: [userId] })
     },
 
     formatDate(value) {
@@ -1044,11 +1205,56 @@ export default {
       this.moveOpening++
     },
 
-    async openMoveToProject() {
+    /** A personal task's Move dialog, with `destination` (a project id, or `none` for No project) chosen when known. */
+    async openMoveToProject(destination = '') {
       if (!this.task) return
       this.moveTarget = { id: this.task.id, key: this.task.key }
       this.showMoveToProject = true
-      await this.loadMoveProjects()
+      const opening = ++this.moveOpening
+      const [loaded, workspaces] = await Promise.all([
+        this.loadMoveProjects(),
+        $fetch('/api/organizations/list').catch(() => null),
+      ])
+      if (opening !== this.moveOpening) return
+      this.moveWorkspaces = (workspaces?.data || []).map((item) => ({ id: item.id, name: item.name }))
+      if (!this.moveProjectId) this.moveProjectId = this.personalMoveOptions[0]?.id || ''
+      if (!loaded || !destination) return
+      const options = this.personalMoveOptions
+      if (destination === PROJECT_FILTER_NONE) {
+        // Only when it is clear which workspace's No project is meant.
+        const noProjects = options.filter((option) => option.isWorkspace)
+        if (noProjects.length === 1) this.moveProjectId = noProjects[0].id
+      } else if (options.some((option) => option.id === destination)) {
+        this.moveProjectId = destination
+      }
+    },
+
+    /** Moves the personal task to the chosen project, making the workspace's No project first when needed. */
+    async confirmPersonalMove() {
+      let to = this.moveProjectId
+      if (!to || this.moving || this.busy || this.resolvingNoProject) return
+      const prefix = `${PROJECT_FILTER_NONE}:`
+      if (to.startsWith(prefix)) {
+        const epoch = this.taskEpoch
+        // Cancel (or closing the dialog) while No project is made bumps this: nothing moves then.
+        const opening = this.moveOpening
+        const current = () => epoch === this.taskEpoch && opening === this.moveOpening && this.showMoveToProject
+        this.resolvingNoProject = true
+        try {
+          const response = await $fetch('/api/tasks/workspace-project', {
+            method: 'POST',
+            body: { organizationId: to.slice(prefix.length) },
+          })
+          if (!current()) return
+          to = response.data.id
+        } catch (err) {
+          if (current()) toast.error(apiErrorMessage(err, 'Could not open No project'))
+          return
+        } finally {
+          this.resolvingNoProject = false
+        }
+      }
+      await this.moveTo(to)
     },
 
     /** Every project with Tasks on the caller can open, across workspaces (the list My tasks uses). */
@@ -1080,7 +1286,7 @@ export default {
     },
 
     moveProjectLabel(option) {
-      const workspaces = new Set(this.moveProjects.map((item) => item.organizationName))
+      const workspaces = new Set(this.personalMoveOptions.map((item) => item.organizationId))
       return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
     },
 
@@ -1105,6 +1311,10 @@ export default {
     pickDefaultMoveDestination(loaded) {
       const chosen = this.moveDestination
       if (chosen === PERSONAL_SPACE) return
+      if (chosen === PROJECT_FILTER_NONE) {
+        if (loaded) this.chooseNoProject()
+        return
+      }
       if (chosen && this.workspaceMoveProjects.some((option) => option.id === chosen)) {
         if (!this.movePreview && !this.movePreviewLoading) this.loadMovePreview()
         return
@@ -1119,11 +1329,57 @@ export default {
     },
 
     chooseMoveDestination(destination) {
+      if (destination === PROJECT_FILTER_NONE) {
+        this.chooseNoProject()
+        return
+      }
       this.moveDestination = destination
       this.movePreview = null
       this.movePreviewError = ''
       this.movePreviewRequest++
       if (destination && destination !== PERSONAL_SPACE) this.loadMovePreview()
+    },
+
+    /** No project of the task's workspace, made on first use, then previewed like any project. */
+    async chooseNoProject() {
+      const here = this.moveProjects.find((option) => option.id === this.task?.projectId)
+      if (!here || here.isWorkspace) {
+        this.chooseMoveDestination('')
+        return
+      }
+      const opening = this.moveOpening
+      this.moveDestination = PROJECT_FILTER_NONE
+      this.movePreview = null
+      this.movePreviewError = ''
+      this.movePreviewLoading = true
+      const request = ++this.movePreviewRequest
+      try {
+        const response = await $fetch('/api/tasks/workspace-project', {
+          method: 'POST',
+          body: { organizationId: here.organizationId },
+        })
+        if (opening !== this.moveOpening || request !== this.movePreviewRequest) return
+        const created = response.data
+        if (!this.moveProjects.some((option) => option.id === created.id)) {
+          this.moveProjects = [
+            ...this.moveProjects,
+            {
+              id: created.id,
+              name: created.name,
+              key: created.key,
+              organizationId: here.organizationId,
+              organizationName: here.organizationName,
+              isWorkspace: true,
+            },
+          ]
+        }
+        this.movePreviewLoading = false
+        this.chooseMoveDestination(created.id)
+      } catch (err) {
+        if (opening !== this.moveOpening || request !== this.movePreviewRequest) return
+        this.movePreviewLoading = false
+        this.movePreviewError = apiErrorMessage(err, 'Could not open No project')
+      }
     },
 
     /** What moving to the chosen project would drop, from the server's own planning (nothing is written). */
@@ -1170,7 +1426,7 @@ export default {
         // Whatever is still in flight belongs to the task under its old key.
         this.detachTask()
         this.closeMoveDialogs()
-        const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: '/tasks/personal' }
+        const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: this.backTo }
         await navigateTo({ path: `/tasks/${moved.key}`, query }, { replace: true })
       } catch (err) {
         if (epoch !== this.taskEpoch) return

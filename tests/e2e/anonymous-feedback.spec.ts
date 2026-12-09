@@ -817,6 +817,12 @@ test.describe('Anonymous feedback sessions', () => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     const response = await page.request.get('/api/projects/demo/github/connect')
+    // The old per-project OAuth integration needs its own app (GITHUB_CLIENT_*); servers without it answer 500
+    // "GitHub OAuth not configured". It goes away with Stage 07D (#186).
+    test.skip(
+      response.status() === 500 && (await response.text()).includes('GitHub OAuth not configured'),
+      'The old GitHub OAuth app (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET) is not configured on this server'
+    )
     expect(response.ok()).toBe(true)
 
     const payload = await response.json()

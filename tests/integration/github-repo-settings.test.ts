@@ -250,7 +250,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(repo.issues.get(issue.number)!.title).toBe('GitHub title')
   })
 
-  it('R1: a direction saved while the worker reads GitHub stops its write', async () => {
+  it('a direction saved while the worker reads GitHub stops its write', async () => {
     const { taskId, issue } = await linkedTask()
     await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Pushed?' })
     github.beforeAnswer(
@@ -263,7 +263,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).toHaveLength(0)
   })
 
-  it('R3: comments written in one-way, or queued before it, are never sent after switching back', async () => {
+  it('comments written in one-way, or queued before it, are never sent after switching back', async () => {
     const { taskId } = await linkedTask()
     // Queued while two-way, then the repository turns one-way and back before the worker runs.
     await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Queued before' })
@@ -278,7 +278,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(github.writes().filter((call) => call.path.includes('/comments'))).toHaveLength(0)
   })
 
-  it('R1 (round 2): a push stopped by one-way leaves no echo marker behind', async () => {
+  it('a push stopped by one-way leaves no echo marker behind', async () => {
     const { taskId, issue } = await linkedTask()
     await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Never sent' })
     github.beforeAnswer(
@@ -298,7 +298,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(link!.pushInFlight).toBeNull()
   })
 
-  it('R4 (round 2): hiding a synced comment around a switch to one-way never deletes it and leaves the mirror linked', async () => {
+  it('a comment hidden in two-way keeps its delete through a one-way spell and sends it after switching back', async () => {
     const { taskId } = await linkedTask()
     const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Public first' })
     await runWorker()
@@ -310,15 +310,16 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     await runWorker()
     expect(github.writes().filter((call) => call.method === 'DELETE')).toHaveLength(0)
     const [mirror] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
-    expect(mirror!.state).toBe('linked')
-    // In one-way, making it public and internal again marks nothing for deletion.
-    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: false })
-    await updateTaskComment(fx.proj.id, taskId, comment.id, fx.ownerId, { internal: true })
-    const [after] = await db.select().from(taskGithubComment).where(eq(taskGithubComment.taskCommentId, comment.id))
-    expect(after!.state).toBe('linked')
+    expect(mirror!.state).toBe('deleting')
+    // Back to two-way: the hidden comment's copy goes from GitHub.
+    await setDirection('both')
+    await runWorker()
+    await runWorker()
+    expect(github.writes().filter((call) => call.method === 'DELETE')).toHaveLength(1)
+    expect(repo.comments.size).toBe(0)
   })
 
-  it('R6/R7 (round 2): priority:none takes the default, and a two-way import queues its label push', async () => {
+  it('priority:none takes the default, and a two-way import queues its label push', async () => {
     await updateConnection(proj(), fx.ownerId, connectionId, { defaultPriority: 'urgent' })
     const fake = github.addIssue(repo, {
       title: 'Explicit none',
@@ -333,7 +334,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(kinds).toContain('issue_push')
   })
 
-  it('round 3: a comment op keeps its direction revision when a later enqueue carries none', async () => {
+  it('a comment op keeps its direction revision when a later enqueue carries none', async () => {
     const { taskId } = await linkedTask()
     const commentId = randomUUID()
     await enqueueSyncOp(db, { kind: 'comment_delete', taskId, taskCommentId: commentId, directionRevision: 0 })
@@ -346,7 +347,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     await db.delete(githubSyncOp).where(eq(githubSyncOp.id, op!.id))
   })
 
-  it('round 3: a comment queued while its issue is created ends at once in one-way instead of waiting', async () => {
+  it('a comment queued while its issue is created ends at once in one-way instead of waiting', async () => {
     const created = await createTask(fx.proj, fx.ownerId, { title: 'Pending create' })
     await requestGithubIssue({ projectId: fx.proj.id, taskId: created.id, connectionId, actorUserId: fx.ownerId })
     await createTaskComment(fx.proj.id, created.id, fx.ownerId, { body: 'While creating' })
@@ -363,7 +364,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(github.writes()).toHaveLength(0)
   })
 
-  it('round 3: a post stopped by one-way after a lost answer is settled after switching back, once', async () => {
+  it('a post stopped by one-way after a lost answer is settled after switching back, once', async () => {
     const { taskId } = await linkedTask()
     // The first post's answer is lost (it may or may not have landed): the mirror waits in `pending`.
     github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0)
@@ -393,7 +394,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(linked!.state).toBe('linked')
   })
 
-  it('round 4: text edited in one-way is never sent by the sync after switching back', async () => {
+  it('text edited in one-way is never sent by the sync after switching back', async () => {
     const { taskId } = await linkedTask()
     github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0)
     const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Original text' })
@@ -416,7 +417,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(bodies[0]).toContain('Edited in two-way')
   })
 
-  it('round 4: a post that landed with its answer lost is adopted after switching back, without the one-way edit', async () => {
+  it('a post that landed with its answer lost is adopted after switching back, without the one-way edit', async () => {
     const { taskId } = await linkedTask()
     github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0, { apply: true })
     const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Landed text' })
@@ -434,7 +435,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(mirror!.state).toBe('linked')
   })
 
-  it('round 5: an unchanged save after switching back does not publish the one-way edit', async () => {
+  it('an unchanged save after switching back does not publish the one-way edit', async () => {
     const { taskId } = await linkedTask()
     github.failNext((call) => call.method === 'POST' && call.path.endsWith('/comments'), 0)
     const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'First' })
@@ -448,7 +449,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(repo.comments.size).toBe(0)
   })
 
-  it('round 5: a delete that may have landed is settled by a read after switching back, sending nothing', async () => {
+  it('a delete that may have landed is settled by a read after switching back, sending nothing', async () => {
     const { taskId } = await linkedTask()
     const { comment } = await createTaskComment(fx.proj.id, taskId, fx.ownerId, { body: 'Shown' })
     await runWorker()
@@ -474,7 +475,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(mirror!.state).toBe('linked')
   })
 
-  it('round 3: in one-way a marker left by a stopped push does not hide a GitHub edit', async () => {
+  it('in one-way a marker left by a stopped push does not hide a GitHub edit', async () => {
     const { taskId, issue } = await linkedTask('Snap A')
     await setDirection('from_github')
     await updateTask(fx.proj.id, taskId, fx.ownerId, { title: 'Veerify C' })
@@ -489,7 +490,7 @@ describe('GitHub repository settings (real Postgres, fake GitHub)', () => {
     expect(row!.title).toBe('GitHub B')
   })
 
-  it('R7: an unknown priority label still takes the repository’s default', async () => {
+  it('an unknown priority label still takes the repository’s default', async () => {
     await updateConnection(proj(), fx.ownerId, connectionId, { defaultPriority: 'high' })
     const fake = github.addIssue(repo, {
       title: 'Legacy priority',

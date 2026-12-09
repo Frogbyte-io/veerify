@@ -18573,7 +18573,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change many tasks at once",
-      "description": "Applies one action to up to 100 tasks, which may live in different projects and in the caller's personal tasks: `update` (status, priority, due date, assignees), `delete`, or `restore` (tasks deleted in the last 24 hours). Each item names its task by id and its space (`projectId`: a project id, or `personal` for the caller's own personal tasks), and is checked and written on its own exactly like the single-task routes (project access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and an item's own `patch` overrides it. `assigneeIds` needs every item in one project. For Undo, an update or restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409 unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the task back at that stored position). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Applies one action to up to 100 tasks, which may live in different projects and in the caller's personal tasks: `update` (status, priority, due date, assignees), `delete`, or `restore` (tasks deleted in the last 24 hours). Each item names its task by id and its space (`projectId`: a project id, or `personal` for the caller's own personal tasks), and is checked and written on its own exactly like the single-task routes (project access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and an item's own `patch` overrides it. `assigneeIds` needs every item in one project; `addAssigneeIds` / `removeAssigneeIds` change the current set of each task and work across projects. For Undo, an update or restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409 unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the task back at that stored position). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "bulkUpdateTasks",
       "security": [
         {
@@ -18632,6 +18632,22 @@ export const openapiPaths = {
                       "description": "Calendar date YYYY-MM-DD; null clears it"
                     },
                     "assigneeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20,
+                      "uniqueItems": true
+                    },
+                    "addAssigneeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20,
+                      "uniqueItems": true
+                    },
+                    "removeAssigneeIds": {
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -18706,6 +18722,22 @@ export const openapiPaths = {
                             "maxItems": 20,
                             "uniqueItems": true
                           },
+                          "addAssigneeIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 20,
+                            "uniqueItems": true
+                          },
+                          "removeAssigneeIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 20,
+                            "uniqueItems": true
+                          },
                           "position": {
                             "type": "number",
                             "description": "With status: the exact stored position to put the task at (Undo)"
@@ -18729,6 +18761,296 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Not authenticated"
+        }
+      }
+    }
+  },
+  "/api/tasks/counts": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Open-task counts for the Tasks page sidebar",
+      "description": "Open tasks in the active workspace for the Tasks page's sidebar: `views` has the built-in views as the caller sees them (`my`, `all`) and each saved view asked for with `views` (comma-separated ids, at most 25; views the caller cannot see or of another workspace are left out), `projects` each project the caller can open with Tasks on (No project under its id, and `personal` for the caller's own personal tasks). A view that filters Done counts its Done tasks. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "countTasksPage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "views",
+          "schema": {
+            "type": "string",
+            "description": "Saved view ids, comma separated, at most 25"
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date due filters are measured from"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ views: { my, all, [viewId]: number }, projects: { [projectId or personal]: number } }`"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/images/{imageId}": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "An image of a task's description",
+      "description": "The image's bytes, for whoever can open its task now (project access with Tasks on, or the owner of a personal task); its access follows the task when it moves. 404 for anyone else, and once the task is deleted. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "imageId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The image (PNG",
+          "JPEG": null,
+          "WebP or GIF)": null
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "404": {
+          "description": "Image not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/list": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Tasks of the Tasks page",
+      "description": "The tasks of the active workspace the caller can open (projects with Tasks on, No project included) plus their own personal tasks, filtered like a view of the Tasks page. `project`: empty for every project and personal tasks, `personal`, `none` (No project) or a project id (403 when the caller cannot open it with Tasks on). `assignee`: `mine` (assigned to the caller, plus their personal tasks), `none` (unassigned project tasks) or a user id. `status`: `open` (default, not Done), `any`, `done` or one status. `labels`: `none` or label ids (comma separated); a task matches when it has a label with the same name (ignoring case) as one of them, in any project in view. `epic` applies with one project. `q` searches titles and task keys. `sort`: `updated` (default), `created`, `due`, `priority` or `key`. `board=1` leaves out Done tasks past each project's Done retention. `people=1` adds who can be assigned (one project: the people who can open it; otherwise every member of the workspace). Pages with `limit` (1-500, default 200) and `offset`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTasksPage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "project",
+          "schema": {
+            "type": "string",
+            "description": "personal, none (No project) or a project id; empty for all"
+          }
+        },
+        {
+          "in": "query",
+          "name": "assignee",
+          "schema": {
+            "type": "string",
+            "description": "mine, none or a user id; empty for anyone"
+          }
+        },
+        {
+          "in": "query",
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "open",
+              "any",
+              "done",
+              "backlog",
+              "todo",
+              "in_progress",
+              "review"
+            ],
+            "default": "open"
+          }
+        },
+        {
+          "in": "query",
+          "name": "labels",
+          "schema": {
+            "type": "string",
+            "description": "none, or label ids (comma separated, at most 20)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "type",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "story",
+              "task"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "priority",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "urgent"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "due",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "overdue",
+              "today",
+              "next7",
+              "later",
+              "none"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "today",
+          "schema": {
+            "type": "string",
+            "format": "date",
+            "description": "The viewer's calendar date the due bucket is measured from"
+          }
+        },
+        {
+          "in": "query",
+          "name": "epic",
+          "schema": {
+            "type": "string",
+            "description": "An epic id; only with one project"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "schema": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100
+          }
+        },
+        {
+          "in": "query",
+          "name": "sort",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "created",
+              "due",
+              "priority",
+              "key"
+            ],
+            "default": "updated"
+          }
+        },
+        {
+          "in": "query",
+          "name": "board",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "people",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 200
+          }
+        },
+        {
+          "in": "query",
+          "name": "offset",
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project, canManage when the caller may change its Tasks settings) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "`project` is not a project the caller can open with Tasks on"
+        },
+        "409": {
+          "description": "No workspace yet"
         }
       }
     }
@@ -19323,6 +19645,16 @@ export const openapiPaths = {
             "type": "string",
             "description": "Task id or key, e.g. VEER-31"
           }
+        },
+        {
+          "in": "header",
+          "name": "X-Veerify-Save-Timeout",
+          "schema": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000,
+            "description": "How long (ms) the client waits for this save. A save that only gets the task's lock after that (minus 2 s) is refused with 409 SAVE_EXPIRED, so a save the client gave up never lands after a newer one"
+          }
         }
       ],
       "requestBody": {
@@ -19378,6 +19710,24 @@ export const openapiPaths = {
                   },
                   "maxItems": 20,
                   "uniqueItems": true
+                },
+                "addAssigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Assigns these people on top of the current set (not with assigneeIds), so a concurrent change of other assignees stays"
+                },
+                "removeAssigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Unassigns these people from the current set (not with assigneeIds)"
                 },
                 "labelIds": {
                   "type": "array",
@@ -19481,6 +19831,9 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Project or task not found"
+        },
+        "409": {
+          "description": "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied"
         }
       }
     }
@@ -20383,6 +20736,106 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/{taskRef}/images": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Upload an image for a task's description",
+      "description": "Stores an image for the task and returns its URL and the markdown to put in the description (`![name](/api/tasks/images/<id>)`). Send the image bytes as the request body with its `Content-Type` (PNG, JPEG, WebP or GIF, at most 10 MB) and its file name in `name`. The bytes must match the type; metadata is removed. Anyone who can open the task may upload (project access with Tasks on, or the owner of a personal task: `projectId` = `personal`). Rate limited to 30 uploads per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "uploadTaskImage",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "query",
+          "name": "name",
+          "schema": {
+            "type": "string",
+            "maxLength": 255,
+            "description": "The image's file name (default: image)"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "image/png": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/jpeg": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/webp": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/gif": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "`{ id, url, markdown, fileName, contentType, sizeBytes, width, height }`"
+        },
+        "400": {
+          "description": "Not an image of an allowed type, or the bytes do not match it"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Task not found"
+        },
+        "413": {
+          "description": "Larger than 10 MB"
+        },
+        "429": {
+          "description": "Too many uploads"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/{taskRef}/links": {
     "get": {
       "tags": [
@@ -20977,7 +21430,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Move a task to another project or between personal tasks and a project",
-      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified. Every move is recorded in the activity log. Access: with `projectId` = `personal` the task must be the caller's own personal task (project membership and the Tasks setting do not apply to it); a project task needs access to its project with Tasks on there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified, except people assigned with `assigneeIds`. Every move is recorded in the activity log. Access: with `projectId` = `personal` the task must be the caller's own personal task (project membership and the Tasks setting do not apply to it); a project task needs access to its project with Tasks on there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "transferTask",
       "security": [
         {
@@ -21024,6 +21477,15 @@ export const openapiPaths = {
                 "expectedPlan": {
                   "type": "string",
                   "description": "For a move between projects: the planToken of the preview (GET on this path). The move then happens only if it would still drop the same things; otherwise 409 MOVE_PLAN_CHANGED with the new plan in error.details.plan"
+                },
+                "assigneeIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "uniqueItems": true,
+                  "description": "For a move into a project: assign these people in the same step (each must be able to open the target, else 400 and nothing moves). They are notified"
                 }
               }
             }
@@ -21824,8 +22286,7 @@ export const openapiPaths = {
           "description": "repository { connectionId, fullName }, issues[] ({ number, title, url, labels, assignees, author, createdAt, status, task }), page, hasMore, viewerLogin"
         },
         "400": {
-          "description": "Validation failed",
-          "or `mine` without a connected GitHub account": null
+          "description": "Validation failed, `mine` without a connected GitHub account, or a search page past GitHub's 1,000 results"
         },
         "401": {
           "description": "Not authenticated"
@@ -21974,6 +22435,48 @@ export const openapiPaths = {
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/info": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "A project as Tasks shows it",
+      "description": "The project's id, name, slug, workspace, the caller's role and whether it is the workspace's No project (`isWorkspace`; its name is then \"No project\"). The Tasks pages use it to show a task, its settings or epics without switching the active project. Needs access to the project with Tasks on (403 otherwise). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskProjectInfo",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ id, name, slug, organizationId, role, isWorkspace, modules: { tasksEnabled } }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or Tasks is not enabled for it"
+        },
+        "404": {
+          "description": "Project not found"
         }
       }
     }
@@ -22375,13 +22878,79 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/title-suggestion": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Suggest a task title from a description",
+      "description": "Writes a short title for a new task from its description with the workspace's own AI key and monthly budget (Workspace settings → AI keys). When the workspace has no usable key, its budget is reached, the provider fails or does not answer within 3 seconds, the title is the description's first sentence instead (`source: description`), so there is always an answer. The description is sent to the provider and is not stored or logged. `projectId` is the project the task is being made in (the caller must open it with Tasks on; its workspace's key is used); without it, or for `personal` / `none`, the active workspace (or `organizationId`, a workspace the caller is a member of). Rate limited to 20 requests per minute per user. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "suggestTaskTitle",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "description"
+              ],
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "maxLength": 50000
+                },
+                "projectId": {
+                  "type": "string",
+                  "description": "The project the task is made in, or personal / none"
+                },
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ title, source }`; `source` is `ai` or `description` (the first sentence)"
+        },
+        "400": {
+          "description": "Invalid body"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project or workspace",
+          "or Tasks is off there": null
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "429": {
+          "description": "Too many suggestions"
+        }
+      }
+    }
+  },
   "/api/tasks/views": {
     "get": {
       "tags": [
         "Tasks"
       ],
       "summary": "List saved task views",
-      "description": "The saved views of one page, in tab order: the caller's own views and the views shared with the workspace. `scope=project` with `projectId` lists a project's Tasks page views (project access and Tasks on required); `scope=all` (All projects) and `scope=mine` (My tasks) list the active workspace's views. Private views of other people are never listed. Each view says whether the caller may change it (`canEdit`: its creator, or a workspace owner or admin for a shared view). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The saved views of the active workspace's Tasks page, in list order: the caller's own views and the views shared with the workspace. A view whose project filter names a project the caller cannot open (with Tasks on) is left out, and labels of projects they cannot open are dropped from what is returned. Private views of other people are never listed. Each view says whether the caller may change it (`canEdit`: its creator, or a workspace owner or admin for a shared view). The built-in views (My tasks, All tasks) are at `/api/tasks/views/builtin`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskViews",
       "security": [
         {
@@ -22391,44 +22960,12 @@ export const openapiPaths = {
           "userApiKeyAuth": []
         }
       ],
-      "parameters": [
-        {
-          "in": "query",
-          "name": "scope",
-          "required": true,
-          "schema": {
-            "type": "string",
-            "enum": [
-              "project",
-              "all",
-              "mine"
-            ]
-          }
-        },
-        {
-          "in": "query",
-          "name": "projectId",
-          "schema": {
-            "type": "string",
-            "description": "Required for scope=project, refused otherwise"
-          }
-        }
-      ],
       "responses": {
         "200": {
-          "description": "Views: id, organizationId, projectId, scope, ownerUserId, ownerName, visibility (private or workspace), name, config { layout, grouping, filters, properties }, position, createdAt, updatedAt, canEdit"
-        },
-        "400": {
-          "description": "Invalid query parameters"
+          "description": "Views: id, organizationId, projectId (the project its filter names, or null), ownerUserId, ownerName, visibility (private or workspace), name, config { layout, grouping, sort, filters, properties, timeline }, position, createdAt, updatedAt, canEdit"
         },
         "401": {
           "description": "Not authenticated"
-        },
-        "403": {
-          "description": "No access to the project, or Tasks is off"
-        },
-        "404": {
-          "description": "Project not found"
         },
         "409": {
           "description": "No workspace yet"
@@ -22440,7 +22977,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Save a task view",
-      "description": "Saves the current setup of a page as a view owned by the caller, last in its tab set. `scope=project` needs `projectId` (project access and Tasks on); `all` and `mine` views belong to the active workspace. `visibility` is `private` (only the caller; the default) or `workspace` (every member of the workspace who can open the page; each still sees only tasks they can open, and `me` in a filter means whoever looks). `config` is canonicalised for the scope: unknown keys are dropped and invalid values take the default. Up to 50 views per person per page. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Saves a view of the active workspace's Tasks page for the caller: a name, who sees it (`private`: only the caller, default; `workspace`: everyone in the workspace) and a config (layout, grouping, sort, filters, timeline). The config is canonicalised; a project filter must name a project of the workspace the caller can open with Tasks on (`personal` and `none` for No project are always allowed), and labels of projects the caller cannot open are dropped. Up to 50 views per person and workspace. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTaskView",
       "security": [
         {
@@ -22457,22 +22994,13 @@ export const openapiPaths = {
             "schema": {
               "type": "object",
               "required": [
-                "scope",
                 "name",
                 "config"
               ],
               "properties": {
-                "scope": {
+                "organizationId": {
                   "type": "string",
-                  "enum": [
-                    "project",
-                    "all",
-                    "mine"
-                  ]
-                },
-                "projectId": {
-                  "type": "string",
-                  "description": "Required for scope=project, refused otherwise"
+                  "description": "The workspace the page shows (default: the active one; 403 when not a member)"
                 },
                 "name": {
                   "type": "string",
@@ -22492,37 +23020,42 @@ export const openapiPaths = {
                   "properties": {
                     "layout": {
                       "type": "string",
-                      "description": "project: board, list or timeline; all and mine: list or timeline"
+                      "enum": [
+                        "list",
+                        "board",
+                        "people",
+                        "timeline"
+                      ]
                     },
                     "grouping": {
                       "type": "string",
-                      "description": "mine: project or status"
+                      "enum": [
+                        "none",
+                        "mine",
+                        "project",
+                        "status",
+                        "due",
+                        "label",
+                        "assignee"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "created",
+                        "due",
+                        "priority",
+                        "key"
+                      ]
                     },
                     "filters": {
                       "type": "object",
                       "additionalProperties": {
                         "type": "string",
-                        "maxLength": 200
+                        "maxLength": 2000
                       },
-                      "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
-                    },
-                    "timeline": {
-                      "type": "object",
-                      "description": "Used by the timeline layout",
-                      "properties": {
-                        "scale": {
-                          "type": "string",
-                          "enum": [
-                            "week",
-                            "month"
-                          ],
-                          "default": "week"
-                        },
-                        "lanes": {
-                          "type": "string",
-                          "description": "project: epic or assignee (default epic); all and mine: project or assignee (default project)"
-                        }
-                      }
+                      "description": "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels (ids, comma separated, or none), type, priority, due, epic"
                     },
                     "properties": {
                       "type": "array",
@@ -22538,6 +23071,26 @@ export const openapiPaths = {
                           "assignees"
                         ]
                       }
+                    },
+                    "timeline": {
+                      "type": "object",
+                      "properties": {
+                        "scale": {
+                          "type": "string",
+                          "enum": [
+                            "week",
+                            "month"
+                          ]
+                        },
+                        "lanes": {
+                          "type": "string",
+                          "enum": [
+                            "project",
+                            "assignee",
+                            "epic"
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -22551,16 +23104,10 @@ export const openapiPaths = {
           "description": "The view, as in the list"
         },
         "400": {
-          "description": "Validation failed, or the 50-view limit is reached"
+          "description": "Validation failed, a project the caller cannot open, or 50 views already"
         },
         "401": {
           "description": "Not authenticated"
-        },
-        "403": {
-          "description": "No access to the project, or Tasks is off"
-        },
-        "404": {
-          "description": "Project not found"
         },
         "409": {
           "description": "No workspace yet"
@@ -22651,7 +23198,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a saved task view",
-      "description": "Saves changes to a view, renames it or changes who sees it. Only its creator, or a workspace owner or admin for a shared view (403 for anyone else who can see it; 404 for those who cannot). `config` replaces the stored one and is canonicalised for the view's scope. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Saves changes to a view, renames it or changes who sees it. Only its creator, or a workspace owner or admin for a shared view (403 for anyone else who can see it; 404 for those who cannot). `config` replaces the stored one and is canonicalised; a project filter must name a project of the workspace the person saving can open. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskView",
       "security": [
         {
@@ -22695,19 +23242,42 @@ export const openapiPaths = {
                   "properties": {
                     "layout": {
                       "type": "string",
-                      "description": "project: board or list; all and mine: list"
+                      "enum": [
+                        "list",
+                        "board",
+                        "people",
+                        "timeline"
+                      ]
                     },
                     "grouping": {
                       "type": "string",
-                      "description": "mine: project or status"
+                      "enum": [
+                        "none",
+                        "mine",
+                        "project",
+                        "status",
+                        "due",
+                        "label",
+                        "assignee"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "created",
+                        "due",
+                        "priority",
+                        "key"
+                      ]
                     },
                     "filters": {
                       "type": "object",
                       "additionalProperties": {
                         "type": "string",
-                        "maxLength": 200
+                        "maxLength": 2000
                       },
-                      "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+                      "description": "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels, type, priority, due, epic"
                     },
                     "properties": {
                       "type": "array",
@@ -22746,6 +23316,342 @@ export const openapiPaths = {
         },
         "404": {
           "description": "View not found"
+        }
+      }
+    }
+  },
+  "/api/tasks/views/builtin": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Built-in task views",
+      "description": "The built-in views of the active workspace's Tasks page: `my` (My tasks: assigned to the caller plus their personal tasks, open only) and `all` (All tasks: everything the caller can open, open only). `config` is what the caller sees: their own adjustment, else the workspace default, else the built-in default (`workspaceConfig` is the workspace default). `canEditDefault`: the caller may change the workspace default (workspace owners and admins). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listBuiltinTaskViews",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Views: key (my or all), name, config { layout, grouping, sort, filters, properties, timeline }, workspaceConfig, customized, workspaceCustomized, canEditDefault"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/views/builtin/{key}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Reset a built-in task view",
+      "description": "Drops the caller's own adjustment of a built-in view (`target=me`: back to the workspace default), or the workspace default (`target=workspace`, workspace owners and admins: back to the built-in default). Answers the view as the caller now sees it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "resetBuiltinTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "key",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "my",
+              "all"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "organizationId",
+          "schema": {
+            "type": "string",
+            "description": "The workspace the page shows (default: the active one)"
+          }
+        },
+        {
+          "in": "query",
+          "name": "target",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "me",
+              "workspace"
+            ],
+            "default": "me"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The built-in view, as in the list"
+        },
+        "400": {
+          "description": "Invalid query parameters"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Only workspace owners and admins change the workspace default"
+        },
+        "404": {
+          "description": "No such built-in view"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Adjust a built-in task view",
+      "description": "Saves the config of a built-in view of the active workspace (`my` or `all`): for the caller only (`target: me`, anyone in the workspace) or as the workspace default everyone sees unless they adjusted it themselves (`target: workspace`, workspace owners and admins; 403 otherwise). The config is canonicalised; label ids of projects you cannot open with Tasks on are dropped. A project filter must name a project of the workspace the caller can open with Tasks on, and a workspace default cannot be filtered to one project (400). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "saveBuiltinTaskView",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "key",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "my",
+              "all"
+            ]
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "config"
+              ],
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one; 403 when not a member)"
+                },
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "me",
+                    "workspace"
+                  ],
+                  "default": "me"
+                },
+                "config": {
+                  "type": "object",
+                  "properties": {
+                    "layout": {
+                      "type": "string",
+                      "enum": [
+                        "list",
+                        "board",
+                        "people",
+                        "timeline"
+                      ]
+                    },
+                    "grouping": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "mine",
+                        "project",
+                        "status",
+                        "due",
+                        "label",
+                        "assignee"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "created",
+                        "due",
+                        "priority",
+                        "key"
+                      ]
+                    },
+                    "filters": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      "description": "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels (ids, comma separated, or none), type, priority, due, epic"
+                    },
+                    "properties": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "key",
+                          "type",
+                          "status",
+                          "priority",
+                          "updatedAt",
+                          "epic",
+                          "assignees"
+                        ]
+                      }
+                    },
+                    "timeline": {
+                      "type": "object",
+                      "properties": {
+                        "scale": {
+                          "type": "string",
+                          "enum": [
+                            "week",
+                            "month"
+                          ]
+                        },
+                        "lanes": {
+                          "type": "string",
+                          "enum": [
+                            "project",
+                            "assignee",
+                            "epic"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The built-in view, as in the list"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Only workspace owners and admins change the workspace default"
+        },
+        "404": {
+          "description": "No such built-in view"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
+  "/api/tasks/workspace-project": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "No project of the active workspace",
+      "description": "Team tasks that fit no project live in the workspace's \"No project\": a hidden project every member of the workspace can open, with its own task key, that is never listed among the workspace's projects. Answers its id, name and key, or `null` when nobody has used it yet (`POST` creates it). Use its id with the project task routes (`/api/tasks/projects/{projectId}/...`). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getWorkspaceTaskProject",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ id, name, key, organizationId }` or null"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create No project of a workspace",
+      "description": "Returns a workspace's \"No project\" (team tasks that fit no project), creating it on first use with its own task key (`TEAM`, or the next free one). Idempotent. The active workspace unless `organizationId` names another workspace the caller is a member of. Any member of the workspace may call it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "ensureWorkspaceTaskProject",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "A workspace the caller is a member of (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ id, name, key, organizationId }`"
+        },
+        "400": {
+          "description": "The body is not a JSON object, or `organizationId` is not a workspace id"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of that workspace"
+        },
+        "409": {
+          "description": "No workspace yet"
         }
       }
     }

@@ -165,6 +165,34 @@ export const taskAssignee = pgTable(
 )
 
 /**
+ * An image in a task's description (pasted, dropped or picked in the editor). The bytes live in storage under
+ * `task-images/<taskId>/`; the description links `/api/tasks/images/<id>`, which serves them to whoever can open the
+ * task now (its access follows the task when it moves). When the task is deleted for good (trash purge, project
+ * deletion) the row loses its task and the attachment cleanup job deletes the bytes and the row.
+ */
+export const taskImage = pgTable(
+  'task_image',
+  {
+    id: text('id').primaryKey(),
+    // Null once the task is gone for good: the cleanup job then removes the bytes and the row.
+    taskId: text('task_id').references(() => task.id, { onDelete: 'set null' }),
+    storageKey: text('storage_key').notNull(),
+    fileName: text('file_name').notNull(),
+    contentType: text('content_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    uploadedByUserId: text('uploaded_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskIdx: index('task_image_task_idx').on(table.taskId),
+  })
+)
+
+/**
  * A project's task labels (Stage 08A): a name, unique in the project ignoring case, and a `#rrggbb` colour. Members
  * create them from the picker; project admins rename, recolour and delete them (`server/services/tasks/labels.ts`).
  * Personal tasks carry no labels.
@@ -445,10 +473,11 @@ export const taskKeyRedirect = pgTable(
 )
 
 /**
- * A saved view: a scope (one project, All projects or My tasks), layout, grouping, filters and shown properties
- * (`lib/task-views.ts`), shown as a tab on its page. A query, not a list: viewers only ever see tasks they can open.
- * `private` views are their owner's alone; `workspace` views show to every member of `organizationId` (who can open
- * the project, for a project view). Only the owner and workspace owners/admins change a shared view.
+ * A saved view of the Tasks page (Stage 11, one kind): name, layout, grouping, sort, filters and shown properties
+ * (`lib/task-view-config.ts`). A query, not a list: viewers only ever see tasks they can open. `projectId` is set when
+ * the project filter names a project and then means "needs access to this project". `private` views are their
+ * owner's alone; `workspace` views show to every member of `organizationId` (who can open `projectId`, when set).
+ * Only the owner and workspace owners/admins change a shared view.
  */
 export const taskView = pgTable(
   'task_view',
@@ -457,9 +486,7 @@ export const taskView = pgTable(
     organizationId: text('organization_id')
       .notNull()
       .references(() => organization.id, { onDelete: 'cascade' }),
-    projectId: text('project_id').references(() => project.id, { onDelete: 'cascade' }),
-    // 'project' | 'all' | 'mine'
-    scope: text('scope').notNull(),
+    projectId: text('project_id').references(() => project.id, { onDelete: 'set null' }),
     ownerUserId: text('owner_user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -476,13 +503,36 @@ export const taskView = pgTable(
       .notNull(),
   },
   (table) => ({
-    tabsIdx: index('task_view_tabs_idx').on(table.organizationId, table.scope, table.projectId),
-    scopeCheck: check('task_view_scope_check', sql`${table.scope} in ('project','all','mine')`),
+    listIdx: index('task_view_list_idx').on(table.organizationId, table.position),
     visibilityCheck: check('task_view_visibility_check', sql`${table.visibility} in ('private','workspace')`),
-    projectCheck: check(
-      'task_view_project_check',
-      sql`(${table.scope} = 'project') = (${table.projectId} is not null)`
-    ),
+  })
+)
+
+/**
+ * An adjusted built-in view (Stage 11: `my` = My tasks, `all` = All tasks; `lib/task-view-config.ts`). `userId` null is
+ * the workspace default, set by workspace owners/admins; a row with `userId` is that person's own adjustment. The
+ * effective config is the person's row, else the workspace row, else the code default. No row means no change.
+ */
+export const taskViewBuiltin = pgTable(
+  'task_view_builtin',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    // 'my' | 'all'
+    builtin: text('builtin').notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    oneEach: unique('task_view_builtin_one_idx')
+      .on(table.organizationId, table.builtin, table.userId)
+      .nullsNotDistinct(),
+    builtinCheck: check('task_view_builtin_key_check', sql`${table.builtin} in ('my','all')`),
   })
 )
 
@@ -493,4 +543,6 @@ export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
 export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
+export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
+export type TaskImageRow = typeof taskImage.$inferSelect

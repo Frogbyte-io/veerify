@@ -12,7 +12,7 @@
  *       access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and
  *       notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null
  *       after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and
- *       an item's own `patch` overrides it. `assigneeIds` needs every item in one project. For Undo, an update or
+ *       an item's own `patch` overrides it. `assigneeIds` needs every item in one project; `addAssigneeIds` / `removeAssigneeIds` change the current set of each task and work across projects. For Undo, an update or
  *       restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409
  *       unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the
  *       task back at that stored position). Requires authentication: a session cookie or a personal API key
@@ -37,6 +37,8 @@
  *                   priority: { type: string, enum: [none, low, medium, high, urgent] }
  *                   dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD; null clears it" }
  *                   assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *                   addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *                   removeAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *                   position: { type: number, description: "With status: the exact stored position to put the task at (Undo)" }
  *               items:
  *                 type: array
@@ -56,6 +58,8 @@
  *                         priority: { type: string, enum: [none, low, medium, high, urgent] }
  *                         dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD; null clears it" }
  *                         assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *                         addAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *                         removeAssigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
  *                         position: { type: number, description: "With status: the exact stored position to put the task at (Undo)" }
  *     responses:
  *       200: { description: "`{ results: [{ projectId, taskId, ok, task?, updatedAt?, error? }], succeeded, failed }`; `updatedAt` is the task's write time after the change (for a delete, the deletion's)" }

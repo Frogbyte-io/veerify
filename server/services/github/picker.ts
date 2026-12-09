@@ -221,7 +221,10 @@ export async function listPickerIssues(
       input.filter === 'mine' ? `assignee:${viewer.githubLogin}` : input.filter === 'unassigned' ? 'no:assignee' : '',
       'in:title,body',
     ].filter(Boolean)
-    const found = await fromGithub(() => searchIssues(ctx, `${text} ${qualifiers.join(' ')}`, input.page))
+    // Search has its own rate limit: its answers do not count against the installation's core quota guard.
+    const found = await fromGithub(() =>
+      searchIssues({ ...ctx, quotaKey: undefined }, `${text} ${qualifiers.join(' ')}`, input.page)
+    )
     // Only this repository's issues, whatever the search matched.
     const own = `/repos/${repository.full_name}`.toLowerCase()
     raw = found.items.filter((item) => !item.repository_url || item.repository_url.toLowerCase().endsWith(own))
@@ -386,7 +389,7 @@ async function describeIssues(
 
 export type PickerImportOutcome =
   | { outcome: 'imported'; task: { id: string; key: string } }
-  | { outcome: 'already_linked'; task: { key: string } | null }
+  | { outcome: 'already_linked'; task: { key: string; projectId: string } | null }
   | { outcome: 'routed_elsewhere' | 'closed' | 'not_found' | 'not_syncing' | 'no_access' }
 
 export type PickerImportResult = { number: number } & PickerImportOutcome
@@ -447,5 +450,5 @@ async function toResult(result: PickedImportOutcome, viewerId: string): Promise<
     return { outcome: 'already_linked', task: null }
   }
   const key = (await spaceInfo(projectSpace(row.projectId)))?.key ?? ''
-  return { outcome: 'already_linked', task: { key: formatTaskKey(key, row.number) } }
+  return { outcome: 'already_linked', task: { key: formatTaskKey(key, row.number), projectId: row.projectId } }
 }

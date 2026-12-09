@@ -253,6 +253,33 @@ Projects post events to Discord through incoming webhooks (Project settings → 
   `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
 - `monitor_down` is the only event that may ping: with the webhook's `mentionOnDown` its `content` is `@here`.
 
+### Tasks page (Stage 11)
+
+Plan: `docs/plans/2026-12-06-tasks-module/stage-11-one-page.md`. One `/tasks` page whose views decide what shows;
+project is a filter (`lib/task-view-config.ts`).
+
+- **No project**: one hidden project per workspace (`project.kind = 'workspace'`, `server/services/tasks/workspace-project.ts`),
+  created on first use, open to every member, key `TEAM` when free (else the next free key; use the returned key). Any query that lists a workspace's projects adds
+  `standardProjectsOnly` (`server/utils/project-access.ts`); `listAccessibleProjects(..., { includeWorkspace: true })`
+  is for Tasks only. It can never be the active project, be reached by slug or be connected to GitHub. Lookups by id
+  stay unchanged.
+- Built-in views My tasks / All tasks: code defaults, a workspace default (owners/admins) and per-person adjustments
+  in `task_view_builtin` (`server/services/tasks/builtin-views.ts`).
+- The page reads `GET /api/tasks/list` (`resolveTaskListScope` in `server/utils/task-list-scope.ts`); labels filter by
+  name across the projects in view.
+- Rows and cards open the task in `TaskDetailPanel` (`?task=<key>`; right panel on desktop, full screen on phones;
+  Mark done, comments with Internal, ⋯ for the full page and GitHub). The People board (`TaskPeopleBoard`) reassigns
+  with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
+  panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
+  time with a deadline).
+- New task is description-first (`TaskQuickCreateDialog`): an empty title takes `POST /api/tasks/title-suggestion`
+  (`server/services/tasks/title-suggestion.ts`: the workspace's own AI key via `callOrgLlm`, 3 s, else the first
+  sentence, `lib/task-title.ts`). No separate AI switch: removing the workspace key opts out. Never log descriptions.
+- Description images (`task_image`, `server/services/tasks/images.ts`, `lib/task-images.ts`): pasted, dropped or picked
+  on the task page, checked like feedback attachments (images only, 10 MB), linked as
+  `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
+  now.
+
 ### GitHub App
 
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
@@ -600,6 +627,11 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |
 | `POST /api/tasks/projects/[projectId]/[taskRef]/restore`                                     | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
 | `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can open the project (in any of the caller's workspaces)                                                                                                                     |
+| `POST /api/tasks/projects/[projectId]/[taskRef]/images`, `GET /api/tasks/images/[imageId]`   | Required | Upload: anyone who can open the task (raw image body, 10 MB, 30/min per user). Read: whoever can open the task now (else 404)                                                                                          |
+| `POST /api/tasks/title-suggestion`                                                           | Required | Project access with Tasks on (`projectId`), else a workspace member; 20/min per user; uses the workspace AI key and budget                                                                                             |
+| `GET /api/tasks/list`, `GET /api/tasks/counts`                                               | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
+| `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves (`target: me`, the default); the workspace default (`target: workspace`) is owners/admins only                                                     |
+| `GET`/`POST /api/tasks/workspace-project`                                                    | Required | Any workspace member: the workspace's No project (POST creates it on first use)                                                                                                                                        |
 | `POST /api/orgs/[slug]/invitations` (+ `DELETE /[invitationId]`)                             | Required | Owners/admins invite and revoke, keys too; only owners invite or revoke an `owner`                                                                                                                                     |
 | `POST /api/invitations/[id]/accept`                                                          | Required | Browser session only; the invited address, in no workspace, with a free seat (Better-Auth's accept is refused)                                                                                                         |
 | `PATCH`/`DELETE /api/orgs/[slug]/members/[memberId]`                                         | Required | Owners change anyone; admins plain members only; never the last owner (`organization-membership.ts`)                                                                                                                   |
