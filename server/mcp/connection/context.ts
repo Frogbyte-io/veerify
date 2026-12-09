@@ -64,10 +64,10 @@ export async function requireLiveToken(
   ctx: ConnectionContext,
   executor: Pick<typeof db, 'select'> = db,
   options: { lock?: boolean } = {}
-) {
-  if (!ctx.tokenId) return
+): Promise<Date | null> {
+  if (!ctx.tokenId) return null
   const query = executor
-    .select({ id: oauthToken.id })
+    .select({ id: oauthToken.id, expiresAt: oauthToken.expiresAt })
     .from(oauthToken)
     .where(
       and(
@@ -81,9 +81,21 @@ export async function requireLiveToken(
     .limit(1)
   // Inside a write transaction (after the grant row): a share lock makes a concurrent /oauth/revoke wait for it.
   const [token] = options.lock ? await query.for('share') : await query
-  if (!token) {
-    throw new ConnectionToolError('TOKEN_RENEWED', 'This access token is no longer valid. Refresh it and try again.')
-  }
+  // Expiry against the clock after the lock wait too, not only the one the query was built with.
+  if (!token || token.expiresAt.getTime() <= Date.now()) tokenGone()
+  return token.expiresAt
+}
+
+function tokenGone(): never {
+  throw new ConnectionToolError('TOKEN_RENEWED', 'This access token is no longer valid. Refresh it and try again.')
+}
+
+/**
+ * The last step of a final authorization: the token (whose row stays share-locked) has not expired during the lock
+ * waits that followed `requireLiveToken`. Call it right before the side effect.
+ */
+export function requireUnexpired(expiresAt: Date | null): void {
+  if (expiresAt && expiresAt.getTime() <= Date.now()) tokenGone()
 }
 
 /** Where a write lands: a project, or the user's personal tasks. */
@@ -136,7 +148,7 @@ export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[]
       .for('share')
     if (!grant)
       throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
-    await requireLiveToken(ctx, tx, { lock: true })
+    const expiresAt = await requireLiveToken(ctx, tx, { lock: true })
     for (const scope of scopes) {
       if (!grant.scopes.includes(scope)) {
         throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
@@ -146,6 +158,7 @@ export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[]
       if (!grant.includePersonal) {
         throw new ConnectionToolError('PERSONAL_NOT_ALLOWED', 'Personal tasks were not shared with this connection.')
       }
+      requireUnexpired(expiresAt)
       return
     }
     if (!grantCoversProject(grant, place.projectId)) notAllowed()
@@ -155,6 +168,7 @@ export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[]
     if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) {
       throw new ConnectionToolError('TOOL_OFF', 'tasks is switched off in this project.')
     }
+    requireUnexpired(expiresAt)
   }
 }
 

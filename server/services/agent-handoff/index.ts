@@ -368,6 +368,8 @@ export async function handOffTask(params: {
    * re-checks (and share-locks) its credential. Throwing aborts the handoff before anything is sent.
    */
   authorize?: (tx: Tx) => Promise<void>
+  /** Runs in the send transaction after every lock wait, right before the POST (e.g. a token expiry check). */
+  beforeSend?: () => void
 }): Promise<{ deliveryId: string; webhook: string; status: number | null }> {
   const noWebhook = () =>
     new HandoffError(
@@ -541,6 +543,7 @@ export async function handOffTask(params: {
         requestedBy: { id: params.userId, name: params.userName },
         baseUrl: params.baseUrl,
       })
+      params.beforeSend?.()
       return await postToWebhook(hookTarget, payload, target)
     })
   } catch (error) {

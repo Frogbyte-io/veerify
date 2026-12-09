@@ -399,15 +399,18 @@ export async function createTaskDetailed(
   options: { guard?: TaskWriteGuard } = {}
 ): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
-  const settings = await ensureTaskSettings(project)
+  // With a guard the settings (and the project's task key) are created only after it passed, in the transaction.
+  let settings = options.guard ? null : await ensureTaskSettings(project)
   const status = input.status ?? 'backlog'
 
   let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
+    // First after the task lock: the guard locks the project before any row of it (a project deletion's order).
+    await options.guard?.(tx)
+    settings ??= await ensureTaskSettings(project, tx)
     await assertProjectEpic(tx, project.id, input.epicId)
     await assertLiveConversation(tx, input.inboxConversationId)
-    await options.guard?.(tx)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
     const [inserted] = await tx
@@ -456,7 +459,8 @@ export async function createTaskDetailed(
     return inserted!
   })
 
-  const [dto] = await toDtos([row], () => settings.key)
+  const key = settings!.key
+  const [dto] = await toDtos([row], () => key)
   return { task: dto!, mentionedUserIds }
 }
 
@@ -472,8 +476,8 @@ export async function createPersonalTask(
   const status = input.status ?? 'backlog'
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
-    await assertLiveConversation(tx, input.inboxConversationId)
     await options.guard?.(tx)
+    await assertLiveConversation(tx, input.inboxConversationId)
     const number = await allocatePersonalTaskNumber(tx, userId)
     const position = positionBetween(await lastPosition(tx, space, status), null)
     const [inserted] = await tx

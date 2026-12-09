@@ -33,6 +33,7 @@ import {
   ConnectionToolError,
   connectionTaskGuard,
   requireGrantProject,
+  requireUnexpired,
   requireLiveGrant,
   requireLiveToken,
   taskUrl,
@@ -246,7 +247,7 @@ const suggestReply = defineTool({
       skipAutomation: true,
       beforeMessage: async (tx) => {
         await lockAndCountSends(tx, ctx.grant.id, 'note')
-        await assertStillAllowed(tx, ctx, 'inbox:draft', row.id)
+        await assertStillAllowed(tx, ctx, 'inbox:draft', row)
       },
     })
     return { saved: true, messageId: message.id, sent: false, url: conversationUrl(ctx, row) }
@@ -268,23 +269,25 @@ function actorOf(ctx: ConnectionContext) {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 /** Locks the conversation for the message's commit transaction; returns it as it is now. */
-async function lockConversation(tx: Tx, conversationId: string, mode: 'update' | 'share' = 'update') {
-  // The conversation as it is now (locked): its current project and inbox, not the ones read before the lock wait.
-  // Its project is share-locked first, the order a project deletion takes them in (project, then the conversations
-  // its cascade deletes), so the two never deadlock; a conversation moved meanwhile is read again.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const [seen] = await tx
-      .select({ projectId: conversation.projectId })
-      .from(conversation)
-      .where(eq(conversation.id, conversationId))
-      .limit(1)
-    if (!seen) throw notFound()
-    await tx.select({ id: project.id }).from(project).where(eq(project.id, seen.projectId)).limit(1).for('share')
-    const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for(mode)
-    if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
-    if (conv.projectId === seen.projectId) return conv
-  }
-  throw notFound()
+async function lockConversation(
+  tx: Tx,
+  conversationId: string,
+  projectId: string,
+  mode: 'update' | 'share' = 'update'
+) {
+  // The conversation as it is now (locked): its current inbox and state, not the ones read before the lock wait. Its
+  // project (the one the caller checked) is share-locked first, the order a project deletion takes them in (project,
+  // then the conversations its cascade deletes), and the conversation is only locked while it is still in that
+  // project: one moved meanwhile is never locked and counts as not found.
+  await tx.select({ id: project.id }).from(project).where(eq(project.id, projectId)).limit(1).for('share')
+  const [conv] = await tx
+    .select()
+    .from(conversation)
+    .where(and(eq(conversation.id, conversationId), eq(conversation.projectId, projectId)))
+    .limit(1)
+    .for(mode)
+  if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
+  return conv
 }
 
 /**
@@ -307,7 +310,7 @@ async function authorizeLocked(
     .limit(1)
     .for('share')
   if (!grant) throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
-  await requireLiveToken(ctx, tx, { lock: true })
+  const expiresAt = await requireLiveToken(ctx, tx, { lock: true })
   if (!grant.scopes.includes(scope)) {
     throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
   }
@@ -331,11 +334,18 @@ async function authorizeLocked(
       )
     }
   }
+  // Last: the token has not expired during the waits above.
+  requireUnexpired(expiresAt)
 }
 
 /** Lock the conversation, then authorize (messages without recipients: internal notes). */
-async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthScope, conversationId: string) {
-  const conv = await lockConversation(tx, conversationId)
+async function assertStillAllowed(
+  tx: Tx,
+  ctx: ConnectionContext,
+  scope: OAuthScope,
+  checked: { id: string; projectId: string }
+) {
+  const conv = await lockConversation(tx, checked.id, checked.projectId)
   await authorizeLocked(tx, ctx, scope, conv)
   return conv
 }
@@ -512,7 +522,7 @@ const sendReply = defineTool({
         beforeMessage: async (tx, outgoing) => {
           await lockAndCountSends(tx, ctx.grant.id)
           // Re-checked under the row lock: a teammate may have taken it meanwhile.
-          const fresh = await lockConversation(tx, row.id)
+          const fresh = await lockConversation(tx, row.id, row.projectId)
           if (fresh.assigneeUserId && fresh.assigneeUserId !== userId) {
             throw new ConnectionToolError(
               'ASSIGNED_TO_SOMEONE_ELSE',
@@ -572,8 +582,7 @@ const createTaskFromConversation = defineTool({
       // Under the task lock, before the insert: the conversation is still live in this project and the user can still
       // read its inbox through this connection (conversation, grant, token, memberships), then tasks:write and Tasks.
       guard: async (tx) => {
-        const conv = await lockConversation(tx, row.id, 'share')
-        if (conv.projectId !== project.id) throw notFound()
+        const conv = await lockConversation(tx, row.id, project.id, 'share')
         await authorizeLocked(tx, ctx, 'inbox:read', conv)
         await taskGuard(tx)
       },

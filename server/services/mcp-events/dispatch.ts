@@ -113,67 +113,47 @@ export async function mayReceive(
  * checked at its current place (or not delivered at all). Null: drop the event.
  */
 export async function currentCheck(check: Check, executor: Executor = db, lockTx?: Tx): Promise<Check | null> {
-  // With `lockTx`: the resource row is share-locked until that transaction ends, so it cannot move, be deleted or be
-  // marked spam between this read and the POST that follows it. Its project is share-locked first, the order a
-  // project deletion takes them in (project, then the rows its cascade deletes), so the two never deadlock.
+  // With `lockTx` (the final check before a POST): the row is share-locked until that transaction ends, so it cannot
+  // move, be deleted or be marked spam before the request starts. Its project, the one the event was queued for, is
+  // share-locked first (a project deletion's order: project, then the rows its cascade deletes), and the row is only
+  // locked while it is still in that project; a row that moved is not locked at all and the event is dropped.
+  const expected = check.projectId ?? null
+  if (lockTx && expected) {
+    await lockTx.select({ id: project.id }).from(project).where(eq(project.id, expected)).limit(1).for('share')
+  }
+  const run: Executor = lockTx ?? executor
   if (check.taskId) {
-    const taskId = check.taskId
-    const row = await readInProject(executor, lockTx, async (run, lock) => {
-      const query = run.select().from(task).where(eq(task.id, taskId)).limit(1)
-      return (lock ? await query.for('share') : await query)[0]
-    })
+    const where = lockTx
+      ? and(eq(task.id, check.taskId), expected ? eq(task.projectId, expected) : isNull(task.projectId))
+      : eq(task.id, check.taskId)
+    const query = run.select().from(task).where(where).limit(1)
+    const [row] = lockTx ? await query.for('share') : await query
     if (!row || row.deletedAt) return null
     return row.projectId
       ? { scope: check.scope, taskId: row.id, projectId: row.projectId }
       : { scope: check.scope, taskId: row.id, personalOwnerId: row.ownerUserId ?? '' }
   }
   if (check.conversationId) {
-    const conversationId = check.conversationId
-    const row = await readInProject(executor, lockTx, async (run, lock) => {
-      const query = run.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1)
-      return (lock ? await query.for('share') : await query)[0]
-    })
+    const where =
+      lockTx && expected
+        ? and(eq(conversation.id, check.conversationId), eq(conversation.projectId, expected))
+        : eq(conversation.id, check.conversationId)
+    const query = run.select().from(conversation).where(where).limit(1)
+    const [row] = lockTx ? await query.for('share') : await query
     if (!row || row.deletedAt || row.spamAt) return null
     return { scope: check.scope, conversationId: row.id, projectId: row.projectId, inboxId: row.inboxId }
   }
   if (check.feedbackId) {
-    const feedbackId = check.feedbackId
-    const row = await readInProject(executor, lockTx, async (run, lock) => {
-      const query = run.select().from(feedback).where(eq(feedback.id, feedbackId)).limit(1)
-      return (lock ? await query.for('share') : await query)[0]
-    })
+    const where =
+      lockTx && expected
+        ? and(eq(feedback.id, check.feedbackId), eq(feedback.projectId, expected))
+        : eq(feedback.id, check.feedbackId)
+    const query = run.select().from(feedback).where(where).limit(1)
+    const [row] = lockTx ? await query.for('share') : await query
     if (!row) return null
     return { scope: check.scope, feedbackId: row.id, projectId: row.projectId }
   }
   return check
-}
-
-/**
- * Reads a row that belongs to a project (or to no project, for a personal task). With `lockTx`: reads it plainly to
- * learn its project, share-locks that project, then share-locks the row; if the row moved to another project in
- * between, it tries again (a few times, then gives up as if the row were gone).
- */
-async function readInProject<T extends { projectId: string | null }>(
-  executor: Executor,
-  lockTx: Tx | undefined,
-  read: (run: Executor, lock: boolean) => Promise<T | undefined>
-): Promise<T | undefined> {
-  if (!lockTx) return read(executor, false)
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const current = await read(lockTx, false)
-    if (!current) return undefined
-    if (current.projectId) {
-      await lockTx
-        .select({ id: project.id })
-        .from(project)
-        .where(eq(project.id, current.projectId))
-        .limit(1)
-        .for('share')
-    }
-    const row = await read(lockTx, true)
-    if (!row || row.projectId === current.projectId) return row
-  }
-  return undefined
 }
 
 /** Active, unexpired subscriptions for an event, with their live grants. */
@@ -834,7 +814,9 @@ export async function deliverMcpEvents(): Promise<{
           (now.projectId ?? null) !== (queued.projectId ?? null) ||
           (now.personalOwnerId ?? null) !== (queued.personalOwnerId ?? null) ||
           (now.inboxId ?? null) !== (queued.inboxId ?? null) ||
-          !(await mayReceive(current.sub, current.grant, now, tx))
+          !(await mayReceive(current.sub, current.grant, now, tx)) ||
+          // Expiry against the clock after the last lock wait (resource, memberships), right before the request.
+          current.sub.refreshBefore.getTime() <= Date.now()
         ) {
           return 'stale' as const
         }

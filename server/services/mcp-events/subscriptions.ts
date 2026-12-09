@@ -6,7 +6,9 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { and, asc, count, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm'
-import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
+import { resolveProjectRole } from '~/server/utils/project-access'
+import { lockMembership } from '~/server/services/oauth/membership-lock'
+import { isModuleEnabled } from '~/lib/modules'
 import { db } from '~/server/database/drizzle'
 import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
@@ -280,11 +282,6 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
 
   // After the (slow, external) challenge: one short transaction re-checks the grant as it is now, takes the quota
   // under a lock per grant, and writes. A request from a grant revoked meanwhile (e.g. a reconnect) changes nothing.
-  // Project access as it is now, after the (slow) callback challenge, not as it was when the token was resolved: a
-  // project the user lost meanwhile is not snapshotted (nor accepted as the filter). Delivery re-checks access too.
-  const openable = new Set(
-    (await listAccessibleProjectsForUser(ctx.user.id, { includeWorkspace: true })).map((p) => p.id)
-  )
   const refreshBefore = await db.transaction(async (tx) => {
     const [grant] = await tx
       .select()
@@ -307,7 +304,7 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
         scope: definition.scope,
       })
     }
-    if (typeof args.project === 'string' && (!grantCoversProject(grant, args.project) || !openable.has(args.project))) {
+    if (typeof args.project === 'string' && !grantCoversProject(grant, args.project)) {
       throw new McpEventError(EVENT_ERRORS.forbidden, 'That project is not available to this connection', {
         reason: 'project_not_allowed',
       })
@@ -320,22 +317,49 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       .limit(1)
       .for('update')
     // Again after the quota and subscription waits, with a share lock until the write commits.
-    await requireLiveToken(ctx, tx, { lock: true }).catch(() => {
+    const tokenExpiresAt = await requireLiveToken(ctx, tx, { lock: true }).catch(() => {
       throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', {
         reason: 'token_renewed',
       })
     })
+    // Project access as it is now, after the callback challenge and the waits above, with each project's memberships
+    // share-locked (in id order) until the write commits: a project the user lost is neither snapshotted nor accepted
+    // as the filter. A filtered subscription also needs its tool on. Delivery re-checks all of this too.
+    const filter = typeof args.project === 'string' ? args.project : null
+    const openable = new Set<string>()
+    const candidates = ctx.grant.projectIds
+      .filter((projectId) => grantCoversProject(grant, projectId) && (!filter || projectId === filter))
+      .sort()
+    for (const projectId of candidates) {
+      await lockMembership(tx, ctx.user.id, projectId)
+      const [row] = await tx.select().from(project).where(eq(project.id, projectId)).limit(1)
+      if (!row || !(await resolveProjectRole(row, ctx.user.id, tx))) continue
+      if (
+        filter &&
+        !isModuleEnabled(row.settings as Record<string, unknown> | null, MODULE_BY_SCOPE[definition.scope]!)
+      ) {
+        continue
+      }
+      openable.add(projectId)
+    }
+    if (filter && !openable.has(filter)) {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'That project is not available to this connection', {
+        reason: 'project_not_allowed',
+      })
+    }
+    // The token has not expired during those waits.
+    if (tokenExpiresAt && tokenExpiresAt.getTime() <= Date.now()) {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', {
+        reason: 'token_renewed',
+      })
+    }
     const now = new Date()
     // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
     // With "All projects" that is every project the user could open at this (re)subscribe; projects added later
     // join at the next renewal, which then starts a new generation like any other widening.
     // A subscription filtered to one project snapshots only that project (and never Personal), so an unrelated
     // project joining the grant does not count as widening it.
-    const filter = typeof args.project === 'string' ? args.project : null
-    const projectIds = ctx.grant.projectIds.filter(
-      (projectId) =>
-        grantCoversProject(grant, projectId) && openable.has(projectId) && (!filter || projectId === filter)
-    )
+    const projectIds = ctx.grant.projectIds.filter((projectId) => openable.has(projectId))
     const includePersonal = !filter && grant.includePersonal && ctx.grant.includePersonal
     // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
     // deliveries queued for the earlier one, and no signing grace for the earlier secret. So does a renewal that

@@ -50,6 +50,7 @@ import {
   requireLiveToken,
   requireScope,
   requireTaskSpaceRef,
+  requireUnexpired,
   taskUrl,
   type ConnectionContext,
   type GrantPlace,
@@ -611,6 +612,7 @@ const handOffToAgent = defineTool({
       throw new ConnectionToolError('PERSONAL_TASK', 'Personal tasks cannot be handed to a workspace agent.')
     }
     await requireLiveGrant(ctx, ['agents:handoff', 'tasks:read'], { projectId: proj.id })
+    let tokenExpiresAt: Date | null = null
     try {
       const result = await handOffTask({
         organizationId: proj.organizationId,
@@ -640,7 +642,7 @@ const handOffToAgent = defineTool({
           if (!grant) {
             throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
           }
-          await requireLiveToken(ctx, tx, { lock: true })
+          tokenExpiresAt = await requireLiveToken(ctx, tx, { lock: true })
           for (const scope of ['agents:handoff', 'tasks:read'] as const) {
             if (!grant.scopes.includes(scope)) {
               throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
@@ -650,6 +652,8 @@ const handOffToAgent = defineTool({
             throw new ConnectionToolError('PROJECT_NOT_ALLOWED', 'That project is not available to this connection.')
           }
         },
+        // The token has not expired during the task, membership and webhook lock waits that follow `authorize`.
+        beforeSend: () => requireUnexpired(tokenExpiresAt),
         baseUrl: ctx.baseUrl,
       })
       await publishTasksChanged(proj.id)
