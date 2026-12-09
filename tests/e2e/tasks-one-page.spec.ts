@@ -186,6 +186,25 @@ test('a personal task link with move=none opens its Move dialog on No project', 
   await expect(page).toHaveURL(/\/tasks\/TEAM\d*-\d+/, { timeout: PAGE_LOAD })
 })
 
+test('New task on an epic filter starts in that epic, so it stays in view', async ({ page }) => {
+  await login(page)
+  const epic = await page.request.post(`/api/tasks/projects/${projectId}/epics`, { data: { title: `Focus ${RUN}` } })
+  expect(epic.status(), await epic.text()).toBe(201)
+  const epicId = (await epic.json()).data.id as string
+  await page.goto(`/tasks?view=all&project=${projectId}&epic=${epicId}&layout=list`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-chip-epic')).toContainText(`Focus ${RUN}`, { timeout: PAGE_LOAD })
+  await page.getByTestId('tasks-new').click()
+  await page.getByTestId('task-create-title').fill(`In focus ${RUN}`)
+  const created = page.waitForResponse(
+    (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST'
+  )
+  await expect(page.getByTestId('task-create-submit')).toBeEnabled({ timeout: PAGE_LOAD })
+  await page.getByTestId('task-create-submit').click()
+  const task = (await (await created).json()).data as { key: string; epicId: string | null }
+  expect(task.epicId).toBe(epicId)
+  await expect(page.getByTestId(`task-row-${task.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 

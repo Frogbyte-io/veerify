@@ -320,6 +320,30 @@ test('New task in No project lands in the workspace shown, even after another ta
   }
 })
 
+test("Cancel while a workspace's first No project is made leaves the personal task where it is", async ({ page }) => {
+  await login(page)
+  await page.request.post('/api/projects/active', { data: { projectId: projectA } })
+  const task = await createTask(page.request, 'personal', { title: `Stays mine ${RUN}` })
+  // Making W2's No project takes a while, long enough to cancel.
+  await page.route('**/api/tasks/workspace-project', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+  await page.goto(`/tasks/${task.key}`, { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('task-move-to-project').click({ timeout: PAGE_LOAD })
+  const select = page.getByTestId('task-move-project-select')
+  await expect(select.locator(`option[value="none:${w2.orgId}"]`)).toHaveCount(1, { timeout: PAGE_LOAD })
+  await select.selectOption(`none:${w2.orgId}`)
+  const made = page.waitForResponse((r) => r.url().includes('/api/tasks/workspace-project'))
+  await page.getByTestId('task-move-confirm').click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await made
+  await page.waitForTimeout(500)
+  const stored = await page.request.get(`/api/tasks/projects/personal/${task.id}`, { maxRetries: 1 })
+  expect(stored.status()).toBe(200)
+  expect(page.url()).toContain(`/tasks/${task.key}`)
+})
+
 test('a link to a view this workspace does not have falls back to My tasks', async ({ page }) => {
   await login(page)
   await page.goto('/tasks?view=00000000-0000-4000-8000-000000000000', { waitUntil: 'domcontentloaded' })

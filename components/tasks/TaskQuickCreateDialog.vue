@@ -211,6 +211,8 @@ export default {
     /** Labels a new task starts with (e.g. the board's label filter). */
     defaultLabelIds: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
+    /** Label names to start with in a project whose lists the dialog loads itself (labels match by name). */
+    defaultLabelNames: { type: Array, default: () => [] },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
     allowPersonal: { type: Boolean, default: false },
@@ -243,6 +245,8 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
+      // Whether the page's default epic and labels were offered for this opening (loaded lists only).
+      defaultsApplied: false,
       // Epics, assignable people and labels of a picked project other than `listsProjectId`.
       loadedEpics: [],
       loadedMembers: [],
@@ -324,6 +328,7 @@ export default {
         return
       }
       this.destination = this.projectId
+      this.defaultsApplied = false
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
@@ -341,6 +346,8 @@ export default {
       this.createIssue = false
       this.loadGithub()
       this.loadLists()
+      // Lists already loaded for this project: the defaults apply now.
+      if (this.listsFor === this.destination) this.applyLoadedDefaults(this.destination)
       this.$nextTick(() => this.$refs.title?.$el?.focus?.())
     },
   },
@@ -390,6 +397,25 @@ export default {
       const labels = new Set((this.shownLabels || []).map((label) => label.id))
       this.labelIds = this.labelIds.filter((id) => labels.has(id))
     },
+    /**
+     * The page's default epic and labels (its filters), once the opening destination's lists are in: only those of
+     * that project, and only while nothing was picked yet.
+     */
+    applyLoadedDefaults(projectId) {
+      if (projectId !== this.projectId || this.defaultsApplied) return
+      this.defaultsApplied = true
+      if (!this.epicId && this.loadedEpics.some((epic) => epic.id === this.defaultEpicId)) {
+        this.epicId = this.defaultEpicId
+      }
+      if (!this.labelIds.length) {
+        const names = new Set(this.defaultLabelNames.map((name) => String(name).toLowerCase()))
+        const known = new Set(this.loadedLabels.map((label) => label.id))
+        this.labelIds = this.loadedLabels
+          .filter((label) => names.has(label.name.toLowerCase()) || this.defaultLabelIds.includes(label.id))
+          .map((label) => label.id)
+          .filter((id) => known.has(id))
+      }
+    },
     async loadLists(force = false) {
       const projectId = this.destination
       if (!force && projectId && this.listsFor === projectId && !this.listsError) return
@@ -411,6 +437,7 @@ export default {
         this.loadedMembers = people?.data || []
         this.loadedLabels = labels?.data || []
         this.listsFor = projectId
+        this.applyLoadedDefaults(projectId)
         this.dropMissingChoices()
       } catch (err) {
         if (request !== this.listsRequest || this.destination !== projectId) return
