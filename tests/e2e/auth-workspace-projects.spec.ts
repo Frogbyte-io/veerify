@@ -15,6 +15,7 @@ import { and, eq } from 'drizzle-orm'
 import { db } from './helpers/db'
 import { SEEDED_ORG_ID, cleanupWorkspaceMember, createWorkspaceMember } from './helpers/workspace-members'
 import { invitation, member, user } from '../../server/database/schema/auth'
+import { MODULES } from '../../lib/modules'
 
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
@@ -28,6 +29,7 @@ test('unauthenticated user is redirected from protected route to login', async (
   await expectRedirectToLogin(page, '/settings')
   await expectRedirectToLogin(page, '/workspace')
   await expectRedirectToLogin(page, '/project/settings')
+  await expectRedirectToLogin(page, '/reports')
 })
 
 test('root loading splash describes feedback collection before redirecting to login', async ({ page }) => {
@@ -636,15 +638,7 @@ test('add tool shortcut is only offered to project admins', async ({ page }) => 
 
     // With every tool switched on there is nothing left to add.
     const allOn = await page.request.put(`/api/projects/${project.slug}`, {
-      data: {
-        settings: {
-          feedbackEnabled: true,
-          roadmapEnabled: true,
-          changelogEnabled: true,
-          supportEnabled: true,
-          marketingEnabled: true,
-        },
-      },
+      data: { settings: Object.fromEntries(MODULES.map((module) => [module.key, true])) },
     })
     expect(allOn.ok()).toBeTruthy()
     await page.goto('/dashboard')

@@ -16,7 +16,19 @@ test.describe('API docs', () => {
         in: 'query',
         name: 'view',
         schema: expect.objectContaining({
-          enum: ['unassigned', 'assigned-to-me', 'resolved', 'breaching-soon', 'all'],
+          // Mirrors CONVERSATION_LIST_VIEWS (server/utils/support-trash.ts).
+          enum: [
+            'inbox',
+            'snoozed',
+            'unassigned',
+            'assigned-to-me',
+            'resolved',
+            'breaching-soon',
+            'archived',
+            'spam',
+            'trash',
+            'all',
+          ],
         }),
       })
     )

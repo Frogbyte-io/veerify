@@ -90,4 +90,6 @@ After regenerating, check these local changes are still there (the CLI overwrite
   default `py-3 px-4 gap-3`.
 - `card`: `rounded-lg py-4 gap-4`, no shadow; header/content/footer `px-4`. `dialog` content `p-5`.
 - `badge`: `rounded-md px-1.5`, plus the soft `success`/`warning`/`info`/`danger`/`muted` variants.
+- `sheet/SheetContent.vue`: `showCloseButton` prop (default `true`); `false` keeps the close button for screen
+  readers only (`sr-only`).
 - `sidebar/SidebarProvider.vue`: keeps the open state in `localStorage` (our version, not upstream's cookie).

@@ -1,5 +1,17 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import { createHash } from 'node:crypto'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
+
+// Vite keeps its prebundled dependencies in node_modules/.cache/vite. Worktrees that share one
+// node_modules (a junction) would share that cache, so each dev server re-optimized the others'
+// deps ("vite config has changed"), told every open page to reload mid-run and served
+// "504 Outdated Optimize Dep". One cache per checkout keeps them apart.
+const viteCacheDir = `node_modules/.cache/vite/${createHash('sha256')
+  .update(dirname(fileURLToPath(import.meta.url)))
+  .digest('hex')
+  .slice(0, 12)}`
 
 const appDomain = (process.env.APP_DOMAIN || 'localhost').trim()
 const dashboardDomain = (
@@ -55,9 +67,18 @@ export default defineNuxtConfig({
   },
   compatibilityDate: '2025-05-15',
   buildDir: process.env.NUXT_BUILD_DIR || '.nuxt',
+  // Playwright writes traces, videos and screenshots here while tests run. Nuxt's dev watcher
+  // (unlike Vite's) does not skip them, and every write regenerated the app templates.
+  ignore: ['/test-results', '/playwright-report'],
   devtools: { enabled: process.env.NUXT_DEVTOOLS_ENABLED !== 'false' },
   nitro: {
     output: { dir: process.env.NITRO_OUTPUT_DIR || '.output' },
+    // Test-only: the Better-Auth rate-limit bypass for Playwright (lib/e2e-auth-rate-limit.ts) exists only in a server
+    // built with E2E_AUTH_RATE_LIMIT_BYPASS_BUILD=1, a build-only variable that only Playwright's webServer env and the
+    // CI Build job's env set. It is separate from the runtime flag, so setting the runtime flag alone never compiles it in.
+    replace: {
+      __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__: JSON.stringify(process.env.E2E_AUTH_RATE_LIMIT_BYPASS_BUILD === '1'),
+    },
     // The self-hosted runtime image already carries the installed dependency
     // tree. Nitro tracing can recreate nested Yarn dependency symlinks with
     // invalid relative targets and recurse until ELOOP during packaging. Cloud
@@ -110,6 +131,24 @@ export default defineNuxtConfig({
   },
   css: ['~/assets/css/main.css'],
   vite: {
+    cacheDir: viteCacheDir,
+    // Client only: the SSR Vite server would otherwise prebundle these again in its own cache.
+    $client: {
+      optimizeDeps: {
+        // Vite prebundles only what it finds from the app entry. These are reached through
+        // auto-imported components and lazy pages, so a fresh cache found them mid-session and
+        // reloaded every open page (under parallel e2e runs, all workers at once).
+        include: [
+          '@vueuse/core',
+          'class-variance-authority',
+          'qrcode',
+          'reka-ui',
+          'tldts',
+          'vanilla-colorful/hex-color-picker.js',
+          'vue-draggable-plus',
+        ],
+      },
+    },
     plugins: [tailwindcss()],
     server: {
       // Vite rejects dev requests whose Host header it does not recognise, which

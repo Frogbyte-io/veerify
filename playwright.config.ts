@@ -67,8 +67,9 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {
+        // PLAYWRIGHT_PREBUILT=1 serves an existing .output (CI downloads it from the Build job).
         command: process.env.CI
-          ? `yarn build && yarn preview --host localhost --port ${PORT}`
+          ? `${process.env.PLAYWRIGHT_PREBUILT === '1' ? '' : 'yarn build && '}yarn preview --host localhost --port ${PORT}`
           : `yarn dev --host localhost --port ${PORT}`,
         url: `${baseURL}/login`,
         timeout: 300_000,
@@ -85,6 +86,12 @@ export default defineConfig({
           SUPPORT_SENDING_DOMAIN_PROVIDER: process.env.SUPPORT_SENDING_DOMAIN_PROVIDER ?? 'fake',
           // Test-only key so encrypted settings (Discord webhooks) can be saved; never a production value.
           SECRETS_ENCRYPTION_KEY: process.env.SECRETS_ENCRYPTION_KEY || 'e2e0'.repeat(16),
+          // Better-Auth's own limiter allows 3 sign-ins per 10 s per IP, and every spec signs in from 127.0.0.1.
+          // Test-only: ignored unless BETTER_AUTH_URL is loopback http and, on a production build, CI is set
+          // (lib/e2e-auth-rate-limit.ts).
+          E2E_DISABLE_AUTH_RATE_LIMIT: '1',
+          // Compiles the bypass into the server `yarn build` / `yarn dev` makes here (nuxt.config.ts nitro.replace).
+          E2E_AUTH_RATE_LIMIT_BYPASS_BUILD: '1',
           ...e2eGithubApp,
         },
       },

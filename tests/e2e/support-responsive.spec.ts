@@ -138,7 +138,11 @@ test.describe.serial('support inbox responsive layout', () => {
 
     // Long page scrolled to the end: the bar stays at the bottom and the last content is above it.
     await page.goto('/workspace?tab=members')
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect(page.getByTestId('workspace-member-row').first()).toBeVisible()
+    // The page sets `scroll-behavior: smooth`; jump instead of measuring mid-animation.
+    await page.evaluate(() =>
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' as ScrollBehavior })
+    )
     const longBar = await bar.boundingBox()
     expect(Math.round(longBar!.y + longBar!.height)).toBe(viewport.height)
     const contentBottom = await page.evaluate(() => {
