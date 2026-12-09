@@ -485,6 +485,7 @@ import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { queueTaskSave } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
 import {
@@ -1249,10 +1250,10 @@ export default {
 
     async saveTaskDates(task, dates) {
       const space = task.projectId || PERSONAL_SPACE
-      const response = await $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
-        method: 'PATCH',
-        body: dates,
-      })
+      // Queued (lib/task-save-queue.ts): drags of the same bar land in the order made, and a stuck save times out.
+      const response = await queueTaskSave((signal) =>
+        $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, { method: 'PATCH', body: dates, signal })
+      )
       const updated = response.data
       if (this.left) return
       this.tasks = this.tasks.map((item) => (item.id === updated.id ? updated : item))
@@ -1313,15 +1314,15 @@ export default {
       this.assigning = true
       this.taskActionsBegin()
       try {
-        const response = await $fetch(
-          `/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`,
-          {
+        const response = await queueTaskSave((signal) =>
+          $fetch(`/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`, {
             method: 'PATCH',
             body: {
               ...(add.length ? { addAssigneeIds: add } : {}),
               ...(remove.length ? { removeAssigneeIds: remove } : {}),
             },
-          }
+            signal,
+          })
         )
         this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))
       } catch (err) {

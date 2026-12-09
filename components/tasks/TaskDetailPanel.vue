@@ -127,7 +127,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { taskSaveQueue } from '~/lib/task-save-queue'
+import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
 import { PERSONAL_SPACE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '~/lib/tasks'
 
 /**
@@ -269,19 +269,14 @@ export default {
       this.saving = true
       const url = this.taskApi
       // In the shared save queue, so a later save from the task page lands after this one.
-      const previous = taskSaveQueue.current
-      let release
-      taskSaveQueue.current = new Promise((resolve) => (release = resolve))
       try {
-        await previous
-        const response = await $fetch(url, { method: 'PATCH', body: { status } })
+        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { status }, signal }))
         if (this.task?.id === task.id) this.task = response.data
         this.$emit('changed', response.data)
         if (status === 'done') toast.success(`${task.key} is done`)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
       } finally {
-        release()
         this.saving = false
       }
     },
