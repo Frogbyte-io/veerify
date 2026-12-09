@@ -21,7 +21,12 @@ import {
   type SyncOpRow,
 } from './outbox'
 import './quota'
-import { createFeedbackIssueForOp, markFeedbackIssueStopped } from './feedback-issues'
+import {
+  createFeedbackIssueForOp,
+  forgetRefusedTaskCreate,
+  markFeedbackIssueRefused,
+  markFeedbackIssueStopped,
+} from './feedback-issues'
 import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
 import {
   createIssueForOp,
@@ -139,8 +144,10 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
       if (showsOnTask(op)) await setSyncError(op.taskId, 'GitHub refused the change it was sent', source)
       // A feedback issue stays pending with the reason; filing the post again resumes it (07C2).
-      if (op.kind === 'feedback_issue')
-        await markFeedbackIssueStopped(op.feedbackId, 'GitHub refused the issue it was sent')
+      if (op.kind === 'feedback_issue') {
+        await markFeedbackIssueRefused(op.feedbackId, 'GitHub refused the issue it was sent')
+      }
+      if (op.kind === 'issue_create') await forgetRefusedTaskCreate(op.taskId)
       await finishOp(op)
       return 'failed'
     }

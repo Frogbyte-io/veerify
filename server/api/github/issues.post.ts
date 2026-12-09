@@ -205,80 +205,91 @@ export default defineEventHandler(async (event) => {
       `[View feedback on Veerify](${feedbackUrl})`,
     ].join('\n')
 
-  await ensureGitHubLabels(owner, repo, labels, integration.accessToken)
-
-  const githubResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${integration.accessToken}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'Veerify',
-    },
-    body: JSON.stringify({
-      title: issueTitle,
-      body: issueBody,
-      labels,
-    }),
-  })
-
-  if (!githubResponse.ok) {
-    const errorBody = (await githubResponse.json().catch(() => null)) as { message?: string } | null
-    throw createError({
-      statusCode: githubResponse.status,
-      statusMessage: 'GitHub API error',
-      data: createErrorResponse(ErrorCode.INTERNAL_ERROR, errorBody?.message || 'Failed to create issue in GitHub'),
-    })
-  }
-
-  const createdIssue = (await githubResponse.json()) as {
-    number: number
-    title: string
-    html_url: string
-    state: string
-  }
-
-  const now = new Date()
-  // The same per-post claim as App filing (07C2): written under it, and only while the post has no App issue; else the
-  // issue just created is closed again and the request refused, so a post never keeps two issues.
-  const createdLink = await db.transaction(async (tx) => {
+  // The post is reserved before GitHub is written to (07C2): the per-post claim App filing takes, and the old row
+  // `for share`, which the move to the App locks `for update`. The issue and its link are written in this transaction,
+  // so neither an App filing nor a move can slip in between. (A rare, admin-triggered action holding one connection
+  // while GitHub answers.)
+  const created = await db.transaction(async (tx) => {
     await claimFeedbackFiling(tx, selectedFeedback.id)
-    if (await feedbackHasAppIssue(selectedFeedback.id, project.id, tx)) return null
+    const [active] = await tx
+      .select()
+      .from(githubIntegration)
+      .where(eq(githubIntegration.id, integration.id))
+      .for('share')
+    const moved =
+      (active?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
+    if (!active?.accessToken || moved || (await feedbackHasAppIssue(selectedFeedback.id, project.id, tx))) {
+      return null
+    }
+    const [linkedMeanwhile] = await tx
+      .select({ id: githubIssueLink.id })
+      .from(githubIssueLink)
+      .where(eq(githubIssueLink.feedbackId, selectedFeedback.id))
+    if (linkedMeanwhile) return null
+
+    await ensureGitHubLabels(owner, repo, labels, active.accessToken)
+
+    const githubResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${active.accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Veerify',
+      },
+      body: JSON.stringify({
+        title: issueTitle,
+        body: issueBody,
+        labels,
+      }),
+    })
+
+    if (!githubResponse.ok) {
+      const errorBody = (await githubResponse.json().catch(() => null)) as { message?: string } | null
+      throw createError({
+        statusCode: githubResponse.status,
+        statusMessage: 'GitHub API error',
+        data: createErrorResponse(ErrorCode.INTERNAL_ERROR, errorBody?.message || 'Failed to create issue in GitHub'),
+      })
+    }
+
+    const issue = (await githubResponse.json()) as {
+      number: number
+      title: string
+      html_url: string
+      state: string
+    }
+    const at = new Date()
     const [link] = await tx
       .insert(githubIssueLink)
       .values({
         id: crypto.randomUUID(),
         feedbackId: selectedFeedback.id,
         githubIntegrationId: integration.id,
-        issueNumber: createdIssue.number,
-        issueUrl: createdIssue.html_url,
-        issueState: createdIssue.state,
-        lastSyncAt: now,
-        createdAt: now,
-        updatedAt: now,
+        issueNumber: issue.number,
+        issueUrl: issue.html_url,
+        issueState: issue.state,
+        lastSyncAt: at,
+        createdAt: at,
+        updatedAt: at,
       })
       .returning()
-    return link
+    return { issue, link }
   })
-  if (!createdLink) {
-    await fetch(`https://api.github.com/repos/${owner}/${repo}/issues/${createdIssue.number}`, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${integration.accessToken}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Veerify',
-      },
-      body: JSON.stringify({ state: 'closed', state_reason: 'not_planned' }),
-    }).catch(() => null)
+  if (!created) {
     throw createError({
       statusCode: 409,
       statusMessage: 'Conflict',
-      data: createErrorResponse(ErrorCode.CONFLICT, 'This project files feedback through the GitHub app'),
+      data: createErrorResponse(
+        ErrorCode.CONFLICT,
+        'This post is filed through the GitHub app, or has an issue already'
+      ),
     })
   }
+  const createdIssue = created.issue
+  const createdLink = created.link
+  const now = new Date()
 
   const [updatedFeedback] = await db
     .update(feedback)

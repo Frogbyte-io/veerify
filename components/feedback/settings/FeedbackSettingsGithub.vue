@@ -173,6 +173,7 @@ export default {
         no_installation: 'Connect a GitHub account in Workspace settings → GitHub first.',
         repo_not_reachable: 'Give the Veerify app access to this repository on GitHub first.',
         github_unavailable: 'GitHub could not be reached. Try again.',
+        one_way_repository: 'The repository syncs GitHub → Veerify only on the app; make it two-way first.',
       }
       if (this.migration?.status === 'migrated') {
         return `Moved: ${this.migration.linked} linked issues${this.migration.missing ? `, ${this.migration.missing} no longer on GitHub` : ''}.`

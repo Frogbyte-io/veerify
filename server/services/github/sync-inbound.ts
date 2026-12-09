@@ -648,7 +648,9 @@ export async function adoptPendingCreate(
       repoFullName: repo.fullName,
       // The issue as GitHub made it for what Veerify sent: labels, assignees or a state GitHub dropped or changed
       // differ from the task, so the push that follows sends them again instead of the task taking GitHub's.
-      snapOpen: issue.state !== 'closed',
+      // Created open: a close seen at adoption is then a change on GitHub the delivery applies (task Done, posts
+      // completed) instead of a state the task would push back (07C2).
+      snapOpen: true,
       snapTypeLabel: typeFromLabels(labels) ?? '',
       snapPriorityLabel: priorityFromLabels(labels) ?? '',
       snapAssigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
@@ -664,15 +666,6 @@ export async function adoptPendingCreate(
   if (adopted && deferred) {
     deferred.feedbackWork.push(async () => {
       announceAfter(deferred.after, await feedbackInProgressForTask(tx, adopted.taskId))
-      // First seen closed (a close delivered before the create's answer): the adoption seeds the snapshot closed, so
-      // the task's own close check sees no change; its posts complete here instead.
-      if (issue.state === 'closed') {
-        const [owner] = await tx.select({ projectId: task.projectId }).from(task).where(eq(task.id, adopted.taskId))
-        if (owner?.projectId) {
-          const changes = await completeFeedbackForGithubClose(tx, owner.projectId, adopted.taskId, issue.state_reason)
-          announceAfter(deferred.after, changes)
-        }
-      }
     })
   }
   return adopted ?? null

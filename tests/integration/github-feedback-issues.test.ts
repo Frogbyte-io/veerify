@@ -515,6 +515,50 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
       await deliver('issues', { action: 'closed', issue })
       expect(await statusOf(row.id)).toBe('completed')
+      // The task follows GitHub (Done) and nothing reopens the issue.
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+      const [taskRow] = await db.select().from(task).where(eq(task.id, link!.taskId))
+      expect(taskRow!.status).toBe('done')
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.taskId, link!.taskId))
+      await runWorker()
+      expect(repo.issues.get(issue.number)!.state).toBe('closed')
+    })
+
+    it('a refused issue-only filing moves to a replacement repository on retry', async () => {
+      const row = await post('Refused then moved')
+      await file(row, 'issue_only')
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 422)
+      await runWorker()
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'pending_create', createAttemptAt: null })
+      // The original connection goes; filing again with the remaining one moves it there and creates it.
+      await db.update(feedbackGithubIssue).set({ connectionId: null }).where(eq(feedbackGithubIssue.feedbackId, row.id))
+      await expect(file(row, 'issue_only')).resolves.toMatchObject({ kind: 'issue' })
+      expect(await issueRowOf(row.id)).toMatchObject({ connectionId: conn.two, syncError: null })
+      await runWorker()
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked' })
+    })
+
+    it('a lost create is looked for by the title it was sent with, whatever the post is called now', async () => {
+      const row = await post('Sent title')
+      await file(row, 'issue_only')
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 0, { apply: true })
+      await runWorker()
+      const landed = [...repo.issues.values()].find((item) => item.title === 'Sent title')!
+      // Someone removes the marker on GitHub, and the post is renamed in Veerify.
+      landed.body = 'edited'
+      await db.update(feedback).set({ title: 'Renamed post' }).where(eq(feedback.id, row.id))
+      await db
+        .update(githubSyncOp)
+        .set({ notBefore: new Date(0) })
+        .where(eq(githubSyncOp.feedbackId, row.id))
+      await runWorker()
+      expect(
+        [...repo.issues.values()].filter((item) => item.title === 'Sent title' || item.title === 'Renamed post')
+      ).toHaveLength(1)
+      expect((await issueRowOf(row.id))!.syncError).toContain('cannot tell yet')
     })
   })
 

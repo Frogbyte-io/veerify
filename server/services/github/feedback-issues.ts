@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
-import { feedback, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
+import { feedback, githubIntegration, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -292,7 +292,8 @@ export async function fileFeedbackOnGithub(
     // Not created yet (stopped by a refusal or one-way): filing again resumes it, in its own repository. One whose
     // repository was disconnected moves to this one, unless an earlier attempt may have created it there.
     const [pending] = await tx.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.id, direct.id))
-    if (!pending!.connectionId) {
+    // Disconnected or replaced since: it moves to the chosen repository when no attempt could have created it.
+    if (pending!.connectionId !== connection.id) {
       if (pending!.createAttemptAt) {
         fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
       }
@@ -319,7 +320,34 @@ export async function fileFeedbackOnGithub(
     .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
     .where(eq(taskFeedbackLink.feedbackId, post.id))
   if (viaTask?.state === 'pending_create') {
-    // Its task's issue was not created yet (a refusal): filing again sends the create again.
+    // Its task's issue was not created yet (a refusal): filing again sends the create again, in the chosen repository
+    // when its own is no longer connected here and no attempt could have created it.
+    const [link] = await tx.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, viaTask.taskId))
+    const [own] = await tx
+      .select({ id: githubRepoConnection.id })
+      .from(githubRepoConnection)
+      .where(
+        and(
+          eq(githubRepoConnection.projectId, input.project.id),
+          eq(githubRepoConnection.repoId, link!.repoId),
+          eq(githubRepoConnection.installationRowId, link!.installationRowId ?? '')
+        )
+      )
+    if (!own) {
+      if (link!.createAttemptAt) {
+        fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
+      }
+      await tx
+        .update(taskGithubIssue)
+        .set({
+          installationRowId: connection.installationRowId,
+          repoId: connection.repoId,
+          repoFullName: connection.repoFullName,
+          syncError: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(taskGithubIssue.taskId, viaTask.taskId))
+    }
     await enqueueSyncOp(tx, { kind: 'issue_create', taskId: viaTask.taskId })
     const settingsRow = await ensureTaskSettings(input.project, tx)
     return { kind: 'task', taskId: viaTask.taskId, key: formatTaskKey(settingsRow.key, viaTask.number) }
@@ -415,6 +443,54 @@ export async function feedbackHasAppIssue(
   return Boolean(viaTask)
 }
 
+/**
+ * An issue the old integration created for a new post, while the project moved to the App meanwhile (07C2): recorded
+ * as the post's "issue only" link on the App's connection. Locks the old row `for share` (a move holds it `for update`)
+ * and returns false when the project has not moved (the caller writes the old link as before).
+ */
+export async function recordLegacyIssueOnApp(
+  tx: Tx,
+  input: {
+    integrationId: string
+    projectId: string
+    feedbackId: string
+    issue: { id?: number; node_id?: string; number: number; state: string }
+  }
+): Promise<boolean> {
+  const [active] = await tx
+    .select({ settings: githubIntegration.settings })
+    .from(githubIntegration)
+    .where(eq(githubIntegration.id, input.integrationId))
+    .for('share')
+  const moved = (active?.settings as { appMigration?: { status?: string } } | null)?.appMigration?.status === 'migrated'
+  if (!moved || !input.issue.node_id || !input.issue.id) return false
+  const settings = await feedbackGithubSettingsOf(input.projectId, tx)
+  if (!settings.connectionId) return false
+  const [connection] = await tx
+    .select()
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.id, settings.connectionId))
+  if (!connection) return false
+  const inserted = await tx
+    .insert(feedbackGithubIssue)
+    .values({
+      id: randomUUID(),
+      feedbackId: input.feedbackId,
+      connectionId: connection.id,
+      installationRowId: connection.installationRowId,
+      repoId: connection.repoId,
+      repoFullName: connection.repoFullName,
+      issueNumber: input.issue.number,
+      issueId: input.issue.id,
+      issueNodeId: input.issue.node_id,
+      state: 'linked',
+      issueOpen: input.issue.state !== 'closed',
+    })
+    .onConflictDoNothing()
+    .returning({ id: feedbackGithubIssue.id })
+  return inserted.length > 0
+}
+
 /** The per-post filing claim (an advisory lock nothing else takes): App and old-integration filings of a post run one at a time. */
 export async function claimFeedbackFiling(tx: Tx, feedbackId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github:' + feedbackId}, 0))`)
@@ -506,6 +582,8 @@ async function linkCreated(
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, ctx.organizationId, [ctx.row.repoId])
     await lockGithubIssues(tx, [{ repoId: ctx.row.repoId, number: issue.number }])
+    // The post before its link row (a deletion locks them in that order).
+    await tx.select({ id: feedback.id }).from(feedback).where(eq(feedback.id, ctx.row.feedbackId)).for('update')
     const [current] = await tx
       .select()
       .from(feedbackGithubIssue)
@@ -564,7 +642,7 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
     }
     // An issue that may be the earlier attempt's with its marker edited away (same title, by the app, not linked to
     // anything): posting again could duplicate it, so the create waits and says so (as task creates do).
-    const title = ctx.post.title.slice(0, GITHUB_TITLE_MAX)
+    const title = ctx.row.createAttemptTitle ?? ctx.post.title.slice(0, GITHUB_TITLE_MAX)
     const lookalikes = issues.filter(
       (item) => !item.pull_request && item.title === title && writtenByAttempt(item, ctx.row.createAttemptBy)
     )
@@ -593,9 +671,15 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
   const marked = await db.transaction(async (tx) => {
     const rows = await tx
       .update(feedbackGithubIssue)
-      .set({ createAttemptAt: new Date(), createAttemptBy: writer, createAttemptId: attemptId, updatedAt: new Date() })
+      .set({
+        createAttemptAt: new Date(),
+        createAttemptBy: writer,
+        createAttemptId: attemptId,
+        createAttemptTitle: ctx.post.title.slice(0, GITHUB_TITLE_MAX),
+        updatedAt: new Date(),
+      })
       .where(and(eq(feedbackGithubIssue.id, ctx.row.id), eq(feedbackGithubIssue.state, 'pending_create')))
-      .returning({ id: feedbackGithubIssue.id })
+      .returning({ id: feedbackGithubIssue.id, title: feedbackGithubIssue.createAttemptTitle })
     await assertLeaseIn(tx, op)
     return rows
   })
@@ -614,13 +698,40 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
     },
   }
   const answer = await createIssue(write, connection.repoId, {
-    title: ctx.post.title.slice(0, GITHUB_TITLE_MAX),
+    title: marked[0]!.title ?? ctx.post.title.slice(0, GITHUB_TITLE_MAX),
     body: withAttemptMarker(feedbackIssueBody(ctx.post), attemptId),
     labels: [],
     assignees: [],
   })
   await linkCreated(op, ctx, answer, found.full_name)
   return DONE
+}
+
+/**
+ * GitHub refused the create (422): nothing was created, so the attempt is forgotten and filing again may move the post
+ * to another repository (07C2). The reason stays on the row.
+ */
+export async function markFeedbackIssueRefused(feedbackId: string | null, message: string) {
+  if (!feedbackId) return
+  await db
+    .update(feedbackGithubIssue)
+    .set({
+      syncError: message,
+      createAttemptAt: null,
+      createAttemptBy: null,
+      createAttemptId: null,
+      createAttemptTitle: null,
+    })
+    .where(and(eq(feedbackGithubIssue.feedbackId, feedbackId), eq(feedbackGithubIssue.state, 'pending_create')))
+}
+
+/** A task's create refused by GitHub (422): nothing was created, the attempt is forgotten (07C2). */
+export async function forgetRefusedTaskCreate(taskId: string | null) {
+  if (!taskId) return
+  await db
+    .update(taskGithubIssue)
+    .set({ createAttemptAt: null, createAttemptBy: null, createAttemptId: null })
+    .where(and(eq(taskGithubIssue.taskId, taskId), eq(taskGithubIssue.state, 'pending_create')))
 }
 
 /** Sets the error a stopped `feedback_issue` shows (the worker calls it when one-way stopped the op). */
@@ -777,6 +888,7 @@ export async function reconcileFeedbackIssues(
         { repository: { id: row.repoId, full_name: row.repoFullName } },
         async (tx, ctx) => {
           await lockGithubIssues(tx, [{ repoId: row.repoId, number: row.issueNumber! }])
+          await tx.select({ id: feedback.id }).from(feedback).where(eq(feedback.id, row.feedbackId)).for('update')
           const [current] = await tx
             .select()
             .from(feedbackGithubIssue)

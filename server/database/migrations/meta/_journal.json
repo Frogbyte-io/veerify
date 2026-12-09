@@ -729,6 +729,13 @@
       "when": 1796829011928,
       "tag": "0103_volatile_sprite",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796830527505,
+      "tag": "0104_worthless_mantis",
+      "breakpoints": true
     }
   ]
 }

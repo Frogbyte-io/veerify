@@ -215,17 +215,20 @@ export default defineEventHandler(async (event) => {
       product: item.product,
       category: item.category,
       project: item.project,
-      githubIssue:
-        appIssues.get(item.feedback.id) ??
-        (item.githubIssue?.issueNumber && item.githubIssue.issueUrl
-          ? {
-              issueNumber: item.githubIssue.issueNumber,
-              issueUrl: item.githubIssue.issueUrl,
-              issueState: item.githubIssue.issueState,
-            }
-          : null),
+      // GitHub details only for project members: the repository may be private (07C2).
+      githubIssue: isMember
+        ? (appIssues.get(item.feedback.id) ??
+          (item.githubIssue?.issueNumber && item.githubIssue.issueUrl
+            ? {
+                issueNumber: item.githubIssue.issueNumber,
+                issueUrl: item.githubIssue.issueUrl,
+                issueState: item.githubIssue.issueState,
+              }
+            : null))
+        : null,
       // An App issue on its way (07C2): `{ error }`, null error while it is being created.
-      githubPending: appPending.has(item.feedback.id) ? { error: appPending.get(item.feedback.id) ?? null } : null,
+      githubPending:
+        isMember && appPending.has(item.feedback.id) ? { error: appPending.get(item.feedback.id) ?? null } : null,
       hasVoted: voterVoteMap.has(item.feedback.id),
       voteType: voterVoteMap.get(item.feedback.id) || null,
       isOwn,

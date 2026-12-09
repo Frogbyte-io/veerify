@@ -546,6 +546,8 @@ export const feedbackGithubIssue = pgTable(
     createAttemptAt: timestamp('create_attempt_at'),
     createAttemptBy: text('create_attempt_by'),
     createAttemptId: text('create_attempt_id'),
+    /** The title the attempt posted (recovery looks for it, whatever the post's title is now). */
+    createAttemptTitle: text('create_attempt_title'),
     /** Why the issue could not be created yet, in Veerify's words. */
     syncError: text('sync_error'),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),

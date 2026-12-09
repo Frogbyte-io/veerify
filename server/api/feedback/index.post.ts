@@ -66,6 +66,7 @@ import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-acce
 
 import {
   autoFileNewFeedback,
+  recordLegacyIssueOnApp,
   feedbackGithubSettingsOf,
   type FiledFeedback,
 } from '~/server/services/github/feedback-issues'
@@ -211,6 +212,8 @@ export default defineEventHandler(async (event) => {
       : []
 
   let createdIssue: {
+    id?: number
+    node_id?: string
     number: number
     html_url: string
     state: string
@@ -328,17 +331,27 @@ export default defineEventHandler(async (event) => {
         }
 
         if (createdIssue && integration) {
-          await tx.insert(githubIssueLink).values({
-            id: crypto.randomUUID(),
+          // The project may have moved to the GitHub App while the issue was created (07C2): then the issue is recorded
+          // there, so its close still completes the post. (The old row is read `for share`: a move waits for this.)
+          const recordedOnApp = await recordLegacyIssueOnApp(tx, {
+            integrationId: integration.id,
+            projectId: proj.id,
             feedbackId: created.id,
-            githubIntegrationId: integration.id,
-            issueNumber: createdIssue.number,
-            issueUrl: createdIssue.html_url,
-            issueState: createdIssue.state,
-            lastSyncAt: now,
-            createdAt: now,
-            updatedAt: now,
+            issue: createdIssue,
           })
+          if (!recordedOnApp) {
+            await tx.insert(githubIssueLink).values({
+              id: crypto.randomUUID(),
+              feedbackId: created.id,
+              githubIntegrationId: integration.id,
+              issueNumber: createdIssue.number,
+              issueUrl: createdIssue.html_url,
+              issueState: createdIssue.state,
+              lastSyncAt: now,
+              createdAt: now,
+              updatedAt: now,
+            })
+          }
         }
 
         // Auto-create on the App, after any old-integration link (which it then sees: one issue per post), written with the post, sent by the worker after commit (never calls GitHub here).

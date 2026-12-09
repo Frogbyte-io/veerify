@@ -1499,6 +1499,8 @@ export default {
       try {
         const response = await $fetch(`/api/feedback/${item.id}/github-issue`, { method: 'POST' })
         item.githubPending = { error: null }
+        // The issue shows once the worker created it.
+        setTimeout(() => this.loadFeedback?.(), 5_000)
         toast.success(
           response?.data?.kind === 'task'
             ? `Created ${response.data.key}; its GitHub issue follows`

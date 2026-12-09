@@ -31,6 +31,21 @@ export type FeedbackChange = { before: FeedbackRow; updated: FeedbackRow }
 
 const COMPLETED = 'completed'
 
+/**
+ * Locks the posts of the given issue-only links `for update`, in id order, before their link rows: a post's deletion
+ * locks the post and then (cascade) its link, so every path that changes both takes the post first.
+ */
+async function lockPosts(tx: Tx, feedbackIds: string[]) {
+  const ids = [...new Set(feedbackIds)].sort()
+  if (!ids.length) return
+  await tx
+    .select({ id: feedback.id })
+    .from(feedback)
+    .where(inArray(feedback.id, ids))
+    .orderBy(feedback.id)
+    .for('update')
+}
+
 /** Announces feedback status changes after commit, as GitHub (never throws). */
 export function announceAfter(after: AfterCommit[], changes: FeedbackChange[], actorName = 'GitHub') {
   if (!changes.length) return
@@ -88,6 +103,7 @@ export async function applyFeedbackIssueState(
   row: FeedbackGithubIssueRow,
   state: { open: boolean; stateReason: string | null; updatedAt: Date }
 ): Promise<FeedbackChange[]> {
+  await lockPosts(tx, [row.feedbackId])
   if (row.remoteUpdatedAt && state.updatedAt.getTime() < row.remoteUpdatedAt.getTime()) return []
   await tx
     .update(feedbackGithubIssue)
@@ -112,6 +128,22 @@ export async function applyFeedbackIssueDelivery(
   repo: { id: number; fullName: string }
 ): Promise<void> {
   const changes: FeedbackChange[] = []
+  // The posts first (lock order: post, then its link row).
+  const candidates = await tx
+    .select({ feedbackId: feedbackGithubIssue.feedbackId })
+    .from(feedbackGithubIssue)
+    .where(
+      or(
+        eq(feedbackGithubIssue.issueNodeId, issue.node_id),
+        and(eq(feedbackGithubIssue.repoId, repo.id), eq(feedbackGithubIssue.issueNumber, issue.number)),
+        and(eq(feedbackGithubIssue.repoId, repo.id), eq(feedbackGithubIssue.state, 'pending_create'))
+      )
+    )
+  if (!candidates.length) return
+  await lockPosts(
+    tx,
+    candidates.map((row) => row.feedbackId)
+  )
   if (ctx.action !== 'deleted' && ctx.action !== 'transferred' && ctx.action !== 'edited') {
     changes.push(...(await adoptFeedbackIssue(tx, ctx.installation, issue, repo)))
   }
@@ -197,6 +229,7 @@ export async function linkFeedbackIssue(
   issue: GithubIssuePayload,
   repoFullName: string
 ): Promise<FeedbackChange[]> {
+  await lockPosts(tx, [row.feedbackId])
   const linked = await tx
     .update(feedbackGithubIssue)
     .set({
