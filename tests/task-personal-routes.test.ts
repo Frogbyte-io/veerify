@@ -162,7 +162,7 @@ describe('transfer', () => {
     mocks.transferToProject.mockResolvedValue({ ...personalTask, projectId: 'p1', key: 'VEER-9' })
     const handler = await route('projects/[projectId]/[taskRef]/transfer.post')
     await expect(handler(event)).resolves.toMatchObject({ data: { key: 'VEER-9' } })
-    expect(mocks.transferToProject).toHaveBeenCalledWith('u1', 't1', project)
+    expect(mocks.transferToProject).toHaveBeenCalledWith('u1', 't1', project, { assigneeIds: undefined })
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith(me)
     expect(mocks.publishTasksChanged).toHaveBeenCalledWith('p1')
   })
