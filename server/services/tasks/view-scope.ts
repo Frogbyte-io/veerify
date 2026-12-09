@@ -30,7 +30,11 @@ export async function labelsAmong(ids: string[], projectIds: string[]): Promise<
 }
 
 /** A config without a project filter, epic or labels the reader cannot open. */
-export function sanitizeFor(config: TaskViewConfig, visibleProjects: string[], visibleLabels: Set<string>): TaskViewConfig {
+export function sanitizeFor(
+  config: TaskViewConfig,
+  visibleProjects: string[],
+  visibleLabels: Set<string>
+): TaskViewConfig {
   const filters = { ...config.filters }
   if (isProjectIdFilter(filters.project) && !visibleProjects.includes(filters.project)) {
     filters.project = ''

@@ -13,7 +13,7 @@
             class="h-1.5 w-1.5 rounded-full bg-primary"
             :data-testid="`task-chip-${testid}-changed`"
           />
-          <span>{{ active ? summary : label }}</span>
+          <span>{{ text }}</span>
           <Icon name="lucide:chevron-down" class="h-3 w-3 opacity-60" />
         </button>
       </PopoverTrigger>
@@ -40,7 +40,7 @@
         @click="open = true"
       >
         <span v-if="changed" class="h-1.5 w-1.5 rounded-full bg-primary" :data-testid="`task-chip-${testid}-changed`" />
-        <span>{{ active ? summary : label }}</span>
+        <span>{{ text }}</span>
         <Icon name="lucide:chevron-down" class="h-3 w-3 opacity-60" />
       </button>
       <Sheet :open="open" @update:open="open = $event">
@@ -83,6 +83,8 @@ export default {
     /** The value that means "no filter" (shown as the label). */
     emptyValue: { type: String, default: '' },
     multiple: { type: Boolean, default: false },
+    /** Shows `Label: value` when set (labels, sort, grouping), like a mobile issues list. */
+    showLabel: { type: Boolean, default: false },
     /** Not a filter (grouping, sort): shows its value without the active style. */
     neutral: { type: Boolean, default: false },
     searchable: { type: Boolean, default: false },
@@ -98,8 +100,10 @@ export default {
   computed: {
     chipClass() {
       return [
-        'inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors hover:bg-muted',
-        this.active && !this.neutral ? 'border-primary/40 bg-primary/10 text-primary' : 'bg-background text-foreground',
+        'inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px] transition-colors hover:bg-muted',
+        this.active && !this.neutral
+          ? 'border-transparent bg-primary-soft font-semibold text-primary'
+          : 'bg-background text-foreground',
       ]
     },
     active() {
@@ -112,6 +116,10 @@ export default {
         return `${this.label} · ${ids.length}`
       }
       return this.labelOf(this.value)
+    },
+    text() {
+      if (!this.active) return this.label
+      return this.showLabel ? `${this.label}: ${this.summary}` : this.summary
     },
   },
   watch: {

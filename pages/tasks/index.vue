@@ -2,28 +2,21 @@
   <PageContainer width="full" data-testid="tasks-page">
     <div class="flex min-w-0 gap-6">
       <!-- Desktop: views and projects as one-click shortcuts. -->
-      <aside class="hidden w-56 shrink-0 md:block" data-testid="tasks-sidebar">
+      <aside class="hidden w-56 shrink-0 border-r pr-4 md:block" data-testid="tasks-sidebar">
         <div class="sticky top-0 space-y-3">
           <TaskViewsNav
+            heading="Tasks"
             :builtin-views="builtinViews"
             :views="taskViews"
             :projects="projects"
             :counts="counts"
             :active-key="activeViewKey"
             :project-shortcut="projectShortcut"
+            testid="tasks-nav"
             @select="selectTaskView"
             @select-project="selectProject"
+            @new-view="showSave = true"
           />
-          <Button
-            variant="ghost"
-            size="sm"
-            class="w-full justify-start"
-            data-testid="tasks-new-view"
-            @click="showSave = true"
-          >
-            <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-            New view
-          </Button>
         </div>
       </aside>
 
@@ -32,12 +25,18 @@
         <header class="flex items-center gap-2" data-testid="tasks-header">
           <button
             type="button"
-            class="flex min-w-0 items-center gap-1 rounded-md text-left md:pointer-events-none"
+            class="flex min-w-0 items-center gap-1.5 rounded-md text-left md:pointer-events-none"
             data-testid="tasks-view-title"
             @click="showViews = true"
           >
-            <h1 class="truncate text-lg font-semibold sm:text-xl">{{ headerTitle }}</h1>
-            <Icon name="lucide:chevron-down" class="h-4 w-4 shrink-0 text-muted-foreground md:hidden" />
+            <h1 class="truncate text-xl font-bold tracking-tight">{{ headerTitle }}</h1>
+            <span
+              v-if="changedKeys.length"
+              class="h-2 w-2 shrink-0 rounded-full bg-primary"
+              title="Filters changed"
+              data-testid="tasks-view-changed-dot"
+            />
+            <Icon name="lucide:chevron-down" class="h-5 w-5 shrink-0 md:hidden" />
           </button>
           <DropdownMenu v-if="singleProjectId">
             <DropdownMenuTrigger as-child>
@@ -73,20 +72,21 @@
             </DropdownMenuContent>
           </DropdownMenu>
           <div class="ml-auto flex shrink-0 items-center gap-1">
-            <div class="flex items-center rounded-md border p-0.5" role="group" aria-label="Layout">
-              <Button
+            <div class="flex items-center gap-0.5 rounded-lg bg-muted p-0.5" role="group" aria-label="Layout">
+              <button
                 v-for="option in layouts"
                 :key="option.value"
-                size="icon"
-                class="h-7 w-7"
-                :variant="state.layout === option.value ? 'secondary' : 'ghost'"
+                type="button"
+                class="flex h-7 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+                :class="state.layout === option.value ? 'bg-background text-foreground shadow-xs' : ''"
+                :title="option.label"
                 :aria-label="option.label"
                 :aria-pressed="state.layout === option.value"
                 :data-testid="`tasks-layout-${option.value}`"
                 @click="setFilter('layout', option.value)"
               >
                 <Icon :name="option.icon" class="h-4 w-4" />
-              </Button>
+              </button>
             </div>
             <Button
               variant="ghost"
@@ -99,9 +99,9 @@
             >
               <Icon name="lucide:search" class="h-4 w-4" />
             </Button>
-            <Button class="max-sm:h-8 max-sm:w-8 max-sm:p-0" data-testid="tasks-new" @click="showCreate = true">
-              <Icon name="lucide:plus" class="h-4 w-4 sm:mr-2" />
-              <span class="max-sm:sr-only">New task</span>
+            <Button class="ml-1 max-sm:hidden" data-testid="tasks-new" @click="showCreate = true">
+              <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+              New task
             </Button>
           </div>
         </header>
@@ -154,6 +154,7 @@
           />
           <TaskFilterChip
             label="Label"
+            show-label
             testid="labels"
             multiple
             searchable
@@ -192,6 +193,7 @@
           <TaskFilterChip
             v-if="singleProjectId"
             label="Epic"
+            show-label
             testid="epic"
             searchable
             :value="state.epic"
@@ -205,6 +207,7 @@
           <TaskFilterChip
             v-if="state.layout === 'list'"
             label="Group"
+            show-label
             neutral
             testid="group"
             empty-value="__never__"
@@ -216,6 +219,7 @@
           <TaskFilterChip
             v-if="state.layout === 'list'"
             label="Sort"
+            show-label
             neutral
             testid="sort"
             empty-value="__never__"
@@ -281,6 +285,13 @@
             </CardContent>
           </Card>
           <div v-else>
+            <p
+              v-if="state.layout === 'list'"
+              class="px-0.5 pb-2 text-xs tabular-nums text-muted-foreground"
+              data-testid="tasks-count"
+            >
+              {{ countText }}
+            </p>
             <TaskTimeline
               v-if="state.layout === 'timeline'"
               :tasks="tasks"
@@ -331,6 +342,17 @@
       </div>
     </div>
 
+    <!-- Phones: New task as a floating button above the tab bar. -->
+    <Button
+      v-if="!selectMode"
+      size="icon"
+      class="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-30 h-13 w-13 rounded-2xl shadow-lg sm:hidden"
+      aria-label="New task"
+      data-testid="tasks-new-fab"
+      @click="showCreate = true"
+    >
+      <Icon name="lucide:plus" class="size-6" />
+    </Button>
     <TaskBulkBar
       v-if="selectMode && state.layout !== 'timeline' && !loading && !error"
       :tasks="selectedTasks"
@@ -369,11 +391,8 @@
           :project-shortcut="projectShortcut"
           @select="pickFromSheet((key) => selectTaskView(key), $event)"
           @select-project="pickFromSheet((id) => selectProject(id), $event)"
+          @new-view="pickFromSheet(() => (showSave = true))"
         />
-        <Button variant="outline" class="mt-3 w-full" @click="pickFromSheet(() => (showSave = true))">
-          <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-          New view
-        </Button>
       </SheetContent>
     </Sheet>
 
@@ -576,8 +595,8 @@ export default {
     },
     groupOptions() {
       return [
-        { value: 'none', label: 'No grouping' },
-        { value: 'mine', label: 'Assigned to you / Personal' },
+        { value: 'none', label: 'None' },
+        { value: 'mine', label: 'Assigned / Personal' },
         { value: 'project', label: 'Project' },
         { value: 'status', label: 'Status' },
         { value: 'assignee', label: 'Assignee' },
@@ -587,26 +606,36 @@ export default {
     },
     sortOptions() {
       return [
-        { value: 'updated', label: 'Recently updated' },
-        { value: 'created', label: 'Newest' },
+        { value: 'updated', label: 'Updated' },
+        { value: 'created', label: 'Created' },
         { value: 'due', label: 'Due date' },
         { value: 'priority', label: 'Priority' },
         { value: 'key', label: 'Key' },
       ]
     },
     timelineLaneOptions() {
-      const options = [
+      if (this.singleProjectId) {
+        return [
+          { value: 'epic', label: 'Rows by epic' },
+          { value: 'assignee', label: 'Rows by assignee' },
+        ]
+      }
+      return [
         { value: 'project', label: 'Rows by project' },
         { value: 'assignee', label: 'Rows by assignee' },
       ]
-      if (this.singleProjectId) options.push({ value: 'epic', label: 'Rows by epic' })
-      return options
     },
+    /** One project in view: rows by epic instead of a single project row; epics need one project. */
     timelineLanes() {
-      return this.state.lanes === 'epic' && !this.singleProjectId ? 'project' : this.state.lanes
+      if (this.singleProjectId) return this.state.lanes === 'project' ? 'epic' : this.state.lanes
+      return this.state.lanes === 'epic' ? 'project' : this.state.lanes
     },
     groups() {
       return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone())
+    },
+    countText() {
+      const n = this.tasks.length
+      return `${n}${this.hasMore ? '+' : ''} ${n === 1 && !this.hasMore ? 'task' : 'tasks'}`
     },
     emptyText() {
       if (this.changedKeys.length || this.state.q) return 'No tasks match these filters.'
@@ -635,6 +664,10 @@ export default {
   watch: {
     '$route.query'() {
       this.syncViewState()
+    },
+    // A view saved, renamed or deleted: its count (and the others) follow.
+    taskViews() {
+      if (this.started) this.scheduleCounts()
     },
     searchText() {
       clearTimeout(this.searchTimer)
@@ -829,6 +862,15 @@ export default {
       this.hasMore = Boolean(data?.hasMore)
       this.pruneTaskSelection()
       this.startRealtime()
+      this.loadNamedChoices()
+    },
+
+    /** A filter naming a label, person or epic (a view, a link) shows its name, so its choices load now. */
+    loadNamedChoices() {
+      const { labels, assignee, epic } = this.state
+      if (labels && labels !== 'none') this.loadLabels()
+      if (assignee && assignee !== 'mine' && assignee !== 'none') this.loadPeople()
+      if (epic && epic !== 'none' && this.singleProjectId) this.loadEpics()
     },
 
     scheduleCounts() {

@@ -111,3 +111,30 @@ export async function testUserOrganizationIds(userId: string): Promise<string[]>
   const rows = await db.select({ id: member.organizationId }).from(member).where(eq(member.userId, userId))
   return rows.map((row) => row.id)
 }
+
+/**
+ * The one Tasks page (Stage 11) as the old project board showed it: All tasks filtered to one project, any status,
+ * board layout (or `layout`). Waits until the layout is on screen.
+ */
+export async function openProjectTasks(
+  page: import('@playwright/test').Page,
+  projectId: string,
+  options: { layout?: 'board' | 'list' | 'timeline'; extra?: Record<string, string> } = {}
+) {
+  const layout = options.layout ?? 'board'
+  const query = new URLSearchParams({ view: 'all', project: projectId, status: '', layout, ...options.extra })
+  await page.goto(`/tasks?${query}`, { waitUntil: 'domcontentloaded' })
+  const ready =
+    layout === 'board'
+      ? page.getByTestId('task-cross-board')
+      : layout === 'timeline'
+        ? page.getByTestId('task-timeline')
+        : page.getByTestId('tasks-page').locator('[data-testid="task-groups"], [data-testid="tasks-empty"]')
+  await ready.first().waitFor({ timeout: PAGE_LOAD })
+}
+
+/** Picks an option of a Tasks page filter chip (`task-chip-<chip>`) by its visible name. */
+export async function chooseTaskChip(page: import('@playwright/test').Page, chip: string, option: string | RegExp) {
+  await page.getByTestId(`task-chip-${chip}`).click()
+  await page.getByTestId(`task-chip-${chip}-options`).getByRole('option', { name: option }).click()
+}

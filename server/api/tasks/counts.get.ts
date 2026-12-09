@@ -28,11 +28,7 @@
  *       401: { description: Not authenticated }
  *       409: { description: No workspace yet }
  */
-import {
-  isSingleProjectFilter,
-  viewStateFromConfig,
-  type TaskViewConfig,
-} from '~/lib/task-view-config'
+import { isSingleProjectFilter, viewStateFromConfig, type TaskViewConfig } from '~/lib/task-view-config'
 import type { DueFilter } from '~/lib/task-due'
 import { TASK_STATUSES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
 import { listBuiltinViews } from '~/server/services/tasks/builtin-views'

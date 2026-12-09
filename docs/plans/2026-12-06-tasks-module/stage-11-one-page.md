@@ -252,6 +252,21 @@ hasMore }`:
   feedback, reminders and repeat. **Mark done** (or "Reopen") sits in the sticky header. The page keeps its two-column
   layout and gains the same Mark done button.
 
+### Built (11B), changes from the plan above
+
+- **Tasks in the sidebar** is one item under **You** (not the workspace section): it is a daily page, next to
+  Notifications; the command palette keeps "New task" and "Tasks settings" (the active project's).
+- **Look, per the user's review of the prototype (2026-12-09):** rows are the prototype's two-line rows on every width
+  (GitHub-style status circle that is also the Done checkbox: dashed Backlog, ring Todo, half In progress, three
+  quarters Review, filled check Done; `--task-*` tokens), one flat list with small group headers and a task count,
+  chips read "Veerify", "Label: github", "Sort: Updated", the view title shows a dot when filters changed, a
+  segmented layout switch, desktop Done / Assign on hover, a floating New task button on phones, compact board cards.
+- **GitHub link:** desktop rows and every card show `repo#123`; on phones the row stays two lines and the issue is
+  reached from the task's own ⋯ menu (11C detail).
+- **Task pages never switch the active project** (`/api/tasks/projects/{id}/info`): the one page is workspace-wide and
+  No project can never be active. Tasks settings and Epics take `?project=`.
+- `/tasks/mine` and `/tasks/personal` redirect on the server too (they would otherwise match `/tasks/[key]`).
+
 ### GitHub on the page and in the detail (user decision 10)
 
 - Nothing new on the server: the task DTO already carries `github` (`repoFullName`, `number`, `url`, `syncState`,

@@ -7,6 +7,8 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  chooseTaskChip,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -101,11 +103,11 @@ test('create an epic, assign a task to it and filter the board by it', async ({ 
   expect((await saved).ok()).toBeTruthy()
   await expect(page.getByTestId('task-activity-epic_changed')).toBeVisible()
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(page.getByTestId(`task-card-${inside.key}`).getByTestId('task-card-epic')).toHaveText('Launch', {
     timeout: PAGE_LOAD,
   })
-  await page.getByTestId('tasks-filter-epic').selectOption({ label: `${epicKey} Launch` })
+  await chooseTaskChip(page, 'epic', `${epicKey} Launch`)
   await expect(page).toHaveURL(/epic=/)
   await expect(page.getByTestId(`task-card-${inside.key}`)).toBeVisible()
   await expect(page.getByTestId(`task-card-${outside.key}`)).toHaveCount(0)

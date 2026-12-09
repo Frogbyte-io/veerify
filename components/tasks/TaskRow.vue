@@ -29,12 +29,12 @@
     </div>
 
     <!--
-      Phones: a compact issue-list row (status in the gutter, title up to two lines with its key, age top right, one
-      meta line). From sm up: one line with the key, title and columns.
+      A two-line row like a mobile issues list, the same on every width: the status circle (also the Done checkbox),
+      the title, then key · project · due · priority · labels. Desktop rows show Done and Assign on hover.
     -->
     <div
-      class="relative flex touch-pan-y items-start gap-3 bg-card px-4 py-2 text-sm [-webkit-touch-callout:none] hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none sm:min-h-11 sm:items-center"
-      :class="[{ 'bg-primary/5': selectMode && selected }, sliding ? 'transition-transform duration-200' : '']"
+      class="relative flex touch-pan-y items-start gap-2.5 bg-background px-4 py-2.5 text-sm [-webkit-touch-callout:none] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+      :class="[{ 'bg-primary-soft': selectMode && selected }, sliding ? 'transition-transform duration-200' : '']"
       :style="offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined"
       tabindex="0"
       :data-task-id="task.id"
@@ -49,104 +49,100 @@
     >
       <Checkbox
         v-if="selectMode"
-        class="mt-0.5 sm:mt-0"
+        class="mt-0.5"
         :model-value="selected"
         :aria-label="`Select ${task.key}`"
         :data-testid="`task-select-${task.key}`"
         @update:model-value="$emit('select', task)"
         @click.stop
       />
-      <span v-if="quickDone" class="flex shrink-0 sm:mt-0">
+      <span v-if="quickDone" class="mt-px flex shrink-0">
         <TaskDoneCheck :task="task" @toggle="$emit('toggle-done', task)" />
       </span>
-      <span class="hidden w-20 shrink-0 font-mono text-xs text-muted-foreground sm:inline">{{ task.key }}</span>
       <div class="min-w-0 flex-1">
-        <div class="flex items-start gap-2">
-          <NuxtLink
-            :to="to"
-            draggable="false"
-            class="line-clamp-2 min-w-0 flex-1 font-medium leading-snug hover:underline sm:line-clamp-none sm:truncate"
-            :class="{ 'text-muted-foreground line-through': task.status === 'done' }"
-            :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
-            >{{ task.title
-            }}<span class="ml-1 font-normal text-muted-foreground no-underline sm:hidden">{{
-              task.key
-            }}</span></NuxtLink
-          >
-          <span class="shrink-0 pt-0.5 text-xs text-muted-foreground sm:hidden" :title="task.updatedAt">{{ age }}</span>
-        </div>
-        <div v-if="hasMeta" class="mt-1 flex min-w-0 items-center gap-2 overflow-hidden sm:hidden">
-          <span
-            v-if="secondary"
-            class="max-w-[45%] shrink-0 truncate rounded-full border px-2 py-px text-[11px] leading-4 text-muted-foreground"
-            >{{ secondary }}</span
-          >
+        <NuxtLink
+          :to="to"
+          draggable="false"
+          class="line-clamp-2 font-semibold leading-snug hover:underline"
+          :class="{ 'text-muted-foreground line-through decoration-border': task.status === 'done' }"
+          :data-testid="`${linkTestid || 'task-row-link'}-${task.key}`"
+          >{{ task.title }}</NuxtLink
+        >
+        <div class="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          <span class="font-mono">{{ task.key }}</span>
+          <span v-if="secondary" class="max-w-[12rem] truncate">{{ secondary }}</span>
+          <TaskDueDate :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
+          <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels class="shrink-0" />
+          <TaskLabelChip v-for="label in phoneLabels" :key="label.id" :label="label" class="max-w-[10rem] shrink-0" />
+          <span v-if="moreLabels" class="shrink-0">+{{ moreLabels }}</span>
+          <!-- Phones reach the issue from the task's own menu; wider screens link it here. -->
           <a
             v-if="githubRef"
             :href="task.github.url"
             target="_blank"
             rel="noopener"
-            class="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground"
-            :data-testid="`task-github-link-phone-${task.key}`"
+            class="hidden shrink-0 items-center gap-1 hover:text-foreground hover:underline sm:inline-flex"
+            :title="`${task.github.repoFullName}#${task.github.number} on GitHub`"
+            :data-testid="`task-github-link-${task.key}`"
             @click.stop
-            ><Icon name="lucide:github" class="h-3 w-3" />{{ githubRef }}</a
           >
-          <TaskLabelChip
-            v-for="label in phoneLabels"
-            :key="label.id"
-            :label="label"
-            class="max-w-[30%] shrink-0"
-            data-testid="task-row-label"
-          />
-          <span v-if="moreLabels" class="shrink-0 text-[11px] text-muted-foreground">+{{ moreLabels }}</span>
-          <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" class="shrink-0" />
-          <TaskDueDate :date="task.dueDate" :status="task.status" class="shrink-0" />
-          <TaskAssignees v-if="task.assignees?.length" :assignees="task.assignees" class="ml-auto shrink-0" />
+            <Icon name="lucide:github" class="h-3.5 w-3.5" />{{ githubRef }}
+          </a>
         </div>
       </div>
-      <span v-if="showLabels && task.labels?.length" class="hidden shrink-0 flex-wrap gap-1 sm:flex">
-        <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
-      </span>
-      <span v-if="secondary" class="hidden shrink-0 whitespace-nowrap text-muted-foreground sm:inline">
-        {{ secondary }}
-      </span>
-      <span class="hidden shrink-0 md:inline-flex"><TaskMeta :priority="task.priority" only="priority" labels /></span>
-      <span class="hidden shrink-0 sm:inline-flex"><TaskDueDate :date="task.dueDate" :status="task.status" /></span>
-      <span class="hidden shrink-0 sm:flex"><TaskAssignees :assignees="task.assignees || []" /></span>
-      <a
-        v-if="githubRef"
-        :href="task.github.url"
-        target="_blank"
-        rel="noopener"
-        class="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline sm:inline-flex"
-        :title="`${task.github.repoFullName}#${task.github.number}`"
-        :data-testid="`task-github-link-${task.key}`"
-        @click.stop
-      >
-        <Icon name="lucide:github" class="h-3.5 w-3.5" />{{ githubRef }}
-      </a>
-      <Button
-        v-if="canAssign"
-        variant="ghost"
-        size="icon"
-        class="hidden h-7 w-7 shrink-0 text-muted-foreground opacity-0 focus:opacity-100 group-hover:opacity-100 sm:inline-flex"
-        :aria-label="`Assign ${task.key}`"
-        :data-testid="`task-assign-${task.key}`"
-        @click.stop.prevent="$emit('assign', task)"
-      >
-        <Icon name="lucide:user-plus" class="h-4 w-4" />
-      </Button>
-      <!-- Phones reach these through a long press; the button stays for keyboards and screen readers. -->
-      <Button
-        variant="ghost"
-        size="icon"
-        class="h-7 w-7 shrink-0 text-muted-foreground max-sm:sr-only max-sm:focus:not-sr-only"
-        :aria-label="`Actions for ${task.key}`"
-        :data-testid="`task-actions-${task.key}`"
-        @click.stop.prevent="$emit('actions', task)"
-      >
-        <Icon name="lucide:ellipsis" class="h-4 w-4" />
-      </Button>
+      <div class="relative flex shrink-0 items-center gap-1 self-center">
+        <TaskAssignees
+          :assignees="task.assignees || []"
+          :show-empty="Boolean(task.projectId)"
+          class="sm:group-focus-within:invisible sm:group-hover:invisible"
+        />
+        <!-- Desktop hover actions (Stage 11), over the avatars; focusable from the keyboard. -->
+        <div
+          class="absolute right-0 top-1/2 hidden -translate-y-1/2 items-center gap-1 bg-muted pl-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 sm:flex"
+        >
+          <Button
+            v-if="task.status !== 'done'"
+            variant="outline"
+            size="sm"
+            class="h-7 px-2 text-xs"
+            :data-testid="`task-hover-done-${task.key}`"
+            @click.stop.prevent="$emit('done', task)"
+          >
+            <Icon name="lucide:check" class="mr-1 h-3.5 w-3.5" />Done
+          </Button>
+          <Button
+            v-if="canAssign"
+            variant="outline"
+            size="sm"
+            class="h-7 px-2 text-xs"
+            :aria-label="`Assign ${task.key}`"
+            :data-testid="`task-assign-${task.key}`"
+            @click.stop.prevent="$emit('assign', task)"
+          >
+            <Icon name="lucide:user-plus" class="mr-1 h-3.5 w-3.5" />Assign
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            class="h-7 w-7 text-muted-foreground"
+            :aria-label="`Actions for ${task.key}`"
+            :data-testid="`task-actions-${task.key}`"
+            @click.stop.prevent="$emit('actions', task)"
+          >
+            <Icon name="lucide:ellipsis" class="h-4 w-4" />
+          </Button>
+        </div>
+        <!-- Phones reach the actions through a long press; this stays for keyboards and screen readers. -->
+        <Button
+          variant="ghost"
+          size="icon"
+          class="sr-only focus:not-sr-only sm:hidden"
+          :aria-label="`Actions for ${task.key} (phone)`"
+          @click.stop.prevent="$emit('actions', task)"
+        >
+          <Icon name="lucide:ellipsis" class="h-4 w-4" />
+        </Button>
+      </div>
     </div>
   </li>
 </template>

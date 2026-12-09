@@ -27,6 +27,11 @@
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-info: var(--info);
+  --color-task-open: var(--task-open);
+  --color-task-progress: var(--task-progress);
+  --color-task-review: var(--task-review);
+  --color-task-closed: var(--task-closed);
+  --color-primary-soft: var(--primary-soft);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -85,6 +90,12 @@
   --warning: oklch(0.52 0.12 65);
   --warning-foreground: oklch(0.99 0 0);
   --info: oklch(0.53 0.17 258);
+  /* Task status icons (GitHub-style progress circles) and the soft primary of active chips/views. */
+  --task-open: oklch(0.55 0.15 150);
+  --task-progress: oklch(0.62 0.15 70);
+  --task-review: oklch(0.55 0.17 300);
+  --task-closed: oklch(0.5 0.012 255);
+  --primary-soft: oklch(0.94 0.04 258);
   --border: oklch(0.915 0.01 255);
   --input: oklch(0.87 0.011 255);
   --ring: oklch(0.53 0.17 258);
@@ -127,6 +138,11 @@
   --warning: oklch(0.8 0.14 80);
   --warning-foreground: oklch(0.2 0.03 80);
   --info: oklch(0.72 0.13 258);
+  --task-open: oklch(0.7 0.15 150);
+  --task-progress: oklch(0.75 0.14 75);
+  --task-review: oklch(0.7 0.15 300);
+  --task-closed: oklch(0.65 0.01 255);
+  --primary-soft: oklch(0.3 0.07 258);
   --border: oklch(0.265 0.012 255);
   --input: oklch(0.32 0.012 255);
   --ring: oklch(0.62 0.165 258);

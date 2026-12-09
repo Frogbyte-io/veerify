@@ -1,5 +1,6 @@
 <template>
   <nav class="flex flex-col gap-4 text-sm" aria-label="Task views" :data-testid="testid">
+    <p v-if="heading" class="px-2 text-base font-bold">{{ heading }}</p>
     <section>
       <h2 class="px-2 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Views</h2>
       <ul class="space-y-0.5">
@@ -11,7 +12,6 @@
             :data-testid="`task-view-${view.key}`"
             @click="$emit('select', view.key)"
           >
-            <Icon :name="view.icon" class="h-4 w-4 shrink-0 text-muted-foreground" />
             <span class="min-w-0 flex-1 truncate">{{ view.name }}</span>
             <Icon
               v-if="view.shared"
@@ -28,6 +28,15 @@
           </button>
         </li>
       </ul>
+      <button
+        type="button"
+        class="mt-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
+        :data-testid="`${testid}-new-view`"
+        @click="$emit('new-view')"
+      >
+        <Icon name="lucide:plus" class="h-4 w-4" />
+        New view
+      </button>
     </section>
 
     <section v-if="projectEntries.length">
@@ -41,7 +50,7 @@
             :data-testid="`task-project-shortcut-${entry.id}`"
             @click="$emit('select-project', entry.id)"
           >
-            <Icon :name="entry.icon" class="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span class="h-2 w-2 shrink-0 rounded-[2px]" :class="entry.color" aria-hidden="true" />
             <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
             <span
               v-if="counts.projects && counts.projects[entry.countKey] !== undefined"
@@ -58,6 +67,9 @@
 <script>
 import { PROJECT_FILTER_NONE } from '~/lib/task-view-config'
 import { PERSONAL_SPACE } from '~/lib/tasks'
+
+/** Project squares: the theme's chart colours, by the project's place in the list. */
+const PROJECT_COLORS = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5']
 
 /**
  * The Tasks page's views (built-in My tasks and All tasks, then saved views) and projects as one-click filter
@@ -76,8 +88,10 @@ export default {
     /** The project filter when the page shows a project shortcut (All tasks + that project, nothing else changed). */
     projectShortcut: { type: String, default: '' },
     testid: { type: String, default: 'task-views-nav' },
+    /** A title above the views (the desktop pane). */
+    heading: { type: String, default: '' },
   },
-  emits: ['select', 'select-project'],
+  emits: ['select', 'select-project', 'new-view'],
   computed: {
     entries() {
       const builtins = this.builtinViews.length
@@ -105,14 +119,19 @@ export default {
       const real = this.projects.filter((project) => !project.isWorkspace && !project.isPersonal)
       const workspace = this.projects.find((project) => project.isWorkspace)
       return [
-        { id: PERSONAL_SPACE, countKey: PERSONAL_SPACE, name: 'Personal', icon: 'lucide:lock' },
+        { id: PERSONAL_SPACE, countKey: PERSONAL_SPACE, name: 'Personal', color: 'bg-muted-foreground/60' },
         {
           id: PROJECT_FILTER_NONE,
           countKey: workspace ? workspace.id : '',
           name: 'No project',
-          icon: 'lucide:inbox',
+          color: 'bg-muted-foreground/60',
         },
-        ...real.map((project) => ({ id: project.id, countKey: project.id, name: project.name, icon: 'lucide:folder' })),
+        ...real.map((project, index) => ({
+          id: project.id,
+          countKey: project.id,
+          name: project.name,
+          color: PROJECT_COLORS[index % PROJECT_COLORS.length],
+        })),
       ]
     },
   },
@@ -120,7 +139,7 @@ export default {
     itemClass(active) {
       return [
         'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-        active ? 'bg-primary/10 font-medium text-primary' : 'hover:bg-muted',
+        active ? 'bg-primary-soft font-semibold text-primary' : 'hover:bg-muted',
       ]
     },
   },

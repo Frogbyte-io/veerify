@@ -6,12 +6,14 @@ import { legacyTasksLocation } from '~/lib/task-page'
  * `/tasks/personal`, and an old project board link (`/tasks?epic=…` in one project). See `legacyTasksLocation`.
  */
 export default defineNuxtRouteMiddleware(async (to) => {
-  if (import.meta.server) return
   if (to.path !== '/tasks' && to.path !== '/tasks/' && to.path !== '/tasks/mine' && to.path !== '/tasks/personal') {
     return
   }
+  // `/tasks/mine` and `/tasks/personal` would otherwise match the task page (`/tasks/[key]`): redirect them on the
+  // server too, so the page is never rendered (and hydrated) as a task first.
   const quick = legacyTasksLocation(to.path, to.query, null)
-  if (quick) return navigateTo(quick, { replace: true })
+  if (quick) return navigateTo(quick, { replace: true, redirectCode: 301 })
+  if (import.meta.server) return
   // Only an old project board link needs the active project (the board it showed).
   if (to.path.startsWith('/tasks') && !to.query.view && !to.query.project && Object.keys(to.query).length) {
     const context = await loadActiveProject().catch(() => null)

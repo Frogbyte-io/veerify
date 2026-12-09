@@ -8,6 +8,8 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  chooseTaskChip,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -88,7 +90,7 @@ async function drag(page: Page, from: Locator, target: { dx: number } | { to: Lo
 }
 
 async function openTimeline(page: Page) {
-  await page.goto('/tasks?layout=timeline', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId, { layout: 'timeline' })
   // The first page of a fresh dev server can wait for Vite's dependency optimisation.
   await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: PAGE_LOAD })
 }
@@ -138,9 +140,9 @@ test('dates set on the task page show as a bar on the timeline', async ({ page }
   await expect(page.getByTestId('task-start-date')).toHaveValue(day(1), { timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-due-date')).toHaveValue(day(2))
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
-  await page.getByTestId('tasks-view-timeline').click()
+  await openProjectTasks(page, projectId)
+  await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
+  await page.getByTestId('tasks-layout-timeline').click()
   await expect(page).toHaveURL(/layout=timeline/)
   const bar = page.getByTestId(`task-timeline-bar-${datedKey}`)
   await expect(bar).toBeVisible({ timeout: PAGE_LOAD })
@@ -224,11 +226,10 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
   await page.getByTestId('task-timeline-lanes').selectOption('assignee')
   await expect(page.getByTestId('task-timeline-lane-assignee:none')).toBeVisible()
 
-  await page.getByTestId('task-view-add').click()
+  await page.getByTestId('tasks-save-view').click()
   await expect(page.getByTestId('task-view-dialog')).toBeVisible()
-  await page.getByTestId('task-view-name').fill(`Timeline ${RUN}`)
-  await page.getByTestId('task-view-visibility-private').check()
-  await page.getByTestId('task-view-submit').click()
+  await page.getByTestId('task-view-new-name').fill(`Timeline ${RUN}`)
+  await page.getByTestId('task-view-new-save').click()
   await expect(page.getByTestId('task-view-dialog')).toBeHidden()
   await expect.poll(() => new URL(page.url()).searchParams.get('view')).toBeTruthy()
   const viewId = new URL(page.url()).searchParams.get('view') as string
@@ -240,9 +241,9 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
     timeline: { scale: 'month', lanes: 'assignee' },
   })
 
-  await page.getByTestId('task-view-tab-default').click()
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
-  await page.getByTestId(`task-view-tab-${viewId}`).click()
+  await page.getByTestId('task-view-all').click()
+  await expect(page.getByTestId('task-groups')).toBeVisible({ timeout: PAGE_LOAD })
+  await page.getByTestId(`task-view-${viewId}`).click()
   await expect(page.getByTestId('task-timeline')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('task-timeline-lanes')).toHaveValue('assignee')
@@ -252,23 +253,24 @@ test('a saved timeline view reopens on the timeline with its scale', async ({ pa
   await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId(`task-timeline-bar-${datedKey}`)).toBeVisible()
 
-  // Clear filters clears only the filters, not the timeline's scale and lanes.
-  await page.getByTestId('tasks-filter-type').selectOption('bug')
+  // Reset clears the filter change only; the view's timeline scale and lanes stay.
+  await chooseTaskChip(page, 'type', 'Bug')
   await expect(page).toHaveURL(/type=bug/)
-  await page.getByTestId('tasks-filter-clear').click()
+  await page.getByTestId('tasks-reset-view').click()
   await expect(page).not.toHaveURL(/type=bug/)
   await expect(page.getByTestId('task-timeline-scale-month')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('task-timeline-lanes')).toHaveValue('assignee')
 })
 
-test('My tasks shows the timeline with rows by project', async ({ page }) => {
+test('My tasks shows the timeline; filtered to one project, rows are by epic', async ({ page }) => {
   await login(page)
   await page.goto(`/tasks/mine?assignee=anyone&project=${projectId}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${datedKey}`)).toBeVisible({ timeout: PAGE_LOAD })
-  await page.getByTestId('my-tasks-layout-timeline').click()
+  await page.getByTestId('tasks-layout-timeline').click()
   await expect(page).toHaveURL(/layout=timeline/)
   await expect(page.getByTestId(`task-timeline-bar-${datedKey}`)).toHaveAttribute('data-start', day(5))
-  await expect(page.getByTestId(`task-timeline-lane-project:${projectId}`)).toBeVisible()
+  // One project in view: rows by epic (a project row would be the only one).
+  await expect(page.getByTestId('task-timeline-lane-epic:none')).toBeVisible()
   // Writes go to the task's own project from here too.
   const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().includes(datedId))
   await drag(page, page.getByTestId(`task-timeline-bar-${datedKey}`), { dx: -WEEK_DAY })
