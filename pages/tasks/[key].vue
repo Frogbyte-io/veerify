@@ -310,18 +310,18 @@
           aria-label="Project"
           data-testid="task-move-project-select"
         >
-          <option v-for="option in moveProjects" :key="option.id" :value="option.id">
+          <option v-for="option in personalMoveOptions" :key="option.id" :value="option.id">
             {{ moveProjectLabel(option) }}
           </option>
         </select>
         <DialogFooter>
           <Button variant="outline" :disabled="moving" @click="showMoveToProject = false">Cancel</Button>
           <Button
-            :disabled="moving || busy || !moveProjectId"
+            :disabled="moving || busy || resolvingNoProject || !moveProjectId"
             data-testid="task-move-confirm"
-            @click="moveTo(moveProjectId)"
+            @click="confirmPersonalMove"
           >
-            <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
+            <Icon v-if="moving || resolvingNoProject" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
             Move
           </Button>
         </DialogFooter>
@@ -503,6 +503,8 @@ export default {
       moveProjectsError: '',
       moveProjectsRequest: 0,
       moveProjectId: '',
+      // No project of the chosen workspace being made (first use) before a personal task moves there.
+      resolvingNoProject: false,
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
       // Route key this instance was created for (set in created).
@@ -556,6 +558,31 @@ export default {
       return this.moveProjects.filter(
         (option) => option.organizationId === here.organizationId && option.id !== here.id
       )
+    },
+    /**
+     * Where a personal task can go: every project with Tasks on, plus No project of each workspace that has none
+     * yet (`none:<workspace id>`, made on first use).
+     */
+    personalMoveOptions() {
+      const options = [...this.moveProjects]
+      const seen = new Set()
+      for (const option of this.moveProjects) {
+        if (seen.has(option.organizationId)) continue
+        seen.add(option.organizationId)
+        const hasOne = this.moveProjects.some(
+          (item) => item.isWorkspace && item.organizationId === option.organizationId
+        )
+        if (!hasOne) {
+          options.push({
+            id: `${PROJECT_FILTER_NONE}:${option.organizationId}`,
+            name: 'No project',
+            organizationId: option.organizationId,
+            organizationName: option.organizationName,
+            isWorkspace: true,
+          })
+        }
+      }
+      return options
     },
     noProject() {
       return PROJECT_FILTER_NONE
@@ -846,7 +873,7 @@ export default {
       delete query.move
       this.$router.replace({ query })
       if (this.canMove) this.openMove(wanted === '1' ? '' : wanted)
-      else if (this.isPersonal) this.openMoveToProject()
+      else if (this.isPersonal) this.openMoveToProject(wanted === '1' ? '' : wanted)
     },
 
     isEditingText() {
@@ -1070,11 +1097,47 @@ export default {
       this.moveOpening++
     },
 
-    async openMoveToProject() {
+    /** A personal task's Move dialog, with `destination` (a project id, or `none` for No project) chosen when known. */
+    async openMoveToProject(destination = '') {
       if (!this.task) return
       this.moveTarget = { id: this.task.id, key: this.task.key }
       this.showMoveToProject = true
-      await this.loadMoveProjects()
+      const opening = ++this.moveOpening
+      const loaded = await this.loadMoveProjects()
+      if (!loaded || opening !== this.moveOpening || !destination) return
+      const options = this.personalMoveOptions
+      if (destination === PROJECT_FILTER_NONE) {
+        // Only when it is clear which workspace's No project is meant.
+        const noProjects = options.filter((option) => option.isWorkspace)
+        if (noProjects.length === 1) this.moveProjectId = noProjects[0].id
+      } else if (options.some((option) => option.id === destination)) {
+        this.moveProjectId = destination
+      }
+    },
+
+    /** Moves the personal task to the chosen project, making the workspace's No project first when needed. */
+    async confirmPersonalMove() {
+      let to = this.moveProjectId
+      if (!to || this.moving || this.busy || this.resolvingNoProject) return
+      const prefix = `${PROJECT_FILTER_NONE}:`
+      if (to.startsWith(prefix)) {
+        const epoch = this.taskEpoch
+        this.resolvingNoProject = true
+        try {
+          const response = await $fetch('/api/tasks/workspace-project', {
+            method: 'POST',
+            body: { organizationId: to.slice(prefix.length) },
+          })
+          if (epoch !== this.taskEpoch) return
+          to = response.data.id
+        } catch (err) {
+          if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not open No project'))
+          return
+        } finally {
+          this.resolvingNoProject = false
+        }
+      }
+      await this.moveTo(to)
     },
 
     /** Every project with Tasks on the caller can open, across workspaces (the list My tasks uses). */

@@ -175,6 +175,17 @@ test('a task page link with move=none moves the task to No project after the pre
   await expect(page).toHaveURL(/\/tasks\/TEAM\d*-\d+/, { timeout: PAGE_LOAD })
 })
 
+test('a personal task link with move=none opens its Move dialog on No project', async ({ page }) => {
+  await login(page)
+  const task = await createTask(page.request, 'personal', { title: `Personal to team ${RUN}` })
+  await page.goto(`/tasks/${task.key}?move=none`, { waitUntil: 'domcontentloaded' })
+  const select = page.getByTestId('task-move-project-select')
+  await expect(select).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(select.locator('option:checked')).toHaveText(/No project/)
+  await page.getByTestId('task-move-confirm').click()
+  await expect(page).toHaveURL(/\/tasks\/TEAM\d*-\d+/, { timeout: PAGE_LOAD })
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
