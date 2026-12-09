@@ -485,7 +485,6 @@ import {
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
 import {
-  appendLine,
   hasTaskImages,
   stripUploadPlaceholders,
   imageUploadPlaceholder,
@@ -505,15 +504,19 @@ import {
 const TEXT_FIELDS = ['title', 'description']
 
 /**
- * An image uploaded after the page left its task: its link goes at the end of the stored description, read and
- * written in the task save queue (after the left task's own queued edits).
+ * An image uploaded after the page left its task: its link goes at the end of the stored description, in the task
+ * save queue (after the left task's own queued edits).
  */
 function appendImageToStoredDescription(taskUrl, markdown, key) {
-  queueTaskSave(async (signal) => {
-    const current = await $fetch(taskUrl, { signal })
-    const description = appendLine(stripUploadPlaceholders(current.data.description || ''), markdown)
-    await $fetch(taskUrl, { method: 'PATCH', body: { description }, signal, ...taskSaveFetchOptions() })
-  }).catch((err) => toast.error(apiErrorMessage(err, `Could not add the image to ${key}`)))
+  // Added by the server to the description as it is then (under the task lock), so no edit made meanwhile is lost.
+  queueTaskSave((signal, job) =>
+    $fetch(taskUrl, {
+      method: 'PATCH',
+      body: { appendToDescription: markdown },
+      signal,
+      ...taskSaveFetchOptions(job),
+    })
+  ).catch((err) => toast.error(apiErrorMessage(err, `Could not add the image to ${key}`)))
 }
 
 // This page's field saves run one PATCH at a time, in the order made, across visits to the page: a save still queued
@@ -978,8 +981,8 @@ export default {
       // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
       try {
-        const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body, signal, ...taskSaveFetchOptions() })
+        const response = await queueTaskSave((signal, job) =>
+          $fetch(url, { method: 'PATCH', body, signal, ...taskSaveFetchOptions(job) })
         )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
@@ -1045,8 +1048,8 @@ export default {
           // Queued now, behind the save still in flight, one PATCH per field (an invalid one never takes a valid one
           // down with it): the shared queue keeps them in order, and a page or panel that reads this task next waits
           // for them all.
-          queueTaskSave((signal) =>
-            $fetch(url, { method: 'PATCH', body: { [field]: value }, signal, ...taskSaveFetchOptions() })
+          queueTaskSave((signal, job) =>
+            $fetch(url, { method: 'PATCH', body: { [field]: value }, signal, ...taskSaveFetchOptions(job) })
           ).catch((err) => {
             toast.error(apiErrorMessage(err, `Could not save ${key}`))
           })
@@ -1132,6 +1135,8 @@ export default {
             ...this.draft,
             description: replacePlaceholder(this.draft.description || '', placeholder, markdown),
           }
+          // Saved now, image by image: leaving before the others are done never loses this one.
+          if (markdown) this.saveDescription()
         }
       } finally {
         this.imageUploads--

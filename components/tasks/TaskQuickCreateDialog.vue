@@ -274,6 +274,8 @@ export default {
     projectChoices: { type: Array, default: () => [] },
     /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
     workspaceId: { type: String, default: '' },
+    /** Moves as soon as the page announces a workspace switch (before `workspaceId` follows). */
+    switchGeneration: { type: Number, default: 0 },
     /** The project `members`, `epics` and `labels` belong to; null means `projectId`, '' means none. */
     listsProjectId: { type: String, default: null },
   },
@@ -421,6 +423,10 @@ export default {
         this.applyLoadedDefaults(this.destination)
       }
     },
+    switchGeneration() {
+      // A switch is under way: no title request runs on for the workspace being left.
+      if (this.open) this.cancelSuggestion()
+    },
     workspaceId(value) {
       if (!this.open || value === this.openedWorkspaceId) return
       // The choices now belong to another workspace: nothing chosen for the old one is kept, and no title request
@@ -476,7 +482,8 @@ export default {
     },
   },
   beforeUnmount() {
-    this.suggestRequest++
+    this.gone = true
+    this.cancelSuggestion()
   },
   methods: {
     /** The picked project's connected repositories (an answer for a project no longer picked is dropped). */
@@ -633,8 +640,8 @@ export default {
           ...(this.destination ? { projectId: this.destination } : {}),
           ...(this.openedWorkspaceId ? { organizationId: this.openedWorkspaceId } : {}),
         },
-        timeout: SUGGEST_WAIT_MS,
-        signal: controller.signal,
+        // A signal turns ofetch's own timeout off: the wait limit is part of the signal instead.
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(SUGGEST_WAIT_MS)]),
       })
         .then((response) => {
           if (request !== this.suggestRequest) return
@@ -658,8 +665,11 @@ export default {
       // No title typed: the suggestion for exactly this description, asked now if it is not here yet. If the text
       // changes while it is written, nothing is created: the person sees the new suggestion and presses Create again.
       const asked = this.description.trim()
-      // The workspace this Create is for: a switch while it waits (title, No project) stops it.
+      // The workspace this Create is for: a switch (even only announced) or leaving the page while it waits for a
+      // title or No project stops it.
       const workspace = this.openedWorkspaceId
+      const generation = this.switchGeneration
+      const stillFor = () => !this.gone && this.openedWorkspaceId === workspace && this.switchGeneration === generation
       if (!this.title.trim() && asked && this.aiSuggestion?.for !== asked) {
         this.saving = true
         try {
@@ -667,7 +677,7 @@ export default {
         } finally {
           this.saving = false
         }
-        if (this.description.trim() !== asked || this.openedWorkspaceId !== workspace) return
+        if (this.description.trim() !== asked || !stillFor()) return
       }
       const title = this.finalTitle
       // What was typed when Create was pressed (the fields stay editable while No project is made).
@@ -687,8 +697,7 @@ export default {
             method: 'POST',
             body: { organizationId: workspace },
           })
-          if (this.openedWorkspaceId !== workspace)
-            throw new Error('The workspace changed. Choose where the task goes again.')
+          if (!stillFor()) throw new Error('The workspace changed. Choose where the task goes again.')
           destination = created.data.id
         }
         // Personal tasks have no assignees, labels or epic.

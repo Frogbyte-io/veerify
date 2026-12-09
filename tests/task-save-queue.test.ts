@@ -91,13 +91,17 @@ describe('task save queue', () => {
 
 describe('server clock', async () => {
   const { noteServerClock, serverClock, taskSaveHeaders } = await import('../lib/task-save-queue')
-  it('sends the deadline in server time once the server clock is known', () => {
+  it('sends the deadline in server time once the server clock is known, fixed for the whole job', () => {
     serverClock.offset = null
-    expect(taskSaveHeaders(1_000)).toEqual({ 'x-veerify-save-timeout': '20000' })
+    expect(taskSaveHeaders({ deadlineAt: 21_000 }, 1_000)).toEqual({ 'x-veerify-save-timeout': '20000' })
     noteServerClock({ response: { headers: new Headers({ date: new Date(Date.now() + 5_000).toUTCString() }) } })
     expect(Math.abs((serverClock.offset ?? 0) - 5_000)).toBeLessThan(1_500)
     serverClock.offset = 5_000
-    expect(taskSaveHeaders(1_000)['x-veerify-save-deadline']).toBe(String(1_000 + 5_000 + 20_000))
+    // Later in the same job (after a read, say): same deadline, less time left.
+    expect(taskSaveHeaders({ deadlineAt: 21_000 }, 11_000)).toEqual({
+      'x-veerify-save-timeout': '10000',
+      'x-veerify-save-deadline': String(21_000 + 5_000),
+    })
     serverClock.offset = null
   })
 })

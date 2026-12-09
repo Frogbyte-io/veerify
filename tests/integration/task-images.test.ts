@@ -204,6 +204,15 @@ describe('task description images (real Postgres, local storage)', () => {
     await expect(getStorageProvider().getObject(storageKey)).rejects.toBeTruthy()
   })
 
+  it('appendToDescription adds a line to the description as it is when the write runs', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Late image', description: 'Mine' })
+    const space = projectSpace(f.proj.id)
+    // Someone else edits after the page that uploads left the task.
+    await updateTask(space, t.id, f.memberId, { description: 'Edited meanwhile' })
+    await updateTask(space, t.id, f.ownerId, { appendToDescription: '![a](/api/tasks/images/abcdefgh)' } as never)
+    expect((await getTask(space, t.id))?.description).toBe('Edited meanwhile\n![a](/api/tasks/images/abcdefgh)')
+  })
+
   it('names a pasted image after its type', () => {
     expect(withTypeExtension('blob', 'image/png')).toBe('blob.png')
     expect(withTypeExtension('photo.JPG', 'image/jpeg')).toBe('photo.JPG')

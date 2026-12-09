@@ -594,8 +594,9 @@ export async function updateTask(
     removeLabelIds,
     feedbackId: _feedbackId,
     expectAssigned,
+    appendToDescription,
     ...fields
-  } = patch as typeof patch & { expectAssigned?: string }
+  } = patch as typeof patch & { expectAssigned?: string; appendToDescription?: string }
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false, labels: false }
@@ -612,6 +613,14 @@ export async function updateTask(
     }
     const existing = await lockedTaskRow(tx, space, taskId)
     if (options.expectUpdatedAt !== undefined) assertUnchangedSince(existing, options.expectUpdatedAt)
+    // A line added to the description as it is now (under the lock), never over an edit made meanwhile.
+    if (appendToDescription !== undefined) {
+      if (fields.description !== undefined) badRequest('Send description or appendToDescription, not both')
+      const base = existing.description || ''
+      fields.description = base
+        ? `${base}${base.endsWith('\n') ? '' : '\n'}${appendToDescription}`
+        : appendToDescription
+    }
     assertDatesInOrder(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,
       fields.dueDate !== undefined ? fields.dueDate : existing.dueDate

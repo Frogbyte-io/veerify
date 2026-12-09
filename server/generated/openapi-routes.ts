@@ -19404,6 +19404,11 @@ export const openapiPaths = {
                   "uniqueItems": true,
                   "description": "Unassigns these people from the current set (not with assigneeIds)"
                 },
+                "appendToDescription": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "A line added at the end of the description as it is when the write runs (not with description)"
+                },
                 "expectAssigned": {
                   "type": "string",
                   "description": "Applies only if this user is assigned now (`none`: only if nobody is); else 409 ASSIGNEES_CHANGED. For moves between assignees decided on what was shown"

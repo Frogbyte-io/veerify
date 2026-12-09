@@ -526,6 +526,7 @@
       allow-personal
       :project-choices="createChoices"
       :workspace-id="listOrganizationId"
+      :switch-generation="switchGeneration"
       :default-epic-id="createDefaultEpicId"
       :default-label-names="createDefaultLabelNames"
       :defaults-loading="createDefaultsLoading"
@@ -545,7 +546,7 @@ import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { groupTasksForView, listQueryKey, projectFilterLabel, taskListQuery, TASK_PAGE_SIZE } from '~/lib/task-page'
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
-import { isUnknownSaveOutcome, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, noteServerClock, queueTaskSave, taskSaveFetchOptions } from '~/lib/task-save-queue'
 import { todayInZone } from '~/lib/task-timeline'
 import { defaultViewState, isProjectIdFilter, PROJECT_FILTER_NONE, STATUS_FILTERS } from '~/lib/task-view-config'
 import {
@@ -1033,14 +1034,25 @@ export default {
       }
     },
 
-    async onWorkspaceChanged() {
+    /** Whether a switch event may take the page to another workspace (an event naming one of its projects does not). */
+    mayLeaveWorkspace(detail) {
+      if (detail?.organizationId) return detail.organizationId !== this.listOrganizationId
+      if (detail?.projectId) return !this.projects.some((project) => project.id === detail.projectId)
+      return true
+    },
+
+    async onWorkspaceChanged(event) {
       // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
       if (!this.started) return
       const generation = ++this.workspaceGeneration
       const stale = () => generation !== this.workspaceGeneration || this.left
-      // Announced at once, before the new context is known: answers of view saves and moves made so far are not
-      // applied to whatever this page shows next (a same-workspace event only costs them a reload below).
-      this.switchGeneration++
+      // Announced at once, before the new context is known, unless the event says it stays in this workspace (a project
+      // of it): answers of view saves, moves and Create made so far are not applied to whatever the page shows next,
+      // and view loads still in flight are dropped (reloaded below for the workspace that results).
+      if (this.mayLeaveWorkspace(event?.detail)) {
+        this.switchGeneration++
+        if (this.taskViewsLoading) this.taskViewsRequest++
+      }
       // Another active project in the same workspace changes nothing here (project is a filter on this page).
       const context = await loadActiveProject({ force: true }).catch(() => null)
       if (stale()) return
@@ -1094,7 +1106,7 @@ export default {
       this.error = null
       this.moreError = null
       try {
-        const response = await $fetch('/api/tasks/list', { query: this.listQuery(0) })
+        const response = await $fetch('/api/tasks/list', { query: this.listQuery(0), onResponse: noteServerClock })
         if (request !== this.request) return
         this.apply(response.data)
         this.refreshError = null
@@ -1383,12 +1395,12 @@ export default {
       // Queued (lib/task-save-queue.ts): drags of the same bar land in the order made, and a stuck save times out.
       let response
       try {
-        response = await queueTaskSave((signal) =>
+        response = await queueTaskSave((signal, job) =>
           $fetch(`/api/tasks/projects/${encodeURIComponent(space)}/${task.id}`, {
             method: 'PATCH',
             body: dates,
             signal,
-            ...taskSaveFetchOptions(),
+            ...taskSaveFetchOptions(job),
           })
         )
       } catch (err) {
@@ -1467,7 +1479,7 @@ export default {
       this.assigning = true
       this.taskActionsBegin()
       try {
-        const response = await queueTaskSave((signal) =>
+        const response = await queueTaskSave((signal, job) =>
           $fetch(`/api/tasks/projects/${encodeURIComponent(task.projectId)}/${encodeURIComponent(task.id)}`, {
             method: 'PATCH',
             body: {
@@ -1477,7 +1489,7 @@ export default {
               expectAssigned: from,
             },
             signal,
-            ...taskSaveFetchOptions(),
+            ...taskSaveFetchOptions(job),
           })
         )
         this.tasks = this.tasks.map((item) => (item.id === task.id ? response.data : item))

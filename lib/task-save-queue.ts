@@ -42,12 +42,15 @@ export function withSaveDeadline<T>(
   return Promise.race([running, deadline]).finally(() => clearTimeout(timer))
 }
 
+/** One queued save: the moment (client clock) its timer gives it up. */
+export type SaveJob = { deadlineAt: number }
+
 /**
  * Queues a task write behind every earlier one and runs it with a deadline. The queue moves on when it settles,
  * whether it succeeded, failed or timed out. Pass `signal` to `$fetch` so a timed-out request is cancelled.
  */
 export function queueTaskSave<T>(
-  run: (signal: AbortSignal) => Promise<T>,
+  run: (signal: AbortSignal, job: SaveJob) => Promise<T>,
   options: { timeoutMs?: number } = {}
 ): Promise<T> {
   const previous = taskSaveQueue.current
@@ -57,7 +60,13 @@ export function queueTaskSave<T>(
     try {
       // Earlier saves have their own deadline, so this wait always ends; their failure is theirs to report.
       await previous.catch(() => {})
-      return await withSaveDeadline(run, options.timeoutMs)
+      const timeoutMs = options.timeoutMs ?? TASK_SAVE_TIMEOUT_MS
+      // Fixed when the job's timer starts, and the same for every request of the job.
+      const job: SaveJob = { deadlineAt: Date.now() + timeoutMs }
+      return await withSaveDeadline(async (signal) => {
+        await ensureServerClock(signal)
+        return run(signal, job)
+      }, timeoutMs)
     } finally {
       release()
     }
@@ -82,17 +91,35 @@ export function noteServerClock({ response }: { response?: { headers?: Headers }
  * deadline in the server's clock. The server refuses the save (409 `SAVE_EXPIRED`) when it only gets the task lock
  * after either, so a save the client gave up never lands after a newer one.
  */
-export function taskSaveHeaders(now = Date.now()): Record<string, string> {
-  const headers: Record<string, string> = { 'x-veerify-save-timeout': String(TASK_SAVE_TIMEOUT_MS) }
+export function taskSaveHeaders(job?: SaveJob, now = Date.now()): Record<string, string> {
+  const deadlineAt = job?.deadlineAt ?? now + TASK_SAVE_TIMEOUT_MS
+  const headers: Record<string, string> = {
+    'x-veerify-save-timeout': String(Math.max(1_000, Math.round(deadlineAt - now))),
+  }
   if (serverClock.offset !== null) {
-    headers['x-veerify-save-deadline'] = String(Math.round(now + serverClock.offset + TASK_SAVE_TIMEOUT_MS))
+    headers['x-veerify-save-deadline'] = String(Math.round(deadlineAt + serverClock.offset))
   }
   return headers
 }
 
 /** What every queued task PATCH passes to `$fetch` besides its method, body and signal. */
-export function taskSaveFetchOptions() {
-  return { headers: taskSaveHeaders(), onResponse: noteServerClock }
+export function taskSaveFetchOptions(job?: SaveJob) {
+  return { headers: taskSaveHeaders(job), onResponse: noteServerClock }
+}
+
+/**
+ * Makes sure the server's clock is known before a queued save is sent (one small request the first time), so even the
+ * first save of a page carries its deadline in server time. If that fails, the save goes with its timeout only.
+ */
+export async function ensureServerClock(signal?: AbortSignal): Promise<void> {
+  if (serverClock.offset !== null) return
+  const fetcher = (globalThis as { $fetch?: { raw?: (url: string, init: object) => Promise<unknown> } }).$fetch
+  if (!fetcher?.raw) return
+  try {
+    await fetcher.raw('/api/auth/session', { signal, onResponse: noteServerClock })
+  } catch {
+    // The save still carries its timeout.
+  }
 }
 
 /** A save that timed out on the client: the server may or may not have applied it, so the task is read again. */

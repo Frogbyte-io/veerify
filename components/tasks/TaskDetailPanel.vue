@@ -368,8 +368,8 @@ export default {
       const url = this.taskApi
       // In the shared save queue, so a later save from the task page lands after this one.
       try {
-        const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body: { status }, signal, ...taskSaveFetchOptions() })
+        const response = await queueTaskSave((signal, job) =>
+          $fetch(url, { method: 'PATCH', body: { status }, signal, ...taskSaveFetchOptions(job) })
         )
         if (this.task?.id === task.id) this.task = response.data
         this.$emit('changed', response.data)
@@ -395,8 +395,8 @@ export default {
       if (fields.some((field) => this.busyFields[field])) return
       this.busyFields = { ...this.busyFields, ...Object.fromEntries(fields.map((field) => [field, true])) }
       try {
-        const response = await queueTaskSave((signal) =>
-          $fetch(url, { method: 'PATCH', body: patch, signal, ...taskSaveFetchOptions() })
+        const response = await queueTaskSave((signal, job) =>
+          $fetch(url, { method: 'PATCH', body: patch, signal, ...taskSaveFetchOptions(job) })
         )
         if (this.task?.id === task.id && this.taskApi === url) this.task = response.data
         this.$emit('changed', response.data)

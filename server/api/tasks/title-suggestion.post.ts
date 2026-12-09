@@ -53,6 +53,13 @@ import { validateBody } from '~/server/utils/validation'
 export const TITLE_SUGGESTIONS_PER_MINUTE = 20
 
 export default defineEventHandler(async (event) => {
+  // A client that disconnects (the dialog cancelled its request) stops the provider call too. The response's `close`
+  // is what fires when the client goes away (the request's fires once its body was read), so it is watched from here.
+  const cancelled = new AbortController()
+  const res = event?.node?.res
+  res?.on?.('close', () => {
+    if (!res.writableFinished) cancelled.abort()
+  })
   const session = await requireAuth(event)
   const body = await validateBody(event, taskTitleSuggestionSchema)
   await requireRateLimit(event, {
@@ -76,10 +83,5 @@ export default defineEventHandler(async (event) => {
   } else {
     organizationId = (await requireTasksWorkspace(event, body.organizationId)).organizationId
   }
-  // A client that disconnects (the dialog cancelled its request) stops the provider call too.
-  const cancelled = new AbortController()
-  event?.node?.req?.on?.('close', () => {
-    if (!event.node.res?.writableEnded) cancelled.abort()
-  })
   return createSuccessResponse(await suggestTaskTitle(organizationId, body.description, { signal: cancelled.signal }))
 })
