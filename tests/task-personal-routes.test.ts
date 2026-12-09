@@ -196,6 +196,8 @@ describe('transfer', () => {
     it.each([
       ['another workspace', { ...other, organizationId: 'o2' }, 400],
       ['Tasks off there', { ...other, settings: {} }, 403],
+      // Where before whether Tasks is on: a foreign project with Tasks off is still "another workspace".
+      ['another workspace with Tasks off', { ...other, organizationId: 'o2', settings: {} }, 400],
       ['its own project', null, 400],
     ])('to a project in %s is refused before the service', async (_label, target, status) => {
       state.body = { to: target ? 'p2' : 'p1' }
