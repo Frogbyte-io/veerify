@@ -20,7 +20,7 @@
             :delay-on-touch-only="true"
             :disabled="disabled || selectMode"
             ghost-class="opacity-40"
-            chosen-class="shadow-lg"
+            :chosen-class="chosenClass"
             class="min-h-[320px] space-y-3 p-3"
             :data-status="column.value"
             @start="onDragStart"
@@ -32,7 +32,6 @@
               :task="task"
               :to="taskLink(task)"
               quick-done
-              :drag-delay="dragDelay"
               :select-mode="selectMode"
               :selected="selectedIds.includes(task.id)"
               @open="openTask"
@@ -67,7 +66,7 @@
 
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
-import { BOARD_TOUCH_DRAG_DELAY_MS, TASK_DRAG_START } from '~/lib/task-gestures'
+import { BOARD_TOUCH_DRAG_DELAY_MS, TASK_CARD_CHOSEN_CLASS, TASK_DRAG_START } from '~/lib/task-gestures'
 import { TASK_STATUSES, TASK_STATUS_LABELS } from '~/lib/tasks'
 import { crossBoardColumns, crossDropIsStale, crossMoveAnchors, projectLabelAmong } from '~/lib/tasks-view'
 
@@ -94,6 +93,7 @@ export default {
       columns: crossBoardColumns([], []),
       dragging: false,
       dragDelay: BOARD_TOUCH_DRAG_DELAY_MS,
+      chosenClass: TASK_CARD_CHOSEN_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
     }
   },

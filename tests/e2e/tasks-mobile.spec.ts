@@ -432,6 +432,23 @@ test.describe('on a phone', () => {
     await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await page.waitForTimeout(300)
 
+    // A finger that drifts a few pixels before the drag delay (the board gives up its drag) and a little again after
+    // it, staying within the 8 px slop, is still a long press: the sheet opens.
+    box = await centerOf(card)
+    const point = (dx: number) => [{ x: box.x + dx, y: box.y + 10, id: 1, radiusX: 4, radiusY: 4, force: 1 }]
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(0) })
+    await page.waitForTimeout(80)
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(3) })
+    await page.waitForTimeout(220)
+    await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(5) })
+    await expect(sheet).toBeVisible()
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    expect(moves).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(sheet).toBeHidden()
+    await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0)
+    await page.waitForFunction(() => document.body.style.pointerEvents !== 'none')
+
     // A touch that moves right away scrolls the board: no sheet.
     box = await centerOf(card)
     await touch(client, { x: box.x, y: box.y + 10 }, { dx: -120, dy: 0, steps: 6 })

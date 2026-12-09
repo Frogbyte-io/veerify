@@ -9,6 +9,12 @@
  */
 export const BOARD_TOUCH_DRAG_DELAY_MS = 200
 
+/**
+ * The class a board (Sortable `chosenClass`) puts on a card it has picked up for dragging: from then on any movement
+ * drags it, so the card gives up its long press. A single class (Sortable toggles one); the card styles it.
+ */
+export const TASK_CARD_CHOSEN_CLASS = 'task-card-chosen'
+
 /** Window event a board sends when a card drag really starts (not just a held card): long presses stop. */
 export const TASK_DRAG_START = 'veerify:task-drag-start'
 

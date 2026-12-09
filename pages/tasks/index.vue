@@ -239,7 +239,7 @@
                   :delay-on-touch-only="true"
                   :disabled="Boolean(actionsTask) || selectMode"
                   ghost-class="opacity-40"
-                  chosen-class="shadow-lg"
+                  :chosen-class="chosenClass"
                   class="min-h-[420px] space-y-3 p-3"
                   :data-status="column.value"
                   @start="onDragStart"
@@ -251,7 +251,6 @@
                     :task="task"
                     :to="taskLink(task)"
                     quick-done
-                    :drag-delay="boardDragDelay"
                     :select-mode="selectMode"
                     :selected="selectedTaskIds.includes(task.id)"
                     @open="openTask"
@@ -459,7 +458,7 @@ import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { activeProjectStore } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
-import { BOARD_TOUCH_DRAG_DELAY_MS, TASK_DRAG_START } from '~/lib/task-gestures'
+import { BOARD_TOUCH_DRAG_DELAY_MS, TASK_CARD_CHOSEN_CLASS, TASK_DRAG_START } from '~/lib/task-gestures'
 import { defaultCreateDestination, readLastCreateProject, taskCreateChoices } from '~/lib/task-create-target'
 import tasksPageMixin, { ALL_PROJECTS } from '~/lib/tasks-page-mixin'
 import taskActionsMixin from '~/lib/task-actions-mixin'
@@ -517,6 +516,7 @@ export default {
       // A layout asked for while a card was being dragged; it runs once the drop is recorded.
       layoutPending: false,
       boardDragDelay: BOARD_TOUCH_DRAG_DELAY_MS,
+      chosenClass: TASK_CARD_CHOSEN_CLASS,
       // The project quick-create opens on (picked when it opens).
       createProjectId: '',
       refreshError: null,

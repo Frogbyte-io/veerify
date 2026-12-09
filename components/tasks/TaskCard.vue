@@ -1,6 +1,6 @@
 <template>
   <Card
-    class="group cursor-grab select-none [-webkit-touch-callout:none] transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+    class="group cursor-grab select-none [-webkit-touch-callout:none] [&.task-card-chosen]:shadow-lg transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
     :class="{ 'border-primary bg-primary/5': selected }"
     tabindex="0"
     :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
@@ -80,7 +80,7 @@
 </template>
 
 <script>
-import { LONG_PRESS_MS, longPressMoved, TASK_DRAG_START } from '~/lib/task-gestures'
+import { LONG_PRESS_MS, longPressMoved, TASK_CARD_CHOSEN_CLASS, TASK_DRAG_START } from '~/lib/task-gestures'
 import { describeRecurrence, parseRecurrence } from '~/lib/task-recurrence'
 
 /** A task on the board, in the feedback kanban's card style. */
@@ -95,8 +95,6 @@ export default {
     /** Select mode: a click selects (`select`) instead of opening. */
     selectMode: { type: Boolean, default: false },
     selected: { type: Boolean, default: false },
-    /** The board's touch drag delay (ms): movement after it is a drag, never a long press. 0: not on a board. */
-    dragDelay: { type: Number, default: 0 },
   },
   emits: ['open', 'toggle-done', 'select', 'actions'],
   data() {
@@ -145,8 +143,10 @@ export default {
       const point = event.touches[0]
       const dx = point.clientX - this.press.x
       const dy = point.clientY - this.press.y
-      // Past the board's drag delay any movement starts a drag (decided here, before the board's own start event).
-      const dragging = this.dragDelay > 0 && Date.now() - this.press.at >= this.dragDelay && (dx !== 0 || dy !== 0)
+      // Once the board has picked the card up (after its touch delay), any movement drags it: decided here, before
+      // the board's own deferred start event. Not picked up (moved too early, not on a board): the 8 px slop applies.
+      const chosen = Boolean(this.$el?.classList?.contains(TASK_CARD_CHOSEN_CLASS))
+      const dragging = chosen && (dx !== 0 || dy !== 0)
       if (event.touches.length !== 1 || dragging || longPressMoved(dx, dy)) this.cancelPress()
     },
     /** The touch ends on the element it started on, even after that element left the page: the press ends too. */
