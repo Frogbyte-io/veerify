@@ -557,6 +557,20 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
 
   if (sync.task.deletedAt) {
     if (issue.state === 'closed') return DONE
+    // The close is recorded as in flight first: if GitHub applies it and the answer is lost, the closed issue still
+    // reads as our own write, so restoring the task (09A Undo) reopens the issue instead of importing "closed".
+    await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ pushInFlight: taskGithubIssue.pushInFlight })
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.id, link.id))
+        .for('update')
+      await assertLeaseIn(tx, op)
+      await tx
+        .update(taskGithubIssue)
+        .set({ pushInFlight: { ...(current?.pushInFlight ?? {}), open: false } })
+        .where(eq(taskGithubIssue.id, link.id))
+    })
     const answer = await withWriteAuth(config, op, link, op.actorUserId, (ctx) =>
       patchIssue(ctx, link.repoId, link.issueNumber!, { state: 'closed', state_reason: 'not_planned' })
     )

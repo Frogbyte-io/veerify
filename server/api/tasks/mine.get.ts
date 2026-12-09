@@ -27,6 +27,9 @@
  *         name: status
  *         schema: { type: string, description: "backlog, todo, in_progress, review or done; comma separated" }
  *       - in: query
+ *         name: board
+ *         schema: { type: string, enum: ['1'], description: "Leave out Done tasks past each project's Done retention (14 days for personal tasks), as a board does" }
+ *       - in: query
  *         name: type
  *         schema: { type: string, enum: [bug, story, task] }
  *       - in: query
@@ -90,6 +93,7 @@ export default defineEventHandler(async (event) => {
       type: query.type,
       due: query.due,
       today: query.today,
+      ...(query.board === '1' ? { board: true } : {}),
     },
     limit: query.limit,
     offset: query.offset,

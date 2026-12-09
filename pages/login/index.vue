@@ -153,6 +153,7 @@
 <script>
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
+import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import { authClient } from '~/lib/auth-client'
 import { resolvePostAuthRedirectTarget, resolveSafeRedirectTarget } from '~/lib/auth-redirect'
 
@@ -182,6 +183,9 @@ export default {
       const redirect = this.$route.query.redirect
       return redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : '/signup'
     },
+  },
+  created() {
+    useHead({ title: 'Log in' })
   },
   mounted() {
     this.isHydrated = true
@@ -234,6 +238,7 @@ export default {
             // A different user may have been signed in on this tab before
             clearDashboardBootstrapCache()
             forgetReminderTimeZone()
+            forgetNavPreferences()
             await navigateTo(target)
           }
         }

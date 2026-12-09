@@ -56,6 +56,7 @@
         />
       </SidebarInset>
       <MobileMoreSheet v-if="isCompact" />
+      <MobileTabPicker v-if="isCompact" />
       <!-- ⌘K / Ctrl+K on every dashboard page; the triggers above and in the phone top bar open it too. -->
       <ClientOnly>
         <CommandPalette />
@@ -112,10 +113,7 @@ export default {
     // Installable dashboard (PWA). Only here, not in nuxt.config, so public project sites on workspace
     // subdomains and custom domains are not offered as an installable Veerify app.
     useHead({
-      link: [
-        { rel: 'manifest', href: '/manifest.webmanifest' },
-        { rel: 'apple-touch-icon', href: '/icons/apple-touch-icon.png' },
-      ],
+      link: [{ rel: 'manifest', href: '/manifest.webmanifest' }],
       meta: [
         { name: 'theme-color', content: '#2a6cff' },
         { name: 'mobile-web-app-capable', content: 'yes' },
@@ -157,6 +155,8 @@ export default {
       // A field focused while crossing 1024px must not leave the tab bar hidden afterwards.
       this.keyboardOpen = false
       if (!event.matches) mobileShell.moreOpen = false
+      // Edit modes belong to one layout (sidebar or phone shell); the other must not open in one.
+      mobileShell.navEditing = false
       this.syncShortLandscape()
     },
     handleOrientationChange() {

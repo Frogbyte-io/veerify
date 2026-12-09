@@ -79,12 +79,15 @@ export function groupTasksByLabel<T extends { labels?: { id: string; name: strin
   return groups
 }
 
-export function groupBoardColumns<T extends { status: TaskStatus; position: number }>(
+export function groupBoardColumns<T extends { status: TaskStatus; position: number; number?: number }>(
   tasks: T[]
 ): Record<TaskStatus, T[]> {
   const columns = Object.fromEntries(TASK_STATUSES.map((status) => [status, [] as T[]])) as Record<TaskStatus, T[]>
   for (const task of tasks) columns[task.status]?.push(task)
-  for (const status of TASK_STATUSES) columns[status].sort((a, b) => a.position - b.position)
+  // Equal positions (a restore into a reused slot) order by number, as the server reads the column.
+  for (const status of TASK_STATUSES) {
+    columns[status].sort((a, b) => a.position - b.position || (a.number ?? 0) - (b.number ?? 0))
+  }
   return columns
 }
 
@@ -100,6 +103,57 @@ export function moveAnchors(
   if (above) return { beforeId: above.id, afterId: null }
   const below = column[index + 1]
   return { beforeId: null, afterId: below ? below.id : null }
+}
+
+/**
+ * Board columns with moves still in flight applied: each card taken out of its column and put into the column it
+ * was dropped in, right below `beforeId` (else above `afterId`, else at the end), as the server will place it.
+ */
+export function applyPendingMoves<T extends { id: string; status: TaskStatus }>(
+  columns: Record<TaskStatus, T[]>,
+  moves: Record<string, { status: TaskStatus; beforeId: string | null; afterId: string | null }>
+): Record<TaskStatus, T[]> {
+  const ids = Object.keys(moves)
+  if (!ids.length) return columns
+  const next = Object.fromEntries(TASK_STATUSES.map((status) => [status, [...columns[status]]])) as Record<
+    TaskStatus,
+    T[]
+  >
+  for (const id of ids) {
+    const move = moves[id]!
+    let card: T | undefined
+    for (const status of TASK_STATUSES) {
+      const index = next[status].findIndex((item) => item.id === id)
+      if (index !== -1) card = next[status].splice(index, 1)[0]
+    }
+    if (!card) continue
+    const column = next[move.status]
+    const below = move.beforeId ? column.findIndex((item) => item.id === move.beforeId) : -1
+    const above = move.afterId ? column.findIndex((item) => item.id === move.afterId) : -1
+    const at = below !== -1 ? below + 1 : above !== -1 ? above : column.length
+    column.splice(at, 0, { ...card, status: move.status })
+  }
+  return next
+}
+
+/**
+ * Moves in flight after one of them got its answer. A move answered while an earlier one (in drop order) is still in
+ * flight stays in the replay, marked `settled`, so the board keeps showing the cards in the order they were dropped;
+ * settled moves leave only once nothing unsettled comes before them.
+ */
+export function settleMove<M extends { status: string; settled?: boolean }>(
+  moves: Record<string, M>,
+  id: string,
+  outcome: 'answered' | 'dropped'
+): Record<string, M> {
+  const entries = Object.entries(moves)
+  const next = entries
+    .filter(([key]) => !(key === id && outcome === 'dropped'))
+    .map(([key, move]) => [key, key === id ? { ...move, settled: true } : move] as [string, M])
+  // Drop the leading run of settled moves.
+  let start = 0
+  while (start < next.length && next[start]![1].settled) start++
+  return Object.fromEntries(next.slice(start))
 }
 
 export type TaskSortKey = 'key' | 'title' | 'type' | 'status' | 'priority' | 'updatedAt' | 'dueDate'
@@ -223,7 +277,7 @@ export function reconcileDraftField(draft: string, sent: string, saved: string):
 
 /** My tasks (`/tasks/mine`): who, where, what and how it is grouped. */
 export type MyTaskFilters = {
-  layout: 'list' | 'timeline'
+  layout: 'board' | 'list' | 'timeline'
   assignee: 'me' | 'anyone' | 'none'
   /** '' (everything), a project id or `personal` */
   project: string
@@ -248,6 +302,8 @@ export function myTaskListParams(filters: MyTaskFilters, offset: number, today?:
   if (filters.status) params.status = filters.status
   if (filters.type) params.type = filters.type
   Object.assign(params, dueParams(filters.due, today))
+  // The board leaves out Done tasks past each project's retention, like a project board.
+  if (filters.layout === 'board') params.board = '1'
   params.limit = String(MY_TASKS_PAGE)
   params.offset = String(offset)
   return params
@@ -365,4 +421,78 @@ export function resolvedTaskLocation(
   if (wanted) query.project = wanted
   else delete query.project
   return { path: `/tasks/${found.key}`, query }
+}
+
+/**
+ * Board columns across projects: every status, each ordered by project (personal tasks first, then `projects` in
+ * order, then any other project) and by position inside a project, so each project's cards stay together.
+ */
+export function crossBoardColumns<
+  T extends { status: TaskStatus; position: number; projectId: string | null; number: number },
+>(tasks: readonly T[], projects: readonly { id: string }[]): Record<TaskStatus, T[]> {
+  const rank = new Map(projects.map((project, index) => [project.id, index + 1]))
+  const order = (task: T) => (task.projectId === null ? 0 : (rank.get(task.projectId) ?? projects.length + 1))
+  const columns = Object.fromEntries(TASK_STATUSES.map((status) => [status, [] as T[]])) as Record<TaskStatus, T[]>
+  for (const task of tasks) columns[task.status]?.push(task)
+  for (const status of TASK_STATUSES) {
+    columns[status].sort((a, b) => order(a) - order(b) || a.position - b.position || a.number - b.number)
+  }
+  return columns
+}
+
+/**
+ * Neighbours for a move on the cross-project board (moved card at `index` of the target column after the drop): the
+ * nearest card above of the same space, else the nearest below. Cards of other projects are skipped, so a drop never
+ * names a task of another space and the card settles among its own project's cards.
+ */
+export function crossMoveAnchors(
+  column: readonly { id: string; projectId: string | null }[],
+  index: number
+): { beforeId: string | null; afterId: string | null } {
+  const moved = column[index]
+  if (!moved) return { beforeId: null, afterId: null }
+  const same = (task: { projectId: string | null }) => task.projectId === moved.projectId
+  for (let i = index - 1; i >= 0; i--) if (same(column[i]!)) return { beforeId: column[i]!.id, afterId: null }
+  for (let i = index + 1; i < column.length; i++)
+    if (same(column[i]!)) return { beforeId: null, afterId: column[i]!.id }
+  return { beforeId: null, afterId: null }
+}
+
+/** A short age for compact rows: `now`, `5m`, `3h`, `3d`, `2mo`, `1y`. */
+export function shortAge(iso: string | null | undefined, now: Date = new Date()): string {
+  const time = iso ? new Date(iso).getTime() : NaN
+  if (Number.isNaN(time)) return ''
+  const minutes = Math.max(0, Math.floor((now.getTime() - time) / 60000))
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d`
+  if (days < 360) return `${Math.floor(days / 30)}mo`
+  return `${Math.max(1, Math.floor(days / 365))}y`
+}
+
+type DropTask = { id: string; status: string; projectId: string | null }
+
+/**
+ * Whether a cross-project drop was made on a board that changed underneath the drag: the moved task is gone, left
+ * its source column, or moved to another space (a transfer), or a neighbour it is placed against is gone, left the
+ * target column or is in another space. Such a drop is dropped instead of undoing someone else's change.
+ */
+export function crossDropIsStale(params: {
+  dragged: DropTask
+  fromStatus: string
+  toStatus: string
+  anchors: { beforeId: string | null; afterId: string | null }
+  live: (id: string) => DropTask | undefined
+}): boolean {
+  const { dragged, fromStatus, toStatus, anchors, live } = params
+  const now = live(dragged.id)
+  if (!now || now.status !== fromStatus || now.projectId !== dragged.projectId) return true
+  return [anchors.beforeId, anchors.afterId].some((id) => {
+    if (!id) return false
+    const neighbour = live(id)
+    return !neighbour || neighbour.status !== toStatus || neighbour.projectId !== dragged.projectId
+  })
 }

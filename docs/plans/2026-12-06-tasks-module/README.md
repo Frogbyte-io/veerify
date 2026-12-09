@@ -45,6 +45,8 @@ while designing (see its "Decisions (2026-12-06)" section). Stage docs assume it
 | 07D   | GitHub sync: remove the old feedback GitHub integration and `GITHUB_CLIENT_*`                  | 07C           | [stage-07-github-sync.md](stage-07-github-sync.md)     | Planned (after migration) |
 | 08A   | Tasks labels: per-project labels, chips, picker, `labels` filter and group by label in views   | 05B           | [stage-08-labels.md](stage-08-labels.md)               | Active                    |
 | 08B   | GitHub label mapping: per-repository mapping, two-way label sync, `label` webhook              | 07B, 07C, 08A | [stage-08-labels.md](stage-08-labels.md)               | Planned                   |
+| 09A   | Quick done, Undo, bulk select and edits, `X`/`D` shortcuts, project picker in quick-create     | 06C           | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active                    |
+| 09B   | Board on My tasks / All projects, swipe, long-press menu, pull to refresh, compact phone lists | 09A           | [stage-09-quick-actions.md](stage-09-quick-actions.md) | Active                    |
 | 10    | Move a task between projects of a workspace: new key + redirect, preview of what is dropped    | 08A           | [stage-10-move-projects.md](stage-10-move-projects.md) | Active                    |
 
 **First usable product is 01B**: a team can run a board per project. **02 makes it a team tool**

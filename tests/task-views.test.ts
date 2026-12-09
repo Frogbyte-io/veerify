@@ -75,9 +75,9 @@ describe('parseViewConfig', () => {
     expect(parseViewConfig('all', { timeline: { lanes: 'epic' } }).timeline.lanes).toBe('project')
   })
 
-  it('stores the fixed grouping of All projects and the grouping of My tasks; no board off the project page', () => {
+  it('stores the fixed grouping of All projects and the grouping of My tasks; the board on every page (09B)', () => {
     expect(parseViewConfig('all', { layout: 'board', filters: { priority: 'high' } })).toEqual({
-      layout: 'list',
+      layout: 'board',
       grouping: 'project',
       filters: { assignee: '', type: '', priority: 'high', due: '' },
       properties: [],
@@ -161,9 +161,10 @@ describe('applyViewQuery', () => {
   })
 
   it('ignores keys of other scopes and the view key', () => {
-    expect(applyViewQuery('all', defaultViewState('all'), { view: 'v1', epic: 'e1', layout: 'board' })).toEqual(
+    expect(applyViewQuery('all', defaultViewState('all'), { view: 'v1', epic: 'e1', layout: 'nope' })).toEqual(
       defaultViewState('all')
     )
+    expect(applyViewQuery('mine', defaultViewState('mine'), { layout: 'board' }).layout).toBe('board')
   })
 })
 

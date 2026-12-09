@@ -84,7 +84,7 @@ const typeField: Field = { key: 'type', kind: 'filter', default: '', values: TAS
 const freeAssignee: Field = { key: 'assignee', kind: 'filter', default: '', empty: true }
 const dueField: Field = { key: 'due', kind: 'filter', default: '', values: DUE_FILTERS, empty: true }
 const scaleField: Field = { key: 'scale', kind: 'timeline', default: 'week', values: TIMELINE_SCALES }
-const crossLayout: Field = { key: 'layout', kind: 'layout', default: 'list', values: ['list', 'timeline'] }
+const crossLayout: Field = { key: 'layout', kind: 'layout', default: 'list', values: TASK_VIEW_LAYOUTS }
 const crossLanes: Field = { key: 'lanes', kind: 'timeline', default: 'project', values: ['project', 'assignee'] }
 
 const SCOPES: Record<TaskViewScope, ScopeSpec> = {

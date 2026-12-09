@@ -1,3 +1,4 @@
+import { TASK_STATUS_LABELS } from '~/lib/tasks'
 import { mentionsToPlainText } from '~/lib/task-mentions'
 import { notifyUser } from '~/server/utils/notifications'
 import { createLogger } from '~/server/utils/logger'
@@ -148,6 +149,31 @@ export async function notifyTaskFollowers(params: {
       ...safeErrorFields(error),
     })
   }
+}
+
+/**
+ * The notifications of a project task update made by a bulk change (the same sequence the PATCH route runs inline): newly added assignees, people newly
+ * mentioned in the description, and followers about status and assignee changes (minus those just told more
+ * specifically). Never throws.
+ */
+export async function notifyAfterTaskUpdate(params: {
+  task: TaskDto
+  projectId: string
+  actor: { id: string; name: string }
+  addedAssigneeIds: string[]
+  mentionedUserIds: string[]
+  changed: { status: boolean; assignees: boolean }
+}): Promise<void> {
+  const { task, projectId, actor, addedAssigneeIds, mentionedUserIds, changed } = params
+  if (addedAssigneeIds.length) await notifyTaskAssigned({ task, projectId, assigneeIds: addedAssigneeIds, actor })
+  if (mentionedUserIds.length) {
+    await notifyTaskMentioned({ task, projectId, userIds: mentionedUserIds, actor, excerpt: task.description })
+  }
+  const follow = { task, projectId, actor, exclude: [...addedAssigneeIds, ...mentionedUserIds] }
+  if (changed.status) {
+    await notifyTaskFollowers({ ...follow, event: { kind: 'status', statusLabel: TASK_STATUS_LABELS[task.status] } })
+  }
+  if (changed.assignees) await notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
 }
 
 /** Tells open boards of the space to refetch: the project's channel, or the owner's own channel for personal tasks. */

@@ -127,8 +127,8 @@ export const CREATE_ACTIONS: readonly CommandActionDefinition[] = [
     icon: 'lucide:square-check-big',
     keywords: ['issue', 'bug', 'story', 'todo'],
     requiresOrg: true,
+    // In All projects too: quick-create then asks which project.
     module: 'tasksEnabled',
-    hideInAllProjects: true,
     run: { kind: 'handler', handler: 'tasks.new', fallback: '/tasks?new=1' },
   },
   {

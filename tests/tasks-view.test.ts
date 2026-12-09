@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyPendingMoves,
+  settleMove,
   groupTasksByLabel,
   groupBoardColumns,
   isQuickCreateKey,
@@ -12,6 +14,7 @@ import {
   parseTaskFilters,
   sortTasks,
   taskListParams,
+  shortAge,
 } from '~/lib/tasks-view'
 import { defaultViewState, viewQuery } from '~/lib/task-views'
 
@@ -420,6 +423,65 @@ describe('rereadTaskPages', () => {
   })
 })
 
+describe('applyPendingMoves', () => {
+  const card = (id: string, status: 'todo' | 'review', position: number) => ({ id, status, position })
+  const columns = () =>
+    groupBoardColumns([card('a', 'todo', 1), card('b', 'todo', 2), card('x', 'review', 1), card('y', 'review', 2)])
+
+  it('puts a card in flight where it was dropped, not by its old position', () => {
+    const next = applyPendingMoves(columns(), { a: { status: 'review', beforeId: 'x', afterId: null } })
+    expect(next.todo.map((item) => item.id)).toEqual(['b'])
+    expect(next.review.map((item) => item.id)).toEqual(['x', 'a', 'y'])
+    expect(next.review[1]!.status).toBe('review')
+    expect(
+      applyPendingMoves(columns(), { a: { status: 'review', beforeId: null, afterId: 'x' } }).review.map((i) => i.id)
+    ).toEqual(['a', 'x', 'y'])
+    expect(
+      applyPendingMoves(columns(), { a: { status: 'review', beforeId: null, afterId: null } }).review.map((i) => i.id)
+    ).toEqual(['x', 'y', 'a'])
+  })
+
+  it('replays moves in drop order over the saved columns, so a neighbour that moves later is still found', () => {
+    // Todo: A, C, D, B. B is dropped right after A, then A is dragged to Review; both still in flight.
+    const base = groupBoardColumns([
+      { id: 'a', status: 'todo' as const, position: 1 },
+      { id: 'c', status: 'todo' as const, position: 2 },
+      { id: 'd', status: 'todo' as const, position: 3 },
+      { id: 'b', status: 'todo' as const, position: 4 },
+    ])
+    const next = applyPendingMoves(base, {
+      b: { status: 'todo', beforeId: 'a', afterId: null },
+      a: { status: 'review', beforeId: null, afterId: null },
+    })
+    expect(next.todo.map((item) => item.id)).toEqual(['b', 'c', 'd'])
+    expect(next.review.map((item) => item.id)).toEqual(['a'])
+  })
+
+  it('leaves the columns alone without moves, and ignores a card no longer listed', () => {
+    const base = columns()
+    expect(applyPendingMoves(base, {})).toBe(base)
+    expect(applyPendingMoves(base, { gone: { status: 'todo', beforeId: null, afterId: null } }).todo).toHaveLength(2)
+  })
+})
+
+describe('shortAge', () => {
+  const now = new Date('2026-12-08T12:00:00Z')
+  it('shortens an age like a mobile issue list', () => {
+    const ago = (ms: number) => new Date(now.getTime() - ms).toISOString()
+    expect(shortAge(ago(20_000), now)).toBe('now')
+    expect(shortAge(ago(5 * 60_000), now)).toBe('5m')
+    expect(shortAge(ago(3 * 3600_000), now)).toBe('3h')
+    expect(shortAge(ago(3 * 86400_000), now)).toBe('3d')
+    expect(shortAge(ago(65 * 86400_000), now)).toBe('2mo')
+    expect(shortAge(ago(400 * 86400_000), now)).toBe('1y')
+    // 360-364 days: a year, never "0y".
+    expect(shortAge(ago(362 * 86400_000), now)).toBe('1y')
+    expect(shortAge(ago(359 * 86400_000), now)).toBe('11mo')
+    expect(shortAge(null, now)).toBe('')
+    expect(shortAge(ago(-60_000), now)).toBe('now')
+  })
+})
+
 describe('groupTasksByLabel', () => {
   const bug = { id: 'l1', name: 'bug', color: '#ef4444' }
   const api = { id: 'l2', name: 'API', color: '#3b82f6' }
@@ -438,5 +500,38 @@ describe('groupTasksByLabel', () => {
   it('has no No label group when every task has a label, and nothing for no tasks', () => {
     expect(groupTasksByLabel([{ id: 't1', labels: [bug] }]).map((g) => g.id)).toEqual(['l1'])
     expect(groupTasksByLabel([])).toEqual([])
+  })
+})
+
+describe('settleMove', () => {
+  const move = (
+    beforeId: string | null
+  ): { status: 'todo'; beforeId: string | null; afterId: null; settled?: boolean } => ({
+    status: 'todo',
+    beforeId,
+    afterId: null,
+  })
+
+  it('keeps an answered move in the replay while an earlier one is still in flight', () => {
+    // A was dropped below X, then B between X and A; B answers first.
+    const moves = { a: move('x'), b: move('x') }
+    const afterB = settleMove(moves, 'b', 'answered')
+    expect(Object.keys(afterB)).toEqual(['a', 'b'])
+    expect(afterB.b!.settled).toBe(true)
+    // Replayed in drop order the board still shows X, B, A.
+    const base = groupBoardColumns([
+      { id: 'x', status: 'todo' as const, position: 1 },
+      { id: 'a', status: 'todo' as const, position: 9 },
+      { id: 'b', status: 'todo' as const, position: 8 },
+    ])
+    expect(applyPendingMoves(base, afterB).todo.map((item) => item.id)).toEqual(['x', 'b', 'a'])
+    // Once A answers, both leave the replay.
+    expect(settleMove(afterB, 'a', 'answered')).toEqual({})
+  })
+
+  it('a refused move leaves at once; settled ones behind it go once nothing unsettled comes first', () => {
+    const moves = { a: move('x'), b: { ...move('x'), settled: true }, c: move(null) }
+    expect(Object.keys(settleMove(moves, 'a', 'dropped'))).toEqual(['c'])
+    expect(Object.keys(settleMove(moves, 'c', 'dropped'))).toEqual(['a', 'b'])
   })
 })

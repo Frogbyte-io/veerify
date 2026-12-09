@@ -79,6 +79,7 @@
 import { authClient } from '~/lib/auth-client'
 import { forgetPushDevice } from '~/lib/push-client'
 import { forgetReminderTimeZone } from '~/lib/task-time-zone'
+import { forgetNavPreferences } from '~/lib/nav-preferences-client'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { toast } from 'vue-sonner'
 
@@ -113,6 +114,9 @@ export default {
     signupLink() {
       return `/signup?redirect=${encodeURIComponent(this.redirectPath)}`
     },
+  },
+  created() {
+    useHead({ title: 'Accept invitation' })
   },
   async mounted() {
     this.invitationId = typeof this.$route.query.id === 'string' ? this.$route.query.id : ''
@@ -210,6 +214,7 @@ export default {
         await forgetPushDevice()
         await authClient.signOut()
         forgetReminderTimeZone()
+        forgetNavPreferences()
         await navigateTo(this.loginLink)
       } catch {
         this.isSwitching = false

@@ -9,3 +9,12 @@
     </section>
   </PageContainer>
 </template>
+
+<script>
+export default {
+  name: 'ReportsPage',
+  created() {
+    useHead({ title: 'Analytics' })
+  },
+}
+</script>

@@ -8,6 +8,7 @@ import {
   type SidebarNavItem,
   type SidebarVisibilityContext,
 } from '~/lib/sidebar-nav'
+import { MAX_MOBILE_TABS } from '~/lib/nav-preferences'
 
 /**
  * Compact shell for phones and tablets (below `lg`, 1024px): one top bar and a bottom tab bar instead of
@@ -34,7 +35,7 @@ export const SHORT_LANDSCAPE_MEDIA_QUERY = '(orientation: landscape) and (max-he
 /** Screens with an on-screen keyboard, where the tab bar steps aside while typing. */
 export const TOUCH_MEDIA_QUERY = '(pointer: coarse)'
 
-/** Tool tabs before the More tab, in priority order. Roadmap falls back to Changelog. */
+/** Default tool tabs before the More tab, in priority order. Roadmap falls back to Changelog. */
 const TAB_CANDIDATES: readonly (readonly string[])[] = [
   ['/dashboard'],
   ['/feedback'],
@@ -70,6 +71,12 @@ interface MobileShellStore {
   isShortLandscape: boolean
   header: MobileHeaderState
   moreOpen: boolean
+  /** Editing which entries the menu shows (More sheet, desktop sidebar); see lib/nav-preferences.ts. */
+  navEditing: boolean
+  /** Holding a tab puts the bar in edit mode: delete badges, an Add tile, drag to reorder. */
+  tabsEditing: boolean
+  /** The Add tile's page list (MobileTabPicker). */
+  tabPickerOpen: boolean
 }
 
 function emptyHeader(): MobileHeaderState {
@@ -81,6 +88,9 @@ export const mobileShell = reactive<MobileShellStore>({
   isShortLandscape: false,
   header: emptyHeader(),
   moreOpen: false,
+  navEditing: false,
+  tabsEditing: false,
+  tabPickerOpen: false,
 })
 
 // Kept outside the reactive store, which would wrap it in a proxy and break the identity check.
@@ -121,13 +131,29 @@ function visibleItems(groups: readonly SidebarNavGroup[]): SidebarNavItem[] {
   return groups.flatMap((group) => group.items)
 }
 
-/** Up to four tool tabs from what the sidebar would show; the rest lives under More. */
-export function pickMobileTabs(groups: readonly SidebarNavGroup[]): MobileTab[] {
-  const items = visibleItems(groups)
+function toTab(item: SidebarNavItem): MobileTab {
+  return { title: TAB_LABELS[item.url] || item.title, url: item.url, icon: item.icon }
+}
+
+/**
+ * The default tool tabs (up to four) from what the sidebar would show; the rest lives under More. `chosen` is the
+ * user's own list (`NavPreferences.mobileTabs`): entries that are not available here (tool off, hidden)
+ * are skipped, and when none of them is, the automatic choice applies.
+ */
+export function pickMobileTabs(groups: readonly SidebarNavGroup[], chosen?: readonly string[] | null): MobileTab[] {
+  const items = visibleItems(groups).filter((item) => !item.url.includes('?'))
+  if (chosen?.length) {
+    const picked = chosen
+      .map((url) => items.find((entry) => entry.url === url))
+      .filter((item): item is SidebarNavItem => Boolean(item))
+      .slice(0, MAX_MOBILE_TABS)
+      .map(toTab)
+    if (picked.length) return picked
+  }
   const tabs: MobileTab[] = []
   for (const candidates of TAB_CANDIDATES) {
     const item = candidates.map((url) => items.find((entry) => entry.url === url)).find(Boolean)
-    if (item) tabs.push({ title: TAB_LABELS[item.url] || item.title, url: item.url, icon: item.icon })
+    if (item) tabs.push(toTab(item))
   }
   return tabs
 }
