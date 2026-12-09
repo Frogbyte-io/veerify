@@ -259,7 +259,7 @@ Plan: `docs/plans/2026-12-06-tasks-module/stage-11-one-page.md`. One `/tasks` pa
 project is a filter (`lib/task-view-config.ts`).
 
 - **No project**: one hidden project per workspace (`project.kind = 'workspace'`, `server/services/tasks/workspace-project.ts`),
-  created on first use, open to every member, key `TEAM`. Any query that lists a workspace's projects adds
+  created on first use, open to every member, key `TEAM` when free (else the next free key; use the returned key). Any query that lists a workspace's projects adds
   `standardProjectsOnly` (`server/utils/project-access.ts`); `listAccessibleProjects(..., { includeWorkspace: true })`
   is for Tasks only. It can never be the active project, be reached by slug or be connected to GitHub. Lookups by id
   stay unchanged.
@@ -601,7 +601,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `POST /api/tasks/projects/[projectId]/[taskRef]/restore`                                     | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
 | `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can open the project (in any of the caller's workspaces)                                                                                                                     |
 | `GET /api/tasks/list`, `GET /api/tasks/counts`                                               | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
-| `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves; `target: workspace` (the default for everyone) owners/admins only                                                                                 |
+| `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves (`target: me`, the default); the workspace default (`target: workspace`) is owners/admins only                                                     |
 | `GET`/`POST /api/tasks/workspace-project`                                                    | Required | Any workspace member: the workspace's No project (POST creates it on first use)                                                                                                                                        |
 | `POST /api/orgs/[slug]/invitations` (+ `DELETE /[invitationId]`)                             | Required | Owners/admins invite and revoke, keys too; only owners invite or revoke an `owner`                                                                                                                                     |
 | `POST /api/invitations/[id]/accept`                                                          | Required | Browser session only; the invited address, in no workspace, with a free seat (Better-Auth's accept is refused)                                                                                                         |
