@@ -3,6 +3,7 @@
 Veerify exposes a Model Context Protocol endpoint at `/mcp`. Claude Code (or any MCP client) connects with a personal
 API key and acts as that user, with exactly that user's permissions. This is Phase 1 (foundation): a small set of
 universal tools that reach every dashboard API route. Purpose-built tools for feedback, roadmap and more are coming later.
+Apps that sign in with OAuth instead of a key (ChatGPT dots) get a smaller, scoped tool set: see section 8.
 
 ## 1. Create a key
 
@@ -407,3 +408,92 @@ Security notes:
 
 Every non-exempt route must carry an `@openapi` block; `yarn openapi:check` (run in CI) enforces this, and
 `search_api` is built from it. Run `yarn openapi:generate` to rebuild the spec.
+
+## 8. ChatGPT / dots (OAuth connection)
+
+Apps that cannot hold a personal API key, such as a ChatGPT dot (OpenAI's always-on agent) or a ChatGPT workspace
+app, connect to the same `/mcp` URL with OAuth instead. Nobody pastes a key into chat. Plan and decisions:
+`docs/plans/2026-12-09-dot-connection.md`.
+
+**Whether a dot can use a custom MCP server is not confirmed.** OpenAI documents custom MCP apps for ChatGPT
+Business, Enterprise and Edu workspaces (https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+Try it in your dot with the checklist below; if it is not offered, use the email fallback.
+
+### How it works
+
+- The app discovers OAuth from `/mcp`'s 401 (`WWW-Authenticate: ... resource_metadata=".../.well-known/oauth-protected-resource/mcp"`)
+  and `/.well-known/oauth-authorization-server`. Clients are public (PKCE S256): a Client ID Metadata Document URL
+  (what ChatGPT uses) or a client registered at `POST /oauth/register`. Responses carry `iss` (RFC 9207), so ChatGPT
+  uses its stable redirect URI.
+- You sign in to Veerify and see a consent screen: tick the permissions (`feedback:read`, `tasks:read`,
+  `tasks:write`, `agents:handoff`, each separately) and the projects (plus "My personal tasks").
+- Access tokens (`vfy_oat_`) last 1 hour; refresh tokens rotate, and reusing an old one disconnects the app. Tokens
+  are stored as hashes only. They work only on `/mcp`, never on `/api/`.
+- Settings → Connected apps lists each app with its permissions and projects. Disconnect stops it at once. Connecting
+  the same app again replaces the earlier connection.
+- Every tool checks the permission, that the project is one you picked, and then that you can still open the project
+  with the tool on. Losing access in Veerify cuts the app off too.
+- `OAUTH_REDIRECT_HOSTS` (optional) limits which redirect hosts apps may register, e.g. `chatgpt.com,claude.ai`.
+
+### Tools on an OAuth connection
+
+No `call_api`, no imports, no mail, no Inbox. Tools you did not allow are not offered.
+
+| Tool                   | Needs                          | Does                                                                                             |
+| ---------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `list_projects`        | any                            | The projects you picked that you can still open, and which tools are on                          |
+| `list_recent_feedback` | `feedback:read`                | Newest feedback of one project, with links. Inbox-derived items show as "Support request"        |
+| `get_feedback`         | `feedback:read`                | One item with its latest comments. No author emails                                              |
+| `list_my_tasks`        | `tasks:read`                   | Assigned to you + personal; `due` overdue / today / next7 (due soon), `search`                   |
+| `get_task`             | `tasks:read`                   | One task by key with comments and your reminders                                                 |
+| `create_task`          | `tasks:write`                  | In a project or `personal`, optionally assigned to you                                           |
+| `update_task`          | `tasks:write`                  | Status (done completes it), priority, due date, title                                            |
+| `add_task_comment`     | `tasks:write`                  | Comment as you; followers are notified                                                           |
+| `set_task_reminder`    | `tasks:write`                  | Veerify reminds you at that time                                                                 |
+| `suggest_agent_tasks`  | `tasks:read`                   | Open tasks labelled `agent`/`ai`/`dot`/`bot`/`automation`, or research/writing tasks, with a why |
+| `hand_off_to_agent`    | `agents:handoff`, `tasks:read` | Sends a project task to the workspace's agent webhook                                            |
+
+Reminders: a dot is always on, so it can check `list_my_tasks` with `due: "today"` or `"next7"` on its own schedule;
+`set_task_reminder` uses Veerify's own reminders (notification and email per your settings).
+
+### Agent handoff webhook
+
+Workspace owners and admins set it in Workspace settings → Agents (or `PUT /api/orgs/{slug}/agent-webhook`). It is
+generic: any URL that starts an agent, such as a T3 Code webhook-triggered task. Each handoff is a `POST` with JSON
+`{ type: "task.handoff", id, task: { key, title, description, status, priority, dueDate, url, project }, note,
+requestedBy, prompt, reportBack }` and these headers:
+
+| Header                | Value                                                         |
+| --------------------- | ------------------------------------------------------------- |
+| `X-Veerify-Event`     | `task.handoff` (or `ping` for Send test)                      |
+| `X-Veerify-Delivery`  | Unique id of the delivery                                     |
+| `X-Veerify-Timestamp` | Unix seconds                                                  |
+| `X-Veerify-Signature` | `sha256=` + hex HMAC-SHA256(secret, `<timestamp>.<raw body>`) |
+
+Check the signature and reject timestamps older than 5 minutes. `prompt` is a ready-made instruction for agents that
+take plain text. The agent reports back by commenting (`reportBack.url`) with its **own** personal API key; Veerify
+never sends a credential. The task's activity shows "handed the task to an agent". One handoff per task per 5
+minutes, 30 per person per hour. Private addresses are refused unless `AGENT_WEBHOOK_ALLOW_PRIVATE=true`.
+
+### Fallback without MCP: email
+
+A dot has its own `@dotmail.com` address. It can email the project's Veerify Inbox address, which turns mail into a
+conversation (and, with the Inbox's rules, a task). This path only creates work: it cannot read feedback, list or
+update tasks, or see replies other than the Inbox's normal email replies. Nothing is made public and no Inbox content
+is sent out.
+
+### Manual test in your own dot
+
+1. In ChatGPT, open your dot (or Settings → Apps → Create / Add custom MCP server). Note whether custom MCP servers
+   are offered at all for dots, and on which plan. If not, record that in issue #172 and try the email fallback.
+2. Add `https://<your-veerify-host>/mcp` with OAuth authentication. ChatGPT should open Veerify's consent screen.
+3. Sign in, allow `Read feedback` and `Read tasks` only, pick one test project. Back in ChatGPT, ask: "Summarize
+   recent feedback in <project> with links". Check the links open the items in Veerify.
+4. Ask for feedback from a project you did not pick: it must say the project is not available.
+5. Ask it to create a task: it must fail (no `tasks:write`) and offer to reconnect.
+6. Reconnect with all permissions. Ask: "What is due soon?", "Create a task 'Research pricing pages' in <project>",
+   "Mark <key> done", "Comment on <key>: done", "Remind me about <key> tomorrow at 9". Check each in Veerify.
+7. Label a task `agent`, ask "Which tasks could you do yourself?", then (with a webhook set in Workspace settings →
+   Agents, e.g. a T3 Code webhook URL) "Hand <key> to the agent". Check the webhook received it and the task's
+   activity shows the handoff.
+8. In Veerify, Settings → Connected apps → Disconnect. The next request from the dot must fail and ask to reconnect.
