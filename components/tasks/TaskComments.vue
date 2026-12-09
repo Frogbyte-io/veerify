@@ -78,26 +78,31 @@
       <TaskMentionText v-else :text="comment.body" :members="members" />
     </article>
 
-    <form class="space-y-2" @submit.prevent="submit">
-      <TaskMentionTextarea
-        v-model="draft"
-        :members="members"
-        :disabled="posting"
-        :mention-note="mentionNote"
-        :placeholder="personalOwnerId ? 'Write a note.' : 'Write a comment. Type @ to mention someone.'"
-        testid="task-comment-input"
-      />
-      <div class="flex items-center justify-between gap-3">
-        <span v-if="personalOwnerId" />
-        <label v-else class="flex items-center gap-2 text-xs text-muted-foreground">
-          <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
-          Internal (never leaves Veerify)
-        </label>
-        <Button type="submit" size="sm" :disabled="posting || !draft.trim()" data-testid="task-comment-submit">
-          Comment
-        </Button>
-      </div>
-    </form>
+    <!-- `composerTo` pins the composer elsewhere (the detail panel's footer), outside the scrolling comments. -->
+    <Teleport defer :to="composerTo || 'body'" :disabled="!composerTo">
+      <form class="space-y-2" data-testid="task-comment-form" @submit.prevent="submit">
+        <TaskMentionTextarea
+          v-model="draft"
+          :members="members"
+          :disabled="posting"
+          :mention-note="mentionNote"
+          :placeholder="personalOwnerId ? 'Write a note.' : 'Write a comment. Type @ to mention someone.'"
+          :picker-above="Boolean(composerTo)"
+          :textarea-class="composerTo ? 'min-h-[2.5rem] max-h-40' : ''"
+          testid="task-comment-input"
+        />
+        <div class="flex items-center justify-between gap-3">
+          <span v-if="personalOwnerId" />
+          <label v-else class="flex items-center gap-2 text-xs text-muted-foreground">
+            <Switch v-model="internal" :disabled="posting" data-testid="task-comment-internal" />
+            Internal (never leaves Veerify)
+          </label>
+          <Button type="submit" size="sm" :disabled="posting || !draft.trim()" data-testid="task-comment-submit">
+            Comment
+          </Button>
+        </div>
+      </form>
+    </Teleport>
   </section>
 </template>
 
@@ -119,6 +124,8 @@ export default {
     githubIssue: { type: String, default: '' },
     /** The issue's repository syncs GitHub → Veerify only (07C): nothing is deleted there. */
     githubOneWay: { type: Boolean, default: false },
+    /** A selector to render the new-comment form into (pinned below the thread), or empty to keep it below. */
+    composerTo: { type: String, default: '' },
   },
   data() {
     return {

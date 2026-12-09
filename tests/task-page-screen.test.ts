@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PHONE_QUERY, watchPhoneScreen } from '../lib/task-page-screen'
+import { PHONE_QUERY, watchPhoneScreen, watchVisualViewport } from '../lib/task-page-screen'
 
 function fakeMatchMedia(initial: boolean) {
   const listeners = new Set<(event: { matches: boolean }) => void>()
@@ -40,5 +40,28 @@ describe('watchPhoneScreen', () => {
     const seen: boolean[] = []
     watchPhoneScreen((phone) => seen.push(phone))()
     expect(seen).toEqual([false])
+  })
+})
+
+describe('watchVisualViewport', () => {
+  it('reports the visible height and the keyboard inset until stopped', () => {
+    const listeners = new Map<string, () => void>()
+    const viewport = {
+      height: 800,
+      offsetTop: 0,
+      addEventListener: (name: string, listener: () => void) => listeners.set(name, listener),
+      removeEventListener: (name: string) => listeners.delete(name),
+    }
+    vi.stubGlobal('window', { innerHeight: 800, visualViewport: viewport })
+    const seen: unknown[] = []
+    const stop = watchVisualViewport((value) => seen.push(value))
+    viewport.height = 500
+    listeners.get('resize')!()
+    stop()
+    expect(listeners.size).toBe(0)
+    expect(seen).toEqual([
+      { height: 800, offsetTop: 0, inset: 0 },
+      { height: 500, offsetTop: 0, inset: 300 },
+    ])
   })
 })

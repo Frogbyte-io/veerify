@@ -22,3 +22,28 @@ export function watchPhoneScreen(onChange: (phone: boolean) => void): () => void
   query.addEventListener('change', listener)
   return () => query.removeEventListener('change', listener)
 }
+
+export type VisibleViewport = { height: number; offsetTop: number; inset: number }
+
+/**
+ * Calls `onChange` with the visible viewport (`window.visualViewport`) and how much of the window it leaves out at the
+ * bottom (`inset`: the on-screen keyboard on phones), now and on every resize or scroll of it. Returns the function
+ * that stops watching. Without `visualViewport` it reports nothing.
+ */
+export function watchVisualViewport(onChange: (viewport: VisibleViewport) => void): () => void {
+  if (typeof window === 'undefined' || !window.visualViewport) return () => {}
+  const viewport = window.visualViewport
+  const report = () =>
+    onChange({
+      height: viewport.height,
+      offsetTop: viewport.offsetTop,
+      inset: Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop),
+    })
+  report()
+  viewport.addEventListener('resize', report)
+  viewport.addEventListener('scroll', report)
+  return () => {
+    viewport.removeEventListener('resize', report)
+    viewport.removeEventListener('scroll', report)
+  }
+}

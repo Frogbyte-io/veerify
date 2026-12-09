@@ -3,6 +3,7 @@
     <SheetContent
       side="right"
       class="flex h-full w-full flex-col gap-0 p-0 sm:max-w-xl [&>button.absolute]:hidden"
+      :style="keyboardStyle"
       data-testid="task-detail-panel"
     >
       <header class="flex items-center gap-2 border-b px-3 py-2">
@@ -70,34 +71,16 @@
             <SheetDescription class="sr-only">Task details</SheetDescription>
           </SheetHeader>
 
-          <dl class="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-2 text-sm">
-            <dt class="text-muted-foreground">Status</dt>
-            <dd data-testid="task-detail-status">{{ statusLabel }}</dd>
-            <dt class="text-muted-foreground">Assignees</dt>
-            <dd>
-              <span v-if="!task.assignees?.length" class="text-muted-foreground">Nobody</span>
-              <span v-else class="flex flex-wrap items-center gap-2">
-                <TaskAssignees :assignees="task.assignees" />
-                <span class="truncate">{{ task.assignees.map((person) => person.name).join(', ') }}</span>
-              </span>
-            </dd>
-            <dt class="text-muted-foreground">Priority</dt>
-            <dd>{{ priorityLabel }}</dd>
-            <template v-if="task.dueDate">
-              <dt class="text-muted-foreground">Due</dt>
-              <dd><TaskDueDate :date="task.dueDate" :status="task.status" /></dd>
-            </template>
-            <template v-if="task.labels?.length">
-              <dt class="text-muted-foreground">Labels</dt>
-              <dd class="flex flex-wrap gap-1">
-                <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
-              </dd>
-            </template>
-            <template v-if="task.github">
-              <dt class="text-muted-foreground">GitHub</dt>
-              <dd><TaskGithubBadges :github="task.github" /></dd>
-            </template>
-          </dl>
+          <TaskDetailFields
+            :task="task"
+            :personal="isPersonal"
+            :members="members"
+            :labels="labels"
+            :epics="epics"
+            :api="spaceApi"
+            @save="saveFields"
+            @label-created="onLabelCreated"
+          />
 
           <section class="space-y-1">
             <h2 class="text-sm font-semibold">Description</h2>
@@ -117,9 +100,18 @@
             :members="isPersonal ? [] : members"
             :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
             :github-issue="githubRef"
+            :github-one-way="Boolean(task.github && task.github.oneWay)"
+            composer-to="#task-detail-composer"
           />
         </div>
       </div>
+      <!-- The comment composer, pinned below the scrolling task (TaskComments renders its form here). -->
+      <footer
+        v-if="task && !loading && !error"
+        id="task-detail-composer"
+        class="shrink-0 border-t bg-background px-4 py-3"
+        data-testid="task-detail-composer"
+      />
     </SheetContent>
   </Sheet>
 </template>
@@ -128,11 +120,13 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
-import { PERSONAL_SPACE, TASK_PRIORITY_LABELS, TASK_STATUS_LABELS } from '~/lib/tasks'
+import { watchVisualViewport } from '~/lib/task-page-screen'
+import { PERSONAL_SPACE } from '~/lib/tasks'
 
 /**
  * A task opened from the Tasks page (Stage 11C): a panel on the right on desktop, full screen on a phone. Shows the
- * task with Mark done / Reopen and its comments (an Internal comment stays in Veerify, never on GitHub). The ⋯ menu
+ * task with Mark done / Reopen, its fields as editable chips (`TaskDetailFields`) and its comments, with the comment
+ * composer pinned to the bottom (above the on-screen keyboard on phones) (an Internal comment stays in Veerify, never on GitHub). The ⋯ menu
  * opens the full page and the linked GitHub issue. `taskKey` names it (`?task=` in the URL); `hint` is the row it
  * was opened from, when the list has it (its project tells where to read it).
  */
@@ -156,6 +150,12 @@ export default {
       error: '',
       saving: false,
       request: 0,
+      labels: [],
+      epics: [],
+      /** Field saves in flight (each queued, applied in order). */
+      fieldSaves: 0,
+      /** The visible viewport on phones (the on-screen keyboard shrinks it), so the composer stays above it. */
+      viewport: null,
     }
   },
   computed: {
@@ -165,14 +165,16 @@ export default {
     isDone() {
       return this.task?.status === 'done'
     },
+    spaceApi() {
+      return this.space ? `/api/tasks/projects/${encodeURIComponent(this.space)}` : ''
+    },
+    keyboardStyle() {
+      // Only while the keyboard (or browser chrome) leaves less than the full window.
+      if (!this.viewport || this.viewport.inset < 1) return undefined
+      return { top: `${this.viewport.offsetTop}px`, height: `${this.viewport.height}px` }
+    },
     taskApi() {
       return this.task ? `/api/tasks/projects/${encodeURIComponent(this.space)}/${this.task.id}` : ''
-    },
-    statusLabel() {
-      return TASK_STATUS_LABELS[this.task?.status] || this.task?.status || ''
-    },
-    priorityLabel() {
-      return TASK_PRIORITY_LABELS[this.task?.priority] || 'None'
     },
     projectName() {
       if (!this.space) return ''
@@ -216,6 +218,12 @@ export default {
       immediate: true,
     },
   },
+  mounted() {
+    this.stopViewport = watchVisualViewport((viewport) => (this.viewport = viewport))
+  },
+  beforeUnmount() {
+    this.stopViewport?.()
+  },
   methods: {
     /** Reads the task (its space from the row it was opened from, else from its key) and who can be mentioned. */
     async load() {
@@ -248,14 +256,21 @@ export default {
         // A save still queued from the task page reaches the server first.
         await taskSaveQueue.current
         if (!current()) return
-        const [response, people] = await Promise.all([
+        const project = space !== PERSONAL_SPACE
+        // People, labels and epics feed the editable fields; the task shows without them.
+        const optional = (path) => (project ? $fetch(`${base}/${path}`).catch(() => null) : Promise.resolve(null))
+        const [response, people, labels, epics] = await Promise.all([
           $fetch(`${base}/${encodeURIComponent(id || key)}`),
-          space === PERSONAL_SPACE ? Promise.resolve(null) : $fetch(`${base}/assignees`).catch(() => null),
+          optional('assignees'),
+          optional('labels'),
+          optional('epics'),
         ])
         if (!current()) return
         this.space = space
         this.task = response.data
         this.members = people?.data || []
+        this.labels = labels?.data || []
+        this.epics = (epics?.data || []).filter((epic) => epic.status !== 'closed' || epic.id === response.data.epicId)
       } catch (err) {
         if (current()) this.error = apiErrorMessage(err, 'Could not open the task')
       } finally {
@@ -279,6 +294,28 @@ export default {
       } finally {
         this.saving = false
       }
+    },
+    /**
+     * Saves a field change from the editable chips: queued with the task page's saves (one PATCH at a time, with a
+     * deadline), the answer shown when it is still the same task. Assignees and labels go as deltas.
+     */
+    async saveFields(patch) {
+      if (!this.task) return
+      const task = this.task
+      const url = this.taskApi
+      this.fieldSaves++
+      try {
+        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: patch, signal }))
+        if (this.task?.id === task.id && this.taskApi === url) this.task = response.data
+        this.$emit('changed', response.data)
+      } catch (err) {
+        if (this.task?.id === task.id) toast.error(apiErrorMessage(err, 'Could not save the task'))
+      } finally {
+        this.fieldSaves--
+      }
+    },
+    onLabelCreated(label) {
+      if (label && !this.labels.some((item) => item.id === label.id)) this.labels = [...this.labels, label]
     },
     async copyLink() {
       try {
