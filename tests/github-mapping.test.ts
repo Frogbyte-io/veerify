@@ -151,6 +151,14 @@ describe('mentions', () => {
   it('leaves tilde fences in block quotes alone', () => {
     const text = '> ~~~text\n> @mara-gh\n> ~~~\nafter @mara-gh'
     expect(fromGithubMarkdown(text, userOf)).toBe('> ~~~text\n> @mara-gh\n> ~~~\nafter @[Mara](user:user-mara)')
+    // An unclosed quoted fence ends with its quote.
+    expect(fromGithubMarkdown('> ~~~\n> @mara-gh\n\nPing @mara-gh', userOf)).toBe(
+      '> ~~~\n> @mara-gh\n\nPing @[Mara](user:user-mara)'
+    )
+    // A quoted fence line doesn't close an unquoted fence.
+    expect(fromGithubMarkdown('~~~\n> ~~~\n@mara-gh\n~~~\nPing @mara-gh', userOf)).toBe(
+      '~~~\n> ~~~\n@mara-gh\n~~~\nPing @[Mara](user:user-mara)'
+    )
   })
 
   it('round trips: a member mention comes back as the same text, a plain name compares equal', () => {

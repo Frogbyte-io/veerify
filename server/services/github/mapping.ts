@@ -123,15 +123,21 @@ export function taskToIssueFields(
   }
 }
 
-/** Code spans and fenced blocks: mentions inside them are left alone both ways. */
+/**
+ * Code spans and fenced blocks: mentions inside them are left alone both ways. A tilde fence closes only on a fence
+ * line with the same quote prefix, and a quoted fence also ends where its quote ends.
+ */
 const CODE_PATTERN =
-  /(```[\s\S]*?(?:```|$)|(?<![^\n])(?:[ \t]*>)*[ \t]{0,3}~~~[\s\S]*?(?:\n(?:[ \t]*>)*[ \t]{0,3}~~~|$)|`[^`\n]*`)/g
+  /```[\s\S]*?(?:```|$)|(?<![^\n])((?:[ \t]*>)*)[ \t]{0,3}~~~[\s\S]*?(?:\n\1[ \t]{0,3}~~~|(?=\n(?!\1))|$)|`[^`\n]*`/g
 
 function outsideCode(text: string, transform: (part: string) => string): string {
-  return text
-    .split(CODE_PATTERN)
-    .map((part, index) => (index % 2 === 1 ? part : transform(part)))
-    .join('')
+  let result = ''
+  let last = 0
+  for (const match of text.matchAll(CODE_PATTERN)) {
+    result += transform(text.slice(last, match.index)) + match[0]
+    last = match.index + match[0].length
+  }
+  return result + transform(text.slice(last))
 }
 
 const MENTION_TOKEN_START = /@(\\*)\[(?=[^\]\n]{1,100}\]\([a-z]+:[A-Za-z0-9_-]{1,128}\))/g
