@@ -106,7 +106,7 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
   await page.locator('body').press('n')
   const dialog = page.getByTestId('task-create-dialog')
   await expect(dialog).toBeVisible()
-  await expect(page.getByTestId('task-create-destination')).toHaveCount(0)
+  await expect(page.getByTestId('task-create-project')).toHaveValue('personal')
   await page.getByTestId('task-create-title').fill(`Fix the server ${RUN}`)
   await page.getByTestId('task-create-submit').click()
   await expect(dialog).toBeHidden()
@@ -115,12 +115,12 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
   expect(created?.key).toMatch(/^ME-\d+$/)
   await expect(page.getByTestId(`task-card-${created!.key}`)).toBeVisible({ timeout: PAGE_LOAD })
 
-  // From a project board, N offers Personal as a destination; the task does not land on the project board.
+  // From a project board, N offers Personal in the Project field; the task does not land on the project board.
   await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
   await page.locator('body').press('n')
   await expect(dialog).toBeVisible()
-  await page.getByTestId('task-create-destination').selectOption('personal')
+  await page.getByTestId('task-create-project').selectOption('personal')
   await expect(page.getByTestId('task-create-assignee-' + myId)).toHaveCount(0)
   await page.getByTestId('task-create-title').fill(`Check the invoice ${RUN}`)
   await page.getByTestId('task-create-submit').click()

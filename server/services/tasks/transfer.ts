@@ -20,7 +20,7 @@ import { addTaskFollowers, keepOnlyFollower } from './followers'
 import { relabelForMove } from './labels'
 import { restoreTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
-import { lockTaskSpaces, personalSpace, projectSpace, spaceColumns } from './space'
+import { lockTaskSpaces, nextWriteTime, personalSpace, projectSpace, spaceColumns } from './space'
 import { lastPosition, lockedTaskRow, spaceInfo, taskToDto, type TaskDto } from './tasks'
 
 function fail(statusCode: 403 | 409, message: string): never {
@@ -87,7 +87,7 @@ export async function transferToProject(
         number,
         position,
         ...(keepLink ? {} : { inboxConversationId: null }),
-        updatedAt: new Date(),
+        updatedAt: nextWriteTime(),
       })
       .where(eq(task.id, taskId))
       .returning()
@@ -148,7 +148,7 @@ export async function transferToPersonal(
       .where(and(eq(taskReminder.taskId, taskId), ne(taskReminder.userId, actor.id), isNull(taskReminder.sentAt)))
     const [updated] = await tx
       .update(task)
-      .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: new Date() })
+      .set({ ...spaceColumns(to), number, position, epicId: null, updatedAt: nextWriteTime() })
       .where(eq(task.id, taskId))
       .returning()
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, projectId, number: existing.number })

@@ -26,7 +26,14 @@ import { runDueSyncOps, runSyncOp } from '../../server/services/github/sync-work
 import { readGithubAppConfig } from '../../server/services/github/config'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { createTaskComment, deleteTaskComment, updateTaskComment } from '../../server/services/tasks/comments'
-import { createPersonalTask, createTask, moveTask, softDeleteTask, updateTask } from '../../server/services/tasks/tasks'
+import {
+  createPersonalTask,
+  createTask,
+  moveTask,
+  restoreTask,
+  softDeleteTask,
+  updateTask,
+} from '../../server/services/tasks/tasks'
 import { stubGithubEnv } from '../helpers/github-mock'
 import { fakeGithub, type FakeIssue, type FakeRepo } from '../helpers/github-fake'
 import { taskFixture } from './task-fixtures'
@@ -433,6 +440,30 @@ describe('GitHub outbound sync (real Postgres)', () => {
       await runWorker()
       expect(repo.issues.get(issue.number)).toMatchObject({ state: 'closed', state_reason: 'not_planned' })
       expect(await linkOfTask(taskId)).toMatchObject({ state: 'linked', snapOpen: false })
+    })
+
+    it('a delete whose close answer is lost, then restored (Undo): the issue reopens, the task keeps its status', async () => {
+      const { taskId, issue } = await linkedTask()
+      const before = (await db.select({ status: task.status }).from(task).where(eq(task.id, taskId)))[0]!.status
+      // GitHub closes the issue, but the answer never arrives.
+      github.failNext((call) => call.method === 'PATCH' && call.path.endsWith(`/issues/${issue.number}`), 0, {
+        apply: true,
+      })
+      await softDeleteTask(fx.proj.id, taskId, fx.ownerId)
+      const later = () => runDueSyncOps({ now: () => new Date(Date.now() + 3_600_000), budgetMs: 20_000 })
+      await runWorker()
+      await later()
+      expect(repo.issues.get(issue.number)).toMatchObject({ state: 'closed' })
+
+      await restoreTask(fx.proj.id, taskId, fx.ownerId)
+      await later()
+      await later()
+      expect(repo.issues.get(issue.number)).toMatchObject({ state: 'open' })
+      const [after] = await db
+        .select({ status: task.status, deletedAt: task.deletedAt })
+        .from(task)
+        .where(eq(task.id, taskId))
+      expect(after).toMatchObject({ status: before, deletedAt: null })
     })
 
     it('queues nothing for personal tasks or tasks without an issue', async () => {

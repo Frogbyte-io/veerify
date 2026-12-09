@@ -4,7 +4,7 @@
       <template #actions>
         <Button data-testid="my-tasks-new" @click="showCreate = true">
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-          New personal task
+          New task
         </Button>
       </template>
     </PageHeader>
@@ -104,6 +104,17 @@
           <option value="status">Group by status</option>
           <option value="due">Group by due date</option>
         </select>
+        <Button
+          v-if="filters.layout !== 'timeline'"
+          size="sm"
+          :variant="selectMode ? 'secondary' : 'ghost'"
+          :aria-pressed="selectMode"
+          data-testid="my-tasks-select"
+          @click="setSelectMode(!selectMode)"
+        >
+          <Icon name="lucide:list-checks" class="mr-2 h-4 w-4" />
+          Select
+        </Button>
         <p v-if="refreshError || moreError" class="text-sm text-destructive">{{ refreshError || moreError }}</p>
       </div>
 
@@ -134,16 +145,40 @@
           @update:scale="setFilter('scale', $event)"
           @update:lanes="setFilter('lanes', $event)"
         />
-        <TaskGroupedList v-else :groups="groups" :projects="projects" :show-project="filters.group === 'status'" />
+        <TaskGroupedList
+          v-else
+          :groups="groups"
+          :projects="projects"
+          :show-project="filters.group === 'status'"
+          quick-done
+          :select-mode="selectMode"
+          :selected-ids="selectedTaskIds"
+          @toggle-done="toggleTaskDone"
+          @select="toggleTaskSelected"
+        />
         <div v-if="hasMore" class="flex justify-center">
           <Button variant="outline" :disabled="loadingMore" data-testid="my-tasks-more" @click="loadMore">
             Load more
           </Button>
         </div>
       </template>
+      <TaskBulkBar
+        v-if="selectMode && filters.layout !== 'timeline' && !loading && !error"
+        :tasks="selectedTasks"
+        @update="bulkUpdateSelected"
+        @delete="bulkDeleteSelected"
+        @clear="clearTaskSelection"
+      />
     </div>
 
-    <TaskQuickCreateDialog v-model:open="showCreate" project-id="personal" @created="onCreated" />
+    <!-- Personal first, as before; any project in view (every workspace) can be picked instead. -->
+    <TaskQuickCreateDialog
+      v-model:open="showCreate"
+      project-id="personal"
+      allow-personal
+      :project-choices="projects"
+      @created="onCreated"
+    />
   </PageContainer>
 </template>
 
@@ -153,6 +188,7 @@ import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
 import { TASK_STATUSES, TASK_STATUS_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
+import taskActionsMixin from '~/lib/task-actions-mixin'
 import taskViewsMixin from '~/lib/task-views-mixin'
 import { DUE_FILTER_OPTIONS, groupTasksByDue } from '~/lib/task-due'
 import { todayInZone } from '~/lib/task-timeline'
@@ -180,7 +216,7 @@ const SELECT_CLASS =
  */
 export default {
   name: 'MyTasksPage',
-  mixins: [taskViewsMixin],
+  mixins: [taskViewsMixin, taskActionsMixin],
   data() {
     return {
       filters: parseMyTaskFilters(this.$route.query),
@@ -253,6 +289,7 @@ export default {
     // The palette's New personal task opens this page's quick-create, like N.
     setPageCommands(this, {
       handlers: { 'tasks.new-personal': { run: () => (this.showCreate = true), shortcut: ['N'] } },
+      actions: this.taskActionCommands(),
     })
     if (this.$realtime?.onReconnect) this.unregisterReconnect = this.$realtime.onReconnect(() => this.refresh())
     $fetch('/api/auth/session')
@@ -397,6 +434,11 @@ export default {
         this.refreshQueued = true
         return
       }
+      // Quick actions in flight: one refresh runs once they settle (taskActionsEnd).
+      if (this.taskWritesInFlight) {
+        this.taskRefreshWanted = true
+        return
+      }
       const request = ++this.request
       // Load more waits: its rows would be replaced by this refresh's answer.
       this.loadingMore = true
@@ -410,6 +452,11 @@ export default {
           100
         )
         if (request !== this.request) return
+        // A quick action started meanwhile: this answer may predate it.
+        if (this.taskWritesInFlight) {
+          this.taskRefreshWanted = true
+          return
+        }
         this.apply(data)
         this.refreshError = null
         this.moreError = null
@@ -424,7 +471,29 @@ export default {
       this.tasks = data?.tasks || []
       this.projects = data?.projects || []
       this.hasMore = Boolean(data?.hasMore)
+      this.pruneTaskSelection()
       this.startRealtime()
+    },
+
+    // Quick actions (lib/task-actions-mixin.ts).
+    taskActionsList() {
+      return this.tasks
+    },
+    taskActionsReplace(changed) {
+      const byId = new Map(changed.map((task) => [task.id, task]))
+      this.tasks = this.tasks.map((task) => byId.get(task.id) || task)
+    },
+    taskActionsRemove(ids) {
+      this.tasks = this.tasks.filter((task) => !ids.includes(task.id))
+    },
+    taskActionsInsert(restored) {
+      this.tasks = appendTasks(this.tasks, restored)
+    },
+    taskActionsRefresh() {
+      this.refresh()
+    },
+    taskActionsActive() {
+      return !this.loading && !this.error && this.filters.layout !== 'timeline'
     },
 
     startRealtime() {

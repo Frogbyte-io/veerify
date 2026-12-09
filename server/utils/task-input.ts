@@ -1,3 +1,4 @@
+import { TASK_BULK_MAX } from '~/lib/task-quick-actions'
 import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
@@ -131,6 +132,68 @@ export const moveTaskSchema = z.object({
   beforeId: z.string().min(1).nullable().optional(),
   afterId: z.string().min(1).nullable().optional(),
 })
+
+export { TASK_BULK_MAX }
+
+/** An ISO timestamp from an earlier answer (`updatedAt`). */
+const isoTimestamp = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Not a timestamp')
+
+/** What a bulk update may change; `position` (with `status`) serves Undo. */
+const bulkPatch = z
+  .object({
+    status: taskFields.status.optional(),
+    priority: taskFields.priority.optional(),
+    dueDate: taskFields.dueDate.optional(),
+    assigneeIds: taskFields.assigneeIds.optional(),
+    position: z.number().finite().optional(),
+  })
+  .strict()
+
+export const bulkTasksSchema = z
+  .object({
+    action: z.enum(['update', 'delete', 'restore']),
+    items: z
+      .array(
+        z
+          .object({
+            // A project id, or `personal` for the caller's own personal tasks.
+            projectId: z.string().min(1),
+            taskId: z.string().min(1),
+            patch: bulkPatch.optional(),
+            // Undo: only while the task is still as that write left it (409 for the item otherwise).
+            expectUpdatedAt: isoTimestamp.optional(),
+          })
+          .strict()
+      )
+      .min(1, 'Choose at least one task')
+      .max(TASK_BULK_MAX, `At most ${TASK_BULK_MAX} tasks at once`)
+      .refine(
+        (items) => new Set(items.map((item) => item.taskId)).size === items.length,
+        'Each task may appear only once'
+      ),
+    patch: bulkPatch.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const patches = [value.patch, ...value.items.map((item) => item.patch)].filter(Boolean)
+    if (value.action !== 'update') {
+      if (patches.length) ctx.addIssue({ code: 'custom', path: ['patch'], message: 'Only updates take a patch' })
+      if (value.action === 'delete' && value.items.some((item) => item.expectUpdatedAt !== undefined)) {
+        ctx.addIssue({ code: 'custom', path: ['items'], message: 'A delete takes no expectUpdatedAt' })
+      }
+      return
+    }
+    for (const [index, item] of value.items.entries()) {
+      const merged = { ...value.patch, ...item.patch }
+      const changes = Object.keys(merged).filter((key) => key !== 'position')
+      if (!changes.length) {
+        ctx.addIssue({ code: 'custom', path: ['items', index, 'patch'], message: 'Nothing to update' })
+      }
+      if (merged.position !== undefined && !merged.status) {
+        ctx.addIssue({ code: 'custom', path: ['items', index, 'patch'], message: 'A position needs a status' })
+      }
+    }
+  })
 
 /** Where a task moves: `personal` (the caller's personal tasks) or a project id. */
 export const transferTaskSchema = z.object({
@@ -345,6 +408,7 @@ export const updateTaskViewSchema = z
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>
+export type BulkTasksInput = z.infer<typeof bulkTasksSchema>
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>
 export type MyTasksQuery = z.infer<typeof myTasksQuerySchema>
 export type AllTasksQuery = z.infer<typeof allTasksQuerySchema>
