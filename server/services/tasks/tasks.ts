@@ -31,6 +31,9 @@ import {
   taskProjectSettings,
   type TaskRow,
 } from '~/server/database/schema/tasks'
+import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
+import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
 import type { TaskLabelRef } from '~/lib/task-labels'
@@ -109,6 +112,8 @@ export type TaskDto = {
   createdAt: string
   updatedAt: string
   completedAt: string | null
+  /** The linked GitHub issue and its sync state (Stage 07); null without one. */
+  github: TaskGithubDto | null
 }
 
 const POSITION_STEP = 1024
@@ -160,15 +165,18 @@ function labelsCondition(labels: string[]): SQL {
   )
 }
 
-async function getSettings(projectId: string) {
-  const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
+async function getSettings(projectId: string, executor: Pick<typeof db, 'select'> = db) {
+  const [row] = await executor.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
   return row ?? null
 }
 
 /** The key prefix and Done retention of a space; null for a project whose Tasks settings do not exist yet. */
-export async function spaceInfo(space: TaskSpace): Promise<{ key: string; doneRetentionDays: number } | null> {
+export async function spaceInfo(
+  space: TaskSpace,
+  executor: Pick<typeof db, 'select'> = db
+): Promise<{ key: string; doneRetentionDays: number } | null> {
   if (space.kind === 'personal') return { key: PERSONAL_TASK_KEY, doneRetentionDays: PERSONAL_DONE_RETENTION_DAYS }
-  return getSettings(space.projectId)
+  return getSettings(space.projectId, executor)
 }
 
 /** Personal tasks have no assignees, epics, feedback links or labels. */
@@ -220,7 +228,7 @@ async function assertProjectEpic(tx: Tx, projectId: string, epicId: string | nul
   if (epicId && !(await isProjectEpic(projectId, epicId, tx))) badRequest('Epic not found in this project')
 }
 
-function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
+export function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
   return {
     status: row.status,
     type: row.type,
@@ -234,7 +242,7 @@ function snapshotOf(row: TaskRow, assigneeIds: string[]): TaskSnapshot {
   }
 }
 
-async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
+export async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
   const rows = await tx
     .select({ userId: taskAssignee.userId })
     .from(taskAssignee)
@@ -242,7 +250,7 @@ async function assigneeIdsOf(tx: Tx, taskId: string): Promise<string[]> {
   return rows.map((row) => row.userId)
 }
 
-function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
+export function completedAtFor(status: TaskStatus, previous: TaskRow | null): Date | null {
   if (status !== 'done') return null
   return previous?.status === 'done' ? previous.completedAt : new Date()
 }
@@ -259,6 +267,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
     : []
   const labels = await labelsByTask(rows)
+  const github = await githubStateOfTasks(rows)
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
     ? await db
@@ -296,6 +305,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
+    github: github.get(row.id) ?? null,
   }))
 }
 
@@ -531,6 +541,8 @@ export async function updateTask(
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
   const changed = { status: false, assignees: false, labels: false }
+  let queued = false
+  let kickDelay = 0
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -592,10 +604,29 @@ export async function updateTask(
     }
     // Last, so the next occurrence copies the assignees and followers this same write set.
     if (changed.status && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
+    // A linked issue gets the synced fields that changed (07B); typing in the title or description waits a moment.
+    if (projectId && syncedFieldsChanged(existing, updated!, changed.assignees)) {
+      const typing = updated!.title !== existing.title || updated!.description !== existing.description
+      queued = await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })
+      kickDelay = typing ? DEBOUNCE_MS + 250 : 0
+    }
     return updated!
   })
+  if (queued) kickSyncOps(kickDelay)
 
   return { task: await taskToDto(space, row), addedAssigneeIds, mentionedUserIds, changed }
+}
+
+/** Whether a write changed what a linked GitHub issue shows (title, description, open / closed, type, priority, assignees). */
+function syncedFieldsChanged(before: TaskRow, after: TaskRow, assigneesChanged: boolean): boolean {
+  return (
+    assigneesChanged ||
+    before.title !== after.title ||
+    before.description !== after.description ||
+    before.type !== after.type ||
+    before.priority !== after.priority ||
+    (before.status === 'done') !== (after.status === 'done')
+  )
 }
 
 /** Moves a task into `status` between two neighbours of that column, renumbering the column when they are too close. */
@@ -617,6 +648,7 @@ export async function moveTaskDetailed(
 ): Promise<{ task: TaskDto; statusChanged: boolean }> {
   const space = toSpace(spaceRef)
   let statusChanged = false
+  let queued = false
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
@@ -665,8 +697,13 @@ export async function moveTaskDetailed(
         { kind: 'status_changed', data: { from: existing.status, to: input.status } },
       ])
     }
+    // Into or out of Done closes or reopens a linked issue (07B).
+    if (space.kind === 'project' && (existing.status === 'done') !== (input.status === 'done')) {
+      queued = await enqueueTaskSync(tx, taskId, actorUserId)
+    }
     return updated!
   })
+  if (queued) kickSyncOps()
 
   return { task: await taskToDto(space, row), statusChanged }
 }
@@ -703,15 +740,20 @@ function recurrenceUpdate(
 }
 
 /** A recurring task just moved into Done: its next occurrence goes to the end of Todo in the same space. */
-async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
+export async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: TaskRow, actorUserId: string | null) {
   if (!completed.recurrence) return
   const position = positionBetween(await lastPosition(tx, space, 'todo'), null)
   await createNextOccurrence(tx, completed, { actorUserId, position })
 }
 
-export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promise<void> {
+/** Soft-deletes a task; a linked GitHub issue is closed (07B), its link kept, with `actorUserId`'s token when given. */
+export async function softDeleteTask(
+  spaceRef: SpaceRef,
+  taskId: string,
+  actorUserId: string | null = null
+): Promise<void> {
   const space = toSpace(spaceRef)
-  await db.transaction(async (tx) => {
+  const queued = await db.transaction(async (tx) => {
     // Same lock as create/update/move, so a delete never lands between their read and write.
     await lockTaskSpaces(tx, [space])
     const deleted = await tx
@@ -720,7 +762,9 @@ export async function softDeleteTask(spaceRef: SpaceRef, taskId: string): Promis
       .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
       .returning({ id: task.id })
     if (!deleted.length) notFound()
+    return space.kind === 'project' ? enqueueTaskSync(tx, taskId, actorUserId, { kind: 'issue_close' }) : false
   })
+  if (queued) kickSyncOps()
 }
 
 /** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */

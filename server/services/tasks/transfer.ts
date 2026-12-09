@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, eq, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { taskGithubIssue } from '~/server/database/schema/github'
 import {
   task,
   taskAssignee,
@@ -31,11 +32,16 @@ function fail(statusCode: 403 | 409, message: string): never {
 }
 
 /**
- * Whether the task is linked to a GitHub issue, which keeps it out of personal space (personal tasks never sync).
- * There are no GitHub links before Stage 07; this is where that check goes.
+ * Whether the task is linked to a GitHub issue (in any state, broken too), which keeps it out of personal space
+ * (personal tasks never sync).
  */
-export async function taskHasGithubLink(_tx: Tx, _taskId: string): Promise<boolean> {
-  return false
+export async function taskHasGithubLink(tx: Tx, taskId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: taskGithubIssue.id })
+    .from(taskGithubIssue)
+    .where(eq(taskGithubIssue.taskId, taskId))
+    .limit(1)
+  return Boolean(row)
 }
 
 /** Whether `userId` can open the conversation and it belongs to `projectId`. */

@@ -19,6 +19,10 @@ export const TASK_ACTIVITY_KINDS = [
   'moved_to_personal',
   'inbox_unlinked',
   'labels_changed',
+  'github_issue_deleted',
+  'github_issue_transferred',
+  'github_issue_requested',
+  'github_conflict_resolved',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -128,6 +132,7 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
   const { from, to, title } = entry.data
   switch (entry.kind) {
     case 'created':
+      if (entry.data.source === 'github' && entry.data.issue) return `imported it from ${String(entry.data.issue)}`
       return from ? `created it as the next occurrence of ${String(from)}` : 'created the task'
     case 'status_changed':
       return `moved it from ${label(TASK_STATUS_LABELS, from)} to ${label(TASK_STATUS_LABELS, to)}`
@@ -177,6 +182,18 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
     }
     case 'inbox_unlinked':
       return 'unlinked its Inbox conversation when it moved into this project'
+    case 'github_issue_deleted':
+      return `deleted the GitHub issue ${String(entry.data.issue ?? '')}`.trim()
+    case 'github_issue_transferred':
+      // A broken transfer may not know where the issue went.
+      if (!to) return 'moved the GitHub issue to a repository this project is not connected to'
+      return entry.data.broken
+        ? `moved the GitHub issue to ${String(to)}, a repository this project is not connected to`
+        : `moved the GitHub issue to ${String(to)}`
+    case 'github_issue_requested':
+      return `requested a GitHub issue in ${String(entry.data.repo ?? '')}`.trim()
+    case 'github_conflict_resolved':
+      return 'resolved a GitHub sync conflict'
     default:
       return 'changed the task'
   }

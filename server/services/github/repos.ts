@@ -16,6 +16,8 @@ import { resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
+import { connectionSharesContent, stricterVisibility, visibilityOf, type RepoVisibility } from './sharing'
+import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
 import { installationToken } from './tokens'
 
 const logger = createConsola().withTag('veerify').withTag('github')
@@ -59,6 +61,8 @@ export interface AvailableRepository {
   repoId: number
   fullName: string
   private: boolean
+  /** `public`, `private` or `internal`: anything but public needs the admin's confirmation to share its issues. */
+  visibility: RepoVisibility
   /** The GitHub account (installation) it is reachable through. */
   accountLogin: string
   /** Already connected to this project. */
@@ -69,6 +73,7 @@ interface ListedRepository {
   repoId: number
   fullName: string
   private: boolean
+  visibility: RepoVisibility
   installation: GithubInstallationRow
 }
 
@@ -85,7 +90,7 @@ async function listWorkspaceRepositories(config: GithubAppConfig, organizationId
     const token = await installationToken(config, installation.id)
     for (let page = 1; page <= MAX_PAGES; page++) {
       const { data } = await githubRequest<{
-        repositories?: { id: number; full_name: string; private?: boolean }[]
+        repositories?: { id: number; full_name: string; private?: boolean; visibility?: string }[]
       }>(config, {
         path: '/installation/repositories',
         auth: { kind: 'installation', token },
@@ -94,7 +99,14 @@ async function listWorkspaceRepositories(config: GithubAppConfig, organizationId
       const repositories = data?.repositories ?? []
       for (const repo of repositories) {
         if (!Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string') continue
-        listed.push({ repoId: repo.id, fullName: repo.full_name, private: Boolean(repo.private), installation })
+        listed.push({
+          repoId: repo.id,
+          fullName: repo.full_name,
+          private: Boolean(repo.private),
+          // Not saying is not public: only a repository GitHub calls public needs no confirmation.
+          visibility: visibilityOf(repo) ?? 'private',
+          installation,
+        })
       }
       if (repositories.length < PER_PAGE) break
     }
@@ -121,6 +133,7 @@ export async function listAvailableRepositories(
       repoId: repo.repoId,
       fullName: repo.fullName,
       private: repo.private,
+      visibility: repo.visibility,
       accountLogin: repo.installation.accountLogin,
       connected: connected.has(repo.repoId),
     }))
@@ -186,6 +199,15 @@ export interface ConnectionDto {
   /** Not the default, and another project of the workspace is (not named: it may be restricted). */
   defaultElsewhere: boolean
   accessLost: boolean
+  /** Whether routed, assigned issues become tasks by themselves; `null` until an admin chooses (Stage 07). */
+  autoImport: boolean | null
+  /** `public`, `private`, `internal`, or `null` while unknown (connections made before Stage 07). */
+  visibility: RepoVisibility | null
+  /**
+   * Whether its issues may sync into the project: public, or a project admin confirmed sharing them. When false,
+   * nothing of the repository is imported or synced.
+   */
+  contentShared: boolean
   createdAt: string
 }
 
@@ -233,6 +255,9 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
     isDefault: row.isDefault,
     defaultElsewhere: !row.isDefault && repoHasDefault,
     accessLost: Boolean(row.accessLostAt),
+    autoImport: row.autoImport ?? null,
+    visibility: (row.repoVisibility as RepoVisibility | null) ?? null,
+    contentShared: connectionSharesContent(row),
     createdAt: row.createdAt.toISOString(),
   }
 }
@@ -243,10 +268,19 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
  */
 class AccessChanged extends Error {}
 
-export async function connectRepository(
-  config: GithubAppConfig,
-  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
-): Promise<ConnectionDto> {
+interface ConnectInput {
+  project: { id: string; organizationId: string }
+  userId: string
+  repoId: number
+  autoImport: boolean
+  /**
+   * The admin confirmed that a private or internal repository's issue titles, bodies and comments become visible to
+   * everyone who can open the project. Without it such a repository connects, but nothing of it syncs.
+   */
+  confirmPrivate?: boolean
+}
+
+export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
   // GitHub's answer is only as current as the installation's repository access revision read before it (the rows
   // listWorkspaceRepositories loads first). A webhook changing access since then (a removal committing between the
   // listing and the lock) bumps it: list again once, then give up with a retryable 409.
@@ -262,15 +296,14 @@ export async function connectRepository(
   }
 }
 
-async function connectListedRepository(
-  config: GithubAppConfig,
-  input: { project: { id: string; organizationId: string }; userId: string; repoId: number }
-): Promise<ConnectionDto> {
+async function connectListedRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
   const listed = await fromGithub(() => listWorkspaceRepositories(config, input.project.organizationId))
   const repo = listed.find((item) => item.repoId === input.repoId)
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
+    // The workspace repository's lock first (`repo-lock.ts`), then the installation row, as every sync path.
+    await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
     if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
     await lockProjectAdmin(tx, input.project.id, input.userId)
@@ -288,6 +321,12 @@ async function connectListedRepository(
           eq(githubRepoConnection.isDefault, true)
         )
       )
+    // GitHub's listing may be older than a webhook that recorded the repository private or internal meanwhile (under
+    // this lock now): the most restrictive known visibility wins, so sharing it still needs the confirmation.
+    const visibility = stricterVisibility(
+      repo.visibility,
+      await recordedRestrictedVisibility(tx, input.project.organizationId, repo.repoId)
+    )
     const [row] = await tx
       .insert(githubRepoConnection)
       .values({
@@ -297,6 +336,11 @@ async function connectListedRepository(
         repoId: repo.repoId,
         repoFullName: repo.fullName,
         isDefault: !currentDefault,
+        autoImport: input.autoImport,
+        repoVisibility: visibility,
+        ...(visibility !== 'public' && input.confirmPrivate
+          ? { contentSharedAt: new Date(), contentSharedByUserId: input.userId }
+          : {}),
         createdByUserId: input.userId,
       })
       .returning()
@@ -325,13 +369,15 @@ async function withLockedConnection<T>(
   write: (tx: Tx, connection: GithubRepoConnectionRow) => Promise<T>
 ): Promise<T> {
   const [found] = await db
-    .select({ installationRowId: githubRepoConnection.installationRowId })
+    .select({ installationRowId: githubRepoConnection.installationRowId, repoId: githubRepoConnection.repoId })
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
   if (!found) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
   return db.transaction(async (tx) => {
-    // The installation row lock comes first, like every connection write, with the workspace and suspension checked
-    // under it. (A removed installation took its connections with it: 409, and a reload shows them gone.)
+    // The workspace repository's lock first (a connection's repository never changes), then the installation row,
+    // with the workspace and suspension checked under it. (A removed installation took its connections with it: 409,
+    // and a reload shows them gone.)
+    await lockWorkspaceRepositories(tx, proj.organizationId, [found.repoId])
     await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
     await lockProjectAdmin(tx, proj.id, userId)
     const [connection] = await tx
@@ -339,16 +385,23 @@ async function withLockedConnection<T>(
       .from(githubRepoConnection)
       .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
     if (!connection) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
+    if (connection.installationRowId !== found.installationRowId) {
+      // Moved to another installation (its repository moved to another GitHub account) since it was read.
+      fail(409, ErrorCode.CONFLICT, 'The repository moved to another GitHub account. Please try again.')
+    }
     return write(tx, connection)
   })
 }
 
-/** Changes the label filter and/or makes the connection its repository's default (moving the flag). */
+/**
+ * Changes the label filter and/or automatic import, and/or makes the connection its repository's default (moving the
+ * flag).
+ */
 export async function updateConnection(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
-  changes: { labelFilter?: string | null; isDefault?: boolean }
+  changes: { labelFilter?: string | null; isDefault?: boolean; autoImport?: boolean; confirmPrivate?: boolean }
 ): Promise<ConnectionDto> {
   if (changes.isDefault === false) {
     fail(400, ErrorCode.VALIDATION_ERROR, 'Make another connection the default instead')
@@ -371,6 +424,12 @@ export async function updateConnection(
       .set({
         ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
         ...(changes.isDefault ? { isDefault: true } : {}),
+        ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
+        // Confirming again keeps the first confirmation. A public repository needs none, and none is stored for it: a
+        // repository made private later still needs an admin to confirm.
+        ...(changes.confirmPrivate && !connection.contentSharedAt && connection.repoVisibility !== 'public'
+          ? { contentSharedAt: now, contentSharedByUserId: userId }
+          : {}),
         updatedAt: now,
       })
       .where(eq(githubRepoConnection.id, connection.id))

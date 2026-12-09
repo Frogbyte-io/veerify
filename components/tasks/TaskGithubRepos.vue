@@ -15,12 +15,12 @@
         <Button
           v-if="canManage"
           size="sm"
-          :disabled="isLoading"
+          :disabled="isLoading || busy !== null"
           data-testid="task-github-repos-connect"
           @click="openPicker"
         >
           <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-          Connect repository
+          Connect repositories
         </Button>
       </div>
     </CardHeader>
@@ -37,15 +37,44 @@
         </Button>
       </div>
 
+      <div
+        v-if="!isLoading && !error && canManage && unshared.length"
+        class="mb-4 space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
+        data-testid="task-github-share-banner"
+      >
+        <p class="text-sm font-medium">Confirm who sees these repositories' issues</p>
+        <p class="text-xs text-muted-foreground">
+          Synced issue titles, bodies and comments are visible to everyone who can open this project, including people
+          who cannot see the repository on GitHub. Until you confirm, nothing of these repositories syncs.
+        </p>
+        <div
+          v-for="connection in unshared"
+          :key="connection.id"
+          class="flex flex-wrap items-center justify-between gap-2"
+          :data-testid="`task-github-share-banner-${connection.repoFullName}`"
+        >
+          <span class="text-sm">{{ shareQuestion(connection) }}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="busy !== null"
+            data-testid="task-github-share-banner-confirm"
+            @click="confirmSharing(connection)"
+          >
+            Share with the project
+          </Button>
+        </div>
+      </div>
+
       <p
-        v-else-if="connections.length === 0"
+        v-if="!isLoading && !error && connections.length === 0"
         class="py-4 text-center text-sm text-muted-foreground"
         data-testid="task-github-repos-empty"
       >
         No repository connected to this project yet.
       </p>
 
-      <ul v-else class="divide-y rounded-md border">
+      <ul v-else-if="!isLoading && !error" class="divide-y rounded-md border">
         <li
           v-for="connection in connections"
           :key="connection.id"
@@ -98,6 +127,50 @@
               </Button>
             </div>
           </div>
+          <div
+            v-if="canManage"
+            class="flex flex-wrap items-center gap-2"
+            :data-testid="`task-github-repo-auto-${connection.repoFullName}`"
+          >
+            <span class="text-xs text-muted-foreground">Import assigned issues automatically</span>
+            <span class="inline-flex overflow-hidden rounded-md border" role="group" aria-label="Automatic import">
+              <button
+                v-for="choice in autoChoices"
+                :key="String(choice.value)"
+                type="button"
+                :disabled="busy !== null"
+                :aria-pressed="(connection.autoImport === true) === choice.value"
+                :class="[
+                  'px-2.5 py-1 text-xs transition-colors',
+                  (connection.autoImport === true) === choice.value
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                ]"
+                :data-testid="`task-github-repo-auto-${choice.value ? 'yes' : 'no'}`"
+                @click="setAutoImport(connection, choice.value)"
+              >
+                {{ choice.label }}
+              </button>
+            </span>
+          </div>
+          <p v-else class="text-xs text-muted-foreground" data-testid="task-github-repo-auto">
+            {{ autoImportText(connection) }}
+          </p>
+          <p
+            v-if="!connection.contentShared"
+            class="text-xs text-destructive"
+            data-testid="task-github-repo-not-shared"
+          >
+            Not syncing: sharing this repository's issues with everyone who can open the project is not confirmed yet.
+          </p>
+          <p
+            v-else-if="connection.visibility && connection.visibility !== 'public'"
+            class="text-xs text-muted-foreground"
+            data-testid="task-github-repo-shared"
+          >
+            {{ connection.visibility === 'internal' ? 'Internal' : 'Private' }} repository: its synced issues and
+            comments are visible to everyone who can open this project.
+          </p>
           <p v-if="connection.accessLost" class="text-xs text-destructive">
             The repository was removed from the GitHub app's access. Add it back on GitHub to route its issues again.
           </p>
@@ -128,59 +201,165 @@
       </ul>
     </CardContent>
 
-    <Dialog :open="pickerOpen" @update:open="pickerOpen = $event">
-      <DialogContent class="sm:max-w-[520px]">
+    <Dialog :open="pickerOpen" @update:open="setPickerOpen">
+      <DialogContent class="flex max-h-[90dvh] flex-col overflow-y-auto sm:max-w-[520px]">
         <DialogHeader>
-          <DialogTitle>Connect a repository</DialogTitle>
+          <DialogTitle>Connect repositories</DialogTitle>
           <DialogDescription>
-            Repositories the GitHub accounts connected in Workspace settings give the Veerify app access to.
+            Repositories the GitHub accounts connected in Workspace settings give the Veerify app access to. Pick one or
+            more. Issues are not imported automatically; you can turn that on per repository afterwards.
           </DialogDescription>
         </DialogHeader>
-        <Input v-model="search" placeholder="Search repositories" data-testid="task-github-picker-search" />
-        <div class="max-h-[320px] overflow-y-auto">
-          <div v-if="pickerLoading" class="space-y-2">
-            <Skeleton v-for="n in 3" :key="n" class="h-9 w-full" />
-          </div>
-          <div v-else-if="pickerError" class="py-4 text-center">
-            <p class="mb-2 text-sm text-destructive">{{ pickerError }}</p>
-            <Button variant="outline" size="sm" @click="loadRepositories">Retry</Button>
-          </div>
-          <p
-            v-else-if="filteredRepositories.length === 0"
-            class="py-4 text-center text-sm text-muted-foreground"
-            data-testid="task-github-picker-empty"
-          >
-            {{
-              repositories.length
-                ? 'No repository matches the search.'
-                : 'No repositories available. Connect a GitHub account in Workspace settings, or give the app access to repositories on GitHub.'
-            }}
+        <div
+          v-if="sharing"
+          class="flex shrink-0 flex-col gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3"
+          data-testid="task-github-picker-share"
+        >
+          <p class="text-sm font-medium">
+            {{ sharing.length === 1 ? 'This repository is' : 'These repositories are' }} private or internal
           </p>
-          <ul v-else class="divide-y">
-            <li
-              v-for="repo in filteredRepositories"
-              :key="repo.repoId"
-              class="flex items-center justify-between gap-2 py-2"
-            >
-              <div class="flex min-w-0 items-center gap-2">
-                <Icon :name="repo.private ? 'lucide:lock' : 'lucide:book-open'" class="h-4 w-4 shrink-0" />
-                <span class="truncate text-sm">{{ repo.fullName }}</span>
-              </div>
-              <span v-if="repo.connected" class="text-xs text-muted-foreground">Connected</span>
-              <Button
-                v-else
-                size="sm"
-                variant="outline"
-                :disabled="busy !== null"
-                :data-testid="`task-github-picker-${repo.fullName}`"
-                @click="connect(repo)"
-              >
-                <Icon v-if="connecting === repo.repoId" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-                Connect
-              </Button>
+          <ul class="max-h-[30dvh] space-y-1 overflow-y-auto text-sm" data-testid="task-github-picker-share-list">
+            <li v-for="repo in sharing" :key="repo.repoId" class="flex min-w-0 items-start gap-2">
+              <Icon name="lucide:lock" class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span class="min-w-0 [overflow-wrap:anywhere]">
+                {{ repo.fullName }}
+                <span class="whitespace-nowrap text-xs text-muted-foreground">({{ visibilityText(repo) }})</span>
+              </span>
             </li>
           </ul>
+          <p class="text-sm">
+            {{ sharing.length === 1 ? 'Its' : 'Their' }} issue titles, bodies and comments will be visible to everyone
+            who can open this project, including people who cannot see the repository on GitHub.
+          </p>
+          <div class="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" size="sm" :disabled="busy !== null" @click="sharing = null">Cancel</Button>
+            <Button
+              size="sm"
+              :disabled="busy !== null"
+              data-testid="task-github-picker-share-confirm"
+              @click="connectSelected(true)"
+            >
+              Connect and share
+            </Button>
+          </div>
         </div>
+        <template v-else>
+          <Input
+            v-model="search"
+            placeholder="Search repositories"
+            aria-label="Search repositories"
+            data-testid="task-github-picker-search"
+          />
+          <div class="min-h-0 flex-1 overflow-y-auto sm:max-h-[320px]">
+            <div v-if="pickerLoading" class="space-y-2">
+              <Skeleton v-for="n in 3" :key="n" class="h-9 w-full" />
+            </div>
+            <div v-else-if="pickerError" class="py-4 text-center">
+              <p class="mb-2 text-sm text-destructive">{{ pickerError }}</p>
+              <Button variant="outline" size="sm" @click="loadRepositories">Retry</Button>
+            </div>
+            <p
+              v-else-if="filteredRepositories.length === 0"
+              class="py-4 text-center text-sm text-muted-foreground"
+              data-testid="task-github-picker-empty"
+            >
+              {{
+                repositories.length
+                  ? 'No repository matches the search.'
+                  : 'No repositories available. Connect a GitHub account in Workspace settings, or give the app access to repositories on GitHub.'
+              }}
+            </p>
+            <ul v-else class="divide-y" aria-label="Repositories">
+              <li
+                v-for="repo in filteredRepositories"
+                :key="repo.repoId"
+                :data-testid="`task-github-picker-row-${repo.fullName}`"
+              >
+                <label
+                  :class="[
+                    'flex min-h-10 items-center gap-3 py-2',
+                    repo.connected || busy !== null ? 'cursor-default' : 'cursor-pointer',
+                  ]"
+                >
+                  <input
+                    v-if="!repo.connected"
+                    v-model="selected"
+                    type="checkbox"
+                    class="h-4 w-4 shrink-0 accent-primary"
+                    :value="repo.repoId"
+                    :disabled="busy !== null"
+                    :aria-describedby="failures[repo.repoId] ? `task-github-picker-error-${repo.repoId}` : undefined"
+                    :data-testid="`task-github-picker-${repo.fullName}`"
+                  />
+                  <Icon v-else name="lucide:check" class="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span class="flex min-w-0 flex-1 flex-col">
+                    <span class="flex min-w-0 items-center gap-2">
+                      <Icon
+                        :name="repo.visibility === 'public' ? 'lucide:book-open' : 'lucide:lock'"
+                        class="h-4 w-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span class="truncate text-sm">{{ repo.fullName }}</span>
+                      <span v-if="repo.visibility !== 'public'" class="sr-only">({{ visibilityText(repo) }})</span>
+                    </span>
+                    <span
+                      v-if="failures[repo.repoId]"
+                      :id="`task-github-picker-error-${repo.repoId}`"
+                      class="text-xs text-destructive"
+                      data-testid="task-github-picker-error"
+                    >
+                      Not connected: {{ failures[repo.repoId] }}
+                    </span>
+                    <span
+                      v-else-if="notes[repo.repoId]"
+                      class="text-xs text-muted-foreground"
+                      data-testid="task-github-picker-note"
+                    >
+                      {{ notes[repo.repoId] }}
+                    </span>
+                  </span>
+                  <Icon
+                    v-if="connecting === repo.repoId"
+                    name="lucide:loader-2"
+                    class="h-4 w-4 shrink-0 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span v-else-if="repo.connected" class="shrink-0 text-xs text-muted-foreground">Connected</span>
+                </label>
+              </li>
+            </ul>
+          </div>
+          <DialogFooter class="items-center gap-2 sm:justify-between">
+            <p class="text-sm text-muted-foreground" aria-live="polite" data-testid="task-github-picker-count">
+              {{
+                progress
+                  ? `Connecting ${progress.current} of ${progress.total}…`
+                  : refreshing
+                    ? 'Refreshing the list…'
+                    : `${selected.length} selected`
+              }}
+            </p>
+            <Button
+              v-if="progress"
+              variant="outline"
+              class="w-full sm:w-auto"
+              :disabled="stopRequested"
+              data-testid="task-github-picker-stop"
+              @click="stopRequested = true"
+            >
+              {{ stopRequested ? 'Stopping…' : 'Stop after this repository' }}
+            </Button>
+            <Button
+              v-if="!progress"
+              class="w-full sm:w-auto"
+              :disabled="busy !== null || selected.length === 0"
+              data-testid="task-github-picker-connect"
+              @click="connectSelected(false)"
+            >
+              {{ connectLabel }}
+            </Button>
+          </DialogFooter>
+        </template>
       </DialogContent>
     </Dialog>
 
@@ -213,7 +392,7 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { isGithubNotConfigured } from '~/lib/github-install'
-import { mergeLabelDrafts } from '~/lib/github-repos'
+import { connectReposInSequence, mergeLabelDrafts, reposNeedingShareConfirmation } from '~/lib/github-repos'
 
 /** Tasks settings: the project's GitHub repositories, their label filters and default, and the repository picker. */
 export default {
@@ -241,12 +420,43 @@ export default {
       repositoriesRequest: 0,
       search: '',
       connecting: null,
+      /** Repository ids picked in the connect dialog. */
+      selected: [],
+      /** Why the last attempt to connect a picked repository failed, by repository id. */
+      failures: {},
+      /** Picked repositories someone else connected meanwhile (their POST was refused), by repository id. */
+      notes: {},
+      /** `{ current, total }` while a batch runs. */
+      progress: null,
+      /** The batch's requests are done and the card is reloading. */
+      refreshing: false,
+      /** The admin asked to stop the running batch after its current repository. */
+      stopRequested: false,
+      /** Picked private or internal repositories waiting for the admin's one sharing confirmation. */
+      sharing: null,
+      /** Counts connect batches; a project switch or unmount bumps it, which stops the running batch. */
+      batch: 0,
+      autoChoices: [
+        { value: true, label: 'Yes' },
+        { value: false, label: 'No' },
+      ],
     }
   },
 
   computed: {
     api() {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
+    },
+    /** Connections whose repository content may not sync yet: not public, and sharing not confirmed. */
+    unshared() {
+      return this.connections.filter((connection) => !connection.contentShared)
+    },
+    selectedRepositories() {
+      return this.repositories.filter((repo) => !repo.connected && this.selected.includes(repo.repoId))
+    },
+    connectLabel() {
+      const count = this.selected.length
+      return count === 1 ? 'Connect 1 repository' : `Connect ${count} repositories`
     },
     filteredRepositories() {
       const query = this.search.trim().toLowerCase()
@@ -256,8 +466,17 @@ export default {
 
   watch: {
     projectId() {
-      // The picker and the disconnect dialog belong to the previous project.
+      // The picker and the disconnect dialog belong to the previous project; a running batch stops.
+      this.batch++
+      this.busy = null
+      this.connecting = null
+      this.progress = null
+      this.refreshing = false
       this.pickerOpen = false
+      this.selected = []
+      this.failures = {}
+      this.notes = {}
+      this.sharing = null
       this.disconnecting = null
       this.repositories = []
       this.pickerError = null
@@ -269,6 +488,11 @@ export default {
 
   mounted() {
     this.load()
+  },
+
+  beforeUnmount() {
+    // Leaving the page (or a project switch that remounts it) stops a running batch before its next repository.
+    this.batch++
   },
 
   methods: {
@@ -301,9 +525,25 @@ export default {
     },
 
     openPicker() {
+      // A change still in flight (a disconnect) would leave the list it loads stale.
+      if (this.busy !== null) return
       this.pickerOpen = true
       this.search = ''
+      this.selected = []
+      this.failures = {}
+      this.notes = {}
+      this.sharing = null
       this.loadRepositories()
+    },
+
+    setPickerOpen(open) {
+      // Closing while requests run would hide their results; Stop ends them after the current one.
+      if (!open && this.progress) return
+      this.pickerOpen = open
+    },
+
+    visibilityText(repo) {
+      return repo.visibility === 'internal' ? 'internal' : 'private'
     },
 
     async loadRepositories() {
@@ -322,21 +562,110 @@ export default {
       }
     },
 
-    async connect(repo) {
+    /**
+     * Connects the picked repositories one after the other. Private and internal ones first need the admin's one
+     * sharing confirmation (`confirmedSharing`). Failures stay picked with their reason so the admin can retry.
+     */
+    async connectSelected(confirmedSharing = false) {
       if (this.busy !== null) return
-      this.busy = 'connect'
-      this.connecting = repo.repoId
-      try {
-        await $fetch(`${this.api}/connections`, { method: 'POST', body: { repoId: repo.repoId } })
-        toast.success(`Connected ${repo.fullName}`)
-        this.pickerOpen = false
-        await this.load({ keepDrafts: true })
-      } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not connect the repository'))
-      } finally {
-        this.connecting = null
-        this.busy = null
+      const repos = this.selectedRepositories
+      if (!repos.length) return
+      // Only repositories the admin saw listed in the sharing confirmation are sent with `confirmPrivate`.
+      const confirmed = new Set(confirmedSharing && this.sharing ? this.sharing.map((repo) => repo.repoId) : [])
+      const needsSharing = reposNeedingShareConfirmation(repos)
+      if (needsSharing.some((repo) => !confirmed.has(repo.repoId))) {
+        this.sharing = needsSharing
+        return
       }
+      const batch = ++this.batch
+      const api = this.api
+      this.busy = 'connect'
+      // Back to the list, which shows each repository's progress.
+      this.sharing = null
+      this.stopRequested = false
+      this.progress = { current: 0, total: repos.length }
+      try {
+        const results = await connectReposInSequence(
+          repos,
+          (repo) =>
+            $fetch(`${api}/connections`, {
+              method: 'POST',
+              body: {
+                repoId: repo.repoId,
+                // New connections start without automatic import; it is set per repository afterwards.
+                autoImport: false,
+                ...(confirmed.has(repo.repoId) ? { confirmPrivate: true } : {}),
+              },
+            }),
+          (err) => apiErrorMessage(err, 'Could not connect the repository'),
+          {
+            onStart: (repo) => {
+              this.connecting = repo.repoId
+              this.progress = { current: this.progress.current + 1, total: repos.length }
+            },
+            // A project switch or leaving the page ends the batch before its next repository, and so does Stop.
+            shouldStop: () => batch !== this.batch || this.stopRequested,
+          }
+        )
+        if (batch !== this.batch) return
+        // The requests are done: Stop no longer applies and the dialog may be closed while the card reloads.
+        this.progress = null
+        this.refreshing = true
+        // One reload, also when everything failed: it shows repositories connected meanwhile as connected.
+        await this.load({ keepDrafts: true })
+        if (batch !== this.batch) return
+        const ok = results.filter((result) => result.ok)
+        this.markConnected(ok.map((result) => result.repoId))
+        const connectedNow = new Set(this.connections.map((connection) => connection.repoId))
+        const refused = results.filter((result) => !result.ok)
+        // Refused, yet connected now (by someone else meanwhile, or a request whose answer was lost): its settings may
+        // not be this batch's.
+        const notes = Object.fromEntries(
+          refused
+            .filter((result) => connectedNow.has(result.repoId))
+            .map((result) => [
+              result.repoId,
+              'Connected, but not by this request, so its settings may differ: check them in the list.',
+            ])
+        )
+        const failures = Object.fromEntries(
+          refused.filter((result) => !connectedNow.has(result.repoId)).map((result) => [result.repoId, result.error])
+        )
+        const attempted = new Set(results.map((result) => result.repoId))
+        this.failures = failures
+        this.notes = notes
+        // Failed and never attempted (stopped) picks stay picked for a retry.
+        this.selected = this.selected.filter(
+          (repoId) => !connectedNow.has(repoId) && (repoId in failures || !attempted.has(repoId))
+        )
+        if (ok.length) {
+          toast.success(ok.length === 1 ? `Connected ${ok[0].fullName}` : `Connected ${ok.length} repositories`)
+        }
+        const failed = Object.keys(failures).length
+        if (failed) {
+          toast.error(failed === 1 ? 'One repository was not connected' : `${failed} repositories were not connected`)
+        }
+        if (failed || Object.keys(notes).length || this.selected.length) {
+          // The search could hide a row with a result; show them all.
+          this.search = ''
+        } else {
+          this.pickerOpen = false
+        }
+      } finally {
+        if (batch === this.batch) {
+          this.connecting = null
+          this.progress = null
+          this.refreshing = false
+          this.stopRequested = false
+          this.busy = null
+        }
+      }
+    },
+
+    /** Marks picker rows connected: the given ids and every repository the reloaded card lists. */
+    markConnected(repoIds) {
+      const connected = new Set([...repoIds, ...this.connections.map((connection) => connection.repoId)])
+      for (const repo of this.repositories) if (connected.has(repo.repoId)) repo.connected = true
     },
 
     async patch(connection, body, success) {
@@ -362,6 +691,38 @@ export default {
         { labelFilter: label || null },
         label ? 'Label filter saved' : 'Label filter removed'
       )
+    },
+
+    setAutoImport(connection, autoImport) {
+      // Connections from before automatic import existed (`null`) count as off.
+      if ((connection.autoImport === true) === autoImport) return
+      return this.patch(
+        connection,
+        { autoImport },
+        autoImport
+          ? `Issues from ${connection.repoFullName} are imported automatically`
+          : `Issues from ${connection.repoFullName} are not imported automatically`
+      )
+    },
+
+    shareQuestion(connection) {
+      if (connection.visibility === 'private' || connection.visibility === 'internal') {
+        return `Share issues from ${connection.repoFullName} (${connection.visibility}) with everyone in this project?`
+      }
+      return `Share issues from ${connection.repoFullName} with everyone in this project? It may be private or internal.`
+    },
+
+    confirmSharing(connection) {
+      return this.patch(
+        connection,
+        { confirmPrivate: true },
+        `Issues from ${connection.repoFullName} are shared with the project`
+      )
+    },
+
+    autoImportText(connection) {
+      if (connection.autoImport === true) return 'Imports issues assigned to project members automatically'
+      return 'Does not import issues automatically'
     },
 
     makeDefault(connection) {

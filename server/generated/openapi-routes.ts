@@ -884,6 +884,57 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/tasks-github-deliveries-prune": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Forget GitHub webhook deliveries older than 7 days",
+      "operationId": "cronTasksGithubDeliveriesPrune",
+      "responses": {
+        "200": {
+          "description": "Prune pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
+  "/api/cron/tasks-github-reconcile": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Reconcile tasks with their GitHub issues (missed webhooks)",
+      "operationId": "cronTasksGithubReconcile",
+      "responses": {
+        "200": {
+          "description": "Reconcile pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
+  "/api/cron/tasks-github-sync": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Send due GitHub sync ops",
+      "operationId": "cronTasksGithubSync",
+      "responses": {
+        "200": {
+          "description": "Sync pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/dashboard/bootstrap": {
     "get": {
       "tags": [
@@ -3113,7 +3164,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App webhook receiver",
-      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories` and `github_app_authorization`; other events answer 202 and are not stored yet. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
+      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories`, `github_app_authorization`, `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub); other events answer 202 and are not stored. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
       "operationId": "githubAppWebhook",
       "parameters": [
         {
@@ -3158,7 +3209,7 @@ export const openapiPaths = {
           "description": "{ result: processed | duplicate }"
         },
         "202": {
-          "description": "{ result: ignored }: an event Veerify does not handle yet"
+          "description": "{ result: ignored }: an event Veerify does not handle"
         },
         "400": {
           "description": "Missing delivery or event header, or a body that is not JSON"
@@ -7265,7 +7316,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)"
+          "description": "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)"
         },
         "401": {
           "description": "Not authenticated"
@@ -7333,6 +7384,10 @@ export const openapiPaths = {
                 "taskDueReminders": {
                   "type": "boolean",
                   "description": "A reminder on the due date of your tasks"
+                },
+                "githubSync": {
+                  "type": "boolean",
+                  "description": "GitHub issues imported as your tasks, and sync conflicts on your tasks"
                 },
                 "taskReminderHour": {
                   "type": "integer",
@@ -18630,7 +18685,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task",
-      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. A linked GitHub issue is closed (as not planned) in the background; the link is kept. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTask",
       "security": [
         {
@@ -19640,6 +19695,184 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/{taskRef}/github/conflict": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Resolve a GitHub sync conflict",
+      "description": "For fields changed differently in Veerify and on the linked GitHub issue (`github.conflictFields` of the task), keeps Veerify's value (`veerify`), takes GitHub's (`github`), or sets a new one (`edit` with `value`, title and description only, written as in Veerify; `@login` of project members becomes a mention). Taking GitHub's open / closed state changes the status, notifies followers and starts a recurring task's next occurrence. The task gets the chosen value and the issue is updated to match in the background; if GitHub changed the field again meanwhile, a new conflict is shown. Fields that are no longer in conflict are ignored (409 when none of the given ones are). Project tasks only: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "resolveTaskGithubConflict",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "fields"
+              ],
+              "properties": {
+                "fields": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "description": "Per field (title, description, open, type, priority): { choice: veerify | github | edit, value? }",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "choice"
+                    ],
+                    "properties": {
+                      "choice": {
+                        "type": "string",
+                        "enum": [
+                          "veerify",
+                          "github",
+                          "edit"
+                        ]
+                      },
+                      "value": {
+                        "type": "string",
+                        "maxLength": 50000,
+                        "description": "Required with choice edit (title or description, as written in Veerify); omitted otherwise"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The task"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or task not found, or the task has no GitHub issue"
+        },
+        "409": {
+          "description": "The issue is not syncing, none of the fields are in conflict, or the GitHub issue moved during the request (retry)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/{taskRef}/github/issue": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create a GitHub issue for a task",
+      "description": "Links the task to a new issue in one of the project's connected repositories (`connectionId`). The issue is created in the background with the caller's GitHub account when they signed in with GitHub, otherwise with the Veerify GitHub App; until then the task shows it as being created. Title, description (mentions as `@login`), type and priority labels and assignees with GitHub accounts are sent, and later changes sync both ways. 409 `TASK_ALREADY_LINKED` when the task has an issue already; 409 when the repository cannot sync right now (access lost, the app suspended, or a private repository whose sharing a project admin has not confirmed). Project tasks only: any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskGithubIssue",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "connectionId"
+              ],
+              "properties": {
+                "connectionId": {
+                  "type": "string",
+                  "description": "A GitHub repository connection of the project"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The task",
+          "with its GitHub issue being created": null
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project, task or repository connection not found"
+        },
+        "409": {
+          "description": "The task already has a GitHub issue, or the repository cannot sync right now"
+        },
+        "503": {
+          "description": "The GitHub App is not configured"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/{taskRef}/links": {
     "get": {
       "tags": [
@@ -20605,7 +20838,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Connect a GitHub repository to the project",
-      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Connects the repository `repoId` (GitHub's numeric id, from the repositories list). It must be listed on GitHub by an installation connected to the project's workspace (404 otherwise). The first connection of a repository becomes its default project. `autoImport` must be chosen: whether open issues routed to this project and assigned to someone who can open it become tasks by themselves. A private or internal repository syncs only with `confirmPrivate: true`, the admin's confirmation that its issue titles, bodies and comments become visible to everyone who can open the project; without it the repository connects but nothing of it syncs until confirmed (PATCH). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "connectTaskGithubRepository",
       "security": [
         {
@@ -20632,11 +20865,20 @@ export const openapiPaths = {
             "schema": {
               "type": "object",
               "required": [
-                "repoId"
+                "repoId",
+                "autoImport"
               ],
               "properties": {
                 "repoId": {
                   "type": "integer"
+                },
+                "autoImport": {
+                  "type": "boolean",
+                  "description": "Import routed issues assigned to project members automatically"
+                },
+                "confirmPrivate": {
+                  "type": "boolean",
+                  "description": "Share a private or internal repository's issues with everyone who can open the project"
                 }
               }
             }
@@ -20731,7 +20973,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a GitHub repository connection",
-      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets the label filter (one label name, 1-50 characters, matched case-insensitively; empty or null clears it) and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`). `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become visible to everyone who can open the project, which its sync needs. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskGithubConnection",
       "security": [
         {
@@ -20772,6 +21014,15 @@ export const openapiPaths = {
                   "maxLength": 50
                 },
                 "isDefault": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "autoImport": {
+                  "type": "boolean"
+                },
+                "confirmPrivate": {
                   "type": "boolean",
                   "enum": [
                     true

@@ -28,6 +28,10 @@
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
  */
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
+import { requestFreshRead } from '~/server/services/github/outbox'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { getTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
 import { requireTaskSpace } from '~/server/utils/task-access'
@@ -41,6 +45,15 @@ export default defineEventHandler(async (event) => {
       statusMessage: 'Not Found',
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Task not found'),
     })
+  }
+  // A linked issue is read again when its task is opened (at most once a minute); the page hears about any change.
+  if (task.github?.syncState === 'syncing') {
+    try {
+      if (await requestFreshRead(task.id)) kickSyncOps()
+    } catch (error) {
+      // Best effort: the reconcile reads it anyway. Logged by name and code only.
+      createLogger('github').warn('GitHub read on task open failed', safeErrorFields(error))
+    }
   }
   return createSuccessResponse(task)
 })

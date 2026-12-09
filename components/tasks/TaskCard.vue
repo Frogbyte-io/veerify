@@ -40,6 +40,7 @@
           >+{{ hiddenLabels.length }}</span
         >
       </div>
+      <TaskGithubBadges v-if="task.github" :github="task.github" />
       <div v-if="task.epic || task.assignees.length || task.dueDate" class="flex items-center justify-between gap-2">
         <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
         <span

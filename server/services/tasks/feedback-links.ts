@@ -1,9 +1,14 @@
 import { createError } from 'h3'
-import { and, asc, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, ne, notInArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback } from '~/server/database/schema/feedback'
 import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
-import { allowedFeedbackStatuses, changeFeedbackStatus } from '~/server/utils/feedback-status'
+import {
+  allowedFeedbackStatuses,
+  changeFeedbackStatus,
+  writeFeedbackStatus,
+  type FeedbackRow,
+} from '~/server/utils/feedback-status'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
@@ -135,4 +140,40 @@ export async function completeLinkedFeedback(
     })
   }
   return changed
+}
+
+/**
+ * The task's GitHub issue was closed on GitHub: every linked post of the project that is not `completed` or `closed`
+ * yet becomes `completed` (`closed` for `not_planned`), written in the caller's transaction (the webhook delivery's),
+ * so a redelivery after a failure applies it again. A status the project does not have is skipped. Returns the
+ * changes, to announce with `announceFeedbackStatusChange` once the transaction has committed.
+ */
+export async function completeFeedbackForGithubClose(
+  tx: Tx,
+  projectId: string,
+  taskId: string,
+  stateReason: string | null | undefined
+): Promise<{ before: FeedbackRow; updated: FeedbackRow }[]> {
+  const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
+  if (!(await allowedFeedbackStatuses(projectId, tx)).includes(status)) return []
+  const pending = await tx
+    .select({ post: feedback })
+    .from(taskFeedbackLink)
+    .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
+    .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+    .where(
+      and(
+        eq(taskFeedbackLink.taskId, taskId),
+        eq(feedback.projectId, projectId),
+        notInArray(feedback.status, [COMPLETED, 'closed'])
+      )
+    )
+    .orderBy(asc(taskFeedbackLink.createdAt))
+    .for('update', { of: feedback })
+  const changes: { before: FeedbackRow; updated: FeedbackRow }[] = []
+  for (const { post } of pending) {
+    const updated = await writeFeedbackStatus(tx, post, status, { onlyFromCurrent: true })
+    if (updated && updated.status !== post.status) changes.push({ before: post, updated })
+  }
+  return changes
 }

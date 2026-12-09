@@ -1,0 +1,1 @@
+ALTER TABLE "github_repo_connection" DROP COLUMN IF EXISTS "since_cursor";

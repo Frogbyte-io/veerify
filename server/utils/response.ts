@@ -65,4 +65,6 @@ export const ErrorCode = {
   METHOD_NOT_ALLOWED: 'METHOD_NOT_ALLOWED',
   GITHUB_NOT_CONFIGURED: 'GITHUB_NOT_CONFIGURED',
   GITHUB_UNAVAILABLE: 'GITHUB_UNAVAILABLE',
+  /** The task already has a GitHub issue (Stage 07B: one issue per task). */
+  TASK_ALREADY_LINKED: 'TASK_ALREADY_LINKED',
 } as const
