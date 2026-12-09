@@ -477,6 +477,47 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
     })
   })
 
+  describe('round 2 fixes', () => {
+    it('a task-backed filing refused by GitHub is filed again from the same task, as the app even after an edit', async () => {
+      const row = await post('Refused first')
+      const filed = (await file(row, 'task_and_issue')) as { taskId: string }
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 422)
+      await runWorker()
+      expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, filed.taskId))).toHaveLength(0)
+      // Retry: the same task's create is queued again, and an edit by a person does not make it theirs.
+      await expect(file(row, 'task_and_issue')).resolves.toMatchObject({ kind: 'task', taskId: filed.taskId })
+      await db.update(githubSyncOp).set({ actorUserId: fx.memberId }).where(eq(githubSyncOp.taskId, filed.taskId))
+      await runWorker()
+      const created = github
+        .writes()
+        .filter(
+          (call) => call.method === 'POST' && call.path.endsWith('/issues') && call.body?.title === 'Refused first'
+        )
+      expect(created.at(-1)!.as).toBe('installation')
+      expect([...repo.issues.values()].filter((item) => item.title === 'Refused first')).toHaveLength(1)
+    })
+
+    it('a task-backed issue first seen closed completes its post', async () => {
+      await db
+        .insert(feedbackGithubSettings)
+        .values({ projectId: fx.proj.id, mode: 'task_and_issue', connectionId: conn.two, autoCreate: false })
+        .onConflictDoUpdate({
+          target: feedbackGithubSettings.projectId,
+          set: { mode: 'task_and_issue', connectionId: conn.two },
+        })
+      const row = await post('Task closed early')
+      await file(row, 'task_and_issue')
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 0, { apply: true })
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Task closed early')!
+      issue.state = 'closed'
+      issue.state_reason = 'completed'
+      issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+      await deliver('issues', { action: 'closed', issue })
+      expect(await statusOf(row.id)).toBe('completed')
+    })
+  })
+
   describe('task + issue', () => {
     it('makes a Backlog task linked to the post whose issue the worker creates; the post moves on and completes on close', async () => {
       await db

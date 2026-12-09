@@ -327,13 +327,6 @@ export default defineEventHandler(async (event) => {
           })
         }
 
-        // Auto-create on the App: written with the post, sent by the worker after commit (never calls GitHub here).
-        filedOnGithub = await autoFileNewFeedback(tx, {
-          project: proj,
-          post: created,
-          actorUserId: session?.user?.id ?? null,
-        })
-
         if (createdIssue && integration) {
           await tx.insert(githubIssueLink).values({
             id: crypto.randomUUID(),
@@ -347,6 +340,13 @@ export default defineEventHandler(async (event) => {
             updatedAt: now,
           })
         }
+
+        // Auto-create on the App, after any old-integration link (which it then sees: one issue per post), written with the post, sent by the worker after commit (never calls GitHub here).
+        filedOnGithub = await autoFileNewFeedback(tx, {
+          project: proj,
+          post: created,
+          actorUserId: session?.user?.id ?? null,
+        })
 
         return {
           createdFeedback: created,

@@ -3,9 +3,10 @@ import { feedback, project } from '~/server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
+  taskGithubIssue,
   type FeedbackGithubIssueRow,
 } from '~/server/database/schema/github'
-import { taskFeedbackLink } from '~/server/database/schema/tasks'
+import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
 import {
   allowedFeedbackStatuses,
   announceFeedbackStatusChange,
@@ -65,7 +66,11 @@ export async function markFeedbackInProgress(tx: Tx, feedbackIds: string[]): Pro
 }
 
 /** Closed on GitHub: the post becomes `completed` (`closed` for not planned) unless it is completed or closed already. */
-async function completeForClose(tx: Tx, feedbackId: string, stateReason: string | null): Promise<FeedbackChange[]> {
+export async function completeForClose(
+  tx: Tx,
+  feedbackId: string,
+  stateReason: string | null
+): Promise<FeedbackChange[]> {
   const [post] = await tx.select().from(feedback).where(eq(feedback.id, feedbackId)).for('update')
   if (!post || post.status === COMPLETED || post.status === 'closed') return []
   const status = stateReason === 'not_planned' ? 'closed' : COMPLETED
@@ -209,9 +214,27 @@ export async function linkFeedbackIssue(
     .where(and(eq(feedbackGithubIssue.id, row.id), eq(feedbackGithubIssue.state, 'pending_create')))
     .returning({ id: feedbackGithubIssue.id })
   if (!linked.length) return []
+  // An import of this issue may have come first (its delivery before the worker's answer): its task gets the post.
+  await linkPostToImportedTasks(tx, row.feedbackId, issue)
   // First seen closed (a close delivered before the echo, or a retry finding it closed): the post completes now.
   if (issue.state === 'closed') return completeForClose(tx, row.feedbackId, issue.state_reason ?? null)
   return markFeedbackInProgress(tx, [row.feedbackId])
+}
+
+/** A task of the post's own project already linked to this issue gets the post (the import came first). */
+async function linkPostToImportedTasks(tx: Tx, feedbackId: string, issue: GithubIssuePayload) {
+  const [post] = await tx.select({ projectId: feedback.projectId }).from(feedback).where(eq(feedback.id, feedbackId))
+  if (!post) return
+  const tasks = await tx
+    .select({ taskId: taskGithubIssue.taskId })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(and(eq(taskGithubIssue.issueNodeId, issue.node_id), eq(task.projectId, post.projectId)))
+  if (!tasks.length) return
+  await tx
+    .insert(taskFeedbackLink)
+    .values(tasks.map((row) => ({ taskId: row.taskId, feedbackId, createdByUserId: null })))
+    .onConflictDoNothing()
 }
 
 /** Feedback posts whose issue-only link points at this issue: an import of the issue links them to the new task. */

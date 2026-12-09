@@ -662,9 +662,18 @@ export async function adoptPendingCreate(
   if (adopted) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: adopted.taskId })
   // Feedback filed as "Task + GitHub issue" moves to in progress now that its issue exists (07C2).
   if (adopted && deferred) {
-    deferred.feedbackWork.push(async () =>
+    deferred.feedbackWork.push(async () => {
       announceAfter(deferred.after, await feedbackInProgressForTask(tx, adopted.taskId))
-    )
+      // First seen closed (a close delivered before the create's answer): the adoption seeds the snapshot closed, so
+      // the task's own close check sees no change; its posts complete here instead.
+      if (issue.state === 'closed') {
+        const [owner] = await tx.select({ projectId: task.projectId }).from(task).where(eq(task.id, adopted.taskId))
+        if (owner?.projectId) {
+          const changes = await completeFeedbackForGithubClose(tx, owner.projectId, adopted.taskId, issue.state_reason)
+          announceAfter(deferred.after, changes)
+        }
+      }
+    })
   }
   return adopted ?? null
 }

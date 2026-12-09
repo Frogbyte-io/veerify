@@ -875,6 +875,8 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   // Asked for just before the repository was switched to one-way: switching back queues the create again.
   if (sync.oneWay) throw new OneWayError()
   const { link } = sync
+  // Filed from feedback (07C2): created as the app, whoever edited the task meanwhile.
+  const actorUserId = link.createAsApp ? null : op.actorUserId
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
   if (link.createAttemptAt && link.createAttemptId) {
@@ -905,11 +907,11 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   const labels = labelsFor(local.type!, local.priority!)
   for (const name of labels) await ensureLabel(config, op, link, name)
   const logins = await loginsOfGithubIds(local.assignees)
-  const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
+  const answer = await withWriteAuth(config, op, link, actorUserId, async (ctx, as) => {
     // The attempt, written before the POST: only an issue carrying its marker is ever adopted (its echo, or after a
     // lost answer).
     const attemptId = randomUUID()
-    const writer = await writerOf(config, as, op.actorUserId)
+    const writer = await writerOf(config, as, actorUserId)
     const marked = await db.transaction(async (tx) => {
       const rows = await tx
         .update(taskGithubIssue)
@@ -982,7 +984,7 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
       .where(eq(taskGithubIssue.id, link.id))
     // In the same transaction: whatever differs now (a Done task, labels or assignees GitHub dropped, edits made
     // meanwhile, the marker in the body) is pushed next, even if this worker stops right after.
-    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: sync.task.id, actorUserId: op.actorUserId })
+    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: sync.task.id, actorUserId })
     // Feedback filed as "Task + GitHub issue" moves to in progress now that its issue exists (07C2).
     feedbackChanges = await feedbackInProgressForTask(tx, sync.task.id)
   })

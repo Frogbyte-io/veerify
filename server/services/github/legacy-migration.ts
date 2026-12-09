@@ -14,6 +14,8 @@ import { installationAuth } from './actor-token'
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import { getIssue, type CallContext } from './issues-api'
+import { feedbackConnectionProblem } from './feedback-issues'
+import { completeForClose } from './feedback-issue-sync'
 import type { GithubIssuePayload } from './mapping'
 import { connectRepository, listWorkspaceRepositories } from './repos'
 import { lockWorkspaceRepositories } from './repo-lock'
@@ -29,7 +31,11 @@ import { lockWorkspaceRepositories } from './repo-lock'
 
 const logger = createLogger('github')
 
-export type LegacyMigrationReason = 'no_installation' | 'repo_not_reachable' | 'github_unavailable'
+export type LegacyMigrationReason =
+  | 'no_installation'
+  | 'repo_not_reachable'
+  | 'github_unavailable'
+  | 'one_way_repository'
 
 export interface LegacyMigrationResult {
   projectId: string
@@ -228,6 +234,7 @@ export async function migrateLegacyGithubIntegration(
   // 4. One transaction: settings, links, and the old row switched off (no post ever creates two issues).
   let linked = 0
   let changedMeanwhile = false
+  let blocked: LegacyMigrationReason | null = null
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, found.project.organizationId, [repo.repoId])
     const [current] = await tx
@@ -236,6 +243,24 @@ export async function migrateLegacyGithubIntegration(
       .where(eq(githubIntegration.id, integration.id))
       .for('update')
     if (!current) return
+    // The old row may have been pointed at another repository meanwhile: what was read is not its repository now.
+    if (`${current.owner}/${current.repo}`.toLowerCase() !== fullName.toLowerCase()) {
+      changedMeanwhile = true
+      return
+    }
+    // The connection, re-read under the cutover: it must be able to take feedback issues (two-way, reachable);
+    // otherwise the old integration keeps working and the reason is reported.
+    const [target] = await tx
+      .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
+      .from(githubRepoConnection)
+      .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+      .where(eq(githubRepoConnection.id, connection!.id))
+      .for('share', { of: githubRepoConnection })
+    const problem = target ? feedbackConnectionProblem(target.connection, target, 'issue_only') : 'access_lost'
+    if (problem) {
+      blocked = problem === 'one_way' ? 'one_way_repository' : 'repo_not_reachable'
+      return
+    }
     // Links written by a request that was in flight while GitHub was read: not moved now; the next run does it (the
     // old integration keeps working until then).
     const now = await tx
@@ -301,6 +326,11 @@ export async function migrateLegacyGithubIntegration(
           .onConflictDoNothing()
           .returning({ id: feedbackGithubIssue.id })
         linked += inserted.length
+        // Already closed on GitHub: its post is completed now (as a close delivery would), without announcements
+        // (it is history).
+        if (inserted.length && issue.state === 'closed') {
+          await completeForClose(tx, feedbackId, issue.state_reason ?? null)
+        }
       }
     }
     // `missing` counts every old link this run could not move (it reads them all again).
@@ -323,6 +353,16 @@ export async function migrateLegacyGithubIntegration(
       })
       .where(eq(githubIntegration.id, integration.id))
   })
+  if (blocked) {
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: 'not_migrated',
+      reason: blocked,
+      linked: 0,
+      missing,
+    })
+    return result('not_migrated', blocked, 0, missing)
+  }
   if (changedMeanwhile) {
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),

@@ -722,6 +722,13 @@
       "when": 1796823300610,
       "tag": "0102_sour_talon",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1796829011928,
+      "tag": "0103_volatile_sprite",
+      "breakpoints": true
     }
   ]
 }

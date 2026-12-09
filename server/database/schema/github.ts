@@ -295,6 +295,11 @@ export const taskGithubIssue = pgTable(
     createAttemptBy: text('create_attempt_by'),
     /** The attempt's id, carried in the posted body as a hidden marker (`<!-- veerify:<id> -->`). */
     createAttemptId: text('create_attempt_id'),
+    /**
+     * The issue is created with the installation token whoever edits the task meanwhile (a task filed from feedback,
+     * 07C2: feedback issues are the app's, never a person's).
+     */
+    createAsApp: boolean('create_as_app').notNull().default(false),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

@@ -188,6 +188,9 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     const byPost = new Map(links.map((row) => [row.feedbackId, row]))
     expect(byPost.get(a.id)).toMatchObject({ state: 'linked', issueNumber: open!.number, issueOpen: true })
     expect(byPost.get(b.id)).toMatchObject({ state: 'linked', issueNumber: closed.number, issueOpen: false })
+    // Closed already on GitHub: its post is completed by the move.
+    const [bAfter] = await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, b.id))
+    expect(bAfter!.status).toBe('completed')
     expect(byPost.has(c.id)).toBe(false)
     expect(byPost.has(d.id)).toBe(false)
     expect(await integrationRow(integration.proj)).toMatchObject({
@@ -234,6 +237,44 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     const [after] = await db.select().from(project).where(eq(project.id, fx.other.id))
     // Nothing switches Tasks on.
     expect(after!.settings).toEqual({})
+  })
+
+  it('a repository synced one-way is not a target: the old integration keeps working and the reason is reported', async () => {
+    const [proj3] = await db
+      .insert(project)
+      .values({
+        id: `gh_legacy_oneway_${randomUUID()}`,
+        organizationId: fx.orgId,
+        name: 'One-way',
+        slug: `oneway-${randomUUID()}`,
+      })
+      .returning()
+    const legacyId = randomUUID()
+    await db.insert(githubIntegration).values({
+      id: legacyId,
+      projectId: proj3!.id,
+      owner: 'acme',
+      repo: 'api',
+      accessToken: 'keep-me',
+      autoCreateIssues: true,
+      syncEnabled: true,
+    })
+    await db.insert(githubRepoConnection).values({
+      id: randomUUID(),
+      projectId: proj3!.id,
+      installationRowId: rowId,
+      repoId: repoIds.api,
+      repoFullName: 'acme/api',
+      repoVisibility: 'public',
+      syncDirection: 'from_github',
+    })
+    try {
+      const result = await migrateLegacyGithubIntegration(config, proj3!.id)
+      expect(result).toMatchObject({ status: 'not_migrated', reason: 'one_way_repository' })
+      expect(await integrationRow(legacyId)).toMatchObject({ accessToken: 'keep-me', syncEnabled: true })
+    } finally {
+      await db.delete(project).where(eq(project.id, proj3!.id))
+    }
   })
 
   it('a workspace without an installation is reported, and the report lists every project', async () => {

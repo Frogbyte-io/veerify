@@ -110,7 +110,7 @@ import { requireFeedbackAccess } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
 import { parseRepoFullName, buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
-import { feedbackHasAppIssue } from '~/server/services/github/feedback-issues'
+import { claimFeedbackFiling, feedbackHasAppIssue } from '~/server/services/github/feedback-issues'
 
 const createGitHubIssueSchema = z.object({
   feedbackId: z.string().min(1, 'Feedback ID is required'),
@@ -240,20 +240,45 @@ export default defineEventHandler(async (event) => {
   }
 
   const now = new Date()
-  const [createdLink] = await db
-    .insert(githubIssueLink)
-    .values({
-      id: crypto.randomUUID(),
-      feedbackId: selectedFeedback.id,
-      githubIntegrationId: integration.id,
-      issueNumber: createdIssue.number,
-      issueUrl: createdIssue.html_url,
-      issueState: createdIssue.state,
-      lastSyncAt: now,
-      createdAt: now,
-      updatedAt: now,
+  // The same per-post claim as App filing (07C2): written under it, and only while the post has no App issue; else the
+  // issue just created is closed again and the request refused, so a post never keeps two issues.
+  const createdLink = await db.transaction(async (tx) => {
+    await claimFeedbackFiling(tx, selectedFeedback.id)
+    if (await feedbackHasAppIssue(selectedFeedback.id, project.id, tx)) return null
+    const [link] = await tx
+      .insert(githubIssueLink)
+      .values({
+        id: crypto.randomUUID(),
+        feedbackId: selectedFeedback.id,
+        githubIntegrationId: integration.id,
+        issueNumber: createdIssue.number,
+        issueUrl: createdIssue.html_url,
+        issueState: createdIssue.state,
+        lastSyncAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+    return link
+  })
+  if (!createdLink) {
+    await fetch(`https://api.github.com/repos/${owner}/${repo}/issues/${createdIssue.number}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${integration.accessToken}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'Veerify',
+      },
+      body: JSON.stringify({ state: 'closed', state_reason: 'not_planned' }),
+    }).catch(() => null)
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(ErrorCode.CONFLICT, 'This project files feedback through the GitHub app'),
     })
-    .returning()
+  }
 
   const [updatedFeedback] = await db
     .update(feedback)

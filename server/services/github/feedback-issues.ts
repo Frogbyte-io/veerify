@@ -283,22 +283,47 @@ export async function fileFeedbackOnGithub(
 
   // One issue per post, whatever the mode or repository: filings of a post run one at a time (an advisory lock per
   // post, which nothing else takes, so it adds no lock order), and each looks for every kind of link first.
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github:' + post.id}, 0))`)
+  await claimFeedbackFiling(tx, post.id)
   const [direct] = await tx
     .select({ id: feedbackGithubIssue.id, state: feedbackGithubIssue.state })
     .from(feedbackGithubIssue)
     .where(eq(feedbackGithubIssue.feedbackId, post.id))
   if (direct?.state === 'pending_create') {
-    // Not created yet (stopped by a refusal or one-way): filing again resumes it, in its own repository.
+    // Not created yet (stopped by a refusal or one-way): filing again resumes it, in its own repository. One whose
+    // repository was disconnected moves to this one, unless an earlier attempt may have created it there.
+    const [pending] = await tx.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.id, direct.id))
+    if (!pending!.connectionId) {
+      if (pending!.createAttemptAt) {
+        fail(409, ErrorCode.CONFLICT, 'An earlier attempt may have created this issue; Veerify cannot tell yet')
+      }
+      await tx
+        .update(feedbackGithubIssue)
+        .set({
+          connectionId: connection.id,
+          installationRowId: connection.installationRowId,
+          repoId: connection.repoId,
+          repoFullName: connection.repoFullName,
+          syncError: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(feedbackGithubIssue.id, direct.id))
+    }
     await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: post.id })
     return { kind: 'issue', id: direct.id }
   }
   if (direct) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
   const [viaTask] = await tx
-    .select({ id: taskGithubIssue.id })
+    .select({ taskId: taskGithubIssue.taskId, state: taskGithubIssue.state, number: task.number })
     .from(taskFeedbackLink)
     .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
     .where(eq(taskFeedbackLink.feedbackId, post.id))
+  if (viaTask?.state === 'pending_create') {
+    // Its task's issue was not created yet (a refusal): filing again sends the create again.
+    await enqueueSyncOp(tx, { kind: 'issue_create', taskId: viaTask.taskId })
+    const settingsRow = await ensureTaskSettings(input.project, tx)
+    return { kind: 'task', taskId: viaTask.taskId, key: formatTaskKey(settingsRow.key, viaTask.number) }
+  }
   if (viaTask) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
   const [legacy] = await tx
     .select({ id: githubIssueLink.id })
@@ -354,6 +379,7 @@ export async function fileFeedbackOnGithub(
     repoFullName: connection.repoFullName,
     state: 'pending_create',
     snapTitle: title,
+    createAsApp: true,
     createdByUserId: input.actorUserId,
   })
   // Feedback issues are created with the installation token (the filer's own token never writes them).
@@ -370,19 +396,28 @@ export async function fileFeedbackOnGithub(
  * Whether the old integration's manual action must leave the post alone (07C2): the project files feedback on the
  * App, or the post has (or is getting) an App issue already.
  */
-export async function feedbackHasAppIssue(feedbackId: string, projectId: string): Promise<boolean> {
-  if ((await feedbackGithubSettingsOf(projectId)).mode !== 'off') return true
-  const [direct] = await db
+export async function feedbackHasAppIssue(
+  feedbackId: string,
+  projectId: string,
+  executor: Tx | typeof db = db
+): Promise<boolean> {
+  if ((await feedbackGithubSettingsOf(projectId, executor)).mode !== 'off') return true
+  const [direct] = await executor
     .select({ id: feedbackGithubIssue.id })
     .from(feedbackGithubIssue)
     .where(eq(feedbackGithubIssue.feedbackId, feedbackId))
   if (direct) return true
-  const [viaTask] = await db
+  const [viaTask] = await executor
     .select({ id: taskGithubIssue.id })
     .from(taskFeedbackLink)
     .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
     .where(eq(taskFeedbackLink.feedbackId, feedbackId))
   return Boolean(viaTask)
+}
+
+/** The per-post filing claim (an advisory lock nothing else takes): App and old-integration filings of a post run one at a time. */
+export async function claimFeedbackFiling(tx: Tx, feedbackId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github:' + feedbackId}, 0))`)
 }
 
 /**
@@ -536,20 +571,16 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
     let unclaimed = false
     if (lookalikes.length) {
       const nodes = lookalikes.map((item) => item.node_id)
-      const taken = new Set([
-        ...(
+      // Only another post's own filing proves a lookalike is not this one (an issue imported as a task may still be
+      // this attempt's, with its marker edited away).
+      const taken = new Set(
+        (
           await db
             .select({ nodeId: feedbackGithubIssue.issueNodeId })
             .from(feedbackGithubIssue)
             .where(inArray(feedbackGithubIssue.issueNodeId, nodes))
-        ).map((row) => row.nodeId),
-        ...(
-          await db
-            .select({ nodeId: taskGithubIssue.issueNodeId })
-            .from(taskGithubIssue)
-            .where(inArray(taskGithubIssue.issueNodeId, nodes))
-        ).map((row) => row.nodeId),
-      ])
+        ).map((row) => row.nodeId)
+      )
       unclaimed = lookalikes.some((item) => !taken.has(item.node_id))
     }
     if (matches.length > 1 || !complete || unclaimed) {
@@ -689,30 +720,29 @@ export async function reconcileFeedbackIssues(
   config: GithubAppConfig,
   installation: { id: string; organizationId: string }
 ): Promise<number> {
+  // Only links whose repository the installation still reaches (a connection of it that is not access-lost).
+  const reachable = await db
+    .select({ repoId: githubRepoConnection.repoId })
+    .from(githubRepoConnection)
+    .where(and(eq(githubRepoConnection.installationRowId, installation.id), isNull(githubRepoConnection.accessLostAt)))
+  const repoIds = [...new Set(reachable.map((row) => row.repoId))]
+  if (!repoIds.length) return 0
   const rows = await db
-    .select()
+    .select({ row: feedbackGithubIssue })
     .from(feedbackGithubIssue)
     .where(
       and(
         eq(feedbackGithubIssue.installationRowId, installation.id),
         eq(feedbackGithubIssue.state, 'linked'),
-        eq(feedbackGithubIssue.issueOpen, true)
+        eq(feedbackGithubIssue.issueOpen, true),
+        inArray(feedbackGithubIssue.repoId, repoIds)
       )
     )
     .orderBy(asc(feedbackGithubIssue.updatedAt))
     .limit(FEEDBACK_STATE_MAX)
-  const withNode = rows.filter((row) => row.issueNodeId)
+  const withNode = rows.map((item) => item.row).filter((row) => row.issueNodeId)
   for (let index = 0; index < withNode.length; index += FEEDBACK_STATE_BATCH) {
     const batch = withNode.slice(index, index + FEEDBACK_STATE_BATCH)
-    const token = await installationToken(config, installation.id, {
-      repositoryIds: [...new Set(batch.map((row) => row.repoId))],
-    })
-    const nodes = await issueStates(
-      config,
-      { kind: 'installation', token },
-      installation.id,
-      batch.map((row) => row.issueNodeId!)
-    )
     // Looked at: these go to the back of the queue, so long-open issues never hide newer links (500 per sweep).
     await db
       .update(feedbackGithubIssue)
@@ -723,6 +753,22 @@ export async function reconcileFeedbackIssues(
           batch.map((row) => row.id)
         )
       )
+    // One batch's failure (a repository the token cannot reach) never stops the others; they rotate either way.
+    let nodes: Awaited<ReturnType<typeof issueStates>>
+    try {
+      const token = await installationToken(config, installation.id, {
+        repositoryIds: [...new Set(batch.map((row) => row.repoId))],
+      })
+      nodes = await issueStates(
+        config,
+        { kind: 'installation', token },
+        installation.id,
+        batch.map((row) => row.issueNodeId!)
+      )
+    } catch (error) {
+      if (!(error instanceof GithubApiError)) throw error
+      continue
+    }
     for (const [position, node] of nodes.entries()) {
       const row = batch[position]!
       if (!node || node.state !== 'CLOSED') continue
