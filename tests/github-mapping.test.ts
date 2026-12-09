@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { parseMentions } from '~/lib/task-mentions'
 
 import {
+  escapeMentionTokens,
   fromGithubMarkdown,
   githubMentionLogins,
   issueToFields,
@@ -129,6 +131,18 @@ describe('mentions', () => {
     const text = 'before\n~~~\n@mara-gh\n~~~\nafter @mara-gh'
     expect(fromGithubMarkdown(text, userOf)).toBe('before\n~~~\n@mara-gh\n~~~\nafter @[Mara](user:user-mara)')
     expect(githubMentionLogins('~~~\n@x\n~~~')).toEqual([])
+    // Tildes inside a line are prose, not a fence.
+    expect(fromGithubMarkdown('The token ~~~ is literal. Ping @mara-gh.', userOf)).toBe(
+      'The token ~~~ is literal. Ping @[Mara](user:user-mara).'
+    )
+  })
+
+  it('keeps a mention token typed on GitHub as text, and writes it back as typed', () => {
+    const typed = 'see @[Mara](user:someone-else) and @mara-gh'
+    const stored = fromGithubMarkdown(escapeMentionTokens(typed), userOf)
+    expect(stored).toBe('see @\\[Mara](user:someone-else) and @[Mara](user:user-mara)')
+    expect(parseMentions(stored).map((mention) => mention.id)).toEqual(['user-mara'])
+    expect(toGithubMarkdown(stored, loginOf)).toBe(typed)
   })
 
   it('round trips: a member mention comes back as the same text, a plain name compares equal', () => {

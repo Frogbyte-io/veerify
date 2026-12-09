@@ -1067,7 +1067,8 @@ describe('GitHub inbound sync (real Postgres)', () => {
         sender: member,
       })
       expect((await syncedComment(comment.id))!.comment.body).toBe('Fourth')
-      expect(await readOps()).toHaveLength(0)
+      // Still read again: within one second the order is not certain (a revert may arrive out of order).
+      expect(await readOps()).toHaveLength(1)
     })
 
     it('converts at most 50 mentions, and a login two members share stays text', async () => {
@@ -1084,16 +1085,19 @@ describe('GitHub inbound sync (real Postgres)', () => {
         .insert(orgMember)
         .values(ids.map((id) => ({ id: randomUUID(), organizationId: fx.orgId, userId: id, role: 'member' })))
       try {
-        const body = `${ids
+        // The shared login comes first, so the cap cannot be what keeps it text; a typed mention token naming someone
+        // outside the project stays text too instead of failing the delivery.
+        const body = `@twin-gh @[Ghost](user:${fx.outsiderId}) ${ids
           .slice(0, 51)
           .map((_, index) => `@many-${index}`)
-          .join(' ')} and @twin-gh`
+          .join(' ')} end`
         const comment = newComment({ body })
         await expect(commentEvent('created', comment)).resolves.toBe('processed')
         const synced = (await syncedComment(comment.id))!
         expect(synced.comment.body).toContain(`@[Many 49](user:${ids[49]})`)
         expect(synced.comment.body).toContain(' @many-50 ')
-        expect(synced.comment.body).toMatch(/and @twin-gh$/)
+        const prefix = `@twin-gh @\\[Ghost](user:${fx.outsiderId}) @[Many 0](user:${ids[0]})`
+        expect(synced.comment.body.slice(0, prefix.length)).toBe(prefix)
       } finally {
         await db.delete(user).where(inArray(user.id, ids))
       }
@@ -1273,8 +1277,11 @@ describe('GitHub inbound sync (real Postgres)', () => {
         inst.second
       )
       // Whatever it scanned so far, the delivery decides only after this commits.
-      await advisoryWaiters(1, 'the delivery')
-      release()
+      try {
+        await advisoryWaiters(1, 'the delivery')
+      } finally {
+        release()
+      }
       await connecting
       await expect(adding).resolves.toBe('processed')
       const [late] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, lateId))
@@ -1313,11 +1320,15 @@ describe('GitHub inbound sync (real Postgres)', () => {
         repository: repo.web,
         sender: member,
       })
-      await advisoryWaiters(1, 'the delivery')
-      const disconnecting = disconnectRepository({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherId)
-      // The disconnect waits for the delivery's repository lock.
-      await advisoryWaiters(2, 'the disconnect')
-      release()
+      let disconnecting: Promise<unknown> | undefined
+      try {
+        await advisoryWaiters(1, 'the delivery')
+        disconnecting = disconnectRepository({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherId)
+        // The disconnect waits for the delivery's repository lock.
+        await advisoryWaiters(2, 'the disconnect')
+      } finally {
+        release()
+      }
       await holder
       await expect(delivering).resolves.toBe('processed')
       await expect(disconnecting).resolves.toBeUndefined()

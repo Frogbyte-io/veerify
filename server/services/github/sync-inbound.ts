@@ -52,6 +52,7 @@ import {
 } from '~/server/services/tasks/tasks'
 import { lockGithubIssues } from './issue-lock'
 import {
+  escapeMentionTokens,
   fromGithubMarkdown,
   githubMentionLogins,
   issueAssignees,
@@ -352,7 +353,10 @@ function githubUsers(issue: GithubIssuePayload): GithubUserRef[] {
 }
 
 /** `@login` of people who can open the project become mentions; everyone else stays text. */
-async function toVeerifyMarkdown(tx: Tx, projectId: string, text: string): Promise<string> {
+async function toVeerifyMarkdown(tx: Tx, projectId: string, rawText: string): Promise<string> {
+  // A Veerify mention token typed on GitHub is text, not a mention: it could name anyone, or push the text past the
+  // mention limit, and either would fail the delivery on every retry.
+  const text = escapeMentionTokens(rawText)
   const logins = githubMentionLogins(text)
   const found = await projectUsersByLogin(tx, projectId, logins)
   // A text mentions at most MAX_MENTIONS people (`syncTaskMentions` refuses more, which would fail the delivery on
@@ -1256,18 +1260,17 @@ async function editSyncedComment(
   const remoteAt = new Date(comment.updated_at)
   if (synced.link.remoteUpdatedAt && remoteAt.getTime() < synced.link.remoteUpdatedAt.getTime()) return
   if (synced.link.remoteUpdatedAt?.getTime() === remoteAt.getTime()) {
-    // The same second as the applied edit: the same text is a redelivery; other text applies only when the edit
-    // starts from the applied text (`changes.body.from`). Otherwise the order is unknown: read the comments again.
+    // The same second as the applied edit: the same text is a redelivery. Other text applies only when the edit
+    // starts from the applied text (`changes.body.from`), and even then the order within the second is not certain
+    // (an A → B → A revert can arrive out of order), so the comments are read again either way.
     const incoming = comment.body ?? ''
     if (incoming === synced.link.snapBody) return
+    await tx
+      .insert(githubSyncOp)
+      .values({ id: randomUUID(), kind: 'comments_read', taskId: synced.comment.taskId })
+      .onConflictDoNothing()
     const changes = (ctx.payload.changes ?? {}) as { body?: { from?: unknown } }
-    if (!(ctx.action === 'edited' && changes.body?.from === synced.link.snapBody)) {
-      await tx
-        .insert(githubSyncOp)
-        .values({ id: randomUUID(), kind: 'comments_read', taskId: synced.comment.taskId })
-        .onConflictDoNothing()
-      return
-    }
+    if (!(ctx.action === 'edited' && changes.body?.from === synced.link.snapBody)) return
   }
   const loginOf = await githubLoginsOfUsers(
     tx,
