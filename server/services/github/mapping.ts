@@ -125,17 +125,43 @@ export function taskToIssueFields(
 
 /**
  * Code spans and fenced blocks: mentions inside them are left alone both ways. A tilde fence closes only on a fence
- * line with the same quote prefix, and a quoted fence also ends where its quote ends.
+ * line at the same block quote depth, and a quoted fence also ends where its quote ends.
  */
-const CODE_PATTERN =
-  /```[\s\S]*?(?:```|$)|(?<![^\n])((?:[ \t]*>)*)[ \t]{0,3}~~~[\s\S]*?(?:\n\1[ \t]{0,3}~~~|(?=\n(?!\1))|$)|`[^`\n]*`/g
+const CODE_PATTERN = /```[\s\S]*?(?:```|$)|(?<![^\n])((?:[ \t]*>)*)[ \t]{0,3}~~~|`[^`\n]*`/g
+const QUOTE_PREFIX = /^(?:[ \t]*>)*/
+
+function quoteDepth(prefix: string): number {
+  return prefix.split('>').length - 1
+}
+
+/** Where the tilde fence opened at `from` (quote depth `depth`) ends: after its closing `~~~`, or where it stops. */
+function tildeFenceEnd(text: string, from: number, depth: number): number {
+  let lineStart = text.indexOf('\n', from)
+  while (lineStart !== -1) {
+    const lineEnd = text.indexOf('\n', lineStart + 1)
+    const line = text.slice(lineStart + 1, lineEnd === -1 ? undefined : lineEnd)
+    const prefix = QUOTE_PREFIX.exec(line)![0]
+    const lineDepth = quoteDepth(prefix)
+    if (depth > 0 && lineDepth < depth) return lineStart
+    if (lineDepth === depth) {
+      const closer = /^[ \t]{0,3}~~~/.exec(line.slice(prefix.length))
+      if (closer) return lineStart + 1 + prefix.length + closer[0].length
+    }
+    lineStart = lineEnd
+  }
+  return text.length
+}
 
 function outsideCode(text: string, transform: (part: string) => string): string {
+  const pattern = new RegExp(CODE_PATTERN)
   let result = ''
   let last = 0
-  for (const match of text.matchAll(CODE_PATTERN)) {
-    result += transform(text.slice(last, match.index)) + match[0]
-    last = match.index + match[0].length
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const end =
+      match[1] === undefined ? match.index + match[0].length : tildeFenceEnd(text, match.index, quoteDepth(match[1]))
+    result += transform(text.slice(last, match.index)) + text.slice(match.index, end)
+    last = end
+    pattern.lastIndex = Math.max(end, match.index + 1)
   }
   return result + transform(text.slice(last))
 }

@@ -159,6 +159,10 @@ describe('mentions', () => {
     expect(fromGithubMarkdown('~~~\n> ~~~\n@mara-gh\n~~~\nPing @mara-gh', userOf)).toBe(
       '~~~\n> ~~~\n@mara-gh\n~~~\nPing @[Mara](user:user-mara)'
     )
+    // Indentation before `>` keeps the line in the quote.
+    expect(fromGithubMarkdown('> ~~~\n > @mara-gh\n > ~~~\n\nPing @mara-gh', userOf)).toBe(
+      '> ~~~\n > @mara-gh\n > ~~~\n\nPing @[Mara](user:user-mara)'
+    )
   })
 
   it('round trips: a member mention comes back as the same text, a plain name compares equal', () => {
