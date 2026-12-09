@@ -302,7 +302,7 @@ function recordConnectBodies(page: Page) {
 }
 
 async function openBatchPicker(page: Page) {
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('task-github-repos')
   await expect(card.getByTestId('task-github-repos-connect')).toBeEnabled({ timeout: 90_000 })
   await card.getByTestId('task-github-repos-connect').click()

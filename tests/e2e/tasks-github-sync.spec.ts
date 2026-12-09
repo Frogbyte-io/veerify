@@ -169,7 +169,7 @@ test('connected repositories start without auto-import; turned on, assigned issu
   })
   expect(unanswered.status()).toBe(400)
 
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('task-github-repos')
   await expect(card.getByTestId('task-github-repos-empty')).toBeVisible({ timeout: 90_000 })
   await card.getByTestId('task-github-repos-connect').click()
@@ -300,7 +300,7 @@ test('connections made before auto-import count as off until the per-repository 
   expect(await taskKeyOf(early.node_id)).toBeNull()
 
   // No banner asks about it; the card shows them as off, and an admin turns one on.
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('task-github-repos')
   const yesRow = card.getByTestId(`task-github-repo-${repo.yes.full_name}`)
   await expect(yesRow.getByTestId('task-github-repo-auto-no')).toHaveAttribute('aria-pressed', 'true', {
@@ -387,7 +387,7 @@ test('a project member sees the auto-import choice read-only', async ({ browser 
       data: { autoImport: true },
     })
     expect(change.status()).toBe(403)
-    await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+    await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
     const card = page.getByTestId('task-github-repos')
     const web = card.getByTestId(`task-github-repo-${repo.web.full_name}`)
     await expect(web.getByTestId('task-github-repo-auto')).toHaveText(
