@@ -374,11 +374,24 @@ export default {
           toast.error(`#${result.number} was not imported: ${OUTCOME_TEXT[result.outcome] || result.outcome}`)
         }
         if (view !== this.view || api !== this.api) return
-        // Imported issues leave the list; the others show why on the next load.
-        const done = new Set(imported.map((result) => result.number))
-        this.issues = this.issues.filter((issue) => !done.has(issue.number))
+        // Imported, closed and missing issues leave the list; the others show why, keeping what is loaded.
+        const gone = new Set(
+          results
+            .filter((result) => ['imported', 'closed', 'not_found'].includes(result.outcome))
+            .map((result) => result.number)
+        )
+        const status = {
+          already_linked: (result) => (result.task ? 'linked' : 'linked_elsewhere'),
+          routed_elsewhere: () => 'routed_elsewhere',
+        }
+        this.issues = this.issues
+          .filter((issue) => !gone.has(issue.number))
+          .map((issue) => {
+            const result = others.find((item) => item.number === issue.number)
+            if (!result || !status[result.outcome]) return issue
+            return { ...issue, status: status[result.outcome](result), task: result.task ? { ...result.task } : null }
+          })
         this.selected = this.selected.filter((number) => !results.some((result) => result.number === number))
-        if (others.length) await this.reload()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not import the issues'))
       } finally {

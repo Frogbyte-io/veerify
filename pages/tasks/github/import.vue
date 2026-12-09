@@ -49,7 +49,8 @@ export default {
   methods: {
     resolveWantedProjectId() {
       const value = this.$route.query.project
-      return typeof value === 'string' && value ? value : null
+      // Personal tasks have no repositories: the active project instead.
+      return typeof value === 'string' && value && value !== 'personal' ? value : null
     },
     // Everything the page shows is loaded by TaskGithubImport.
     async loadTasksData() {},

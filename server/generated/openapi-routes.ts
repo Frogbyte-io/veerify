@@ -21491,8 +21491,7 @@ export const openapiPaths = {
           "description": "repository { connectionId, fullName }, issues[] ({ number, title, url, labels, assignees, author, createdAt, status, task }), page, hasMore, viewerLogin"
         },
         "400": {
-          "description": "Validation failed",
-          "or `mine` without a connected GitHub account": null
+          "description": "Validation failed, `mine` without a connected GitHub account, or a search page past GitHub's 1,000 results"
         },
         "401": {
           "description": "Not authenticated"

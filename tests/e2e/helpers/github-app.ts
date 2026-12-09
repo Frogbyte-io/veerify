@@ -151,6 +151,13 @@ function issueRoute(
     const items = [...(store.issues.get(repoName)?.values() ?? [])]
       .filter((issue) => !qualifiers.includes('is:open') || issue.state === 'open')
       .filter((issue) => !qualifiers.includes('no:assignee') || issue.assignees.length === 0)
+      .filter((issue) => {
+        const assignee = qualifiers
+          .find((item) => item.startsWith('assignee:'))
+          ?.slice(9)
+          .toLowerCase()
+        return !assignee || issue.assignees.some((item) => item.login.toLowerCase() === assignee)
+      })
       .filter((issue) => words.every((word) => `${issue.title} ${issue.body ?? ''}`.toLowerCase().includes(word)))
       .sort((a, b) => b.number - a.number)
       .map((issue) => ({ ...issue, repository_url: `${E2E_GITHUB.apiUrl}/repos/${repoName}` }))

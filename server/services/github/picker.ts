@@ -221,7 +221,10 @@ export async function listPickerIssues(
       input.filter === 'mine' ? `assignee:${viewer.githubLogin}` : input.filter === 'unassigned' ? 'no:assignee' : '',
       'in:title,body',
     ].filter(Boolean)
-    const found = await fromGithub(() => searchIssues(ctx, `${text} ${qualifiers.join(' ')}`, input.page))
+    // Search has its own rate limit: its answers do not count against the installation's core quota guard.
+    const found = await fromGithub(() =>
+      searchIssues({ ...ctx, quotaKey: undefined }, `${text} ${qualifiers.join(' ')}`, input.page)
+    )
     // Only this repository's issues, whatever the search matched.
     const own = `/repos/${repository.full_name}`.toLowerCase()
     raw = found.items.filter((item) => !item.repository_url || item.repository_url.toLowerCase().endsWith(own))

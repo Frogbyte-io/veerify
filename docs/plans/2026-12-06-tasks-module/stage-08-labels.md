@@ -13,9 +13,9 @@ linked issues, survives renames on GitHub and never touches a label nobody mappe
   quick-create, a `labels` filter (any of / none) in `lib/task-views.ts` so views save it, and group by label in the
   list layout. **No GitHub dependency**: it can be built in parallel with Stage 07 and is cut from `main` (or the newest
   merged Tasks branch) when it starts.
-- **08B — GitHub label mapping** (`agent/TASKS-08B-github-labels`, stacked on 07C after 08A merges into it, or on both
-  rebased onto `main`): `github_label_mapping`, `task_github_issue.snap_labels`, the mapping section in 07C's
-  Repository settings dialog, two-way label sync for linked issues through 07B's `issue_labels` op kind, and the
+- **08B — GitHub label mapping** (`agent/TASKS-08B-github-labels`, stacked on 07C2, see "Changes before building
+  08B"): `github_label_mapping`, `task_github_issue.snap_labels`, the mapping section in 07C's Repository settings
+  dialog, two-way label sync for linked issues through an `issue_labels` op kind 08B adds, and the
   `label` webhook for renames and deletes. Needs 07B (outbox, worker), 07C (the dialog it lives in) and 08A (labels).
 
 **Tech Stack:** Nuxt 3 server (h3), Drizzle ORM + Postgres 17, zod v4, Nitro scheduled tasks, vitest (unit +
@@ -58,7 +58,8 @@ the 07B / 07C plans.
    to the `label` event: renamed → the stored name is updated (the Veerify label keeps its own name); deleted → the
    mapping is dropped (the Veerify label stays). Deleting a Veerify label drops its mappings; nothing is deleted on
    GitHub. Colours are only copied when a label is created from a GitHub label.
-5. **07B** reserves an `issue_labels` op kind so 08B plugs in (`stage-07-github-sync.md`, Outbound).
+5. **`issue_labels` op kind:** planned as reserved by 07B; 07B did not add it, so 08B adds it (see "Changes before
+   building 08B").
 
 ## Decisions (builder's call, recorded here)
 
