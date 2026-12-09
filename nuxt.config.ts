@@ -74,10 +74,10 @@ export default defineNuxtConfig({
   nitro: {
     output: { dir: process.env.NITRO_OUTPUT_DIR || '.output' },
     // Test-only: the Better-Auth rate-limit bypass for Playwright (lib/e2e-auth-rate-limit.ts) exists only in a server
-    // built with E2E_DISABLE_AUTH_RATE_LIMIT=1 (Playwright's own server and CI's E2E build). Deployed builds never set
-    // it at build time, so no runtime variable can turn the bypass on there.
+    // built with E2E_AUTH_RATE_LIMIT_BYPASS_BUILD=1, which only Playwright's own server and CI's E2E build pass on the
+    // command line. It is a separate name from the runtime flag, so a shared .env cannot switch both on.
     replace: {
-      __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__: JSON.stringify(process.env.E2E_DISABLE_AUTH_RATE_LIMIT === '1'),
+      __E2E_AUTH_RATE_LIMIT_BYPASS_BUILD__: JSON.stringify(process.env.E2E_AUTH_RATE_LIMIT_BYPASS_BUILD === '1'),
     },
     // The self-hosted runtime image already carries the installed dependency
     // tree. Nitro tracing can recreate nested Yarn dependency symlinks with

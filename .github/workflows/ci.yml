@@ -80,7 +80,7 @@ jobs:
       # see lib/e2e-auth-rate-limit.ts.
       - run: yarn build
         env:
-          E2E_DISABLE_AUTH_RATE_LIMIT: '1'
+          E2E_AUTH_RATE_LIMIT_BYPASS_BUILD: '1'
 
       # The E2E job (push only) serves this build instead of building again.
       # Tarred so permissions and symlinks survive, and because .output is a hidden path.

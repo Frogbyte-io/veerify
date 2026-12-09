@@ -6,8 +6,8 @@
  * own IP, so production keeps the limiter. The app's own limiter (`server/utils/rate-limit.ts`) is not
  * affected by this switch.
  *
- * The switch is compiled in only when the server itself was built with `E2E_DISABLE_AUTH_RATE_LIMIT=1`
- * (`nitro.replace` in nuxt.config.ts): Playwright's own server and CI's E2E build. A deployed build never has it, so
+ * The switch is compiled in only when the server itself was built with `E2E_AUTH_RATE_LIMIT_BYPASS_BUILD=1`
+ * (`nitro.replace` in nuxt.config.ts), a build-only name that only Playwright's own server and CI's E2E build pass. A deployed build never has it, so
  * no runtime variable can turn it on there. In such a build, every condition below must also hold:
  * - `E2E_DISABLE_AUTH_RATE_LIMIT` is exactly `1`;
  * - the app URL (`BETTER_AUTH_URL`) is plain http on a loopback host (localhost, 127.0.0.1, ::1);

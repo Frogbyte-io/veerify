@@ -90,6 +90,8 @@ export default defineConfig({
           // Test-only: ignored unless BETTER_AUTH_URL is loopback http and, on a production build, CI is set
           // (lib/e2e-auth-rate-limit.ts).
           E2E_DISABLE_AUTH_RATE_LIMIT: '1',
+          // Compiles the bypass into the server `yarn build` / `yarn dev` makes here (nuxt.config.ts nitro.replace).
+          E2E_AUTH_RATE_LIMIT_BYPASS_BUILD: '1',
           ...e2eGithubApp,
         },
       },
