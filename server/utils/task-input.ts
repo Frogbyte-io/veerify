@@ -548,3 +548,13 @@ export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
 export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
 export type CreateTaskViewInput = z.infer<typeof createTaskViewSchema>
 export type UpdateTaskViewInput = z.infer<typeof updateTaskViewSchema>
+
+/**
+ * `POST /api/tasks/title-suggestion`: the description to title, and where the task is being made (a project id, or
+ * none / `personal` / `none` for the page's workspace, `organizationId` naming it when the page shows another).
+ */
+export const taskTitleSuggestionSchema = z.object({
+  description: z.string().trim().min(1).max(50_000),
+  projectId: z.string().trim().min(1).max(200).optional(),
+  organizationId: pageWorkspace,
+})
