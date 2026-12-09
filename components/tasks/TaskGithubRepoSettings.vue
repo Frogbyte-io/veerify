@@ -289,9 +289,7 @@ export default {
   },
   computed: {
     directionDescription() {
-      return this.form.syncDirection === 'from_github'
-        ? 'Veerify never writes to GitHub'
-        : 'Changes sync both ways'
+      return this.form.syncDirection === 'from_github' ? 'Veerify never writes to GitHub' : 'Changes sync both ways'
     },
     defaultDescription() {
       if (this.connection?.isDefault) return 'New issues no label filter claims come here'
