@@ -42,7 +42,27 @@ import {
  * in production.
  */
 function baseUrl(): string {
-  return (process.env.ANTHROPIC_API_BASE_URL || 'https://api.anthropic.com').replace(/\/+$/, '')
+  return anthropicBaseUrl(process.env.ANTHROPIC_API_BASE_URL)
+}
+
+const DEFAULT_BASE_URL = 'https://api.anthropic.com'
+
+/**
+ * The override is honoured only for an `https` host, or plain `http` on this machine (the e2e fake); anything else
+ * falls back to the real API, so a mistyped value never sends keys and prompts over plain HTTP to another host.
+ */
+export function anthropicBaseUrl(override: string | undefined): string {
+  if (!override) return DEFAULT_BASE_URL
+  try {
+    const url = new URL(override)
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) {
+      return `${url.origin}${url.pathname}`.replace(/\/+$/, '')
+    }
+  } catch {
+    // Not a URL: the real API.
+  }
+  return DEFAULT_BASE_URL
 }
 const ANTHROPIC_VERSION = '2023-06-01'
 const ANSWER_MAX_TOKENS = LLM_CALL_LIMITS.anthropic.answerMaxOutputTokens

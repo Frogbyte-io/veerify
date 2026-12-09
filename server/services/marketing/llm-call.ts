@@ -50,6 +50,8 @@ export interface OrgLlmRequest {
   extraUsageMetrics?: Record<string, number>
   /** Aborts the provider call (a caller's deadline); the reserved budget is released. */
   signal?: AbortSignal
+  /** Only these providers may be used (others are treated as no key), e.g. no search model for plain extraction. */
+  providers?: LlmProviderId[]
 }
 
 export interface OrgLlmMessages {
@@ -72,7 +74,10 @@ export async function callOrgLlm<T>(
   request: OrgLlmRequest,
   messages: OrgLlmMessages
 ): Promise<OrgLlmResult<T>> {
-  const credentials = await listOrgCredentials(organizationId)
+  const allowed = request.providers
+  const credentials = (await listOrgCredentials(organizationId)).filter(
+    (credential) => !allowed || allowed.includes(credential.provider as LlmProviderId)
+  )
   const providerId = pickSuggestionProvider(credentials)
   if (!providerId) failWith(409, 'Conflict', ErrorCode.CONFLICT, messages.noKey, 'no_key')
   const key = await getOrgApiKey(organizationId, providerId as ApiCredentialProvider)
@@ -81,6 +86,8 @@ export async function callOrgLlm<T>(
   // Same monthly budget guard as the runner: reserve an upper bound atomically against the key's cap
   // and the workspace cap, so concurrent calls cannot all pass the check. Settled with the actual
   // cost, released if nothing was spent.
+  // Already given up (the caller's deadline): nothing is reserved or sent.
+  if (request.signal?.aborted) failWith(502, 'Bad Gateway', 'UPSTREAM_ERROR', messages.upstream)
   const reservation = await reserveCallBudget(
     organizationId,
     providerId,
