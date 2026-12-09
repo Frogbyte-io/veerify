@@ -65,7 +65,13 @@ import {
   type UpdateTaskInput,
 } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
+import {
+  allocatePersonalTaskNumber,
+  allocateTaskNumber,
+  lockProjectTasks,
+  type TaskWriteGuard,
+  type Tx,
+} from './counter'
 import { isProjectEpic } from './epics'
 import { WORKSPACE_PROJECT_NAME } from './workspace-project'
 import { addTaskFollowers } from './followers'
@@ -389,7 +395,8 @@ export async function createTask(
 export async function createTaskDetailed(
   project: { id: string; organizationId: string; name: string },
   actorUserId: string,
-  input: CreateTaskInput
+  input: CreateTaskInput,
+  options: { guard?: TaskWriteGuard } = {}
 ): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
   const settings = await ensureTaskSettings(project)
@@ -400,6 +407,7 @@ export async function createTaskDetailed(
     await lockProjectTasks(tx, project.id)
     await assertProjectEpic(tx, project.id, input.epicId)
     await assertLiveConversation(tx, input.inboxConversationId)
+    await options.guard?.(tx)
     const number = await allocateTaskNumber(tx, project.id)
     const position = positionBetween(await lastPosition(tx, { kind: 'project', projectId: project.id }, status), null)
     const [inserted] = await tx
@@ -453,7 +461,11 @@ export async function createTaskDetailed(
 }
 
 /** Creates a task in the user's personal space (`ME-n`); no assignees, epic, feedback link or mentions. */
-export async function createPersonalTask(userId: string, input: CreateTaskInput): Promise<TaskDto> {
+export async function createPersonalTask(
+  userId: string,
+  input: CreateTaskInput,
+  options: { guard?: TaskWriteGuard } = {}
+): Promise<TaskDto> {
   assertPersonalFields(input)
   assertNoNewMentions('', input.description ?? '')
   const space = personalSpace(userId)
@@ -461,6 +473,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     await assertLiveConversation(tx, input.inboxConversationId)
+    await options.guard?.(tx)
     const number = await allocatePersonalTaskNumber(tx, userId)
     const position = positionBetween(await lastPosition(tx, space, status), null)
     const [inserted] = await tx
@@ -573,7 +586,7 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } = {}
+  options: { expectUpdatedAt?: string; position?: number; notAfter?: number; guard?: TaskWriteGuard } = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -643,6 +656,7 @@ export async function updateTask(
       }
       if (adding.some((id) => !roleIn(access, projectId, id))) badRequest('Assignee cannot open this project')
     }
+    await options.guard?.(tx)
     // After the access rows: project, then epic, the order a project deletion takes them in.
     if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
     else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)

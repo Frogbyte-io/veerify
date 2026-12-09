@@ -42,6 +42,7 @@ import {
 import {
   allowedProjects,
   ConnectionToolError,
+  connectionTaskGuard,
   feedbackUrl,
   requireGrantProject,
   requireGrantTask,
@@ -395,11 +396,15 @@ const createTaskTool = defineTool({
     await requireLiveGrant(ctx, ['tasks:write'], place)
     const actor = { id: ctx.user.id, name: ctx.user.name }
     if (!proj) {
-      const task = await service(() => createPersonalTask(ctx.user.id, body))
+      const task = await service(() =>
+        createPersonalTask(ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+      )
       await publishTasksChanged(space)
       return { key: task.key, projectId: null, title: task.title, status: task.status, url: taskUrl(ctx, task) }
     }
-    const { task, mentionedUserIds } = await service(() => createTaskDetailed(proj, ctx.user.id, body))
+    const { task, mentionedUserIds } = await service(() =>
+      createTaskDetailed(proj, ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+    )
     await publishTasksChanged(proj.id)
     if (body.assigneeIds?.length) {
       await notifyTaskAssigned({ task, projectId: proj.id, assigneeIds: body.assigneeIds, actor })
@@ -450,8 +455,11 @@ const updateTaskTool = defineTool({
       }).filter(([, value]) => value !== undefined)
     )
     const body = parseInput(proj ? updateTaskSchema : updatePersonalTaskSchema, patch)
-    await requireLiveGrant(ctx, ['tasks:write'], proj ? { projectId: proj.id } : { personal: true })
-    const { task, changed } = await service(() => updateTask(space, existing.id, ctx.user.id, body))
+    const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const { task, changed } = await service(() =>
+      updateTask(space, existing.id, ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+    )
     await publishTasksChanged(space)
     if (proj && changed.status) {
       await notifyTaskFollowers({
@@ -483,8 +491,11 @@ const addTaskComment = defineTool({
   async handler(ctx, input) {
     const { task, space, project: proj } = await requireGrantTask(ctx, input.key, input.project)
     const body = parseInput(createTaskCommentSchema, { body: input.body })
-    await requireLiveGrant(ctx, ['tasks:write'], proj ? { projectId: proj.id } : { personal: true })
-    const { comment, mentionedUserIds } = await service(() => createTaskComment(space, task.id, ctx.user.id, body))
+    const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const { comment, mentionedUserIds } = await service(() =>
+      createTaskComment(space, task.id, ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+    )
     await publishTasksChanged(space)
     const actor = { id: ctx.user.id, name: ctx.user.name }
     if (proj && mentionedUserIds.length) {
@@ -514,8 +525,13 @@ const setTaskReminder = defineTool({
   async handler(ctx, input) {
     const { task, space } = await requireGrantTask(ctx, input.key, input.project)
     const body = parseInput(createTaskReminderSchema, { remindAt: input.remindAt })
-    await requireLiveGrant(ctx, ['tasks:write'], task.projectId ? { projectId: task.projectId } : { personal: true })
-    const reminder = await service(() => addTaskReminder(space, task.id, ctx.user.id, body.remindAt))
+    const place: GrantPlace = task.projectId ? { projectId: task.projectId } : { personal: true }
+    await requireLiveGrant(ctx, ['tasks:write'], place)
+    const reminder = await service(() =>
+      addTaskReminder(space, task.id, ctx.user.id, body.remindAt, undefined, {
+        guard: connectionTaskGuard(ctx, ['tasks:write'], place),
+      })
+    )
     return { task: task.key, remindAt: reminder.remindAt, url: taskUrl(ctx, task) }
   },
 })

@@ -13,6 +13,8 @@ import type { OAuthPrincipalGrant } from '~/server/services/oauth/flow'
 import { oauthGrant, oauthToken } from '~/server/database/schema/oauth'
 import { mcpWwwAuthenticate } from '~/server/services/oauth/protocol'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
+import { lockMembership } from '~/server/services/oauth/membership-lock'
+import type { TaskWriteGuard } from '~/server/services/tasks/counter'
 import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { resolveTaskKey, type ResolvedTaskKey } from '~/server/services/tasks/resolve'
 import { getTask, type TaskDto } from '~/server/services/tasks/tasks'
@@ -114,6 +116,45 @@ export async function requireLiveGrant(
   if (place && 'projectId' in place && !ctx.grant.projectIds.includes(place.projectId)) notAllowed()
   if (place && 'personal' in place && !ctx.grant.includePersonal) {
     throw new ConnectionToolError('PERSONAL_NOT_ALLOWED', 'Personal tasks were not shared with this connection.')
+  }
+}
+
+/**
+ * The final authorization of a task write, run by the task service inside its transaction after its own locks and
+ * access checks (`options.guard`): the grant (share-locked) still holds `scopes` and covers `place`, the request's
+ * token is live (share-locked), and for a project the user can still open it (membership share-locked) with Tasks
+ * on. A disconnect, a narrowed grant or a lost membership that commits while the write waited for the task lock
+ * stops it; one that comes later waits for the write. Lock order after the task locks: grant, token, membership.
+ */
+export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[], place: GrantPlace): TaskWriteGuard {
+  return async (tx) => {
+    const [grant] = await tx
+      .select()
+      .from(oauthGrant)
+      .where(and(eq(oauthGrant.id, ctx.grant.id), isNull(oauthGrant.revokedAt)))
+      .limit(1)
+      .for('share')
+    if (!grant)
+      throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+    await requireLiveToken(ctx, tx, { lock: true })
+    for (const scope of scopes) {
+      if (!grant.scopes.includes(scope)) {
+        throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
+      }
+    }
+    if ('personal' in place) {
+      if (!grant.includePersonal) {
+        throw new ConnectionToolError('PERSONAL_NOT_ALLOWED', 'Personal tasks were not shared with this connection.')
+      }
+      return
+    }
+    if (!grantCoversProject(grant, place.projectId)) notAllowed()
+    await lockMembership(tx, ctx.user.id, place.projectId)
+    const [row] = await tx.select().from(project).where(eq(project.id, place.projectId)).limit(1)
+    if (!row || !(await resolveProjectRole(row, ctx.user.id, tx))) notAllowed()
+    if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+      throw new ConnectionToolError('TOOL_OFF', 'tasks is switched off in this project.')
+    }
   }
 }
 

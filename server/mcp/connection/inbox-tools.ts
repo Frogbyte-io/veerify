@@ -31,6 +31,7 @@ import { resolveProjectRole } from '~/server/utils/project-access'
 import {
   allowedProjects,
   ConnectionToolError,
+  connectionTaskGuard,
   requireGrantProject,
   requireLiveGrant,
   requireLiveToken,
@@ -267,9 +268,9 @@ function actorOf(ctx: ConnectionContext) {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 /** Locks the conversation for the message's commit transaction; returns it as it is now. */
-async function lockConversation(tx: Tx, conversationId: string) {
+async function lockConversation(tx: Tx, conversationId: string, mode: 'update' | 'share' = 'update') {
   // The conversation as it is now (locked): its current project and inbox, not the ones read before the lock wait.
-  const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for('update')
+  const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for(mode)
   if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
   return conv
 }
@@ -554,7 +555,17 @@ const createTaskFromConversation = defineTool({
       throw new ConnectionToolError('VALIDATION_ERROR', parsed.error.issues.map((i) => i.message).join('; '))
     }
     await requireLiveGrant(ctx, ['inbox:read', 'tasks:write'], { projectId: project.id })
-    const { task, mentionedUserIds } = await createTaskDetailed(project, ctx.user.id, parsed.data)
+    const taskGuard = connectionTaskGuard(ctx, ['tasks:write'], { projectId: project.id })
+    const { task, mentionedUserIds } = await createTaskDetailed(project, ctx.user.id, parsed.data, {
+      // Under the task lock, before the insert: the conversation is still live in this project and the user can still
+      // read its inbox through this connection (conversation, grant, token, memberships), then tasks:write and Tasks.
+      guard: async (tx) => {
+        const conv = await lockConversation(tx, row.id, 'share')
+        if (conv.projectId !== project.id) throw notFound()
+        await authorizeLocked(tx, ctx, 'inbox:read', conv)
+        await taskGuard(tx)
+      },
+    })
     await publishTasksChanged(project.id)
     if (mentionedUserIds.length) {
       await notifyTaskMentioned({

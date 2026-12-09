@@ -8,6 +8,7 @@ import { task, taskProjectSettings, taskReminder } from '~/server/database/schem
 import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { createLogger } from '~/server/utils/logger'
+import type { TaskWriteGuard } from './counter'
 import {
   announceNotification,
   insertNotification,
@@ -59,11 +60,13 @@ export async function addTaskReminder(
   taskId: string,
   userId: string,
   remindAt: Date,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: { guard?: TaskWriteGuard } = {}
 ): Promise<TaskReminderDto> {
   if (remindAt.getTime() <= now.getTime()) fail(400, 'Pick a time in the future')
   const row = await db.transaction(async (tx) => {
     await lockLiveTask(tx, spaceRef, taskId)
+    await options.guard?.(tx)
     const [pending] = await tx.select({ value: count() }).from(taskReminder).where(mine(taskId, userId))
     if ((pending?.value ?? 0) >= MAX_PENDING_REMINDERS) {
       fail(400, `A task can have at most ${MAX_PENDING_REMINDERS} reminders for you`)

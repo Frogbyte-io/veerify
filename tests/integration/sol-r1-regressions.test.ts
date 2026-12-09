@@ -415,6 +415,18 @@ describe('security review round 1 regressions (real Postgres)', () => {
     expect(ambiguous.body.error.code).toBe('AMBIGUOUS_TASK_KEY')
     const named = await call(ctx, 'get_task', { key: b.key, project: twinB.id })
     expect(named.body.title).toBe('In B')
+    // r5-10: a project the key cannot be followed from (Tasks off) is neither a match nor named in the error.
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: false } })
+      .where(eq(project.id, twinB.id))
+    const single = await call(ctx, 'get_task', { key: a.key })
+    expect(single.isError, JSON.stringify(single.body)).toBe(false)
+    expect(single.body.title).toBe('In A')
+    await db
+      .update(project)
+      .set({ settings: { tasksEnabled: true } })
+      .where(eq(project.id, twinB.id))
   })
 
   it('13: parallel handoffs of one task start one agent run', async () => {

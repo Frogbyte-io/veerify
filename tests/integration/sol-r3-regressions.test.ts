@@ -30,6 +30,7 @@ const events = await import('../../server/services/mcp-events/subscriptions')
 const { runMcpEvents, deliverMcpEvents } = await import('../../server/services/mcp-events/dispatch')
 const handoff = await import('../../server/services/agent-handoff')
 const { createTask } = await import('../../server/services/tasks/tasks')
+const { lockTaskSpaces, projectSpace } = await import('../../server/services/tasks/space')
 const { transferToPersonal } = await import('../../server/services/tasks/transfer')
 const { taskFixture, settleBlockedBehind } = await import('./task-fixtures')
 const { cleanupClients, connect } = await import('./oauth-helpers')
@@ -848,6 +849,81 @@ describe('security review round 3 regressions (real Postgres)', () => {
     const renewed = await row()
     expect(renewed.generation).toBe(first.generation + 1)
     expect(renewed.activeSince.getTime()).toBeGreaterThan(first.activeSince.getTime())
+  })
+
+  it('all projects: a project created later joins the subscription at its next renewal, as a new generation', async () => {
+    const { ctx, tokens } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
+    receiver('/all-projects')
+    const renew = (context: ConnectionContext) =>
+      events.subscribe(context, {
+        name: 'feedback.created',
+        arguments: {},
+        delivery: { mode: 'webhook', url: 'https://receiver.example.test/all-projects', secret: SECRET },
+      })
+    const { id } = await renew(ctx)
+    const row = async () =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!
+    const first = await row()
+    expect(first.projectIds).toEqual(expect.arrayContaining([f.proj.id, f.other.id]))
+    const laterId = `sol_r3_later_${randomUUID().slice(0, 8)}`
+    await db.insert(project).values({
+      id: laterId,
+      organizationId: f.orgId,
+      name: 'Later',
+      slug: `sol-r3-later-${laterId.slice(-8)}`,
+      settings: { feedbackEnabled: true },
+    })
+    // The next request resolves the grant again, so the renewal sees the new project.
+    const resolved = (await flow.resolveOAuthAccessToken(tokens.access_token))!
+    const renewed = await renew({ ...ctx, grant: resolved.grant, tokenId: resolved.tokenId })
+    expect(renewed.id).toBe(id)
+    const after = await row()
+    expect(after.projectIds).toContain(laterId)
+    expect(after.generation).toBe(first.generation + 1)
+  })
+
+  it('r6-1: a task write waiting for the task lock stops when the app is disconnected meanwhile', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const created = await createTask(f.proj, f.ownerId, { title: 'r6-1 before' })
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await lockTaskSpaces(tx, [projectSpace(f.proj.id)])
+        await tx.update(schema.oauthGrant).set({ revokedAt: new Date() }).where(eq(schema.oauthGrant.id, ctx.grant.id))
+      },
+      () => call(ctx, 'update_task', { key: created.key, project: f.proj.id, title: 'r6-1 after' })
+    )
+    expect(outcome.status).toBe('fulfilled')
+    const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+    expect(result.isError).toBe(true)
+    expect(result.body.error.code).toBe('REVOKED')
+    const [row] = await db.select({ title: task.title }).from(task).where(eq(task.id, created.id))
+    expect(row!.title).toBe('r6-1 before')
+  })
+
+  it('r6-1: a task from a conversation is not created when inbox access ends while it waits', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const [membership] = await db
+      .select()
+      .from(support.supportInboxMember)
+      .where(and(eq(support.supportInboxMember.inboxId, ids.inbox), eq(support.supportInboxMember.userId, f.memberId)))
+    try {
+      const outcome = await settleBlockedBehind(
+        async (tx) => {
+          await lockTaskSpaces(tx, [projectSpace(f.proj.id)])
+          await tx.delete(support.supportInboxMember).where(eq(support.supportInboxMember.id, membership!.id))
+        },
+        () => call(ctx, 'create_task_from_conversation', { id: ids.conv, title: 'r6-1 linked' })
+      )
+      expect(outcome.status).toBe('fulfilled')
+      expect((outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.isError).toBe(true)
+      const made = await db
+        .select({ id: task.id })
+        .from(task)
+        .where(and(eq(task.inboxConversationId, ids.conv), eq(task.title, 'r6-1 linked')))
+      expect(made).toHaveLength(0)
+    } finally {
+      await db.insert(support.supportInboxMember).values(membership!).onConflictDoNothing()
+    }
   })
 
   it('r5-8: a fresh feed shows a recently stored message even when its own date is old', async () => {
