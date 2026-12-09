@@ -270,9 +270,21 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 /** Locks the conversation for the message's commit transaction; returns it as it is now. */
 async function lockConversation(tx: Tx, conversationId: string, mode: 'update' | 'share' = 'update') {
   // The conversation as it is now (locked): its current project and inbox, not the ones read before the lock wait.
-  const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for(mode)
-  if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
-  return conv
+  // Its project is share-locked first, the order a project deletion takes them in (project, then the conversations
+  // its cascade deletes), so the two never deadlock; a conversation moved meanwhile is read again.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [seen] = await tx
+      .select({ projectId: conversation.projectId })
+      .from(conversation)
+      .where(eq(conversation.id, conversationId))
+      .limit(1)
+    if (!seen) throw notFound()
+    await tx.select({ id: project.id }).from(project).where(eq(project.id, seen.projectId)).limit(1).for('share')
+    const [conv] = await tx.select().from(conversation).where(eq(conversation.id, conversationId)).limit(1).for(mode)
+    if (!conv || conv.deletedAt || conv.spamAt) throw notFound()
+    if (conv.projectId === seen.projectId) return conv
+  }
+  throw notFound()
 }
 
 /**

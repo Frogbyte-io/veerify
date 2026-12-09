@@ -17,14 +17,14 @@ vi.mock('../../server/utils/automation-engine', async (importOriginal) => ({
 }))
 
 const { db } = await import('../../server/database/drizzle')
-const { project } = await import('../../server/database/schema/feedback')
+const { feedback, product, project } = await import('../../server/database/schema/feedback')
+const { member } = await import('../../server/database/schema/auth')
 const schema = await import('../../server/database/schema/oauth')
 const support = await import('../../server/database/schema/support')
 const { task } = await import('../../server/database/schema/tasks')
 const { runConnectionTool } = await import('../../server/mcp/connection/server')
 const { connectionTools } = await import('../../server/mcp/connection/tools')
-const { encodeCursor, setFeedSettleMsForTests, setIngestedBackfillMarkForTests } =
-  await import('../../server/mcp/connection/changes')
+const { encodeCursor, setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
 const flow = await import('../../server/services/oauth/flow')
 const events = await import('../../server/services/mcp-events/subscriptions')
 const { runMcpEvents, deliverMcpEvents } = await import('../../server/services/mcp-events/dispatch')
@@ -131,7 +131,6 @@ describe('security review round 3 regressions (real Postgres)', () => {
     events.setEventSenderForTests(null)
     events.setCallbackCheckForTests(null)
     handoff.setHandoffSenderForTests(null)
-    setIngestedBackfillMarkForTests(null)
     delete process.env.AGENT_WEBHOOK_ALLOW_PRIVATE
   })
 
@@ -278,8 +277,11 @@ describe('security review round 3 regressions (real Postgres)', () => {
     expect((await call(ctx, 'inbox_changes', { cursor: tasksCursor })).body.error.code).toBe('INVALID_CURSOR')
     // A message from long ago stamped with the migration's time (like every row from before ingested_at existed).
     const stamp = new Date(Date.now() - 60 * 60_000)
-    setIngestedBackfillMarkForTests(stamp)
-    await incoming('Ancient history', { createdAt: new Date(Date.now() - 30 * 24 * 3600_000), ingestedAt: stamp })
+    await incoming('Ancient history', {
+      createdAt: new Date(Date.now() - 30 * 24 * 3600_000),
+      ingestedAt: stamp,
+      ingestedBackfill: true,
+    })
     const first = await call(ctx, 'inbox_changes', {})
     expect(JSON.stringify(first.body)).not.toContain('Ancient history')
   })
@@ -481,15 +483,16 @@ describe('security review round 3 regressions (real Postgres)', () => {
   it('r4-5: rows stamped with the migration time never appear on later pages of a fresh feed', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
     const stamp = new Date(Date.now() - 60 * 60_000 + 7)
-    setIngestedBackfillMarkForTests(stamp)
     await incoming('Recent at migration', {
       id: `aaaa-${randomUUID()}`,
       ingestedAt: stamp,
+      ingestedBackfill: true,
       createdAt: new Date(Date.now() - 2 * 3600_000),
     })
     await incoming('Ancient at migration', {
       id: `zzzz-${randomUUID()}`,
       ingestedAt: stamp,
+      ingestedBackfill: true,
       createdAt: new Date(Date.now() - 90 * 24 * 3600_000),
     })
     let cursor: string | undefined
@@ -926,9 +929,162 @@ describe('security review round 3 regressions (real Postgres)', () => {
     }
   })
 
+  /** A project of the fixture's workspace (or `organizationId`) with Feedback on and one product. */
+  async function extraProject(name: string, organizationId = f.orgId, slug?: string) {
+    const id = `sol_r3_${name}_${randomUUID().slice(0, 8)}`
+    const productId = randomUUID()
+    await db.insert(project).values({
+      id,
+      organizationId,
+      name,
+      slug: slug ?? id.replaceAll('_', '-'),
+      settings: { feedbackEnabled: true, tasksEnabled: true },
+    })
+    await db.insert(product).values({ id: productId, projectId: id, name: 'Main', slug: 'main' })
+    return { id, productId }
+  }
+
+  it('r6-2: deleting a project while its event is about to be sent neither deadlocks nor sends', async () => {
+    const doomed = await extraProject('doomed')
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [doomed.id] })
+    const got = receiver('/r6-2')
+    await subscribeTo(ctx, 'feedback.created', '/r6-2')
+    await runMcpEvents()
+    // Queue the event without delivering it: the receiver fails once, then the row is made due again.
+    await events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      return { status: 500, body: '' }
+    })
+    await db
+      .insert(feedback)
+      .values({ id: randomUUID(), projectId: doomed.id, productId: doomed.productId, title: 'Doomed idea' })
+    await runMcpEvents()
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
+    receiver('/r6-2')
+    got.length = 0
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        // A project deletion: the project row first, then (below) the cascade over its feedback.
+        await tx.execute(sql`select 1 from ${project} where ${project.id} = ${doomed.id} for update`)
+      },
+      () => deliverMcpEvents(),
+      async (tx) => {
+        await tx.delete(project).where(eq(project.id, doomed.id))
+      }
+    )
+    expect(outcome.status, JSON.stringify(outcome)).toBe('fulfilled')
+    // No deadlock victim on either side: the deletion went through and the worker dropped the event (item gone),
+    // instead of losing its transaction to the deadlock detector.
+    expect(await db.select({ id: project.id }).from(project).where(eq(project.id, doomed.id))).toHaveLength(0)
+    expect((outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof deliverMcpEvents>>>).value).toMatchObject({
+      delivered: 0,
+      dropped: 1,
+      retried: 0,
+      failed: 0,
+    })
+    expect(got).toHaveLength(0)
+  })
+
+  it('r6-3: a project-filtered renewal ignores other new projects; a widening renewal at the cap needs no extra slot', async () => {
+    const { ctx, tokens } = await connect(f.memberId, {
+      scopes: ['feedback:read'],
+      projectIds: [],
+      allProjects: true,
+    })
+    receiver('/r6-3')
+    const subscribeWith = (context: ConnectionContext, args: Record<string, unknown>) =>
+      events.subscribe(context, {
+        name: 'feedback.created',
+        arguments: args,
+        delivery: { mode: 'webhook', url: 'https://receiver.example.test/r6-3', secret: SECRET },
+      })
+    const row = async (id: string) =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!
+    const filtered = await subscribeWith(ctx, { project: f.proj.id })
+    const everything = await subscribeWith(ctx, {})
+    const before = await row(filtered.id)
+    expect(before.projectIds).toEqual([f.proj.id])
+    expect(before.includePersonal).toBe(false)
+    // Fill the connection up to the cap with other active subscriptions.
+    const all = await row(everything.id)
+    const fillers = Array.from({ length: events.MAX_SUBSCRIPTIONS_PER_GRANT - 2 }, () => ({
+      ...all,
+      id: randomUUID(),
+    }))
+    await db.insert(schema.oauthEventSubscription).values(fillers)
+    try {
+      await extraProject('newcomer')
+      const resolved = (await flow.resolveOAuthAccessToken(tokens.access_token))!
+      const fresh = { ...ctx, grant: resolved.grant, tokenId: resolved.tokenId }
+      await subscribeWith(fresh, { project: f.proj.id })
+      expect((await row(filtered.id)).generation).toBe(before.generation)
+      // The unfiltered one widens (new project): a new generation, in its own slot, at the cap.
+      await subscribeWith(fresh, {})
+      expect((await row(everything.id)).generation).toBe(all.generation + 1)
+    } finally {
+      await db.delete(schema.oauthEventSubscription).where(
+        inArray(
+          schema.oauthEventSubscription.id,
+          fillers.map((filler) => filler.id)
+        )
+      )
+    }
+  })
+
+  it('r6-4: a project the user loses during the callback challenge is not snapshotted', async () => {
+    const fleeting = await extraProject('fleeting')
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
+    expect(ctx.grant.projectIds).toContain(fleeting.id)
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
+      if (parsed.type === 'verification') {
+        await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, fleeting.id))
+        return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      }
+      return { status: 200, body: '' }
+    })
+    const { id } = await subscribeTo(ctx, 'feedback.created', '/r6-4')
+    const [sub] = await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id))
+    expect(sub!.projectIds).toContain(f.proj.id)
+    expect(sub!.projectIds).not.toContain(fleeting.id)
+  })
+
+  it('r6-5: unsubscribing by a slug that names subscriptions in two workspaces must use the project id', async () => {
+    await db
+      .insert(member)
+      .values({ id: randomUUID(), organizationId: f.otherOrgId, userId: f.memberId, role: 'member' })
+    const slug = `twin-${randomUUID().slice(0, 8)}`
+    const here = await extraProject('twin_here', f.orgId, slug)
+    const there = await extraProject('twin_there', f.otherOrgId, slug)
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
+    receiver('/r6-5')
+    const params = (project: string) => ({
+      name: 'feedback.created',
+      arguments: { project },
+      delivery: { mode: 'webhook' as const, url: 'https://receiver.example.test/r6-5', secret: SECRET },
+    })
+    const a = await events.subscribe(ctx, params(here.id))
+    const b = await events.subscribe(ctx, params(there.id))
+    await expect(events.unsubscribe(ctx, params(slug))).rejects.toMatchObject({ code: -32602 })
+    await events.unsubscribe(ctx, params(here.id))
+    const active = async (id: string) =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!.active
+    expect(await active(a.id)).toBe(false)
+    expect(await active(b.id)).toBe(true)
+  })
+
   it('r5-8: a fresh feed shows a recently stored message even when its own date is old', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
-    setIngestedBackfillMarkForTests(new Date(Date.now() - 5 * 3600_000))
+    // Stored after the migration (not backfilled), so its old sender date does not hide it, whatever else is stored.
     await incoming('Delayed delivery', {
       createdAt: new Date(Date.now() - 40 * 24 * 3600_000),
       ingestedAt: new Date(Date.now() - 60_000),

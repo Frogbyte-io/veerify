@@ -385,6 +385,15 @@ export async function handOffTask(params: {
    */
   const readLive = async (tx: Tx, lock: boolean): Promise<HandoffTask> => {
     const where = and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt))
+    // The project before the task, the order a project deletion takes them in, so the two never deadlock.
+    if (lock) {
+      await tx
+        .select({ id: project.id })
+        .from(project)
+        .where(eq(project.id, params.task.project.id))
+        .limit(1)
+        .for('share')
+    }
     const [taskRow] = lock
       ? await tx.select().from(task).where(where).limit(1).for('share')
       : await tx.select().from(task).where(where).limit(1)

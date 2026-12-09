@@ -5,7 +5,8 @@
  * belongs to the user and client of the grant; its id is derived from (user, client, URL, name, arguments).
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { and, asc, count, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
@@ -279,6 +280,11 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
 
   // After the (slow, external) challenge: one short transaction re-checks the grant as it is now, takes the quota
   // under a lock per grant, and writes. A request from a grant revoked meanwhile (e.g. a reconnect) changes nothing.
+  // Project access as it is now, after the (slow) callback challenge, not as it was when the token was resolved: a
+  // project the user lost meanwhile is not snapshotted (nor accepted as the filter). Delivery re-checks access too.
+  const openable = new Set(
+    (await listAccessibleProjectsForUser(ctx.user.id, { includeWorkspace: true })).map((p) => p.id)
+  )
   const refreshBefore = await db.transaction(async (tx) => {
     const [grant] = await tx
       .select()
@@ -301,7 +307,7 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
         scope: definition.scope,
       })
     }
-    if (typeof args.project === 'string' && !grantCoversProject(grant, args.project)) {
+    if (typeof args.project === 'string' && (!grantCoversProject(grant, args.project) || !openable.has(args.project))) {
       throw new McpEventError(EVENT_ERRORS.forbidden, 'That project is not available to this connection', {
         reason: 'project_not_allowed',
       })
@@ -323,8 +329,14 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
     // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
     // With "All projects" that is every project the user could open at this (re)subscribe; projects added later
     // join at the next renewal, which then starts a new generation like any other widening.
-    const projectIds = ctx.grant.projectIds.filter((projectId) => grantCoversProject(grant, projectId))
-    const includePersonal = grant.includePersonal && ctx.grant.includePersonal
+    // A subscription filtered to one project snapshots only that project (and never Personal), so an unrelated
+    // project joining the grant does not count as widening it.
+    const filter = typeof args.project === 'string' ? args.project : null
+    const projectIds = ctx.grant.projectIds.filter(
+      (projectId) =>
+        grantCoversProject(grant, projectId) && openable.has(projectId) && (!filter || projectId === filter)
+    )
+    const includePersonal = !filter && grant.includePersonal && ctx.grant.includePersonal
     // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
     // deliveries queued for the earlier one, and no signing grace for the earlier secret. So does a renewal that
     // widens the snapshot (e.g. a project restored to the grant): events from the time it was excluded, queued or
@@ -347,7 +359,9 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
           and(
             eq(oauthEventSubscription.grantId, grant.id),
             eq(oauthEventSubscription.active, true),
-            gt(oauthEventSubscription.refreshBefore, now)
+            gt(oauthEventSubscription.refreshBefore, now),
+            // A renewal replaces this row: it never needs a second slot.
+            ne(oauthEventSubscription.id, id)
           )
         )
       if (Number(active?.n ?? 0) >= MAX_SUBSCRIPTIONS_PER_GRANT) {
@@ -439,7 +453,22 @@ async function unsubscribeIds(
           .from(project)
           .where(and(inArray(project.id, ctx.grant.projectIds), named))
       : []
-  return candidates.map((candidate) => key({ ...args, project: candidate.id }))
+  // An exact project id wins; a slug that names several projects must not end subscriptions in several workspaces.
+  const exact = candidates.find((candidate) => candidate.id === wanted)
+  if (exact) return [key({ ...args, project: exact.id })]
+  const keys = candidates.map((candidate) => key({ ...args, project: candidate.id }))
+  if (keys.length <= 1) return keys
+  const live = await db
+    .select({ id: oauthEventSubscription.id })
+    .from(oauthEventSubscription)
+    .where(and(inArray(oauthEventSubscription.id, keys), eq(oauthEventSubscription.active, true)))
+  if (live.length > 1) {
+    throw new McpEventError(
+      EVENT_ERRORS.invalidParams,
+      'That project name matches subscriptions in more than one workspace. Pass the project id.'
+    )
+  }
+  return live.map((row) => row.id)
 }
 
 /** Idempotent: an unknown key is fine. */
