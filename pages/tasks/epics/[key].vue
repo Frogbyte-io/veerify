@@ -138,6 +138,7 @@ export default {
   mixins: [tasksPageMixin, taskActionsMixin],
   data() {
     return {
+      bootstrapOnProjectQuery: true,
       epic: null,
       form: { title: '', description: '', status: 'open', targetDate: '' },
       tasks: [],

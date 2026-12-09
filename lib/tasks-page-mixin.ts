@@ -44,6 +44,9 @@ const tasksPageMixin = {
       bootstrapRun: 0,
       // The Personal page sets this: the page always works in the caller's personal space.
       personalPage: false,
+      // Settings and epics set this: `?project=` names the project, so another one there (the page instance is
+      // reused) loads that project from scratch; answers for the old one are dropped by `bootstrapRun`.
+      bootstrapOnProjectQuery: false,
       // The signed-in user ({ id, name, email, image }), loaded on first use.
       me: null as { id: string; name: string; email: string; image: string | null } | null,
       unsubscribeTasks: null as null | (() => void),
@@ -52,6 +55,9 @@ const tasksPageMixin = {
   },
 
   watch: {
+    '$route.query.project'(this: Host, next: unknown, previous: unknown) {
+      if (this.bootstrapOnProjectQuery && next !== previous) this.bootstrap()
+    },
     // Epics belong to one project: drop the old choices. An answer for the old project is ignored by
     // loadEpics; this runs after the new project's load has started, so it must not invalidate that one.
     'project.id'(this: Host) {

@@ -63,7 +63,7 @@ export default {
   name: 'TaskEpicsPage',
   mixins: [tasksPageMixin],
   data() {
-    return { title: '', targetDate: '', creating: false }
+    return { bootstrapOnProjectQuery: true, title: '', targetDate: '', creating: false }
   },
   created() {
     useHead({ title: 'Epics' })

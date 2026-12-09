@@ -115,6 +115,7 @@ export default {
 
   data() {
     return {
+      bootstrapOnProjectQuery: true,
       settings: null,
       form: { key: '', doneRetentionDays: 14 },
       saving: false,
