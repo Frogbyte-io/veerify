@@ -95,6 +95,8 @@ export default {
     /** Select mode: a click selects (`select`) instead of opening. */
     selectMode: { type: Boolean, default: false },
     selected: { type: Boolean, default: false },
+    /** The board's touch drag delay (ms): movement after it is a drag, never a long press. 0: not on a board. */
+    dragDelay: { type: Number, default: 0 },
   },
   emits: ['open', 'toggle-done', 'select', 'actions'],
   data() {
@@ -122,7 +124,9 @@ export default {
       if (this.selectMode || event.touches.length !== 1) return
       const point = event.touches[0]
       const token = this.pressToken
-      this.press = { x: point.clientX, y: point.clientY }
+      this.press = { x: point.clientX, y: point.clientY, at: Date.now() }
+      // Cleanup that still runs if the card's element is replaced while the finger is down.
+      this.bindPressTarget(event.target, token)
       // A second finger anywhere, or the board starting a real drag, ends the press.
       document.addEventListener('touchstart', this.onOtherTouch, { capture: true, passive: true })
       window.addEventListener(TASK_DRAG_START, this.cancelPress)
@@ -139,9 +143,25 @@ export default {
     onTouchMove(event) {
       if (!this.press) return
       const point = event.touches[0]
-      if (event.touches.length !== 1 || longPressMoved(point.clientX - this.press.x, point.clientY - this.press.y)) {
-        this.cancelPress()
+      const dx = point.clientX - this.press.x
+      const dy = point.clientY - this.press.y
+      // Past the board's drag delay any movement starts a drag (decided here, before the board's own start event).
+      const dragging = this.dragDelay > 0 && Date.now() - this.press.at >= this.dragDelay && (dx !== 0 || dy !== 0)
+      if (event.touches.length !== 1 || dragging || longPressMoved(dx, dy)) this.cancelPress()
+    },
+    /** The touch ends on the element it started on, even after that element left the page: the press ends too. */
+    bindPressTarget(target, token) {
+      if (!target?.addEventListener) return
+      const end = () => {
+        target.removeEventListener('touchend', end)
+        target.removeEventListener('touchcancel', end)
+        // After the card's own handlers, which normally end the press first.
+        setTimeout(() => {
+          if (token === this.pressToken && this.press) this.cancelPress()
+        })
       }
+      target.addEventListener('touchend', end)
+      target.addEventListener('touchcancel', end)
     },
     onTouchEnd() {
       this.cancelPress()

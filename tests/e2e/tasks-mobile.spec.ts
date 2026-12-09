@@ -404,8 +404,8 @@ test.describe('on a phone', () => {
     await expect(page.locator('[data-slot="sheet-overlay"]')).toHaveCount(0)
     await page.waitForFunction(() => document.body.style.pointerEvents !== 'none')
 
-    // Held past the board's drag delay, then moved a little (within the long press's slop): that starts a drag,
-    // which ends the press: no sheet.
+    // Held past the board's drag delay, then moved a little (within the long press's 8 px slop) just before the
+    // long press would fire: that starts a drag, which ends the press: no sheet.
     box = await centerOf(card)
     await page.evaluate(() => {
       const flags = window as unknown as { dragStarted: boolean }
@@ -416,7 +416,8 @@ test.describe('on a phone', () => {
       type: 'touchStart',
       touchPoints: [{ x: box.x, y: box.y + 10, id: 1, radiusX: 4, radiusY: 4, force: 1 }],
     })
-    await page.waitForTimeout(300)
+    // Just before the long press would fire: the board's own drag start comes a tick later, after the press timer.
+    await page.waitForTimeout(420)
     for (let i = 1; i <= 3; i++) {
       await client.send('Input.dispatchTouchEvent', {
         type: 'touchMove',

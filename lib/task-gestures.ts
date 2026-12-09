@@ -3,6 +3,12 @@
  * swipe right for Done, swipe left for Delete, long press for the action sheet, pull down to refresh.
  */
 
+/**
+ * The boards' touch drag delay (Sortable `delay`, touch only). Once a card has been held this long, any movement
+ * starts a drag, so a long press is given up on the first movement after it.
+ */
+export const BOARD_TOUCH_DRAG_DELAY_MS = 200
+
 /** Window event a board sends when a card drag really starts (not just a held card): long presses stop. */
 export const TASK_DRAG_START = 'veerify:task-drag-start'
 

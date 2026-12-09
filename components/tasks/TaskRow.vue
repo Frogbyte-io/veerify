@@ -187,6 +187,7 @@ export default {
       const point = event.touches[0]
       this.touch = { id: point.identifier, x: point.clientX, y: point.clientY, axis: null, start: this.offset }
       this.watchOtherTouches()
+      this.bindTouchTarget(event.target, this.touch)
       this.sliding = false
       clearTimeout(this.pressTimer)
       if (this.selectMode) return
@@ -195,6 +196,7 @@ export default {
         if (!this.touch || this.touch.axis) return
         this.swallowClick = true
         this.touch = null
+        this.unwatchOtherTouches()
         this.openActions()
       }, LONG_PRESS_MS)
     },
@@ -269,6 +271,24 @@ export default {
     unwatchOtherTouches() {
       document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
     },
+    /**
+     * The touch ends on the element it started on, even after that element left the page (the row re-rendered):
+     * a gesture the row never heard end is dropped, and the document listener goes.
+     */
+    bindTouchTarget(target, touch) {
+      if (!target?.addEventListener) return
+      const end = () => {
+        target.removeEventListener('touchend', end)
+        target.removeEventListener('touchcancel', end)
+        // After the row's own handlers, which normally end the gesture first.
+        setTimeout(() => {
+          if (this.touch === touch) this.cancelGesture()
+          else if (!this.touch) this.unwatchOtherTouches()
+        })
+      }
+      target.addEventListener('touchend', end)
+      target.addEventListener('touchcancel', end)
+    },
     onOtherTouch(event) {
       if (this.touch && event.touches.length > 1) this.cancelGesture()
     },
@@ -285,6 +305,7 @@ export default {
       this.offset = 0
     },
     reset() {
+      this.unwatchOtherTouches()
       clearTimeout(this.pressTimer)
       this.pressTimer = null
       this.touch = null
