@@ -58,6 +58,23 @@ describe('suggestTaskTitle', () => {
     expect(request.providers).toEqual(['anthropic', 'openai', 'gemini'])
   })
 
+  it("stops asking the provider when the caller's request goes away", async () => {
+    let seen: AbortSignal | null = null
+    const call = vi.fn((_org: string, request: { signal: AbortSignal }) => {
+      seen = request.signal
+      return new Promise(() => {})
+    })
+    const caller = new AbortController()
+    const pending = suggestTaskTitle('o1', DESCRIPTION, {
+      call: call as never,
+      signal: caller.signal,
+      timeoutMs: 60_000,
+    })
+    caller.abort()
+    expect(seen!.aborted).toBe(true)
+    void pending
+  })
+
   it('cleanSuggestedTitle keeps one line and cuts long titles at a word', () => {
     expect(cleanSuggestedTitle('Fix\nthe   login')).toBe('Fix the login')
     expect(cleanSuggestedTitle(42)).toBe('')

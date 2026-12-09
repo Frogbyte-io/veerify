@@ -76,5 +76,10 @@ export default defineEventHandler(async (event) => {
   } else {
     organizationId = (await requireTasksWorkspace(event, body.organizationId)).organizationId
   }
-  return createSuccessResponse(await suggestTaskTitle(organizationId, body.description))
+  // A client that disconnects (the dialog cancelled its request) stops the provider call too.
+  const cancelled = new AbortController()
+  event?.node?.req?.on?.('close', () => {
+    if (!event.node.res?.writableEnded) cancelled.abort()
+  })
+  return createSuccessResponse(await suggestTaskTitle(organizationId, body.description, { signal: cancelled.signal }))
 })
