@@ -433,7 +433,7 @@ decides that the sections above left open:
 - **Comment ops carry the connection's `direction_revision`** (bumped by every direction change; coalescing keeps a
   stamped value; ops from before `0099` get 0 in `0100`) and end unsent when it changed. One direction decision marks a
   mirror `deleting` and queues its delete; in one-way nothing is marked.
-- **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0101`): set by a real change of text or
+- **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0107`): set by a real change of text or
   visibility in one-way, cleared by one in two-way. Switching back queues a sync for mirrors left `pending` or
   `deleting`; for a comment changed in one-way it only settles the earlier attempt (adopt a landed post, read an
   uncertain delete) and sends nothing newer until a two-way change.
