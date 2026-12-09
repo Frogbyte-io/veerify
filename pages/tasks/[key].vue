@@ -552,7 +552,6 @@ export default {
       // Bumped when the page switches to another task in place: answers for the old one are dropped.
       taskEpoch: 0,
       // Text edits still queued behind a save when the page left their task, by that task's epoch.
-      detachedQueues: {},
       draft: { title: '', description: '' },
       selectClass: SELECT_CLASS,
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
@@ -1008,27 +1007,23 @@ export default {
       for (const field of TEXT_FIELDS) {
         if (this.fieldSaves[field].queued !== null) queued[field] = this.fieldSaves[field].queued
       }
-      if (Object.keys(queued).length) this.detachedQueues[this.taskEpoch] = queued
+      if (Object.keys(queued).length && this.task) {
+        // Queued now, behind the save still in flight: the shared queue keeps them in order, and a page or panel
+        // that reads this task next waits for both (never only for the first).
+        const url = this.tasksApi(`/${this.task.id}`)
+        const key = this.task.key
+        queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: queued, signal })).catch((err) => {
+          toast.error(apiErrorMessage(err, `Could not save ${key}`))
+        })
+      }
       this.taskEpoch++
     },
 
     async sendField(field, value) {
       const epoch = this.taskEpoch
-      const url = this.tasksApi(`/${this.task.id}`)
-      const key = this.task.key
       await this.patch({ [field]: value }, { [field]: value })
-      if (epoch !== this.taskEpoch) {
-        // The page moved on while this was saving: still send the newer edit to the same task; say if it fails.
-        const queued = this.detachedQueues[epoch]?.[field]
-        if (queued === undefined) return
-        this.detachedQueues[epoch] = { ...this.detachedQueues[epoch], [field]: undefined }
-        await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { [field]: queued }, signal })).catch(
-          (err) => {
-            toast.error(apiErrorMessage(err, `Could not save ${key}`))
-          }
-        )
-        return
-      }
+      // The page moved on while this was saving: its newer edit was queued when it left (detachTask).
+      if (epoch !== this.taskEpoch) return
       const next = finishFieldSave(this.fieldSaves[field])
       this.fieldSaves[field] = next.state
       if (next.send !== null) this.sendField(field, next.send)
