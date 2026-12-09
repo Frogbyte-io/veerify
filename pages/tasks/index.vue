@@ -370,7 +370,7 @@
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { activeProjectStore } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import { defaultCreateDestination, readLastCreateProject, taskCreateChoices } from '~/lib/task-create-target'
@@ -425,8 +425,10 @@ export default {
       loadedParams: '',
       refreshPending: false,
       createStatus: 'backlog',
-      // Moves in flight by task id: { status, beforeId, afterId } as dropped.
+      // Moves in flight by task id: { status, beforeId, afterId } as dropped, in drop order.
       pendingMoves: {},
+      // A layout asked for while a card was being dragged; it runs once the drop is recorded.
+      layoutPending: false,
       // The project quick-create opens on (picked when it opens).
       createProjectId: '',
       refreshError: null,
@@ -808,6 +810,7 @@ export default {
       const index = column.findIndex((task) => task.id === movedId)
       const unchanged = toStatus === fromStatus && evt.oldIndex === evt.newIndex
       if (!toStatus || !fromStatus || index === -1 || unchanged) {
+        this.flushLayout()
         this.runPendingRefresh()
         return
       }
@@ -822,10 +825,11 @@ export default {
       }
       const claimEpoch = this.taskWriteEpoch
       const anchors = moveAnchors(column, index)
-      moved.status = toStatus
-      // A board rebuilt while the move is in flight (another drop refused) shows the card where it was dropped.
-      this.tasks = this.tasks.map((task) => (task.id === moved.id ? { ...task, status: toStatus } : task))
+      // The list keeps the saved tasks; moves in flight are replayed on top in drop order, so a board laid out again
+      // meanwhile (another move answered) shows every card where it was dropped.
       this.pendingMoves = { ...this.pendingMoves, [moved.id]: { status: toStatus, ...anchors } }
+      // A layout put off while this card was being dragged runs now that its drop is recorded.
+      this.flushLayout()
       // Reads started before the drop would put the card back: drop them and read once the move settles.
       this.listRequest++
       this.refreshPending = true
@@ -839,17 +843,25 @@ export default {
         })
         const updated = response.data
         if (epoch !== this.moveEpoch) return
+        // The saved task goes into the list and the board is laid out from it (the card being dragged now, if any,
+        // keeps its indices: the layout waits for its drop).
         this.forgetPendingMove(moved.id)
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
-        Object.assign(moved, updated)
+        this.layoutColumns()
       } catch (err) {
         // Not for a move from a project the page has since left.
         if (epoch === this.moveEpoch) {
-          toast.error(apiErrorMessage(err, 'Could not move the task'))
-          // Refused: the card goes back to where it was until the board re-reads.
-          this.forgetPendingMove(moved.id)
-          if (original) this.tasks = this.tasks.map((task) => (task.id === original.id ? original : task))
-          this.layoutColumns()
+          const status = apiErrorStatus(err) || 0
+          if (status >= 400 && status < 500) {
+            // Refused: nothing changed, the card goes back to where it was.
+            toast.error(apiErrorMessage(err, 'Could not move the task'))
+            this.forgetPendingMove(moved.id)
+            this.layoutColumns()
+          } else if (original) {
+            // No usable answer: the move may have landed. The card stays where it was dropped and locked until its
+            // saved state is read back (which replaces it and drops the pending move).
+            this.markUncertain([original])
+          }
         }
         failed = true
       } finally {
@@ -894,7 +906,17 @@ export default {
 
     /** Board columns from the list, with every move still in flight placed where it was dropped. */
     layoutColumns() {
+      // Sortable is moving entries of these arrays: a new layout now would change what its indices point at.
+      if (this.dragging) {
+        this.layoutPending = true
+        return
+      }
+      this.layoutPending = false
       this.columns = applyPendingMoves(groupBoardColumns(this.tasks.map((task) => ({ ...task }))), this.pendingMoves)
+    },
+
+    flushLayout() {
+      if (this.layoutPending) this.layoutColumns()
     },
 
     forgetPendingMove(id) {
@@ -920,6 +942,9 @@ export default {
     taskActionsReplace(changed) {
       const byId = new Map(changed.filter((task) => this.ownsTask(task)).map((task) => [task.id, task]))
       if (!byId.size) return
+      // A task read back from the server (an unconfirmed move) is shown as saved, not as dropped.
+      for (const id of byId.keys())
+        if (!this.isTaskPending({ id }) || this.uncertainTasks[id]) this.forgetPendingMove(id)
       this.tasks = this.tasks.map((task) => byId.get(task.id) || task)
       this.layoutColumns()
     },

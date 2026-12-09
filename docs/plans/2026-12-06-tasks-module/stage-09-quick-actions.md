@@ -64,6 +64,12 @@ Builder's calls (recorded here):
 - **Recurring tasks:** ticking Done creates the next occurrence as before. Undo reopens the task but leaves the next
   occurrence (a task gets at most one next occurrence ever, so ticking it again does not create a second). The toast
   says "Next occurrence created" so this is not a surprise.
+- **Undo versions and unconfirmed writes** (from review): every task write moves `updated_at` to a time strictly after
+  its previous one (`nextWriteTime`), including transfers and column renumbering, and Undo sends the version its
+  write returned (`expectUpdatedAt`), so a task changed since is left as is (409). A bulk request that gets no usable
+  answer (no response, 5xx) is not rolled back: its tasks stay locked and are read back until two reads at least 2 s
+  apart agree, then shown as saved. A write that lands later than that is not caught; an idempotent request ID that
+  replays the original results would close it and is left for later.
 - **Restore window: 24 hours.** `POST …/{taskId}/restore` brings back a task of the space deleted in the last 24 hours
   (404 otherwise). It is an undo, not a trash can; a trash page is out of scope. It takes the task **id** (a deleted
   task's key no longer resolves). Delete and restore are recorded in the activity log (`deleted`, `restored`).

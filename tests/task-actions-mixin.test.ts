@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const toast = Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() })
 vi.mock('vue-sonner', () => ({ toast }))
 
-const { default: taskActionsMixin } = await import('~/lib/task-actions-mixin')
+const { default: taskActionsMixin, UNCERTAIN_SETTLE_MS } = await import('~/lib/task-actions-mixin')
 
 type Task = {
   id: string
@@ -78,41 +78,97 @@ describe('task actions mixin', () => {
     expect(toast).toHaveBeenCalledWith('100 tasks deleted', expect.objectContaining({ action: expect.anything() }))
   })
 
-  it('a chunk with no usable answer is not rolled back and its tasks are read back', async () => {
-    const tasks = Array.from({ length: 101 }, (_, n) => task(String(n)))
-    const fetch = firstChunkCommits()
-      .mockRejectedValueOnce(new Error('network down'))
-      // Reading the uncertain task back: it was deleted after all.
-      .mockRejectedValueOnce(Object.assign(new Error('Not found'), { statusCode: 404 }))
-    vi.stubGlobal('$fetch', fetch)
-    const self = host(tasks)
-    await self.runTaskBulk('delete', tasks)
-    await vi.waitFor(() => expect(self.uncertainTasks).toEqual({}))
-    expect(fetch).toHaveBeenLastCalledWith('/api/tasks/projects/p1/100')
-    expect(self.shown).toEqual([])
-    expect(self.pendingTaskIds).toEqual([])
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Could not confirm the change to VEER-100'))
-    expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('not changed'))
-  })
+  describe('uncertain writes (no usable answer)', () => {
+    afterEach(() => vi.useRealTimers())
 
-  it('an uncertain task takes no new action until its saved state is read back', async () => {
-    const one = task('a', { status: 'in_progress' })
-    let readBack: (value: unknown) => void = () => {}
-    const fetch = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('network down'))
-      .mockImplementationOnce(() => new Promise((resolve) => (readBack = resolve)))
-    vi.stubGlobal('$fetch', fetch)
-    const self = host([one])
-    await self.runTaskBulk('update', [one], { status: 'done' })
-    // Shown as Done (maybe saved), but not writable: a second tick sends nothing.
-    expect(self.shown[0].status).toBe('done')
-    await self.runTaskBulk('update', [self.shown[0]], { status: 'todo' })
-    expect(fetch).toHaveBeenCalledTimes(2)
-    // The server never got it: the saved task comes back In progress, and it is free again.
-    readBack({ data: { ...one, status: 'in_progress' } })
-    await vi.waitFor(() => expect(self.pendingTaskIds).toEqual([]))
-    expect(self.shown[0].status).toBe('in_progress')
+    const saved = (over: Partial<Task> & { updatedAt: string }) => ({ data: { ...task('a'), ...over } })
+
+    it('a deleted task is settled as gone only after two agreeing reads, then released', async () => {
+      vi.useFakeTimers()
+      const tasks = Array.from({ length: 101 }, (_, n) => task(String(n)))
+      const notFound = Object.assign(new Error('Not found'), { statusCode: 404 })
+      const fetch = firstChunkCommits().mockRejectedValueOnce(new Error('network down')).mockRejectedValue(notFound)
+      vi.stubGlobal('$fetch', fetch)
+      const self = host(tasks)
+      await self.runTaskBulk('delete', tasks)
+      expect(self.uncertainTasks['100']).toBeTruthy()
+      expect(self.pendingTaskIds).toEqual(['100'])
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+      expect(self.uncertainTasks).toEqual({})
+      expect(self.pendingTaskIds).toEqual([])
+      expect(self.shown).toEqual([])
+      expect(fetch).toHaveBeenLastCalledWith('/api/tasks/projects/p1/100')
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Could not confirm the change to VEER-100'))
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('not changed'))
+    })
+
+    it('no new action starts while uncertain; a late write that lands between reads is waited for', async () => {
+      vi.useFakeTimers()
+      const one = task('a', { status: 'in_progress' })
+      const fetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('network down'))
+        // First read: the write has not landed yet.
+        .mockResolvedValueOnce(saved({ status: 'in_progress', updatedAt: 'u1' }))
+        // It lands: Done, at a new version, twice.
+        .mockResolvedValue(saved({ status: 'done', updatedAt: 'u2' }))
+      vi.stubGlobal('$fetch', fetch)
+      const self = host([one])
+      await self.runTaskBulk('update', [one], { status: 'done' })
+      await self.runTaskBulk('update', [self.shown[0]], { status: 'todo' })
+      // Only the bulk write and the first read: the second tick sent nothing.
+      expect(fetch.mock.calls.filter(([url]) => url === '/api/tasks/bulk')).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+      // The version changed between reads: still held.
+      expect(self.pendingTaskIds).toEqual(['a'])
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+      expect(self.pendingTaskIds).toEqual([])
+      expect(self.shown[0].status).toBe('done')
+    })
+
+    it('a transient error (429) never removes the task; a live task an uncertain delete hid comes back', async () => {
+      vi.useFakeTimers()
+      const one = task('a')
+      const busy = Object.assign(new Error('Too many'), { statusCode: 429 })
+      const fetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('network down'))
+        .mockRejectedValueOnce(busy)
+        .mockResolvedValue(saved({ updatedAt: 'u1' }))
+      vi.stubGlobal('$fetch', fetch)
+      const self = host([one])
+      await self.runTaskBulk('delete', [one])
+      // Optimistically gone; the 429 read settles nothing.
+      expect(self.shown).toEqual([])
+      expect(self.pendingTaskIds).toEqual(['a'])
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+      // The delete never landed: the live task is listed again and free.
+      expect(self.shown.map((item: Task) => item.id)).toEqual(['a'])
+      expect(self.pendingTaskIds).toEqual([])
+    })
+
+    it('a read-back of a list the page left does not block the next list', async () => {
+      vi.useFakeTimers()
+      let answer: (value: unknown) => void = () => {}
+      const fetch = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('network down'))
+        .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+        .mockRejectedValueOnce(new Error('network down'))
+        .mockResolvedValue(saved({ id: 'b', updatedAt: 'u1' }))
+      vi.stubGlobal('$fetch', fetch)
+      const self = host([task('a')])
+      await self.runTaskBulk('update', [task('a')], { priority: 'high' })
+      // The page moves to another project while A's read-back waits.
+      self.resetTaskWrites()
+      self.shown = [task('b')]
+      await self.runTaskBulk('update', [task('b')], { priority: 'high' })
+      answer(saved({ updatedAt: 'old' }))
+      await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS * 2)
+      expect(self.pendingTaskIds).toEqual([])
+      expect(self.uncertainTasks).toEqual({})
+    })
   })
 
   it('a refused restore removes only rows the Undo added, never one already shown', async () => {

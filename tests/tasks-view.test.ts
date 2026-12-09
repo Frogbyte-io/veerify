@@ -431,6 +431,22 @@ describe('applyPendingMoves', () => {
     ).toEqual(['x', 'y', 'a'])
   })
 
+  it('replays moves in drop order over the saved columns, so a neighbour that moves later is still found', () => {
+    // Todo: A, C, D, B. B is dropped right after A, then A is dragged to Review; both still in flight.
+    const base = groupBoardColumns([
+      { id: 'a', status: 'todo' as const, position: 1 },
+      { id: 'c', status: 'todo' as const, position: 2 },
+      { id: 'd', status: 'todo' as const, position: 3 },
+      { id: 'b', status: 'todo' as const, position: 4 },
+    ])
+    const next = applyPendingMoves(base, {
+      b: { status: 'todo', beforeId: 'a', afterId: null },
+      a: { status: 'review', beforeId: null, afterId: null },
+    })
+    expect(next.todo.map((item) => item.id)).toEqual(['b', 'c', 'd'])
+    expect(next.review.map((item) => item.id)).toEqual(['a'])
+  })
+
   it('leaves the columns alone without moves, and ignores a card no longer listed', () => {
     const base = columns()
     expect(applyPendingMoves(base, {})).toBe(base)

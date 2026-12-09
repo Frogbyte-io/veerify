@@ -53,6 +53,15 @@ function focusedTaskId(): string | null {
   return holder?.dataset.taskId || null
 }
 
+/** How far apart two agreeing reads of an uncertain task must be before it counts as settled. */
+export const UNCERTAIN_SETTLE_MS = 2000
+
+/** The `seen` value of a task that is gone (404) or no longer open (403). */
+const GONE = 'gone'
+
+/** A task whose write got no usable answer: its space and the last saved state read (`updatedAt`, or gone). */
+type UncertainTask = { space: string; seen: string | null; at: number }
+
 const taskActionsMixin = {
   data() {
     return {
@@ -68,9 +77,10 @@ const taskActionsMixin = {
       pendingTaskIds: [] as string[],
       // Tasks whose last write got no usable answer, by id with their space: they stay claimed (no new action starts
       // from a value that may not be saved) until their saved state is read back.
-      uncertainTasks: {} as Record<string, string>,
+      uncertainTasks: {} as Record<string, UncertainTask>,
       uncertainTimer: null as ReturnType<typeof setTimeout> | null,
-      resolvingUncertain: false,
+      // The write epoch whose read-back is running, if any (a list left behind never blocks the next one's).
+      resolvingUncertain: null as number | null,
     }
   },
 
@@ -203,6 +213,9 @@ const taskActionsMixin = {
       this.taskRefreshWanted = false
       this.pendingTaskIds = []
       this.uncertainTasks = {}
+      this.resolvingUncertain = null
+      if (this.uncertainTimer) clearTimeout(this.uncertainTimer)
+      this.uncertainTimer = null
     },
 
     /** Marks tasks as being written; returns those that were not already (one write per task at a time). */
@@ -224,7 +237,7 @@ const taskActionsMixin = {
     markUncertain(this: Host, tasks: Task[]) {
       if (!tasks.length) return
       const next = { ...this.uncertainTasks }
-      for (const task of tasks) next[task.id] = task.projectId ?? 'personal'
+      for (const task of tasks) next[task.id] = { space: task.projectId ?? 'personal', seen: null, at: 0 }
       this.uncertainTasks = next
       const ids = new Set(this.pendingTaskIds)
       for (const task of tasks) ids.add(task.id)
@@ -238,63 +251,70 @@ const taskActionsMixin = {
     },
 
     /**
-     * Reads uncertain tasks back one by one: the saved task replaces what is shown, a task that is gone (or no longer
-     * open to the caller) leaves the list, and either way it is free for new actions again. Tasks that cannot be read
-     * now stay claimed and are tried again in 5 s (and on the next action on them).
+     * Reads uncertain tasks back until their saved state holds still. The request that got no answer may still be
+     * running on the server, so one read is not enough: a task is settled only when two reads at least
+     * `UNCERTAIN_SETTLE_MS` apart agree (same `updatedAt`, or both say it is gone). Then the saved task replaces (or
+     * re-adds) what is shown, or a task that is gone (404) or no longer open (403) leaves the list, and it is free
+     * for new actions again. Anything else (429, 5xx, no answer) keeps the claim and tries again.
      */
     async resolveUncertainTasks(this: Host) {
-      // One read-back at a time; a call while one runs is covered by it.
-      if (this.resolvingUncertain) return
+      const epoch = this.taskWriteEpoch
+      // One read-back per list at a time; a call while one runs is covered by it.
+      if (this.resolvingUncertain === epoch) return
       if (this.uncertainTimer) {
         clearTimeout(this.uncertainTimer)
         this.uncertainTimer = null
       }
-      this.resolvingUncertain = true
+      this.resolvingUncertain = epoch
+      let again = false
       try {
-        // Tasks marked uncertain while a read-back runs are read in a further pass.
-        const tried = new Set<string>()
-        while (Object.keys(this.uncertainTasks).some((id) => !tried.has(id))) {
-          if (!(await this.readBackUncertainTasks(tried))) break
-        }
+        again = await this.readBackUncertainTasks(epoch)
       } finally {
-        this.resolvingUncertain = false
+        if (this.resolvingUncertain === epoch) this.resolvingUncertain = null
+      }
+      if (again && epoch === this.taskWriteEpoch && !this.uncertainTimer) {
+        this.uncertainTimer = setTimeout(() => void this.resolveUncertainTasks(), UNCERTAIN_SETTLE_MS)
       }
     },
 
-    /** One pass over uncertain tasks not yet `tried`; false when the list the page shows has changed. */
-    async readBackUncertainTasks(this: Host, tried: Set<string>): Promise<boolean> {
-      const epoch = this.taskWriteEpoch
-      let retry = false
-      for (const [id, space] of Object.entries(this.uncertainTasks as Record<string, string>)) {
-        if (tried.has(id)) continue
-        tried.add(id)
-        let settled = false
+    /** One pass over the uncertain tasks; returns whether some are still unsettled (another pass is due). */
+    async readBackUncertainTasks(this: Host, epoch: number): Promise<boolean> {
+      for (const id of Object.keys(this.uncertainTasks)) {
+        const entry = this.uncertainTasks[id] as UncertainTask | undefined
+        if (!entry) continue
+        let seen: string | null = null
+        let saved: Task | null = null
         try {
           const response: any = await $fetch(
-            `/api/tasks/projects/${encodeURIComponent(space)}/${encodeURIComponent(id)}`
+            `/api/tasks/projects/${encodeURIComponent(entry.space)}/${encodeURIComponent(id)}`
           )
-          if (epoch !== this.taskWriteEpoch) return false
-          if (response?.data) this.taskActionsReplace([response.data])
-          settled = true
+          saved = response?.data ?? null
+          seen = saved ? String(saved.updatedAt) : null
         } catch (err) {
-          if (epoch !== this.taskWriteEpoch) return false
           const status = apiErrorStatus(err) || 0
-          if (status >= 400 && status < 500) {
-            this.taskActionsRemove([id])
-            settled = true
-          } else retry = true
+          if (status === 404 || status === 403) seen = GONE
         }
-        if (settled && this.uncertainTasks[id]) {
-          this.uncertainTasks = Object.fromEntries(
-            Object.entries(this.uncertainTasks as Record<string, string>).filter(([key]) => key !== id)
-          )
-          this.pendingTaskIds = this.pendingTaskIds.filter((item: string) => item !== id)
+        if (epoch !== this.taskWriteEpoch) return false
+        const current = this.uncertainTasks[id] as UncertainTask | undefined
+        if (!current || seen === null) continue
+        const now = Date.now()
+        if (current.seen !== seen || now - current.at < UNCERTAIN_SETTLE_MS) {
+          // First reading, or the task changed since the last one (a late write landed): read again later.
+          if (current.seen !== seen)
+            this.uncertainTasks = { ...this.uncertainTasks, [id]: { ...current, seen, at: now } }
+          continue
         }
+        if (seen === GONE) this.taskActionsRemove([id])
+        else if (saved) {
+          if (this.taskActionsList().some((task: Task) => task.id === id)) this.taskActionsReplace([saved])
+          else this.taskActionsInsert([saved])
+        }
+        this.uncertainTasks = Object.fromEntries(
+          Object.entries(this.uncertainTasks as Record<string, UncertainTask>).filter(([key]) => key !== id)
+        )
+        this.pendingTaskIds = this.pendingTaskIds.filter((item: string) => item !== id)
       }
-      if (retry && epoch === this.taskWriteEpoch && !this.uncertainTimer) {
-        this.uncertainTimer = setTimeout(() => void this.resolveUncertainTasks(), 5000)
-      }
-      return epoch === this.taskWriteEpoch
+      return Object.keys(this.uncertainTasks).length > 0
     },
 
     isTaskPending(this: Host, task: { id: string }): boolean {
