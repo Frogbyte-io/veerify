@@ -120,6 +120,9 @@ test('a task moves to another project after a confirm that lists what is dropped
   await expect(page.getByTestId('task-activity-moved_to_project')).toContainText(
     `moved it from Move Alpha ${RUN} (${created.key}) to Move Beta ${RUN} (${newKey})`
   )
+  // The removed teammate is named, though Beta's member list no longer has them.
+  const teammateName = `E2E Member ${teammate.email.replace(/^e2e-member-/, '').split('@')[0]}`
+  await expect(page.getByTestId('task-activity-moved_to_project')).toContainText(`unassigning ${teammateName}`)
 
   // The old key, with or without the old project in the link, opens the task under its new key.
   await page.goto(`/tasks/${created.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
@@ -139,4 +142,26 @@ test('a task with nothing to drop says everything comes along', async ({ page })
   await page.getByTestId('task-move').click()
   await expect(page.getByTestId('task-move-keeps-all')).toBeVisible()
   await expect(page.getByTestId('task-move-drops')).toHaveCount(0)
+})
+
+test('when the project list cannot load, the dialog says so, picks nothing and retries', async ({ page }) => {
+  await login(page)
+  const created = await post<{ id: string; key: string }>(page.request, `/api/tasks/projects/${projectA}`, {
+    title: `Offline ${RUN}`,
+  })
+  await page.goto(`/tasks/${created.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('task-title')).toHaveValue(`Offline ${RUN}`, { timeout: PAGE_LOAD })
+  let fail = true
+  await page.route('**/api/tasks/mine**', (route) =>
+    fail ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
+  )
+  await page.getByTestId('task-move').click()
+  await expect(page.getByTestId('task-move-projects-error')).toBeVisible()
+  await expect(page.getByTestId('task-move-destination')).toHaveValue('')
+  await expect(page.getByTestId('task-move-confirm')).toBeDisabled()
+  fail = false
+  await page.getByTestId('task-move-projects-retry').click()
+  await expect(page.getByTestId('task-move-destination')).toHaveValue(projectB)
+  await expect(page.getByTestId('task-move-keeps-all')).toBeVisible()
+  await expect(page.getByTestId('task-move-confirm')).toBeEnabled()
 })

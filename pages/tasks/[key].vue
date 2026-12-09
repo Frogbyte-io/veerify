@@ -325,14 +325,32 @@
           </DialogDescription>
         </DialogHeader>
         <Skeleton v-if="moveProjectsLoading" class="h-9 w-full" />
+        <div
+          v-else-if="moveProjectsError"
+          class="flex items-center gap-2 text-sm text-destructive"
+          data-testid="task-move-projects-error"
+        >
+          <span>{{ moveProjectsError }}</span>
+          <Button variant="outline" size="sm" data-testid="task-move-projects-retry" @click="retryMoveProjects">
+            Retry
+          </Button>
+        </div>
+        <p
+          v-else-if="!workspaceMoveProjects.length"
+          class="text-sm text-muted-foreground"
+          data-testid="task-move-no-projects"
+        >
+          No other project in this workspace has Tasks switched on for you.
+        </p>
         <select
-          v-else
+          v-if="!moveProjectsLoading"
           :value="moveDestination"
           :class="selectClass"
           aria-label="Move to"
           data-testid="task-move-destination"
           @change="chooseMoveDestination($event.target.value)"
         >
+          <option v-if="!moveDestination" value="" disabled>Choose where to move it</option>
           <option v-for="option in workspaceMoveProjects" :key="option.id" :value="option.id">
             {{ option.name }}
           </option>
@@ -394,7 +412,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
@@ -463,6 +481,7 @@ export default {
       movePreviewRequest: 0,
       moveProjects: [],
       moveProjectsLoading: false,
+      moveProjectsError: '',
       moveProjectId: '',
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
@@ -1025,17 +1044,24 @@ export default {
     /** Every project with Tasks on the caller can open, across workspaces (the list My tasks uses). */
     async loadMoveProjects() {
       this.moveProjectsLoading = true
+      this.moveProjectsError = ''
       const epoch = this.taskEpoch
       try {
         // My tasks lists every project with Tasks on that the caller can open, across workspaces.
         const response = await $fetch('/api/tasks/mine', { query: { limit: 1 } })
-        if (epoch !== this.taskEpoch) return
+        if (epoch !== this.taskEpoch) return false
         this.moveProjects = response.data.projects || []
         if (!this.moveProjects.some((option) => option.id === this.moveProjectId)) {
           this.moveProjectId = this.moveProjects[0]?.id || ''
         }
+        return true
       } catch (err) {
-        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not load your projects'))
+        if (epoch === this.taskEpoch) {
+          this.moveProjectsError = apiErrorMessage(err, 'Could not load your projects')
+          // The personal task's dialog has no error slot of its own.
+          if (this.showMoveToProject) toast.error(this.moveProjectsError)
+        }
+        return false
       } finally {
         if (epoch === this.taskEpoch) this.moveProjectsLoading = false
       }
@@ -1055,10 +1081,29 @@ export default {
       this.moveDestination = destination
       this.showMove = true
       const epoch = this.taskEpoch
-      await this.loadMoveProjects()
+      const loaded = await this.loadMoveProjects()
       if (epoch !== this.taskEpoch || !this.showMove) return
-      if (!destination) this.chooseMoveDestination(this.workspaceMoveProjects[0]?.id || PERSONAL_SPACE)
-      else if (destination !== PERSONAL_SPACE) this.loadMovePreview()
+      this.pickDefaultMoveDestination(loaded)
+    },
+
+    /**
+     * After the project list loads: keep a destination already chosen, else the first project of the workspace. Nothing
+     * is chosen for the person when the list failed or has no project; Personal stays one explicit pick away.
+     */
+    pickDefaultMoveDestination(loaded) {
+      const chosen = this.moveDestination
+      if (chosen === PERSONAL_SPACE) return
+      if (chosen && this.workspaceMoveProjects.some((option) => option.id === chosen)) {
+        if (!this.movePreview && !this.movePreviewLoading) this.loadMovePreview()
+        return
+      }
+      this.chooseMoveDestination(loaded ? this.workspaceMoveProjects[0]?.id || '' : '')
+    },
+
+    async retryMoveProjects() {
+      const epoch = this.taskEpoch
+      const loaded = await this.loadMoveProjects()
+      if (epoch === this.taskEpoch && this.showMove) this.pickDefaultMoveDestination(loaded)
     },
 
     chooseMoveDestination(destination) {
@@ -1102,7 +1147,11 @@ export default {
       const epoch = this.taskEpoch
       this.moving = true
       try {
-        const response = await $fetch(this.tasksApi(`/${target.id}/transfer`), { method: 'POST', body: { to } })
+        // A move between projects carries the preview's fingerprint: if it would now drop something else, the server
+        // refuses it (409) and the dialog shows the new preview to confirm instead.
+        const body =
+          to !== PERSONAL_SPACE && this.movePreview ? { to, expectedPlan: this.movePreview.planToken } : { to }
+        const response = await $fetch(this.tasksApi(`/${target.id}/transfer`), { method: 'POST', body })
         if (epoch !== this.taskEpoch) return
         const moved = response.data
         toast.success(`Moved to ${moved.key}`)
@@ -1112,7 +1161,17 @@ export default {
         const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: '/tasks/personal' }
         await navigateTo({ path: `/tasks/${moved.key}`, query }, { replace: true })
       } catch (err) {
-        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+        if (epoch !== this.taskEpoch) return
+        if (apiErrorCode(err) === 'MOVE_PLAN_CHANGED' && this.showMove && this.moveDestination === to) {
+          const plan = (err?.data?.data?.error ?? err?.data?.error)?.details?.plan
+          this.movePreviewRequest++
+          this.movePreviewError = ''
+          this.movePreview = plan || null
+          if (!plan) this.loadMovePreview()
+          toast.error('What the move would drop has changed. Check the list again, then move.')
+        } else {
+          toast.error(apiErrorMessage(err, 'Could not move the task'))
+        }
       } finally {
         if (epoch === this.taskEpoch) this.moving = false
       }
