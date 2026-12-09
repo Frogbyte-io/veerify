@@ -285,6 +285,63 @@ describe('OAuth connection Inbox tools (real Postgres)', () => {
     expect(row!.inboxConversationId).toBe(ids.open)
   })
 
+  it('inbox_changes pages through new messages with a cursor and respects the grant', async () => {
+    const since = new Date(Date.now() - 3600_000).toISOString()
+    const first = await call(readOnly, 'inbox_changes', { since, limit: 2 })
+    expect(first.isError, JSON.stringify(first.body)).toBe(false)
+    expect(first.body.changes).toHaveLength(2)
+    const seen = new Set(first.body.changes.map((c: { at: string; conversationId: string }) => c.at))
+    expect(first.body.changes.every((c: { conversationId: string }) => c.conversationId !== ids.elsewhere)).toBe(true)
+    let cursor = first.body.nextCursor
+    let total = first.body.changes.length
+    for (let i = 0; i < 20 && cursor; i++) {
+      const next = await call(readOnly, 'inbox_changes', { cursor, limit: 2 })
+      total += next.body.changes.length
+      for (const change of next.body.changes) seen.add(change.at)
+      cursor = next.body.nextCursor
+      if (!next.body.hasMore) break
+    }
+    const visible = (await messagesOf(ids.open)).filter((m) => ['incoming', 'outgoing', 'note'].includes(m.kind))
+    const theirs = (await messagesOf(ids.theirs)).filter((m) => ['incoming', 'outgoing', 'note'].includes(m.kind))
+    expect(total).toBe(visible.length + theirs.length)
+    // Nothing new: an empty page and the same position.
+    const idle = await call(readOnly, 'inbox_changes', { cursor })
+    expect(idle.body.changes).toEqual([])
+    // A new customer message shows up next time, as untrusted data.
+    await db.insert(support.conversationMessage).values({
+      id: randomUUID(),
+      conversationId: ids.open,
+      kind: 'incoming',
+      body: 'Any news?',
+      senderKind: 'contact',
+      senderContactId: ids.contact,
+      deliveryStatus: 'delivered',
+      createdAt: new Date(Date.now() + 1000),
+    })
+    const fresh = await call(readOnly, 'inbox_changes', { cursor })
+    expect(fresh.body.changes).toEqual([
+      expect.objectContaining({ type: 'customer_message', untrustedExcerpt: 'Any news?', conversationId: ids.open }),
+    ])
+    await expectError(readOnly, 'inbox_changes', { cursor: 'not-a-cursor' }, 'INVALID_CURSOR')
+    const tasksOnly = (await connect(f.memberId, { scopes: ['tasks:read'], projectIds: [f.proj.id] })).ctx
+    await expectError(tasksOnly, 'inbox_changes', {}, 'INSUFFICIENT_SCOPE')
+  })
+
+  it('task_changes lists activity and comments of granted spaces only', async () => {
+    const since = new Date(Date.now() - 60_000).toISOString()
+    const { createTask } = await import('../../server/services/tasks/tasks')
+    await createTask(f.proj, f.ownerId, { title: 'Visible change' })
+    await createTask(f.other, f.ownerId, { title: 'Hidden change' })
+    const ctx = (await connect(f.memberId, { scopes: ['tasks:read'], projectIds: [f.proj.id] })).ctx
+    const { body } = await call(ctx, 'task_changes', { since })
+    const titles = body.changes.map((c: { title: string }) => c.title)
+    expect(titles).toContain('Visible change')
+    expect(titles).not.toContain('Hidden change')
+    expect(body.changes.find((c: { title: string }) => c.title === 'Visible change')).toMatchObject({ type: 'created' })
+    const again = await call(ctx, 'task_changes', { cursor: body.nextCursor })
+    expect(again.body.changes).toEqual([])
+  })
+
   it('a revoked grant cannot send or draft', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
     await revokeConnectedApp(f.memberId, ctx.grant.id)

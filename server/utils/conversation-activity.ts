@@ -220,6 +220,8 @@ export async function recordConversationActivity(
       senderKind: 'system',
       senderUserId: actorUserId,
       isPrivate: true,
+      // Structured copy of the change (read by MCP event producers, e.g. inbox.conversation.assigned).
+      metadata: { change: { field: change.field, from: change.from, to: change.to } },
       createdAt: now,
     })
   }

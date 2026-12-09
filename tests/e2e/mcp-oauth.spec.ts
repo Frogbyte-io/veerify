@@ -137,6 +137,28 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   expect(tools).toContain('suggest_reply')
   expect(tools).not.toContain('send_reply')
 
+  // MCP Events: the raw initialize answer advertises `events` (the SDK client drops unknown capabilities).
+  const initialize = await playwright.request.newContext({ baseURL })
+  try {
+    const response = await initialize.post('/mcp', {
+      headers: {
+        authorization: `Bearer ${provider.stored!.access_token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      },
+      data: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } },
+      },
+    })
+    expect(response.status()).toBe(200)
+    expect((await response.json()).result.capabilities).toMatchObject({ events: {}, tools: {} })
+  } finally {
+    await initialize.dispose()
+  }
+
   const projects = json(await client.callTool({ name: 'list_projects', arguments: {} }))
   const demo = projects.projects.find((p: { name: string }) => p.name === 'Demo Project')
   expect(demo).toBeTruthy()
@@ -179,6 +201,11 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   await expect(row.getByTestId('connected-app-scopes')).not.toContainText('Reply by itself')
   await expect(page.getByTestId('settings-connected-accounts')).toBeVisible()
   await expect(page.getByTestId('settings-integrations-workspace')).toBeVisible()
+  // Connect ChatGPT: the MCP URL and the documented Plugins page, opened in a new tab.
+  await expect(page.getByTestId('connect-chatgpt-url')).toHaveValue(`${new URL(baseURL!).origin}/mcp`)
+  const open = page.getByTestId('connect-chatgpt-open').locator('a').or(page.getByTestId('connect-chatgpt-open'))
+  await expect(open.first()).toHaveAttribute('href', 'https://chatgpt.com/plugins')
+  await expect(open.first()).toHaveAttribute('target', '_blank')
   await page.screenshot({ path: `${SCREENSHOTS}/connected-apps.png`, fullPage: true })
 
   await row.getByTestId('connected-app-change').click()

@@ -1,0 +1,667 @@
+/**
+ * The `mcp:events` job (every minute): turns new Inbox messages, assignments, task activity, comments, feedback and
+ * due dates into deliveries for the matching subscriptions, then delivers them (Standard Webhooks signed, retried
+ * with backoff, 410/413 drop the event). Access is checked when an event is queued and again just before it is sent.
+ * Producers read with a keyset watermark per source, so nothing is delivered twice and history is never replayed.
+ */
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, gte, inArray, isNull, lte, ne, notInArray, or, sql, type SQL } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { user } from '~/server/database/schema/auth'
+import { feedback, project } from '~/server/database/schema/feedback'
+import {
+  oauthEventDelivery,
+  oauthEventSubscription,
+  oauthEventWatermark,
+  oauthGrant,
+  type OAuthEventSubscriptionRow,
+} from '~/server/database/schema/oauth'
+import { contact, conversation, conversationMessage } from '~/server/database/schema/support'
+import {
+  task,
+  taskActivity,
+  taskAssignee,
+  taskComment,
+  taskFollower,
+  taskProjectSettings,
+} from '~/server/database/schema/tasks'
+import { isModuleEnabled, type ModuleKey } from '~/lib/modules'
+import { addDays, todayInZone } from '~/lib/task-timeline'
+import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
+import { reminderSettings } from '~/server/services/tasks/reminders'
+import { oauthIssuer } from '~/server/services/oauth/protocol'
+import { createLogger } from '~/server/utils/logger'
+import { getProjectById, resolveProjectRole } from '~/server/utils/project-access'
+import { requireInboxAccess } from '~/server/utils/support-access'
+import { findMcpEvent, type McpEventName } from './catalog'
+import { decodeWebhookSecret, signatureHeader } from './signing'
+import { decryptEventSecret, eventSender } from './subscriptions'
+
+const log = createLogger('mcp-events')
+const PAGE = 500
+const CLAIM = 50
+export const MAX_ATTEMPTS = 5
+/** Wait before attempt n+1 (after n failed attempts). */
+export const BACKOFF_MS = [30_000, 120_000, 300_000, 600_000]
+export const MAX_BODY_BYTES = 256 * 1024
+const LEASE_MS = 120_000
+
+type Check = { scope: string; projectId?: string; inboxId?: string; personalOwnerId?: string }
+type Queued = { sub: OAuthEventSubscriptionRow; sourceKey: string; data: Record<string, unknown>; check: Check }
+type Grant = typeof oauthGrant.$inferSelect
+
+const MODULE_BY_SCOPE: Record<string, ModuleKey> = {
+  'inbox:read': 'supportEnabled',
+  'tasks:read': 'tasksEnabled',
+  'feedback:read': 'feedbackEnabled',
+}
+
+/** Whether this subscription's user may still receive an event about this place, through this grant. */
+export async function mayReceive(sub: { userId: string }, grant: Grant | null | undefined, check: Check) {
+  if (!grant || grant.revokedAt || !grant.scopes.includes(check.scope)) return false
+  if (check.personalOwnerId) return grant.includePersonal && check.personalOwnerId === sub.userId
+  if (!check.projectId || !grant.projectIds.includes(check.projectId)) return false
+  const row = await getProjectById(check.projectId)
+  if (!row || !(await resolveProjectRole(row, sub.userId))) return false
+  if (!isModuleEnabled(row.settings as Record<string, unknown> | null, MODULE_BY_SCOPE[check.scope]!)) return false
+  if (check.inboxId) {
+    const canWork = await requireInboxAccess(check.inboxId, sub.userId).then(
+      (access) => access.capabilities.canWorkConversations,
+      () => false
+    )
+    if (!canWork) return false
+  }
+  return true
+}
+
+/** Active, unexpired subscriptions for an event, with their live grants. */
+async function subscribers(name: McpEventName, filter?: { userIds?: string[] }) {
+  const conditions: SQL[] = [
+    eq(oauthEventSubscription.name, name),
+    eq(oauthEventSubscription.active, true),
+    gte(oauthEventSubscription.refreshBefore, new Date()),
+    isNull(oauthGrant.revokedAt),
+  ]
+  if (filter?.userIds) {
+    if (!filter.userIds.length) return []
+    conditions.push(inArray(oauthEventSubscription.userId, filter.userIds))
+  }
+  return db
+    .select({ sub: oauthEventSubscription, grant: oauthGrant })
+    .from(oauthEventSubscription)
+    .innerJoin(oauthGrant, eq(oauthGrant.id, oauthEventSubscription.grantId))
+    .where(and(...conditions))
+}
+
+async function fanOut(
+  name: McpEventName,
+  sourceKey: string,
+  check: Omit<Check, 'scope'>,
+  data: Record<string, unknown>,
+  options: { userIds?: string[]; accept?: (sub: OAuthEventSubscriptionRow) => boolean } = {}
+): Promise<Queued[]> {
+  const definition = findMcpEvent(name)!
+  const full: Check = { ...check, scope: definition.scope }
+  const out: Queued[] = []
+  for (const { sub, grant } of await subscribers(name, { userIds: options.userIds })) {
+    const wanted = (sub.arguments as { project?: string }).project
+    if (wanted && wanted !== check.projectId) continue
+    if (options.accept && !options.accept(sub)) continue
+    if (!(await mayReceive(sub, grant, full))) continue
+    out.push({ sub, sourceKey, data, check: full })
+  }
+  return out
+}
+
+async function enqueue(items: Queued[]): Promise<number> {
+  if (!items.length) return 0
+  const rows = await db
+    .insert(oauthEventDelivery)
+    .values(
+      items.map((item) => ({
+        id: `evt_${randomUUID().replace(/-/g, '')}`,
+        subscriptionId: item.sub.id,
+        sourceKey: item.sourceKey,
+        name: item.sub.name,
+        data: item.data,
+        check: item.check,
+      }))
+    )
+    .onConflictDoNothing({ target: [oauthEventDelivery.subscriptionId, oauthEventDelivery.sourceKey] })
+    .returning({ id: oauthEventDelivery.id })
+  return rows.length
+}
+
+const clip = (value: string | null | undefined, length = 300) => {
+  const text = (value ?? '').trim()
+  return text.length > length ? `${text.slice(0, length)}…` : text
+}
+
+type Position = { t: Date; ids: string[] }
+
+/** Reads a source after its watermark, oldest first; the first run starts now (no history). */
+async function withWatermark<R extends { id: string; at: Date }>(
+  source: string,
+  read: (after: Position) => Promise<R[]>,
+  handle: (row: R) => Promise<Queued[]>
+): Promise<number> {
+  const [mark] = await db.select().from(oauthEventWatermark).where(eq(oauthEventWatermark.source, source)).limit(1)
+  if (!mark) {
+    await db.insert(oauthEventWatermark).values({ source, position: new Date(), ids: [] }).onConflictDoNothing()
+    return 0
+  }
+  const rows = await read({ t: mark.position, ids: mark.ids })
+  if (!rows.length) return 0
+  rows.sort((a, b) => a.at.getTime() - b.at.getTime() || a.id.localeCompare(b.id))
+  let queued = 0
+  for (const row of rows) queued += await enqueue(await handle(row))
+  const last = rows[rows.length - 1]!.at
+  const sameTime = rows.filter((row) => row.at.getTime() === last.getTime()).map((row) => row.id)
+  const ids = last.getTime() === mark.position.getTime() ? [...mark.ids, ...sameTime] : sameTime
+  await db
+    .update(oauthEventWatermark)
+    .set({ position: last, ids: ids.slice(-1000), updatedAt: new Date() })
+    .where(eq(oauthEventWatermark.source, source))
+  return queued
+}
+
+function after(column: Parameters<typeof gte>[0], idColumn: Parameters<typeof notInArray>[0], position: Position) {
+  const conditions: SQL[] = [gte(column, position.t)]
+  if (position.ids.length) conditions.push(notInArray(idColumn, position.ids))
+  return and(...conditions)!
+}
+
+function conversationLink(conversationId: string, inboxId: string) {
+  return `${oauthIssuer()}/inbox?conversationId=${encodeURIComponent(conversationId)}&inboxId=${encodeURIComponent(inboxId)}`
+}
+function taskLink(key: string, projectId: string | null) {
+  return `${oauthIssuer()}/tasks/${encodeURIComponent(key)}${projectId ? `?project=${encodeURIComponent(projectId)}` : ''}`
+}
+
+async function produceInboxMessages(): Promise<number> {
+  return withWatermark(
+    'inbox.messages',
+    async (position) =>
+      (
+        await db
+          .select({ message: conversationMessage, conv: conversation, projectName: project.name, sender: contact })
+          .from(conversationMessage)
+          .innerJoin(conversation, eq(conversation.id, conversationMessage.conversationId))
+          .innerJoin(project, eq(project.id, conversation.projectId))
+          .leftJoin(contact, eq(contact.id, conversationMessage.senderContactId))
+          .where(
+            and(
+              eq(conversationMessage.kind, 'incoming'),
+              after(conversationMessage.createdAt, conversationMessage.id, position)
+            )
+          )
+          .orderBy(asc(conversationMessage.createdAt), asc(conversationMessage.id))
+          .limit(PAGE)
+      ).map((row) => ({ ...row, id: row.message.id, at: row.message.createdAt })),
+    async ({ message, conv, projectName, sender }) => {
+      if (conv.deletedAt || conv.spamAt) return []
+      return fanOut(
+        'inbox.message.received',
+        `message:${message.id}`,
+        { projectId: conv.projectId, inboxId: conv.inboxId },
+        {
+          conversationId: conv.id,
+          messageId: message.id,
+          project: { id: conv.projectId, name: projectName },
+          subject: clip(conv.subject || '(no subject)'),
+          senderName: clip(sender?.name || sender?.email || 'Customer', 120),
+          unassigned: conv.assigneeUserId === null,
+          url: conversationLink(conv.id, conv.inboxId),
+        },
+        {
+          accept: (sub) => {
+            const assigned = (sub.arguments as { assigned?: string }).assigned ?? 'any'
+            if (assigned === 'me') return conv.assigneeUserId === sub.userId
+            if (assigned === 'unassigned') return conv.assigneeUserId === null
+            if (assigned === 'me_or_unassigned')
+              return conv.assigneeUserId === null || conv.assigneeUserId === sub.userId
+            return true
+          },
+        }
+      ).then((items) =>
+        items.map((item) => ({
+          ...item,
+          data: { ...item.data, assignedToMe: conv.assigneeUserId === item.sub.userId },
+        }))
+      )
+    }
+  )
+}
+
+async function produceConversationAssignments(): Promise<number> {
+  return withWatermark(
+    'inbox.assignments',
+    async (position) =>
+      (
+        await db
+          .select({ message: conversationMessage, conv: conversation, projectName: project.name })
+          .from(conversationMessage)
+          .innerJoin(conversation, eq(conversation.id, conversationMessage.conversationId))
+          .innerJoin(project, eq(project.id, conversation.projectId))
+          .where(
+            and(
+              eq(conversationMessage.kind, 'activity'),
+              sql`${conversationMessage.metadata} -> 'change' ->> 'field' = 'assigneeUserId'`,
+              sql`${conversationMessage.metadata} -> 'change' ->> 'to' is not null`,
+              after(conversationMessage.createdAt, conversationMessage.id, position)
+            )
+          )
+          .orderBy(asc(conversationMessage.createdAt), asc(conversationMessage.id))
+          .limit(PAGE)
+      ).map((row) => ({ ...row, id: row.message.id, at: row.message.createdAt })),
+    async ({ message, conv, projectName }) => {
+      const to = String((message.metadata as { change?: { to?: unknown } })?.change?.to ?? '')
+      // Assigning yourself is not news.
+      if (!to || conv.deletedAt || conv.spamAt || message.senderUserId === to) return []
+      return fanOut(
+        'inbox.conversation.assigned',
+        `assigned:${message.id}`,
+        { projectId: conv.projectId, inboxId: conv.inboxId },
+        {
+          conversationId: conv.id,
+          project: { id: conv.projectId, name: projectName },
+          subject: clip(conv.subject || '(no subject)'),
+          url: conversationLink(conv.id, conv.inboxId),
+        },
+        { userIds: [to] }
+      )
+    }
+  )
+}
+
+type TaskRowInfo = { task: typeof task.$inferSelect; key: string | null; projectName: string | null }
+
+function taskData(info: TaskRowInfo) {
+  const key = formatTaskKey(info.task.projectId ? (info.key ?? '') : PERSONAL_TASK_KEY, info.task.number)
+  return {
+    key,
+    task: { key, title: clip(info.task.title), status: info.task.status, dueDate: info.task.dueDate ?? null },
+    project: info.task.projectId ? { id: info.task.projectId, name: info.projectName ?? '' } : null,
+    url: taskLink(key, info.task.projectId),
+  }
+}
+
+function taskCheck(row: typeof task.$inferSelect): Omit<Check, 'scope'> {
+  return row.projectId ? { projectId: row.projectId } : { personalOwnerId: row.ownerUserId ?? '' }
+}
+
+async function produceTaskActivity(): Promise<number> {
+  return withWatermark(
+    'tasks.activity',
+    async (position) =>
+      (
+        await db
+          .select({
+            entry: taskActivity,
+            task,
+            key: taskProjectSettings.key,
+            projectName: project.name,
+            actor: user.name,
+          })
+          .from(taskActivity)
+          .innerJoin(task, eq(task.id, taskActivity.taskId))
+          .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+          .leftJoin(project, eq(project.id, task.projectId))
+          .leftJoin(user, eq(user.id, taskActivity.actorUserId))
+          .where(
+            and(
+              inArray(taskActivity.kind, ['created', 'assignees_changed']),
+              after(taskActivity.createdAt, taskActivity.id, position)
+            )
+          )
+          .orderBy(asc(taskActivity.createdAt), asc(taskActivity.id))
+          .limit(PAGE)
+      ).map((row) => ({ ...row, id: row.entry.id, at: row.entry.createdAt })),
+    async (row) => {
+      if (row.task.deletedAt) return []
+      const info = taskData(row)
+      const { key: _key, ...base } = info
+      const check = taskCheck(row.task)
+      const actorId = row.entry.actorUserId
+      const items: Queued[] = []
+      let assigned: string[] = []
+      if (row.entry.kind === 'created') {
+        items.push(
+          ...(await fanOut(
+            'task.created',
+            `created:${row.task.id}`,
+            check,
+            { ...base, createdBy: row.actor ?? null },
+            {
+              accept: (sub) => sub.userId !== actorId,
+            }
+          ))
+        )
+        assigned = (
+          await db.select({ id: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, row.task.id))
+        ).map((a) => a.id)
+      } else {
+        const added = (row.entry.data as { added?: unknown }).added
+        assigned = Array.isArray(added) ? added.filter((id): id is string => typeof id === 'string') : []
+      }
+      assigned = assigned.filter((id) => id !== actorId)
+      if (assigned.length && row.task.projectId) {
+        items.push(
+          ...(await fanOut(
+            'task.assigned',
+            `assigned:${row.entry.id}`,
+            check,
+            { ...base, assignedBy: row.actor ?? null },
+            { userIds: assigned }
+          ))
+        )
+      }
+      return items
+    }
+  )
+}
+
+async function produceTaskComments(): Promise<number> {
+  return withWatermark(
+    'tasks.comments',
+    async (position) =>
+      (
+        await db
+          .select({
+            comment: taskComment,
+            task,
+            key: taskProjectSettings.key,
+            projectName: project.name,
+            author: user.name,
+          })
+          .from(taskComment)
+          .innerJoin(task, eq(task.id, taskComment.taskId))
+          .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+          .leftJoin(project, eq(project.id, task.projectId))
+          .leftJoin(user, eq(user.id, taskComment.authorUserId))
+          .where(after(taskComment.createdAt, taskComment.id, position))
+          .orderBy(asc(taskComment.createdAt), asc(taskComment.id))
+          .limit(PAGE)
+      ).map((row) => ({ ...row, id: row.comment.id, at: row.comment.createdAt })),
+    async (row) => {
+      if (row.task.deletedAt || row.comment.deletedAt || !row.task.projectId) return []
+      const followers = (
+        await db.select({ id: taskFollower.userId }).from(taskFollower).where(eq(taskFollower.taskId, row.task.id))
+      )
+        .map((f) => f.id)
+        .filter((id) => id !== row.comment.authorUserId)
+      const { key: _key, ...base } = taskData(row)
+      return fanOut(
+        'task.commented',
+        `comment:${row.comment.id}`,
+        taskCheck(row.task),
+        { ...base, commentId: row.comment.id, author: row.author ?? 'Someone' },
+        { userIds: followers }
+      )
+    }
+  )
+}
+
+async function produceFeedback(): Promise<number> {
+  return withWatermark(
+    'feedback.created',
+    async (position) =>
+      (
+        await db
+          .select({ item: feedback, projectName: project.name })
+          .from(feedback)
+          .innerJoin(project, eq(project.id, feedback.projectId))
+          .where(after(feedback.createdAt, feedback.id, position))
+          .orderBy(asc(feedback.createdAt), asc(feedback.id))
+          .limit(PAGE)
+      ).map((row) => ({ ...row, id: row.item.id, at: row.item.createdAt })),
+    async ({ item, projectName }) => {
+      const fromInbox = item.metadata?.source === 'support_conversation'
+      return fanOut(
+        'feedback.created',
+        `feedback:${item.id}`,
+        { projectId: item.projectId },
+        {
+          feedbackId: item.id,
+          project: { id: item.projectId, name: projectName },
+          title: fromInbox ? 'Support request' : clip(item.title),
+          url: `${oauthIssuer()}/feedback/${encodeURIComponent(item.id)}`,
+        }
+      )
+    }
+  )
+}
+
+/** For each task.due_soon subscription: open tasks of its user due today or tomorrow (their time zone). */
+async function produceDueSoon(): Promise<number> {
+  let queued = 0
+  for (const { sub, grant } of await subscribers('task.due_soon')) {
+    const [owner] = await db.select({ settings: user.settings }).from(user).where(eq(user.id, sub.userId)).limit(1)
+    const today = todayInZone(reminderSettings((owner?.settings as never) ?? null).timeZone)
+    const tomorrow = addDays(today, 1)
+    const wanted = (sub.arguments as { project?: string }).project
+    const projectIds = grant.projectIds.filter((id) => !wanted || id === wanted)
+    const spaces: SQL[] = []
+    if (projectIds.length) {
+      spaces.push(
+        and(
+          inArray(task.projectId, projectIds),
+          sql`exists (select 1 from ${taskAssignee} where ${taskAssignee.taskId} = ${task.id} and ${taskAssignee.userId} = ${sub.userId})`
+        )!
+      )
+    }
+    if (grant.includePersonal && !wanted) spaces.push(and(isNull(task.projectId), eq(task.ownerUserId, sub.userId))!)
+    if (!spaces.length) continue
+    const rows = await db
+      .select({ task, key: taskProjectSettings.key, projectName: project.name })
+      .from(task)
+      .leftJoin(taskProjectSettings, eq(taskProjectSettings.projectId, task.projectId))
+      .leftJoin(project, eq(project.id, task.projectId))
+      .where(
+        and(
+          or(...spaces)!,
+          isNull(task.deletedAt),
+          ne(task.status, 'done'),
+          gte(task.dueDate, today),
+          lte(task.dueDate, tomorrow)
+        )
+      )
+      .limit(PAGE)
+    const items: Queued[] = []
+    for (const row of rows) {
+      const check: Check = { ...taskCheck(row.task), scope: 'tasks:read' }
+      if (!(await mayReceive(sub, grant, check))) continue
+      const { key: _key, ...base } = taskData(row)
+      items.push({ sub, sourceKey: `due:${row.task.id}:${row.task.dueDate}`, data: base, check })
+    }
+    queued += await enqueue(items)
+  }
+  return queued
+}
+
+/** Stops subscriptions that expired or whose connection was revoked. */
+async function retireSubscriptions(): Promise<void> {
+  const now = new Date()
+  await db
+    .update(oauthEventSubscription)
+    .set({ active: false, disabledReason: 'expired', updatedAt: now })
+    .where(
+      and(
+        eq(oauthEventSubscription.active, true),
+        sql`${oauthEventSubscription.refreshBefore} < ${now.toISOString()}::timestamp`
+      )
+    )
+  await db
+    .update(oauthEventSubscription)
+    .set({ active: false, disabledReason: 'revoked', updatedAt: now })
+    .where(
+      and(
+        eq(oauthEventSubscription.active, true),
+        sql`exists (select 1 from ${oauthGrant} where ${oauthGrant.id} = ${oauthEventSubscription.grantId} and ${oauthGrant.revokedAt} is not null)`
+      )
+    )
+}
+
+export function nextBackoff(attempts: number): number | null {
+  if (attempts >= MAX_ATTEMPTS) return null
+  return BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)]!
+}
+
+/** Delivers due rows. Returns how many were acknowledged. */
+export async function deliverMcpEvents(): Promise<{
+  delivered: number
+  dropped: number
+  retried: number
+  failed: number
+}> {
+  const result = { delivered: 0, dropped: 0, retried: 0, failed: 0 }
+  const claimed = await db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(oauthEventDelivery)
+      .where(and(eq(oauthEventDelivery.status, 'pending'), lte(oauthEventDelivery.nextAttemptAt, new Date())))
+      .orderBy(asc(oauthEventDelivery.nextAttemptAt))
+      .limit(CLAIM)
+      .for('update', { skipLocked: true })
+    if (rows.length) {
+      await tx
+        .update(oauthEventDelivery)
+        .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
+        .where(
+          inArray(
+            oauthEventDelivery.id,
+            rows.map((r) => r.id)
+          )
+        )
+    }
+    return rows
+  })
+  const send = eventSender()
+  for (const row of claimed) {
+    const finish = (set: Partial<typeof oauthEventDelivery.$inferInsert>) =>
+      db.update(oauthEventDelivery).set(set).where(eq(oauthEventDelivery.id, row.id))
+    const [found] = await db
+      .select({ sub: oauthEventSubscription, grant: oauthGrant })
+      .from(oauthEventSubscription)
+      .innerJoin(oauthGrant, eq(oauthGrant.id, oauthEventSubscription.grantId))
+      .where(eq(oauthEventSubscription.id, row.subscriptionId))
+      .limit(1)
+    const sub = found?.sub
+    if (!sub || !sub.active || sub.refreshBefore.getTime() < Date.now()) {
+      await finish({ status: 'dropped', lastError: 'subscription inactive' })
+      result.dropped++
+      continue
+    }
+    if (!(await mayReceive(sub, found.grant, row.check as Check))) {
+      if (found.grant.revokedAt) {
+        await db
+          .update(oauthEventSubscription)
+          .set({ active: false, disabledReason: 'revoked', updatedAt: new Date() })
+          .where(eq(oauthEventSubscription.id, sub.id))
+      }
+      await finish({ status: 'dropped', lastError: 'access lost' })
+      result.dropped++
+      continue
+    }
+    const keys: Buffer[] = []
+    try {
+      const current = decodeWebhookSecret(decryptEventSecret(sub.id, sub.encryptedSecret))
+      if (current) keys.push(current)
+      if (sub.encryptedPreviousSecret && sub.previousSecretUntil && sub.previousSecretUntil.getTime() > Date.now()) {
+        const previous = decodeWebhookSecret(decryptEventSecret(sub.id, sub.encryptedPreviousSecret))
+        if (previous) keys.push(previous)
+      }
+    } catch {
+      // Unreadable secret: nothing can be signed.
+    }
+    if (!keys.length) {
+      await finish({ status: 'failed', lastError: 'secret unreadable' })
+      result.failed++
+      continue
+    }
+    const body = JSON.stringify({
+      eventId: row.id,
+      name: row.name,
+      timestamp: row.createdAt.toISOString(),
+      data: row.data,
+      cursor: null,
+    })
+    if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
+      await finish({ status: 'dropped', lastError: 'payload too large' })
+      result.dropped++
+      continue
+    }
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const attempts = row.attempts + 1
+    let status: number | null = null
+    let error: string | null = null
+    try {
+      const response = await send(sub.callbackUrl, {
+        body,
+        headers: {
+          'content-type': 'application/json',
+          'user-agent': 'Veerify-MCP-Events/1.0',
+          'webhook-id': row.id,
+          'webhook-timestamp': timestamp,
+          'webhook-signature': signatureHeader(keys, row.id, timestamp, body),
+          'x-mcp-subscription-id': sub.id,
+        },
+      })
+      status = response.status
+    } catch (err) {
+      error = (err instanceof Error ? err.message : 'request failed').slice(0, 300)
+    }
+    if (status !== null && status >= 200 && status < 300) {
+      await finish({ status: 'delivered', attempts, lastStatus: status, lastError: null, deliveredAt: new Date() })
+      await db
+        .update(oauthEventSubscription)
+        .set({ lastDeliveredAt: new Date() })
+        .where(eq(oauthEventSubscription.id, sub.id))
+      result.delivered++
+      continue
+    }
+    if (status === 410 || status === 413) {
+      await finish({ status: 'dropped', attempts, lastStatus: status, lastError: `HTTP ${status}` })
+      result.dropped++
+      continue
+    }
+    const wait = nextBackoff(attempts)
+    if (wait === null) {
+      await finish({ status: 'failed', attempts, lastStatus: status, lastError: error ?? `HTTP ${status}` })
+      result.failed++
+    } else {
+      await finish({
+        attempts,
+        lastStatus: status,
+        lastError: error ?? `HTTP ${status}`,
+        nextAttemptAt: new Date(Date.now() + wait),
+      })
+      result.retried++
+    }
+  }
+  return result
+}
+
+/** One pass: retire, produce, deliver. Producers are independent: one failing does not stop the others. */
+export async function runMcpEvents() {
+  await retireSubscriptions()
+  const producers = {
+    inboxMessages: produceInboxMessages,
+    assignments: produceConversationAssignments,
+    taskActivity: produceTaskActivity,
+    taskComments: produceTaskComments,
+    feedback: produceFeedback,
+    dueSoon: produceDueSoon,
+  }
+  const produced: Record<string, number> = {}
+  for (const [name, run] of Object.entries(producers)) {
+    try {
+      produced[name] = await run()
+    } catch (error) {
+      log.error('MCP event producer failed', { producer: name, error: error instanceof Error ? error.message : error })
+      produced[name] = -1
+    }
+  }
+  const delivery = await deliverMcpEvents()
+  return { produced, ...delivery }
+}

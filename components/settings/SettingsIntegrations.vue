@@ -1,5 +1,6 @@
 <template>
   <div class="grid gap-6" data-testid="settings-integrations">
+    <SettingsConnectChatgpt />
     <SettingsConnectedApps />
 
     <SettingsSection
@@ -30,13 +31,14 @@
 </template>
 
 <script>
+import SettingsConnectChatgpt from '~/components/settings/SettingsConnectChatgpt.vue'
 import SettingsConnectedApps from '~/components/settings/SettingsConnectedApps.vue'
 import SettingsConnectedAccounts from '~/components/settings/SettingsConnectedAccounts.vue'
 import { loadActiveProject } from '~/lib/active-project'
 
 export default {
   name: 'SettingsIntegrations',
-  components: { SettingsConnectedApps, SettingsConnectedAccounts },
+  components: { SettingsConnectChatgpt, SettingsConnectedApps, SettingsConnectedAccounts },
   data() {
     return { isWorkspaceAdmin: false }
   },

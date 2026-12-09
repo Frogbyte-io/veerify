@@ -1,0 +1,346 @@
+/**
+ * MCP Events on the OAuth connection: `events/list`, `events/subscribe`, `events/unsubscribe`
+ * (https://developers.openai.com/plugins/build/mcp-events, draft
+ * https://github.com/modelcontextprotocol/experimental-ext-triggers-events). Webhook delivery only. A subscription
+ * belongs to the user and client of the grant; its id is derived from (user, client, URL, name, arguments).
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { and, count, eq } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { oauthEventSubscription } from '~/server/database/schema/oauth'
+import type { ModuleKey } from '~/lib/modules'
+import { resolveTarget, safeHttpRequest } from '~/server/services/status/net'
+import { decryptSecret, encryptSecret } from '~/server/utils/secrets'
+import { requireGrantProject, requireLiveGrant, type ConnectionContext } from '~/server/mcp/connection/context'
+import { canonicalJson, findMcpEvent, MCP_EVENTS, type McpEventDefinition } from './catalog'
+import { decodeWebhookSecret, signatureHeader } from './signing'
+
+export const DEFAULT_TTL_MS = 24 * 3600_000
+export const MAX_TTL_MS = 7 * 24 * 3600_000
+export const MIN_TTL_MS = 60_000
+export const MAX_SUBSCRIPTIONS_PER_GRANT = 50
+/** After a re-subscribe with a new secret, the old one also signs for this long. */
+export const SECRET_ROTATION_GRACE_MS = 10 * 60_000
+export const CALLBACK_TIMEOUT_MS = 10_000
+
+/** JSON-RPC error codes: ChatGPT's doc for the callback, the draft for the rest. */
+export const EVENT_ERRORS = {
+  invalidParams: -32602,
+  callback: -32015,
+  notFound: -32023,
+  forbidden: -32024,
+  exhausted: -32025,
+  unsupported: -32026,
+} as const
+
+export class McpEventError extends Error {
+  readonly code: number
+  readonly data?: Record<string, unknown>
+  constructor(code: number, message: string, data?: Record<string, unknown>) {
+    super(message)
+    this.name = 'McpEventError'
+    this.code = code
+    this.data = data
+  }
+}
+
+export type EventSender = (
+  url: string,
+  init: { body: string; headers: Record<string, string> }
+) => Promise<{ status: number; body: string }>
+
+/** Public addresses only, socket pinned to the checked address, no redirects, 10 s. */
+const defaultSender: EventSender = async (url, init) => {
+  const response = await safeHttpRequest(url, {
+    method: 'POST',
+    body: init.body,
+    headers: init.headers,
+    timeoutMs: CALLBACK_TIMEOUT_MS,
+    maxRedirects: 0,
+    maxBodyBytes: 4096,
+    allowPrivate: false,
+  })
+  return { status: response.statusCode, body: response.body }
+}
+
+let sender: EventSender = defaultSender
+/** Tests only: replace the HTTP sender (null restores the SSRF-safe default). */
+export function setEventSenderForTests(next: EventSender | null): void {
+  sender = next ?? defaultSender
+}
+export function eventSender(): EventSender {
+  return sender
+}
+
+/** https, no credentials or fragment, and a host that resolves only to public addresses. */
+export async function assertPublicCallback(raw: unknown): Promise<string> {
+  if (typeof raw !== 'string' || raw.length > 2000) {
+    throw new McpEventError(EVENT_ERRORS.invalidParams, 'delivery.url must be an https URL')
+  }
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new McpEventError(EVENT_ERRORS.invalidParams, 'delivery.url must be an https URL')
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) {
+    throw new McpEventError(EVENT_ERRORS.invalidParams, 'delivery.url must be an https URL without credentials')
+  }
+  try {
+    await resolveTarget(url.hostname, false)
+  } catch (error) {
+    throw new McpEventError(EVENT_ERRORS.invalidParams, 'delivery.url must resolve to a public address', {
+      reason: 'callback_not_allowed',
+      detail: error instanceof Error ? error.message : 'refused',
+    })
+  }
+  return url.toString()
+}
+
+let callbackCheck: (raw: unknown) => Promise<string> = assertPublicCallback
+/** Tests only: replace the callback address check (null restores the real one). */
+export function setCallbackCheckForTests(next: ((raw: unknown) => Promise<string>) | null): void {
+  callbackCheck = next ?? assertPublicCallback
+}
+
+const MODULE_BY_SCOPE: Record<string, ModuleKey> = {
+  'inbox:read': 'supportEnabled',
+  'tasks:read': 'tasksEnabled',
+  'feedback:read': 'feedbackEnabled',
+}
+
+function requireEvent(ctx: ConnectionContext, name: unknown): McpEventDefinition {
+  const definition = findMcpEvent(name)
+  if (!definition) throw new McpEventError(EVENT_ERRORS.notFound, 'Unknown event', { kind: 'event', name })
+  if (!ctx.grant.scopes.includes(definition.scope)) {
+    throw new McpEventError(EVENT_ERRORS.forbidden, `This connection was not granted ${definition.scope}`, {
+      reason: 'missing_scope',
+      scope: definition.scope,
+    })
+  }
+  return definition
+}
+
+/** Validated arguments, with `project` turned into the project id (it must be one of the grant's, with the tool on). */
+async function normalizeArguments(
+  ctx: ConnectionContext,
+  definition: McpEventDefinition,
+  raw: unknown
+): Promise<Record<string, unknown>> {
+  const parsed = definition.arguments.safeParse(raw ?? {})
+  if (!parsed.success) {
+    throw new McpEventError(EVENT_ERRORS.invalidParams, parsed.error.issues.map((i) => i.message).join('; '))
+  }
+  const args = { ...parsed.data }
+  if (typeof args.project === 'string') {
+    try {
+      const { project } = await requireGrantProject(ctx, args.project, MODULE_BY_SCOPE[definition.scope]!)
+      args.project = project.id
+    } catch {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'That project is not available to this connection', {
+        reason: 'project_not_allowed',
+      })
+    }
+  }
+  return args
+}
+
+export function subscriptionId(key: {
+  userId: string
+  clientId: string
+  url: string
+  name: string
+  args: Record<string, unknown>
+}): string {
+  const digest = createHash('sha256')
+    .update(canonicalJson([key.userId, key.clientId, key.url, key.name, key.args]))
+    .digest('hex')
+  return `sub_${digest.slice(0, 32)}`
+}
+
+const secretAad = (id: string) => `mcp-event:${id}`
+
+export function encryptEventSecret(id: string, secret: string): string {
+  return encryptSecret(secret, secretAad(id))
+}
+export function decryptEventSecret(id: string, payload: string): string {
+  return decryptSecret(payload, secretAad(id))
+}
+
+/** POSTs the signed challenge and requires `{ "challenge": <same> }` back with a 2xx. */
+async function verifyCallback(url: string, id: string, key: Buffer): Promise<void> {
+  const challenge = randomBytes(24).toString('base64url')
+  const body = JSON.stringify({ type: 'verification', challenge })
+  const webhookId = `msg_verification_${randomBytes(8).toString('hex')}`
+  const timestamp = String(Math.floor(Date.now() / 1000))
+  let response: { status: number; body: string }
+  try {
+    response = await sender(url, {
+      body,
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': 'Veerify-MCP-Events/1.0',
+        'webhook-id': webhookId,
+        'webhook-timestamp': timestamp,
+        'webhook-signature': signatureHeader([key], webhookId, timestamp, body),
+        'x-mcp-subscription-id': id,
+      },
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'request failed'
+    throw new McpEventError(EVENT_ERRORS.callback, 'The callback could not be reached', {
+      reason: /within|timed out/i.test(message) ? 'timeout' : 'connection_refused',
+    })
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new McpEventError(EVENT_ERRORS.callback, `The callback answered HTTP ${response.status}`, {
+      reason: response.status >= 500 ? 'http_5xx' : 'http_4xx',
+    })
+  }
+  let echoed: unknown
+  try {
+    echoed = (JSON.parse(response.body) as { challenge?: unknown }).challenge
+  } catch {
+    echoed = null
+  }
+  if (echoed !== challenge) {
+    throw new McpEventError(EVENT_ERRORS.callback, 'The callback did not echo the challenge', {
+      reason: 'challenge_failed',
+    })
+  }
+}
+
+export function listEvents(ctx: ConnectionContext) {
+  return {
+    events: MCP_EVENTS.filter((event) => ctx.grant.scopes.includes(event.scope)).map((event) => ({
+      name: event.name,
+      description: event.description,
+      delivery: ['webhook'],
+      inputSchema: event.inputSchema,
+      payloadSchema: event.payloadSchema,
+    })),
+  }
+}
+
+type SubscribeParams = {
+  name?: unknown
+  arguments?: unknown
+  delivery?: { mode?: unknown; url?: unknown; secret?: unknown }
+  cursor?: unknown
+  ttlMs?: unknown
+}
+
+export async function subscribe(ctx: ConnectionContext, params: SubscribeParams) {
+  await requireLiveGrant(ctx).catch(() => {
+    throw new McpEventError(EVENT_ERRORS.forbidden, 'This connection was disconnected', { reason: 'revoked' })
+  })
+  const definition = requireEvent(ctx, params.name)
+  const args = await normalizeArguments(ctx, definition, params.arguments)
+  const delivery = params.delivery ?? {}
+  if (delivery.mode !== 'webhook') {
+    throw new McpEventError(EVENT_ERRORS.unsupported, 'Only webhook delivery is supported', {
+      feature: 'deliveryMode',
+      value: delivery.mode ?? null,
+    })
+  }
+  const key = decodeWebhookSecret(delivery.secret)
+  if (!key) {
+    throw new McpEventError(EVENT_ERRORS.invalidParams, 'delivery.secret must be a whsec_ secret of 24–64 bytes')
+  }
+  const url = await callbackCheck(delivery.url)
+  const id = subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args })
+
+  const [existing] = await db.select().from(oauthEventSubscription).where(eq(oauthEventSubscription.id, id)).limit(1)
+  if (!existing || !existing.active) {
+    const [active] = await db
+      .select({ n: count() })
+      .from(oauthEventSubscription)
+      .where(and(eq(oauthEventSubscription.grantId, ctx.grant.id), eq(oauthEventSubscription.active, true)))
+    if (Number(active?.n ?? 0) >= MAX_SUBSCRIPTIONS_PER_GRANT) {
+      throw new McpEventError(EVENT_ERRORS.exhausted, 'Too many subscriptions on this connection', {
+        limit: 'subscriptions',
+        max: MAX_SUBSCRIPTIONS_PER_GRANT,
+      })
+    }
+  }
+
+  // No delivery before the callback proves it is the subscriber's.
+  await verifyCallback(url, id, key)
+
+  const requested = params.ttlMs
+  const ttl =
+    typeof requested === 'number' && Number.isFinite(requested)
+      ? Math.min(Math.max(requested, MIN_TTL_MS), MAX_TTL_MS)
+      : requested === null
+        ? MAX_TTL_MS
+        : DEFAULT_TTL_MS
+  const now = new Date()
+  const refreshBefore = new Date(now.getTime() + ttl)
+  const secret = delivery.secret as string
+  let previous: { encryptedPreviousSecret: string | null; previousSecretUntil: Date | null } = {
+    encryptedPreviousSecret: null,
+    previousSecretUntil: null,
+  }
+  if (existing) {
+    const oldSecret = (() => {
+      try {
+        return decryptEventSecret(id, existing.encryptedSecret)
+      } catch {
+        return null
+      }
+    })()
+    if (oldSecret && oldSecret !== secret) {
+      previous = {
+        encryptedPreviousSecret: existing.encryptedSecret,
+        previousSecretUntil: new Date(now.getTime() + SECRET_ROTATION_GRACE_MS),
+      }
+    } else {
+      previous = {
+        encryptedPreviousSecret: existing.encryptedPreviousSecret,
+        previousSecretUntil: existing.previousSecretUntil,
+      }
+    }
+  }
+  const values = {
+    grantId: ctx.grant.id,
+    encryptedSecret: encryptEventSecret(id, secret),
+    ...previous,
+    refreshBefore,
+    active: true,
+    disabledReason: null,
+    updatedAt: now,
+  }
+  await db
+    .insert(oauthEventSubscription)
+    .values({
+      id,
+      userId: ctx.user.id,
+      clientId: ctx.grant.clientId,
+      name: definition.name,
+      arguments: args,
+      callbackUrl: url,
+      ...values,
+    })
+    .onConflictDoUpdate({ target: oauthEventSubscription.id, set: values })
+  // No replay: events are delivered from now on.
+  return { id, refreshBefore: refreshBefore.toISOString(), cursor: null, truncated: false }
+}
+
+/** Idempotent: an unknown key is fine. */
+export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParams) {
+  const definition = findMcpEvent(params.name)
+  if (!definition) return {}
+  let args: Record<string, unknown>
+  let url: string
+  try {
+    args = await normalizeArguments(ctx, definition, params.arguments)
+    url = new URL(String(params.delivery?.url ?? '')).toString()
+  } catch {
+    return {}
+  }
+  const id = subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args })
+  await db
+    .delete(oauthEventSubscription)
+    .where(and(eq(oauthEventSubscription.id, id), eq(oauthEventSubscription.userId, ctx.user.id)))
+  return {}
+}

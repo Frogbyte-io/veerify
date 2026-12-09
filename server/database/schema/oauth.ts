@@ -200,3 +200,92 @@ export const oauthAppPolicy = pgTable(
     projectIdx: uniqueIndex('oauth_app_policy_project_idx').on(table.projectId),
   })
 )
+
+/**
+ * MCP Events subscriptions (plan D12; https://developers.openai.com/plugins/build/mcp-events). `id` is derived from
+ * the key (user, client, callback URL, event name, canonical arguments), so a re-subscribe with the same key updates
+ * the row. Delivery stops when the grant is revoked, the subscription expires or access is lost.
+ */
+export const oauthEventSubscription = pgTable(
+  'oauth_event_subscription',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    clientId: text('client_id')
+      .notNull()
+      .references(() => oauthClient.id, { onDelete: 'cascade' }),
+    // The grant of the latest subscribe call; deliveries check it is still live.
+    grantId: text('grant_id')
+      .notNull()
+      .references(() => oauthGrant.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    arguments: jsonb('arguments').$type<Record<string, unknown>>().notNull().default({}),
+    callbackUrl: text('callback_url').notNull(),
+    // whsec_ secret, encrypted (AAD `mcp-event:<id>`); the previous one signs too until `previousSecretUntil`.
+    encryptedSecret: text('encrypted_secret').notNull(),
+    encryptedPreviousSecret: text('encrypted_previous_secret'),
+    previousSecretUntil: timestamp('previous_secret_until'),
+    refreshBefore: timestamp('refresh_before').notNull(),
+    active: boolean('active').notNull().default(true),
+    disabledReason: text('disabled_reason'),
+    lastDeliveredAt: timestamp('last_delivered_at'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    nameIdx: index('oauth_event_subscription_name_idx').on(table.name, table.active),
+    grantIdx: index('oauth_event_subscription_grant_idx').on(table.grantId),
+  })
+)
+
+export type OAuthEventSubscriptionRow = typeof oauthEventSubscription.$inferSelect
+
+/**
+ * Outbox of MCP event deliveries: one row per (subscription, source event), retried with backoff. `check` holds what
+ * must still be true at delivery time (project, inbox, scope).
+ */
+export const oauthEventDelivery = pgTable(
+  'oauth_event_delivery',
+  {
+    id: text('id').primaryKey(),
+    subscriptionId: text('subscription_id')
+      .notNull()
+      .references(() => oauthEventSubscription.id, { onDelete: 'cascade' }),
+    sourceKey: text('source_key').notNull(),
+    name: text('name').notNull(),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    check: jsonb('check').$type<Record<string, unknown>>().notNull().default({}),
+    // pending | delivered | dropped | failed
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    lastStatus: integer('last_status'),
+    lastError: text('last_error'),
+    deliveredAt: timestamp('delivered_at'),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    sourceIdx: uniqueIndex('oauth_event_delivery_source_idx').on(table.subscriptionId, table.sourceKey),
+    dueIdx: index('oauth_event_delivery_due_idx').on(table.status, table.nextAttemptAt),
+  })
+)
+
+/** Where each event producer has read up to (keyset position, like the change feed cursors). */
+export const oauthEventWatermark = pgTable('oauth_event_watermark', {
+  source: text('source').primaryKey(),
+  position: timestamp('position').notNull(),
+  ids: jsonb('ids').$type<string[]>().notNull().default([]),
+  updatedAt: timestamp('updated_at')
+    .$defaultFn(() => new Date())
+    .notNull(),
+})

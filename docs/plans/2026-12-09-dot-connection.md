@@ -214,10 +214,101 @@ connection only, as opt-in scopes. Personal API keys are unchanged.
   on its next call. Any permission may be chosen there (the user's own decision), with the same prerequisites and
   project checks as on approval.
 
+### D12. Keeping a dot up to date: MCP Events, with change feeds as the fallback (user decision, 2026-12-09)
+
+**What push exists (checked 2026-12-09):**
+
+- Plain MCP: servers that declare `resources.subscribe` can send `notifications/resources/updated`, but over
+  Streamable HTTP only on a GET SSE stream the client opens
+  (https://modelcontextprotocol.io/specification/2025-11-25/server/resources,
+  https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). OpenAI's docs do not say ChatGPT uses
+  it, and our endpoint is stateless.
+- **MCP Events** (https://developers.openai.com/plugins/build/mcp-events, draft spec
+  https://github.com/modelcontextprotocol/experimental-ext-triggers-events/blob/main/docs/design-sketch-proposal.md):
+  OpenAI's documented push for plugins. Listed surfaces: Work chats on the web, the desktop app with Cloud, **and
+  dots**. Webhook delivery only.
+- Workspace agents can also be started from a backend (`POST https://api.chatgpt.com/v1/workspace_agents/{id}/trigger`,
+  https://developers.openai.com/workspace-agents/trigger-runs); not documented for personal dots, not used.
+
+**Decision (user, 2026-12-09): implement MCP Events; drop the "Email my dot" notice** (built briefly, removed before
+it shipped). `inbox_changes` / `task_changes` stay as the fallback for clients without events.
+
+How it is built (`server/services/mcp-events/`, tables `oauth_event_subscription`, `oauth_event_delivery`,
+`oauth_event_watermark`):
+
+- The OAuth connection's `initialize` advertises `"events": {}` and handles `events/list`, `events/subscribe` and
+  `events/unsubscribe` on the same authenticated `/mcp` endpoint. API-key connections do not offer events.
+- Events, each gated by the grant's scope and projects, with an optional `project` argument:
+  `inbox.message.received` (`inbox:read`; argument `assigned`: any / me / unassigned / me_or_unassigned),
+  `inbox.conversation.assigned` (to me), `task.created`, `task.assigned` (to me), `task.due_soon` (assigned to me or
+  personal, due today or tomorrow in my time zone, not done), `task.commented` (tasks I follow, someone else's
+  comment), `feedback.created` (`feedback:read`). Payloads are summaries: ids, subject or title, sender name,
+  project, link. Never message or comment bodies. Customer-written fields are described as data in `payloadSchema`.
+  My own actions (creating, assigning myself, my own comments) are not delivered to me.
+- Subscribe follows the ChatGPT doc: check the grant (live), scope, event and arguments (a `project` must be one of
+  the grant's, with the tool on); require `delivery.mode: "webhook"` (else -32026), a `whsec_` secret of 24–64 bytes
+  (-32602) and an https callback that resolves only to public addresses (-32602, `callback_not_allowed`); then POST
+  the signed verification challenge and require the challenge echoed with a 2xx (else -32015 with `reason`); then
+  store. The id is `sub_` + SHA-256 of (user, client, URL, name, canonical arguments): re-subscribing with the same
+  key returns the same id, renews it and replaces the secret (the old secret also signs for 10 minutes). `ttlMs` is
+  clamped to 1 minute–7 days (default 24 hours; `null` gets 7 days) and returned as `refreshBefore`. At most 50
+  active subscriptions per connection (-32025). Unknown event -32023; missing scope or project -32024.
+- Unsubscribe matches the same key and is idempotent (`{}` even when nothing matched).
+- No replay: `cursor: null` and `truncated: false`; events are delivered from subscription time on. Clients that
+  were offline catch up with `inbox_changes` / `task_changes`.
+- Delivery is an outbox (`mcp:events` job, every minute, also `/api/cron/mcp-events`): producers read new rows per
+  source after a keyset watermark (first run starts "now"), check each subscriber (`mayReceive`: grant live, scope,
+  project in grant, current project access with the tool on, inbox access for inbox events, personal tasks only for
+  their owner with Personal shared) and queue one row per (subscription, source event) (unique, so nothing is sent
+  twice). The sender re-checks the same conditions right before sending, then POSTs `{eventId, name, timestamp,
+data, cursor: null}` with `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,` + base64 HMAC-SHA256 over
+  `id.timestamp.body`) and `X-MCP-Subscription-Id`, through the SSRF-safe fetcher (public addresses only, pinned
+  socket, no redirects, 10 s). 2xx acknowledges; 410 and 413 drop that event; anything else retries after 30 s, 2
+  min, 5 min and 10 min, then the event fails (5 attempts). Bodies over 256 KiB are dropped (ours are small).
+- A revoked connection or expired subscription stops delivery: queued events are dropped and the subscription is
+  marked inactive (`revoked` / `expired`); a later subscribe on a revoked connection gets -32024. Lost access drops
+  the events it covers.
+- To detect assignments, conversation activity rows now also store the change as `metadata.change` (field, from,
+  to) next to the text; nothing else in the Inbox changes.
+- Not implemented from the draft: the `terminated` and `gap` envelopes (not in ChatGPT's doc) and replay.
+
+**Change feeds (kept):** `inbox_changes` and `task_changes` return what changed since an opaque cursor (oldest
+first, at most 100 per page, `nextCursor` + `hasMore`), with the same scope, project and access checks as every
+other tool. Without a cursor they start 24 hours back or at `since`. The cursor is a position, not a secret.
+
+### D13. Connect button and the app directory (user decision, 2026-12-09)
+
+- Settings → Integrations has a **Connect ChatGPT** card: the MCP URL with Copy, an **Open ChatGPT** button to
+  `https://chatgpt.com/plugins` (the documented place: "+" → "Add custom MCP server";
+  https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt,
+  https://developers.openai.com/apps-sdk/deploy/connect-chatgpt) and three steps. No documented link pre-fills the
+  URL, so none is used. Then ChatGPT starts OAuth and the consent screen does the rest.
+
+**Follow-up (research only, nothing submitted): publishing Veerify in ChatGPT's app directory.** Sources:
+https://developers.openai.com/apps-sdk/deploy/submission and https://developers.openai.com/apps-sdk/app-developer-guidelines.
+
+- Requirements: a verified developer identity in the OpenAI organization (owners or members with Apps Management
+  Write submit); a ZIP with the manifest, skills and `mcp.json` (one MCP server per plugin at a stable public HTTPS
+  URL); OAuth declared with `authorizationUrl`, `tokenUrl` and `client.mode` (`cimd` or `dcr` fit us); domain
+  verification by serving a challenge token at `/.well-known/openai-apps-challenge`; a privacy policy (and, per the
+  page summary, support, website and terms URLs).
+- Review: five positive and three negative test cases, a demo video, and reviewer test credentials without MFA; one
+  active review at a time, with an attestation; rejections can be appealed.
+- Policy points that touch us: minimal data collection, no restricted data, suitable for ages 13–17, accurate tool
+  names and descriptions with explicit `readOnlyHint` / `destructiveHint` / `openWorldHint` (ours set all three on
+  every connection tool), no advertising.
+- What changes: users find Veerify in the directory instead of pasting a URL; OpenAI scans the server daily, tool
+  updates go live after automated checks, and new tools stay unavailable until approved. Whether a directory install
+  is one click is not documented; costs are not documented.
+- Work needed: the challenge route, a reviewer test workspace with demo data and a non-MFA account, privacy/terms
+  pages, the test cases and video, and deciding whether the Inbox send scope is in the listed version (a reviewer may
+  ask for it to be off by default, which it already is).
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),
-`oauth_grant`, `oauth_token`, `agent_webhook`, `agent_handoff`, `oauth_app_policy`.
+`oauth_grant`, `oauth_token`, `agent_webhook`, `agent_handoff`, `oauth_app_policy`, `oauth_event_subscription`,
+`oauth_event_delivery`, `oauth_event_watermark`.
 
 ## Tests
 
@@ -243,4 +334,9 @@ connection only, as opt-in scopes. Personal API keys are unchanged.
    add a "format" option later rather than special-casing now.
 6. **Inbox send by an app on conversations assigned to someone else.** Refused (stricter than a human reply), so an
    autonomous agent never answers a teammate's customer. Recommendation: keep; revisit if users ask.
-7. **Editing a grant's projects without reconnecting.** Not in v1 (disconnect and connect again). Add if asked.
+7. **Editing a grant's projects without reconnecting.** Done (D11, Change).
+8. **MCP Events is a draft.** Built against ChatGPT's doc (D12); the draft still renumbers error codes (-32015 vs
+   -32027) and may change. Recommendation: keep the change feeds as fallback and follow the spec; error codes are in
+   one place (`EVENT_ERRORS`).
+9. **App directory listing.** Research only (D13). Recommendation: list after the dot test confirms the flow; needs
+   privacy/terms pages and a reviewer workspace.

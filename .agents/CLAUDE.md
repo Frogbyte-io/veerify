@@ -228,6 +228,9 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
   (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
   also behind the messages route) and mark messages with `metadata.sentVia`.
+  MCP Events (`server/services/mcp-events/`, job `mcp:events` every minute): `events/*` on the OAuth connection,
+  webhook delivery from an outbox, signed Standard Webhooks style, access re-checked at queue and send time.
+  Producers read source tables after a watermark; conversation activity rows carry `metadata.change` for them.
 
 ### Crawlers and AI agents
 

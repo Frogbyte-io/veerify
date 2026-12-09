@@ -50,6 +50,7 @@ import {
   type ConnectionContext,
 } from './context'
 import { inboxTools } from './inbox-tools'
+import { changeTools } from './changes'
 
 export interface ConnectionTool<S extends z.ZodRawShape = z.ZodRawShape> {
   name: string
@@ -613,6 +614,7 @@ export const connectionTools: ConnectionTool[] = [
   suggestAgentTasks,
   handOffToAgent,
   ...(inboxTools as unknown as ConnectionTool<z.ZodRawShape>[]),
+  ...(changeTools as unknown as ConnectionTool<z.ZodRawShape>[]),
 ] as unknown as ConnectionTool[]
 
 /** Throws unless every scope of the tool was granted. */
