@@ -64,7 +64,7 @@ export default defineEventHandler(async (event) => {
   const userId = session.user.id
   const query = validateQuery(event, myTasksQuerySchema)
 
-  const projectIds = (await listAccessibleProjectsForUser(userId))
+  const projectIds = (await listAccessibleProjectsForUser(userId, { includeWorkspace: true }))
     .filter((p) => isModuleEnabled(p.settings as Record<string, unknown> | null, 'tasksEnabled'))
     .map((p) => p.id)
 

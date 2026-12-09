@@ -1,0 +1,97 @@
+/**
+ * No project (Stage 11): team tasks that fit no project live in one hidden project per workspace (`project.kind =
+ * 'workspace'`). It is an ordinary project to Tasks (keys, permissions, boards, moves, comments, realtime all work by
+ * id), open to every workspace member (`accessMode: 'workspace'`), never public, and filtered out wherever a
+ * workspace's projects are listed (`standardProjectsOnly`), so it never shows in the project switcher, settings or
+ * other tools and can never become the active project. Created on first use.
+ */
+import { randomUUID } from 'node:crypto'
+import { and, eq, sql } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { product, project } from '~/server/database/schema/feedback'
+export { isWorkspaceProject } from '~/server/utils/project-access'
+import type { ProjectRow } from '~/server/utils/project-access'
+import { ensureTaskSettings } from './settings'
+
+export const WORKSPACE_PROJECT_NAME = 'No project'
+/** Not a slug people can choose (`^[a-z0-9-]+$`), so it never collides and slug routes never find it. */
+export const WORKSPACE_PROJECT_SLUG = '_workspace'
+export const WORKSPACE_PROJECT_KEY = 'TEAM'
+
+/** Every tool off but Tasks. */
+const SETTINGS = {
+  feedbackEnabled: false,
+  roadmapEnabled: false,
+  changelogEnabled: false,
+  supportEnabled: false,
+  marketingEnabled: false,
+  statusEnabled: false,
+  newsletterEnabled: false,
+  tasksEnabled: true,
+}
+
+/** The workspace's No project, or null before anyone used it. */
+export async function getWorkspaceProject(organizationId: string): Promise<ProjectRow | null> {
+  const [row] = await db
+    .select()
+    .from(project)
+    .where(and(eq(project.organizationId, organizationId), eq(project.kind, 'workspace')))
+    .limit(1)
+  return row ?? null
+}
+
+/**
+ * The workspace's No project, created with its default product and task settings (key `TEAM`, or the next free one)
+ * when it does not exist yet. Concurrent first uses create one row: a per-workspace advisory lock, then the partial
+ * unique index as a backstop. The caller has checked that the actor is a member of the workspace.
+ */
+export async function ensureWorkspaceProject(organizationId: string): Promise<ProjectRow> {
+  const existing = await getWorkspaceProject(organizationId)
+  if (existing) return existing
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-project:${organizationId}`}, 0))`)
+    const [found] = await tx
+      .select()
+      .from(project)
+      .where(and(eq(project.organizationId, organizationId), eq(project.kind, 'workspace')))
+      .limit(1)
+    if (found) return found
+    const now = new Date()
+    const id = randomUUID()
+    const [created] = await tx
+      .insert(project)
+      .values({
+        id,
+        organizationId,
+        slug: WORKSPACE_PROJECT_SLUG,
+        name: WORKSPACE_PROJECT_NAME,
+        isPublic: false,
+        accessMode: 'workspace',
+        kind: 'workspace',
+        settings: SETTINGS,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+    // Every project has a product; nothing shows this one (Feedback is off and the project is hidden).
+    await tx.insert(product).values({
+      id: randomUUID(),
+      projectId: id,
+      name: WORKSPACE_PROJECT_NAME,
+      slug: 'main',
+      isPublic: false,
+      sortOrder: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+    await ensureTaskSettings(created!, tx, WORKSPACE_PROJECT_KEY)
+    return created!
+  })
+}
+
+export type WorkspaceProjectDto = { id: string; name: string; key: string; organizationId: string }
+
+export async function workspaceProjectDto(proj: ProjectRow): Promise<WorkspaceProjectDto> {
+  const settings = await ensureTaskSettings(proj)
+  return { id: proj.id, name: WORKSPACE_PROJECT_NAME, key: settings.key, organizationId: proj.organizationId }
+}

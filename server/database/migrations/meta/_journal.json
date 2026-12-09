@@ -701,6 +701,13 @@
       "when": 1796808388653,
       "tag": "0099_task_view_builtin",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796808492828,
+      "tag": "0100_project_kind",
+      "breakpoints": true
     }
   ]
 }

@@ -108,7 +108,7 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
     dialog's source of projects adds it explicitly).
   - _Realtime:_ `projectChannel(id)` and `authorizeChannel` use `hasProjectAccess` by id: works unchanged.
   - _GitHub:_ not connectable. `requireGithubConnectableProject` (new, in `repos.ts`) refuses `kind = 'workspace'`
-    with 400 `GITHUB_NOT_AVAILABLE`; repository pickers and issue routing never list it (they enumerate projects of the
+    with 400 (`VALIDATION_ERROR`); repository pickers and issue routing never list it (they enumerate projects of the
     workspace, which now exclude it — see the audit task). A task in No project can be moved to a real project and
     linked there.
 - **Hidden where a real project would appear:** `listAccessibleProjects`, `listAccessibleProjectsForUser`,
@@ -121,8 +121,9 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
 - **Shown** only in Tasks: the page's project filter and sidebar shortcuts, New task, Move, the Assign flow, the task
   page's project chip, `/tasks/settings?project=<id>` (key, Done retention, labels; no GitHub tab) and
   `/tasks/epics?project=<id>`.
-- **"Tasks anywhere"** (whether the sidebar shows Tasks): unchanged rule, plus "No project holds a task". The workspace
-  project never turns Tasks on by itself.
+- **"Tasks anywhere"** (whether the sidebar shows Tasks): unchanged rule; `GET /api/tasks/mine` lists No project
+  among the projects with Tasks on once it exists. It is created only on first use (a task created in or moved to
+  it), so it never turns Tasks on by itself.
 
 ### One kind of view
 
@@ -277,7 +278,7 @@ hasMore }`:
 ## Global Constraints
 
 - `createError()` with `createErrorResponse(code, msg)`; `createSuccessResponse(data)`; new error codes only where a
-  client branches on them (`GITHUB_NOT_AVAILABLE`).
+  client branches on them (none needed so far).
 - Every route has an `@openapi` block (tag `[Tasks]`), then `yarn openapi:generate`; `yarn openapi:check` passes; every
   route works with personal API keys (`requireAuth` / `requireAuthWithOrganization` and the task access utilities).
 - Schema only through `yarn db:generate` (data migration through `yarn db:generate --custom`); no drift.
@@ -348,7 +349,7 @@ project), `lib/sidebar-nav.ts` rule input (`tasksAnywhere`), tests `tests/integr
       workspace member can open, create, assign, comment; a restricted-project member who is in the workspace can too;
       someone outside the workspace cannot (404); it is absent from `GET /api/projects`, the dashboard bootstrap, the
       project switcher data, the public org page, `listAccessibleProjectIds`, Marketing / Newsletter / Inbox project
-      pickers, GitHub repository connection (400 `GITHUB_NOT_AVAILABLE`) and routing targets; `setActiveProject` with
+      pickers, GitHub repository connection (400) and routing targets; `setActiveProject` with
       its id → 404; a Stage 10 move into and out of it works; realtime subscription to its channel is authorized for
       members; it does not turn Tasks on in the sidebar until it holds a task.
 - [ ] Implement; commit `feat(tasks): No project, a hidden workspace project for team tasks`.

@@ -22449,6 +22449,62 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/workspace-project": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "No project of the active workspace",
+      "description": "Team tasks that fit no project live in the workspace's \"No project\": a hidden project every member of the workspace can open, with its own task key, that is never listed among the workspace's projects. Answers its id, name and key, or `null` when nobody has used it yet (`POST` creates it). Use its id with the project task routes (`/api/tasks/projects/{projectId}/...`). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getWorkspaceTaskProject",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ id, name, key, organizationId }` or null"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create No project of the active workspace",
+      "description": "Returns the active workspace's \"No project\" (team tasks that fit no project), creating it on first use with its own task key (`TEAM`, or the next free one). Idempotent. Any member of the workspace may call it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "ensureWorkspaceTaskProject",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ id, name, key, organizationId }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "409": {
+          "description": "No workspace yet"
+        }
+      }
+    }
+  },
   "/api/user/api-keys": {
     "get": {
       "tags": [
