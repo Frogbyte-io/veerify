@@ -46,6 +46,15 @@ describe('isAuthRateLimitDisabledForE2e', () => {
     }
   })
 
+  it('is ignored when the app serves a public domain', () => {
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN: 'localhost' })).toBe(true)
+    expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN: '127.0.0.1' })).toBe(true)
+    for (const APP_DOMAIN of ['veerify.io', 'staging.example.com', 'localhost.evil.com']) {
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, APP_DOMAIN })).toBe(false)
+      expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, NODE_ENV: 'development', APP_DOMAIN })).toBe(false)
+    }
+  })
+
   it('needs the flag to be exactly 1', () => {
     for (const E2E_DISABLE_AUTH_RATE_LIMIT of [undefined, '', '0', 'true', ' 1', 'yes']) {
       expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, E2E_DISABLE_AUTH_RATE_LIMIT })).toBe(false)
