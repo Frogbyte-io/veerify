@@ -428,6 +428,30 @@ describe('Stage 11A review: access under locks, No project writes, contracts (re
     expect(settled).toEqual({ status: 'fulfilled', value: false })
   })
 
+  it('an assignment notification is not stored once Tasks is off or the task left the project', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Told about' })
+    const notify = (taskId: string) =>
+      notifyProjectMemberLocked(
+        f.proj.id,
+        { userId: f.memberId, type: 'task_assigned', title: 'Owner assigned you', projectId: f.proj.id },
+        { taskId }
+      )
+    await db.update(task).set({ deletedAt: new Date() }).where(eq(task.id, t.id))
+    expect(await notify(t.id)).toBe(false)
+    await db.update(task).set({ deletedAt: null }).where(eq(task.id, t.id))
+    const before = (await db.select().from(project).where(eq(project.id, f.proj.id)))[0]!
+    await db
+      .update(project)
+      .set({ settings: { ...(before.settings as object), tasksEnabled: false } })
+      .where(eq(project.id, f.proj.id))
+    try {
+      expect(await notify(t.id)).toBe(false)
+    } finally {
+      await db.update(project).set({ settings: before.settings }).where(eq(project.id, f.proj.id))
+    }
+    expect(await notify(t.id)).toBe(true)
+  })
+
   it("move-and-assign and the assignee's account deletion never deadlock", async () => {
     const bobId = `task_11a_races_bob_${randomUUID()}`
     await db.insert(user).values({ id: bobId, name: 'Bob', email: `${bobId}@example.com` })

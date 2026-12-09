@@ -14,7 +14,7 @@ const logger = createLogger('tasks')
 
 /** Tells newly added assignees (except whoever assigned them) about the task. Never throws. */
 export async function notifyTaskAssigned(params: {
-  task: Pick<TaskDto, 'key' | 'title'>
+  task: Pick<TaskDto, 'key' | 'title'> & { id?: string }
   projectId: string
   assigneeIds: string[]
   actor: { id: string; name: string }
@@ -24,16 +24,20 @@ export async function notifyTaskAssigned(params: {
     if (userId === actor.id) continue
     try {
       // Stored only while they can still open the project, decided on locked rows in the same transaction.
-      await notifyProjectMemberLocked(projectId, {
-        userId,
-        type: 'task_assigned',
-        title: `${actor.name} assigned you ${task.key}`,
-        body: task.title,
-        link: `/tasks/${task.key}`,
+      await notifyProjectMemberLocked(
         projectId,
-        actorUserId: actor.id,
-        actorName: actor.name,
-      })
+        {
+          userId,
+          type: 'task_assigned',
+          title: `${actor.name} assigned you ${task.key}`,
+          body: task.title,
+          link: `/tasks/${task.key}`,
+          projectId,
+          actorUserId: actor.id,
+          actorName: actor.name,
+        },
+        { taskId: task.id }
+      )
     } catch (error) {
       logger.error('Failed to notify task assignee', {
         userId,
