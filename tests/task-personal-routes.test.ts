@@ -264,7 +264,7 @@ describe('My tasks and All projects', () => {
       projectIds: ['p1', 'p3'],
       personalOwnerId: 'u1',
       actorUserId: 'u1',
-      filters: { assignee: 'me', status: undefined, type: undefined },
+      filters: { assignee: 'me', status: undefined, type: undefined, board: false, due: undefined, today: undefined },
       limit: 200,
       offset: 0,
     })

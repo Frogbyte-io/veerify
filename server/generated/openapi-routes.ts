@@ -18234,6 +18234,172 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/bulk": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Change many tasks at once",
+      "description": "Applies one action to up to 100 tasks, which may live in different projects and in the caller's personal tasks: `update` (status, priority, due date, assignees), `delete`, or `restore` (tasks deleted in the last 24 hours). Each item names its task by id and its space (`projectId`: a project id, or `personal` for the caller's own personal tasks), and is checked and written on its own exactly like the single-task routes (project access with the Tasks tool on, or the caller's own personal task; the project's task lock; activity and notifications). A failing item does not stop the others: every item gets a result, `ok` with the task (null after a delete) or an `error` with the status it would have had on its own. `patch` applies to every item and an item's own `patch` overrides it. `assigneeIds` needs every item in one project. For Undo, an update or restore item may carry `expectUpdatedAt` (the `updatedAt` an earlier result gave): the task is skipped with 409 unless it is still exactly as that write left it; and an update may send `position` with `status` (puts the task back at that stored position). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "bulkUpdateTasks",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "action",
+                "items"
+              ],
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "update",
+                    "delete",
+                    "restore"
+                  ]
+                },
+                "patch": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "backlog",
+                        "todo",
+                        "in_progress",
+                        "review",
+                        "done"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "low",
+                        "medium",
+                        "high",
+                        "urgent"
+                      ]
+                    },
+                    "dueDate": {
+                      "type": "string",
+                      "format": "date",
+                      "nullable": true,
+                      "description": "Calendar date YYYY-MM-DD; null clears it"
+                    },
+                    "assigneeIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20,
+                      "uniqueItems": true
+                    },
+                    "position": {
+                      "type": "number",
+                      "description": "With status: the exact stored position to put the task at (Undo)"
+                    }
+                  }
+                },
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "projectId",
+                      "taskId"
+                    ],
+                    "properties": {
+                      "projectId": {
+                        "type": "string",
+                        "description": "A project id, or personal for the caller's own personal tasks"
+                      },
+                      "taskId": {
+                        "type": "string",
+                        "description": "The task id"
+                      },
+                      "expectUpdatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Update or restore: skip the task (409) unless its updatedAt is still this (Undo)"
+                      },
+                      "patch": {
+                        "type": "object",
+                        "properties": {
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "backlog",
+                              "todo",
+                              "in_progress",
+                              "review",
+                              "done"
+                            ]
+                          },
+                          "priority": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "low",
+                              "medium",
+                              "high",
+                              "urgent"
+                            ]
+                          },
+                          "dueDate": {
+                            "type": "string",
+                            "format": "date",
+                            "nullable": true,
+                            "description": "Calendar date YYYY-MM-DD; null clears it"
+                          },
+                          "assigneeIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 20,
+                            "uniqueItems": true
+                          },
+                          "position": {
+                            "type": "number",
+                            "description": "With status: the exact stored position to put the task at (Undo)"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "`{ results: [{ projectId, taskId, ok, task?, updatedAt?, error? }], succeeded, failed }`; `updatedAt` is the task's write time after the change (for a delete, the deletion's)"
+        },
+        "400": {
+          "description": "Validation failed (more than 100 items, a task listed twice, a patch with nothing to change, a patch on delete or restore), or assignees for tasks of more than one project"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    }
+  },
   "/api/tasks/mine": {
     "get": {
       "tags": [
@@ -18278,6 +18444,17 @@ export const openapiPaths = {
           "schema": {
             "type": "string",
             "description": "backlog, todo, in_progress, review or done; comma separated"
+          }
+        },
+        {
+          "in": "query",
+          "name": "board",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "1"
+            ],
+            "description": "Leave out Done tasks past each project's Done retention (14 days for personal tasks), as a board does"
           }
         },
         {
@@ -18685,7 +18862,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task",
-      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. A linked GitHub issue is closed (as not planned) in the background; the link is kept. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. It can be brought back by id for 24 hours (`restoreTask`). A linked GitHub issue is closed (as not planned) in the background; the link is kept, and a restore does not reopen the issue. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTask",
       "security": [
         {
@@ -20344,6 +20521,58 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/{taskRef}/restore": {
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Restore a deleted task",
+      "description": "Brings back a task of this project (or of the caller's personal tasks) that was deleted in the last 24 hours, with its key, status and position; the Undo of a delete. `taskRef` is the task id: a deleted task's key no longer resolves. Same permission as deleting: project tasks, any project member with the Tasks tool on; with `projectId` = `personal`, the caller's own personal task only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "restoreTask",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "A project id, or personal for the caller's own personal tasks"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The deleted task's id"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The restored task"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off (project tasks)"
+        },
+        "404": {
+          "description": "Project not found, or no task of this space deleted in the last 24 hours with this id"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/{taskRef}/transfer": {
     "get": {
       "tags": [
@@ -20486,6 +20715,49 @@ export const openapiPaths = {
         },
         "409": {
           "description": "The task is linked to a GitHub issue, or (with expectedPlan) what the move would drop has changed: code MOVE_PLAN_CHANGED"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/assignees": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "People who can be assigned",
+      "description": "Everyone who can open the project, as assignee choices for its tasks (`userId`, `name`, `email`, `image`), sorted by name. Works for a project of any of the caller's workspaces (My tasks spans them). Any project member, with the Tasks tool on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskAssignees",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The people who can be assigned"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project",
+          "or Tasks is off": null
+        },
+        "404": {
+          "description": "Project not found"
         }
       }
     }

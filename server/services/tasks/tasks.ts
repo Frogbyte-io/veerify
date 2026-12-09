@@ -71,6 +71,7 @@ import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import {
   lockTaskSpaces,
+  nextWriteTime,
   personalSpace,
   spaceColumns,
   spaceWhere,
@@ -120,6 +121,17 @@ const POSITION_STEP = 1024
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Done personal tasks drop off the Personal board after this many days (projects set their own). */
 const PERSONAL_DONE_RETENTION_DAYS = 14
+
+/** 409 unless the row was last written at exactly `updatedAt` (an ISO timestamp from an earlier answer). */
+function assertUnchangedSince(row: TaskRow, updatedAt: string) {
+  if (row.updatedAt.getTime() !== Date.parse(updatedAt)) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since'),
+    })
+  }
+}
 
 function badRequest(message: string): never {
   throw createError({
@@ -512,7 +524,8 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
     .where(and(...conditions))
     .orderBy(asc(task.position))
   const statusOrder = (status: string) => TASK_STATUSES.indexOf(status as TaskStatus)
-  rows.sort((a, b) => statusOrder(a.status) - statusOrder(b.status) || a.position - b.position)
+  // Equal positions (a restore into a reused slot) order by number, as the move endpoint reads the column.
+  rows.sort((a, b) => statusOrder(a.status) - statusOrder(b.status) || a.position - b.position || a.number - b.number)
   return toDtos(rows, () => settings.key)
 }
 
@@ -536,7 +549,13 @@ export async function updateTask(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string }
+  patch: Omit<UpdateTaskInput, 'feedbackId'> & { feedbackId?: string },
+  /**
+   * Internal (bulk and Undo): `expectUpdatedAt` refuses with 409 unless the task is still exactly as that write left
+   * it (any later change, even one that ends in the same status, moves `updatedAt`), so an Undo never overwrites a
+   * later change; `position` (with `patch.status`) puts the task back at that exact slot.
+   */
+  options: { expectUpdatedAt?: string; position?: number } = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -558,6 +577,7 @@ export async function updateTask(
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const existing = await lockedTaskRow(tx, space, taskId)
+    if (options.expectUpdatedAt !== undefined) assertUnchangedSince(existing, options.expectUpdatedAt)
     assertDatesInOrder(
       fields.startDate !== undefined ? fields.startDate : existing.startDate,
       fields.dueDate !== undefined ? fields.dueDate : existing.dueDate
@@ -572,10 +592,12 @@ export async function updateTask(
         ...recurrenceUpdate(existing, fields),
         ...(fields.status ? { completedAt: completedAtFor(fields.status, existing) } : {}),
         // A card patched into another column goes to its end; reordering is the move endpoint's job.
-        ...(fields.status && fields.status !== existing.status
-          ? { position: positionBetween(await lastPosition(tx, space, fields.status), null) }
-          : {}),
-        updatedAt: new Date(),
+        ...(fields.status && options.position !== undefined
+          ? { position: options.position }
+          : fields.status && fields.status !== existing.status
+            ? { position: positionBetween(await lastPosition(tx, space, fields.status), null) }
+            : {}),
+        updatedAt: nextWriteTime(),
       })
       .where(eq(task.id, taskId))
       .returning()
@@ -687,8 +709,12 @@ export async function moveTaskDetailed(
     const positionAt = (index: number | null) => (index === null ? null : column[index]!.position)
     if (needsRebalance(positionAt(beforeIndex), positionAt(afterIndex))) {
       for (const [index, card] of column.entries()) {
-        card.position = (index + 1) * POSITION_STEP
-        await tx.update(task).set({ position: card.position }).where(eq(task.id, card.id))
+        const position = (index + 1) * POSITION_STEP
+        // A card already there is left alone (its Undo still applies); a renumbered one counts as written, so an
+        // Undo holding its old position no longer applies.
+        if (card.position === position) continue
+        card.position = position
+        await tx.update(task).set({ position, updatedAt: nextWriteTime() }).where(eq(task.id, card.id))
       }
     }
 
@@ -698,7 +724,7 @@ export async function moveTaskDetailed(
         status: input.status,
         position: positionBetween(positionAt(beforeIndex), positionAt(afterIndex)),
         completedAt: completedAtFor(input.status, existing),
-        updatedAt: new Date(),
+        updatedAt: nextWriteTime(),
       })
       .where(eq(task.id, taskId))
       .returning()
@@ -758,25 +784,67 @@ export async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: T
   await createNextOccurrence(tx, completed, { actorUserId, position })
 }
 
-/** Soft-deletes a task; a linked GitHub issue is closed (07B), its link kept, with `actorUserId`'s token when given. */
+/**
+ * Soft-deletes a task; returns the deletion's `updatedAt`, which a later restore may require (Undo). A linked GitHub
+ * issue is closed (07B), its link kept, with `actorUserId`'s token when given; a restore does not reopen it.
+ */
 export async function softDeleteTask(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string | null = null
-): Promise<void> {
+): Promise<{ updatedAt: string }> {
   const space = toSpace(spaceRef)
-  const queued = await db.transaction(async (tx) => {
+  const { updatedAt, queued } = await db.transaction(async (tx) => {
     // Same lock as create/update/move, so a delete never lands between their read and write.
     await lockTaskSpaces(tx, [space])
-    const deleted = await tx
+    const [deleted] = await tx
       .update(task)
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
+      .set({ deletedAt: new Date(), updatedAt: nextWriteTime() })
       .where(and(eq(task.id, taskId), spaceWhere(space), isNull(task.deletedAt)))
-      .returning({ id: task.id })
-    if (!deleted.length) notFound()
-    return space.kind === 'project' ? enqueueTaskSync(tx, taskId, actorUserId, { kind: 'issue_close' }) : false
+      .returning({ id: task.id, updatedAt: task.updatedAt })
+    if (!deleted) notFound()
+    await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'deleted', data: {} }])
+    const queued =
+      space.kind === 'project' ? await enqueueTaskSync(tx, taskId, actorUserId, { kind: 'issue_close' }) : false
+    return { updatedAt: deleted.updatedAt, queued }
   })
   if (queued) kickSyncOps()
+  return { updatedAt: updatedAt.toISOString() }
+}
+
+/** How long a deleted task can be brought back (an Undo, not a trash can). */
+export const TASK_RESTORE_WINDOW_MS = DAY_MS
+
+/**
+ * Brings back a task of the space deleted within `TASK_RESTORE_WINDOW_MS`, by id (a deleted task's key no longer
+ * resolves). It keeps its number, status and position. 404 for a live task, one deleted earlier, or another space's.
+ */
+export async function restoreTask(
+  spaceRef: SpaceRef,
+  taskId: string,
+  actorUserId: string | null,
+  /** The `updatedAt` the delete returned: 409 when the task was restored (and maybe deleted again) since (Undo). */
+  options: { expectUpdatedAt?: string } = {}
+): Promise<TaskDto> {
+  const space = toSpace(spaceRef)
+  const row = await db.transaction(async (tx) => {
+    await lockTaskSpaces(tx, [space])
+    const cutoff = new Date(Date.now() - TASK_RESTORE_WINDOW_MS)
+    const [deleted] = await tx
+      .select()
+      .from(task)
+      .where(and(eq(task.id, taskId), spaceWhere(space), isNotNull(task.deletedAt), gte(task.deletedAt, cutoff)))
+    if (!deleted) notFound()
+    if (options.expectUpdatedAt !== undefined) assertUnchangedSince(deleted, options.expectUpdatedAt)
+    const [restored] = await tx
+      .update(task)
+      .set({ deletedAt: null, updatedAt: nextWriteTime() })
+      .where(eq(task.id, taskId))
+      .returning()
+    await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'restored', data: {} }])
+    return restored!
+  })
+  return taskToDto(space, row)
 }
 
 /** Filters shared by My tasks and All projects. `assignee`: `me`, `anyone`, `none` or a user id. */

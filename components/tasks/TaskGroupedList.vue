@@ -1,40 +1,35 @@
 <template>
-  <div class="space-y-4" data-testid="task-groups">
-    <Card v-for="group in groups" :key="group.id" :data-testid="`task-group-${group.id}`">
-      <CardContent class="overflow-x-auto p-0">
-        <div class="flex items-center justify-between border-b px-4 py-2">
-          <h3 class="text-sm font-semibold">{{ group.label }}</h3>
+  <!-- Phones: full-bleed groups without card borders, as many rows on screen as fit. -->
+  <div class="space-y-4 max-sm:-mx-4 max-sm:space-y-0" data-testid="task-groups">
+    <Card
+      v-for="group in groups"
+      :key="group.id"
+      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:shadow-none"
+      :data-testid="`task-group-${group.id}`"
+    >
+      <CardContent class="p-0">
+        <div class="flex items-center justify-between border-b px-4 py-2 max-sm:bg-muted/40 max-sm:py-1">
+          <h3 class="text-sm font-semibold max-sm:text-xs max-sm:text-muted-foreground">{{ group.label }}</h3>
           <Badge variant="secondary" class="font-mono">{{ group.tasks.length }}</Badge>
         </div>
-        <table class="w-full text-sm">
-          <tbody>
-            <tr
-              v-for="task in group.tasks"
-              :key="task.id"
-              class="border-b last:border-0 hover:bg-muted/50"
-              :data-testid="`task-row-${task.key}`"
-            >
-              <td class="w-28 whitespace-nowrap px-4 py-2 font-mono text-xs text-muted-foreground">{{ task.key }}</td>
-              <td class="px-4 py-2 font-medium">
-                <NuxtLink :to="link(task)" class="hover:underline" :data-testid="`task-row-link-${task.key}`">{{
-                  task.title
-                }}</NuxtLink>
-              </td>
-              <td v-if="showLabels" class="px-4 py-2">
-                <div class="flex flex-wrap gap-1">
-                  <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
-                </div>
-              </td>
-              <td v-if="showProject" class="whitespace-nowrap px-4 py-2 text-muted-foreground">
-                {{ projectLabel(task) }}
-              </td>
-              <td v-else class="whitespace-nowrap px-4 py-2">{{ statusLabel(task.status) }}</td>
-              <td class="px-4 py-2"><TaskMeta :priority="task.priority" only="priority" labels /></td>
-              <td class="w-24 px-4 py-2"><TaskDueDate :date="task.dueDate" :status="task.status" /></td>
-              <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
-            </tr>
-          </tbody>
-        </table>
+        <ul class="text-sm">
+          <TaskRow
+            v-for="task in group.tasks"
+            :key="task.id"
+            :task="task"
+            :to="link(task)"
+            :quick-done="quickDone"
+            :select-mode="selectMode"
+            :selected="selectedIds.includes(task.id)"
+            :show-labels="showLabels"
+            :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
+            @toggle-done="$emit('toggle-done', $event)"
+            @done="$emit('done', $event)"
+            @select="$emit('select', $event)"
+            @actions="$emit('actions', $event)"
+            @delete="$emit('delete', $event)"
+          />
+        </ul>
       </CardContent>
     </Card>
   </div>
@@ -47,7 +42,8 @@ import { projectLabelAmong, taskHref } from '~/lib/tasks-view'
 /**
  * Tasks from several projects (and personal ones) in titled groups. Rows link to the task page in the task's
  * own project, so a task of another workspace opens there. With `showProject` (grouped by status) each row
- * names its project instead of its status.
+ * names its project instead of its status. With `quickDone` each row has the round Done checkbox; in
+ * `selectMode` a click selects the row instead of opening it. Rows swipe and long-press on phones (`TaskRow`).
  */
 export default {
   name: 'TaskGroupedList',
@@ -57,7 +53,11 @@ export default {
     showProject: { type: Boolean, default: false },
     // Each row's label chips (the project list grouped by label).
     showLabels: { type: Boolean, default: false },
+    quickDone: { type: Boolean, default: false },
+    selectMode: { type: Boolean, default: false },
+    selectedIds: { type: Array, default: () => [] },
   },
+  emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
   methods: {
     link(task) {
       return taskHref(task, this.$route.fullPath)

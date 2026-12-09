@@ -1,6 +1,13 @@
 <template>
-  <div class="flex flex-wrap items-center gap-2 border-b pb-2" data-testid="task-view-tabs">
-    <div role="tablist" aria-label="Views" class="flex min-w-0 flex-wrap items-center gap-1">
+  <div
+    class="flex flex-wrap items-center gap-2 border-b pb-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-1 max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0"
+    data-testid="task-view-tabs"
+  >
+    <div
+      role="tablist"
+      aria-label="Views"
+      class="flex min-w-0 flex-wrap items-center gap-1 max-sm:flex-nowrap max-sm:[&>*]:shrink-0"
+    >
       <button
         type="button"
         role="tab"

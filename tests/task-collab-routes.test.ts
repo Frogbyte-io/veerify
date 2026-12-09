@@ -90,6 +90,35 @@ vi.mock('~/server/utils/task-realtime', () => ({
   notifyTaskMentioned: mocks.notifyTaskMentioned,
   notifyTaskFollowers: mocks.notifyTaskFollowers,
   publishTasksChanged: mocks.publishTasksChanged,
+  // The real fan-out, over the mocked notifiers (the route calls this one helper after an update).
+  notifyAfterTaskUpdate: async (params: {
+    task: { status: string }
+    projectId: string
+    actor: { id: string; name: string }
+    addedAssigneeIds: string[]
+    mentionedUserIds: string[]
+    changed: { status: boolean; assignees: boolean }
+  }) => {
+    const { task, projectId, actor, addedAssigneeIds, mentionedUserIds, changed } = params
+    if (addedAssigneeIds.length)
+      await mocks.notifyTaskAssigned({ task, projectId, assigneeIds: addedAssigneeIds, actor })
+    if (mentionedUserIds.length) {
+      await mocks.notifyTaskMentioned({
+        task,
+        projectId,
+        userIds: mentionedUserIds,
+        actor,
+        excerpt: (task as { description?: string }).description,
+      })
+    }
+    const follow = { task, projectId, actor, exclude: [...addedAssigneeIds, ...mentionedUserIds] }
+    if (changed.status)
+      await mocks.notifyTaskFollowers({
+        ...follow,
+        event: { kind: 'status', statusLabel: (await import('~/lib/tasks')).TASK_STATUS_LABELS[task.status as 'todo'] },
+      })
+    if (changed.assignees) await mocks.notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
+  },
 }))
 vi.mock('~/server/utils/validation', () => ({
   validateBody: vi.fn(async () => state.body),

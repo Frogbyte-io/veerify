@@ -23,6 +23,8 @@ export const TASK_ACTIVITY_KINDS = [
   'github_issue_transferred',
   'github_issue_requested',
   'github_conflict_resolved',
+  'deleted',
+  'restored',
 ] as const
 export type TaskActivityKind = (typeof TASK_ACTIVITY_KINDS)[number]
 
@@ -217,6 +219,10 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return `requested a GitHub issue in ${String(entry.data.repo ?? '')}`.trim()
     case 'github_conflict_resolved':
       return 'resolved a GitHub sync conflict'
+    case 'deleted':
+      return 'deleted the task'
+    case 'restored':
+      return 'restored the task'
     default:
       return 'changed the task'
   }

@@ -5,8 +5,9 @@
  *     tags: [Tasks]
  *     summary: Delete a task
  *     description: >
- *       Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. A
- *       linked GitHub issue is closed (as not planned) in the background; the link is kept.
+ *       Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. It can
+ *       be brought back by id for 24 hours (`restoreTask`). A linked GitHub issue is closed (as not planned) in the
+ *       background; the link is kept, and a restore does not reopen the issue.
  *       Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own
  *       personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication:
  *       a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
