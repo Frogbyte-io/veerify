@@ -144,7 +144,12 @@ const tasksPageMixin = {
         if (stale()) return
         if (visited) {
           this.project = visited
-          this.organizationRole = String(context?.organization?.role || '')
+          // The visited project's own role decides (`visited.role` already counts admins of its workspace); the
+          // active workspace's role only applies when it is that project's workspace.
+          this.organizationRole =
+            visited.organizationId && visited.organizationId === context?.organization?.id
+              ? String(context?.organization?.role || '')
+              : ''
           if (visited.modules && visited.modules.tasksEnabled === false) {
             this.gate = 'disabled'
             return

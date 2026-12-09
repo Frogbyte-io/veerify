@@ -141,7 +141,8 @@ const taskViewsMixin = {
       try {
         const [response, context]: any[] = await Promise.all([
           $fetch(`/api/tasks/views/${encodeURIComponent(key)}`),
-          loadActiveProject(),
+          // Fresh: another tab may have switched workspace since the cached context was read.
+          loadActiveProject({ force: true }),
         ])
         const organizationId = response?.data?.organizationId || ''
         if (!organizationId || organizationId === context?.organization?.id) return false
