@@ -290,7 +290,11 @@ export default {
       ) {
         return
       }
-      if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
+      if (this.swallowClick) {
+        // The sheet opened under the finger: the click the browser makes from this touch would land on it.
+        if (event?.cancelable) event.preventDefault()
+        setTimeout(() => (this.swallowClick = false), 400)
+      }
       clearTimeout(this.pressTimer)
       this.pressTimer = null
       const touch = this.touch

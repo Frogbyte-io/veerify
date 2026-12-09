@@ -177,9 +177,12 @@ export default {
       target.addEventListener('touchend', end)
       target.addEventListener('touchcancel', end)
     },
-    onTouchEnd() {
+    onTouchEnd(event) {
       this.cancelPress()
-      if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
+      if (!this.swallowClick) return
+      // The sheet opened under the finger: the click the browser makes from this touch would land on it.
+      if (event?.cancelable) event.preventDefault()
+      setTimeout(() => (this.swallowClick = false), 400)
     },
     onOtherTouch(event) {
       if (event.touches.length > 1) this.cancelPress()
