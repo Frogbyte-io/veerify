@@ -150,6 +150,13 @@ describe('describeTaskActivity moves', () => {
     ).toBe(
       'moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Ann and Bo, removing the epic, unlinking 2 feedback posts and dropping the labels "ui" and "Backend"'
     )
+    // Stored names win: removed people are no longer in the target's member list.
+    expect(
+      describeTaskActivity(
+        { kind: 'moved_to_project', data: { ...base, droppedAssignees: ['u9'], droppedAssigneeNames: ['Cy'] } },
+        () => 'someone'
+      )
+    ).toBe('moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Cy')
     expect(describeTaskActivity({ kind: 'moved_to_project', data: { ...base, epicCleared: true } }, names)).toBe(
       'moved it from Veerify (VEER-4) to Ops (OPS-12), removing the epic'
     )

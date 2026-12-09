@@ -156,7 +156,13 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       const labels = dropped ? `dropping the labels ${dropped}` : ''
       if (!entry.data.fromProjectId) return `moved it to ${String(to)}${labels ? `, ${labels}` : ''}`
       // Between two projects: say where from and what did not come along.
-      const unassigned = people(entry.data.droppedAssignees, name)
+      // The move stored their names: people who lost access are not in the target's member list.
+      const stored = Array.isArray(entry.data.droppedAssigneeNames) ? entry.data.droppedAssigneeNames : []
+      const ids = Array.isArray(entry.data.droppedAssignees) ? entry.data.droppedAssignees : []
+      const unassigned = people(ids, (id) => {
+        const index = ids.indexOf(id)
+        return typeof stored[index] === 'string' && stored[index] ? String(stored[index]) : name(id)
+      })
       const feedback = Number(entry.data.droppedFeedback) || 0
       const losses = [
         unassigned && `unassigning ${unassigned}`,
