@@ -5,7 +5,14 @@ import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelNam
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
 import { VIEW_LABELS_MAX, VIEW_SORTS } from '~/lib/task-view-config'
 import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
-import { EPIC_STATUSES, TASK_LINK_KINDS, TASK_PRIORITIES, TASK_STATUSES, TASK_TYPES } from '~/lib/tasks'
+import {
+  EPIC_STATUSES,
+  TASK_LINK_KINDS,
+  TASK_MOVE_ASSIGNEES_MAX,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  TASK_TYPES,
+} from '~/lib/tasks'
 
 const assigneeIds = z
   .array(z.string().min(1))
@@ -242,7 +249,7 @@ export const transferTaskSchema = z.object({
   // Assign these people right after a move into a project, in the same transaction (Stage 11).
   assigneeIds: z
     .array(z.string().min(1))
-    .max(10)
+    .max(TASK_MOVE_ASSIGNEES_MAX)
     .refine((ids) => new Set(ids).size === ids.length, 'Assignees must be unique')
     .optional(),
 })
