@@ -190,6 +190,20 @@ describe('task description images (real Postgres, local storage)', () => {
     expect(await getTask(space, next!.id)).toBeTruthy()
   })
 
+  it('two cleanup passes over two orphan rows of the same bytes delete the bytes', async () => {
+    const storageKey = `task-images/orphan/${randomUUID()}.png`
+    await getStorageProvider().putObject({ key: storageKey, buffer: await png(), contentType: 'image/png' })
+    const base = { taskId: null, storageKey, fileName: 'o.png', contentType: 'image/png', sizeBytes: 10 }
+    const [a, b] = [randomUUID(), randomUUID()]
+    await db.insert(taskImage).values([
+      { ...base, id: a },
+      { ...base, id: b },
+    ])
+    await Promise.all([runTaskImageCleanup(), runTaskImageCleanup()])
+    expect(await db.select().from(taskImage).where(eq(taskImage.storageKey, storageKey))).toEqual([])
+    await expect(getStorageProvider().getObject(storageKey)).rejects.toBeTruthy()
+  })
+
   it('names a pasted image after its type', () => {
     expect(withTypeExtension('blob', 'image/png')).toBe('blob.png')
     expect(withTypeExtension('photo.JPG', 'image/jpeg')).toBe('photo.JPG')

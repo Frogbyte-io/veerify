@@ -89,3 +89,16 @@ export function replacePlaceholder(text: string, placeholder: string, markdown: 
   const after = text.slice(at + placeholder.length)
   return `${text.slice(0, at)}${after.startsWith('\n') ? after.slice(1) : after}`
 }
+
+const PLACEHOLDER_LINE = /!\[Uploading [^\]\n]*…\]\(uploading:[a-z0-9]+\)\n?/g
+
+/** The text without upload placeholders (what is saved while images are still uploading). */
+export function stripUploadPlaceholders(text: string): string {
+  return (text || '').replace(PLACEHOLDER_LINE, '')
+}
+
+/** `line` added at the end of `text`, on a line of its own. */
+export function appendLine(text: string, line: string): string {
+  if (!text) return line
+  return `${text}${text.endsWith('\n') ? '' : '\n'}${line}`
+}
