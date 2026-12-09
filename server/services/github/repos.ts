@@ -84,7 +84,7 @@ interface ListedRepository {
 }
 
 /** Every repository the workspace's active installations can access, read from GitHub with each one's token. */
-async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
+export async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
   const installations = await db
     .select()
     .from(githubInstallation)
@@ -297,6 +297,11 @@ interface ConnectInput {
    * skips Tasks-off projects, so no task is imported there.
    */
   allowTasksOff?: boolean
+  /**
+   * The legacy migration (07C2): no person connects it, so no admin check (the project row is still locked); nobody is
+   * recorded as its creator.
+   */
+  system?: boolean
 }
 
 export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
@@ -325,7 +330,9 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
     await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
     if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
-    await lockProjectAdmin(tx, input.project.id, input.userId, { allowTasksOff: input.allowTasksOff })
+    if (input.system)
+      await tx.select({ id: project.id }).from(project).where(eq(project.id, input.project.id)).for('share')
+    else await lockProjectAdmin(tx, input.project.id, input.userId, { allowTasksOff: input.allowTasksOff })
     const [existing] = await tx
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)
@@ -360,7 +367,7 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
         ...(visibility !== 'public' && input.confirmPrivate
           ? { contentSharedAt: new Date(), contentSharedByUserId: input.userId }
           : {}),
-        createdByUserId: input.userId,
+        createdByUserId: input.system ? null : input.userId,
       })
       .returning()
     return toDto(row, true)

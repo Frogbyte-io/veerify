@@ -33,6 +33,8 @@ import {
   RepositoryLocksChanged,
   withRepositoryLockRetry,
 } from './repo-lock'
+import { readGithubAppConfig } from './config'
+import { migrateWorkspaceLegacyLater } from './legacy-migration'
 import { queueLinkReads } from './outbox'
 import { kickSyncOps } from './sync-kick'
 import { forgetInstallationTokens } from './tokens'
@@ -323,6 +325,18 @@ export async function handleWebhookDelivery(input: {
   if (forget === null) return 'duplicate'
   // Reads and pushes it queued run now (the minute job otherwise).
   kickSyncOps()
+  // Repositories added to an installation: projects still on the old integration may move to the App now (07C2).
+  if (input.event === 'installation_repositories' && input.payload.action === 'added') {
+    const config = readGithubAppConfig()
+    const installationId = Number((input.payload.installation as { id?: unknown } | undefined)?.id)
+    const [linked] = Number.isSafeInteger(installationId)
+      ? await db
+          .select({ organizationId: githubInstallation.organizationId })
+          .from(githubInstallation)
+          .where(eq(githubInstallation.installationId, installationId))
+      : []
+    if (config && linked) migrateWorkspaceLegacyLater(config, linked.organizationId)
+  }
   if (forget) forgetInstallationTokens(forget)
   for (const effect of after) await effect()
   return 'processed'

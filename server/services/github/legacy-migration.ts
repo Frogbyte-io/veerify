@@ -1,0 +1,326 @@
+import { randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
+import { db } from '~/server/database/drizzle'
+import { githubIntegration, githubIssueLink, project } from '~/server/database/schema/feedback'
+import {
+  feedbackGithubIssue,
+  feedbackGithubSettings,
+  githubInstallation,
+  githubRepoConnection,
+} from '~/server/database/schema/github'
+import { createLogger } from '~/server/utils/logger'
+import { safeErrorFields } from '~/server/utils/safe-error'
+import { installationAuth } from './actor-token'
+import type { GithubAppConfig } from './config'
+import { GithubApiError } from './http'
+import { getIssue, type CallContext } from './issues-api'
+import type { GithubIssuePayload } from './mapping'
+import { connectRepository, listWorkspaceRepositories } from './repos'
+import { lockWorkspaceRepositories } from './repo-lock'
+
+/**
+ * Moving a project from the old per-project GitHub integration (`github_integration`, OAuth token in the row) onto the
+ * GitHub App (Stage 07C2, `stage-07-github-sync.md` "Legacy migration (07C) and removal (07D)"): its repository becomes
+ * a connection (if a workspace installation reaches it), feedback is filed "GitHub issue only" with the old
+ * auto-create choice, every old feedback ↔ issue link becomes a `feedback_github_issue`, and the old row stops
+ * auto-creating and loses its stored token. Idempotent; runs per project after the GitHub reads, in one transaction.
+ * What it could not do is kept on the old row (`settings.appMigration`) for the report; nothing is dropped.
+ */
+
+const logger = createLogger('github')
+
+export type LegacyMigrationReason = 'no_installation' | 'repo_not_reachable' | 'github_unavailable'
+
+export interface LegacyMigrationResult {
+  projectId: string
+  repository: string
+  status: 'migrated' | 'not_migrated'
+  reason: LegacyMigrationReason | null
+  /** Old links now on the App. */
+  linked: number
+  /** Old links whose issue GitHub no longer has (reported, not invented). */
+  missing: number
+}
+
+interface MigrationRecord {
+  at: string
+  status: LegacyMigrationResult['status']
+  reason: LegacyMigrationReason | null
+  linked: number
+  missing: number
+}
+
+async function recordAttempt(integrationId: string, record: MigrationRecord, extra: Record<string, unknown> = {}) {
+  const [row] = await db
+    .select({ settings: githubIntegration.settings })
+    .from(githubIntegration)
+    .where(eq(githubIntegration.id, integrationId))
+  await db
+    .update(githubIntegration)
+    .set({ settings: { ...(row?.settings ?? {}), appMigration: record }, ...extra, updatedAt: new Date() })
+    .where(eq(githubIntegration.id, integrationId))
+}
+
+/** Migrates one project's old integration; a project without one, or already migrated, changes nothing. */
+export async function migrateLegacyGithubIntegration(
+  config: GithubAppConfig,
+  projectId: string
+): Promise<LegacyMigrationResult | null> {
+  const [found] = await db
+    .select({ integration: githubIntegration, project })
+    .from(githubIntegration)
+    .innerJoin(project, eq(project.id, githubIntegration.projectId))
+    .where(eq(githubIntegration.projectId, projectId))
+  if (!found) return null
+  const { integration } = found
+  const fullName = `${integration.owner}/${integration.repo}`
+  const previous = (integration.settings?.appMigration ?? null) as MigrationRecord | null
+  const result = (
+    status: LegacyMigrationResult['status'],
+    reason: LegacyMigrationReason | null,
+    linked = 0,
+    missing = 0
+  ) => ({ projectId, repository: fullName, status, reason, linked, missing }) satisfies LegacyMigrationResult
+  if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
+
+  const installations = await db
+    .select({ id: githubInstallation.id })
+    .from(githubInstallation)
+    .where(eq(githubInstallation.organizationId, found.project.organizationId))
+  if (!installations.length) {
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: 'not_migrated',
+      reason: 'no_installation',
+      linked: 0,
+      missing: 0,
+    })
+    return result('not_migrated', 'no_installation')
+  }
+
+  // 1. The repository among those the workspace's installations reach.
+  let listed: Awaited<ReturnType<typeof listWorkspaceRepositories>>
+  try {
+    listed = await listWorkspaceRepositories(config, found.project.organizationId)
+  } catch (error) {
+    if (!(error instanceof GithubApiError)) throw error
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: 'not_migrated',
+      reason: 'github_unavailable',
+      linked: 0,
+      missing: 0,
+    })
+    return result('not_migrated', 'github_unavailable')
+  }
+  const repo = listed.find((item) => item.fullName.toLowerCase() === fullName.toLowerCase())
+  if (!repo) {
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: 'not_migrated',
+      reason: 'repo_not_reachable',
+      linked: 0,
+      missing: 0,
+    })
+    return result('not_migrated', 'repo_not_reachable')
+  }
+
+  // 2. The old links' issues, read with the installation token (one by one; a project has few).
+  const links = await db
+    .select({ feedbackId: githubIssueLink.feedbackId, issueNumber: githubIssueLink.issueNumber })
+    .from(githubIssueLink)
+    .where(eq(githubIssueLink.githubIntegrationId, integration.id))
+  const auth = await installationAuth(config, repo.installation.id, repo.repoId)
+  const read: CallContext = { config, auth: auth.auth, quotaKey: repo.installation.id }
+  const issues: { feedbackId: string; issue: GithubIssuePayload }[] = []
+  let missing = 0
+  try {
+    for (const link of links) {
+      try {
+        const issue = await getIssue(read, repo.repoId, link.issueNumber)
+        if (issue && !issue.pull_request) issues.push({ feedbackId: link.feedbackId, issue })
+        else missing++
+      } catch (error) {
+        if (error instanceof GithubApiError && (error.status === 404 || error.status === 410 || error.status === 301)) {
+          missing++
+        } else throw error
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof GithubApiError)) throw error
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: 'not_migrated',
+      reason: 'github_unavailable',
+      linked: 0,
+      missing: 0,
+    })
+    return result('not_migrated', 'github_unavailable')
+  }
+
+  // 3. The connection (connected now if it is not yet; automatic import stays unanswered, which counts as off).
+  let [connection] = await db
+    .select()
+    .from(githubRepoConnection)
+    .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.repoId)))
+  if (!connection) {
+    try {
+      const made = await connectRepository(config, {
+        project: { id: projectId, organizationId: found.project.organizationId },
+        userId: '',
+        repoId: repo.repoId,
+        autoImport: false,
+        allowTasksOff: true,
+        system: true,
+      })
+      await db.update(githubRepoConnection).set({ autoImport: null }).where(eq(githubRepoConnection.id, made.id))
+    } catch (error) {
+      // Connected meanwhile (409) is fine: it is read below.
+      if (!(error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 409)) throw error
+    }
+    ;[connection] = await db
+      .select()
+      .from(githubRepoConnection)
+      .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.repoId)))
+  }
+  if (!connection) {
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: 'not_migrated',
+      reason: 'repo_not_reachable',
+      linked: 0,
+      missing,
+    })
+    return result('not_migrated', 'repo_not_reachable', 0, missing)
+  }
+
+  // 4. One transaction: settings, links, and the old row switched off (no post ever creates two issues).
+  let linked = 0
+  await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, found.project.organizationId, [repo.repoId])
+    const [current] = await tx
+      .select()
+      .from(githubIntegration)
+      .where(eq(githubIntegration.id, integration.id))
+      .for('update')
+    if (!current || (current.settings?.appMigration as MigrationRecord | undefined)?.status === 'migrated') return
+    const autoCreate = current.autoCreateIssues && current.syncEnabled
+    await tx
+      .insert(feedbackGithubSettings)
+      .values({ projectId, mode: 'issue_only', connectionId: connection!.id, autoCreate })
+      .onConflictDoNothing()
+    if (issues.length) {
+      const existing = new Set(
+        (
+          await tx
+            .select({ feedbackId: feedbackGithubIssue.feedbackId })
+            .from(feedbackGithubIssue)
+            .where(
+              inArray(
+                feedbackGithubIssue.feedbackId,
+                issues.map((item) => item.feedbackId)
+              )
+            )
+        ).map((row) => row.feedbackId)
+      )
+      for (const { feedbackId, issue } of issues) {
+        if (existing.has(feedbackId)) continue
+        const inserted = await tx
+          .insert(feedbackGithubIssue)
+          .values({
+            id: randomUUID(),
+            feedbackId,
+            connectionId: connection!.id,
+            installationRowId: connection!.installationRowId,
+            repoId: repo.repoId,
+            repoFullName: repo.fullName,
+            issueNumber: issue.number,
+            issueId: issue.id,
+            issueNodeId: issue.node_id,
+            state: 'linked',
+            issueOpen: issue.state !== 'closed',
+            issueStateReason: issue.state_reason ?? null,
+            remoteUpdatedAt: new Date(issue.updated_at),
+          })
+          .onConflictDoNothing()
+          .returning({ id: feedbackGithubIssue.id })
+        linked += inserted.length
+      }
+    }
+    const record: MigrationRecord = { at: new Date().toISOString(), status: 'migrated', reason: null, linked, missing }
+    await tx
+      .update(githubIntegration)
+      .set({
+        autoCreateIssues: false,
+        syncEnabled: false,
+        // The old integration stored its OAuth token in plain text: it goes now.
+        accessToken: null,
+        settings: { ...(current.settings ?? {}), appMigration: record },
+        updatedAt: new Date(),
+      })
+      .where(eq(githubIntegration.id, integration.id))
+  })
+  return result('migrated', null, linked, missing)
+}
+
+/** Migrates every project of a workspace that still has an old integration (after an installation is linked). */
+export async function migrateWorkspaceLegacy(config: GithubAppConfig, organizationId: string) {
+  const rows = await db
+    .select({ projectId: githubIntegration.projectId })
+    .from(githubIntegration)
+    .innerJoin(project, eq(project.id, githubIntegration.projectId))
+    .where(eq(project.organizationId, organizationId))
+  const results: LegacyMigrationResult[] = []
+  for (const row of rows) {
+    try {
+      const done = await migrateLegacyGithubIntegration(config, row.projectId)
+      if (done) results.push(done)
+    } catch (error) {
+      logger.warn('Moving a project from the old GitHub integration failed', {
+        projectId: row.projectId,
+        ...safeErrorFields(error),
+      })
+    }
+  }
+  return results
+}
+
+/** Fire and forget, after an installation is linked or its repositories change. Never throws. */
+export function migrateWorkspaceLegacyLater(config: GithubAppConfig, organizationId: string) {
+  void migrateWorkspaceLegacy(config, organizationId).catch((error) =>
+    logger.warn('Moving the workspace from the old GitHub integration failed', safeErrorFields(error))
+  )
+}
+
+export interface LegacyReportRow {
+  projectId: string
+  projectName: string
+  repository: string
+  status: 'migrated' | 'not_migrated' | 'not_tried'
+  reason: LegacyMigrationReason | null
+  linked: number
+  missing: number
+  at: string | null
+}
+
+/** The workspace's projects with an old integration and where their move stands (Workspace settings → GitHub). */
+export async function legacyReport(organizationId?: string): Promise<LegacyReportRow[]> {
+  const rows = await db
+    .select({ integration: githubIntegration, projectName: project.name, organizationId: project.organizationId })
+    .from(githubIntegration)
+    .innerJoin(project, eq(project.id, githubIntegration.projectId))
+    .where(organizationId ? eq(project.organizationId, organizationId) : undefined)
+  return rows.map(({ integration, projectName }) => {
+    const record = (integration.settings?.appMigration ?? null) as MigrationRecord | null
+    return {
+      projectId: integration.projectId,
+      projectName,
+      repository: `${integration.owner}/${integration.repo}`,
+      status: record?.status ?? 'not_tried',
+      reason: record?.reason ?? null,
+      linked: record?.linked ?? 0,
+      missing: record?.missing ?? 0,
+      at: record?.at ?? null,
+    }
+  })
+}

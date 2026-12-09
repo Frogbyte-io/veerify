@@ -10349,6 +10349,52 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/projects/{slug}/feedback-github/migrate": {
+    "post": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Move the project from the old GitHub integration to the GitHub App",
+      "description": "Moves the project's old GitHub integration onto the GitHub App (Stage 07C2): its repository is connected (when one of the workspace's GitHub accounts reaches it), feedback is filed \"GitHub issue only\" with the old auto-create choice, the old feedback ↔ issue links move over, and the old integration stops creating issues and forgets its stored token. Safe to repeat. Answers what happened, with the reason when it could not move. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "migrateFeedbackGithubLegacy",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ projectId, repository, status, reason, linked, missing }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project not found",
+          "or it has no old GitHub integration": null
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
   "/api/projects/{slug}/feedback-github/repositories": {
     "get": {
       "tags": [
@@ -23764,6 +23810,48 @@ export const openapiPaths = {
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/workspace/github/legacy": {
+    "get": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "Projects still on the old GitHub integration",
+      "description": "The workspace's projects with the old per-project GitHub integration and where their move to the GitHub App stands (Stage 07C2): `migrated` (with how many feedback ↔ issue links moved and how many issues GitHub no longer has), `not_migrated` with the reason (`no_installation`, `repo_not_reachable`, `github_unavailable`), or `not_tried`. Workspace owners and admins of `organizationId`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getWorkspaceGithubLegacyReport",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "organizationId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "projects[] ({ projectId, projectName, repository, status, reason, linked, missing, at })"
+        },
+        "400": {
+          "description": "Missing organizationId"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin of that workspace"
         }
       }
     }

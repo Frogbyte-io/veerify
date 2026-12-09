@@ -37,7 +37,7 @@ import { createIssue, getRepository, listIssuesCreatedSince, type CallContext } 
 import type { GithubIssuePayload } from './mapping'
 import { assertLeaseIn, enqueueSyncOp, holdLease, type SyncOpRow } from './outbox'
 import { lockWorkspaceRepositories } from './repo-lock'
-import { connectionSharesContent, deliverySharesContent, visibilityOf } from './sharing'
+import { connectionSharesContent } from './sharing'
 import { DONE, deferFor, GITHUB_TITLE_MAX, OneWayError, PAUSED_RETRY_MS, type OpOutcome } from './sync-outbound'
 
 /**
@@ -84,11 +84,14 @@ export type FeedbackConnectionProblem = 'access_lost' | 'suspended' | 'not_share
 
 export function feedbackConnectionProblem(
   connection: Pick<GithubRepoConnectionRow, 'accessLostAt' | 'repoVisibility' | 'contentSharedAt' | 'syncDirection'>,
-  installation: { suspendedAt: Date | null }
+  installation: { suspendedAt: Date | null },
+  mode: FeedbackGithubMode
 ): FeedbackConnectionProblem | null {
   if (connection.accessLostAt) return 'access_lost'
   if (installation.suspendedAt) return 'suspended'
-  if (!connectionSharesContent(connection)) return 'not_shared'
+  // "Issue only" shows nothing of the repository in the project (only its issues' open / closed state), so a private
+  // repository needs no sharing confirmation for it; a task does.
+  if (mode === 'task_and_issue' && !connectionSharesContent(connection)) return 'not_shared'
   if (!writesToGithub(connection)) return 'one_way'
   return null
 }
@@ -108,7 +111,7 @@ export interface FeedbackGithubView extends FeedbackGithubSettings {
   canManage: boolean
 }
 
-async function projectConnections(projectId: string): Promise<FeedbackGithubConnectionDto[]> {
+async function projectConnections(projectId: string, mode: FeedbackGithubMode): Promise<FeedbackGithubConnectionDto[]> {
   const rows = await db
     .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
     .from(githubRepoConnection)
@@ -118,7 +121,7 @@ async function projectConnections(projectId: string): Promise<FeedbackGithubConn
   return rows.map(({ connection, suspendedAt }) => ({
     id: connection.id,
     repoFullName: connection.repoFullName,
-    problem: feedbackConnectionProblem(connection, { suspendedAt }),
+    problem: feedbackConnectionProblem(connection, { suspendedAt }, mode === 'off' ? 'issue_only' : mode),
   }))
 }
 
@@ -128,7 +131,7 @@ export async function feedbackGithubView(
   canManage: boolean
 ): Promise<FeedbackGithubView> {
   const settings = await feedbackGithubSettingsOf(proj.id)
-  const connections = await projectConnections(proj.id)
+  const connections = await projectConnections(proj.id, settings.mode)
   return {
     ...settings,
     tasksEnabled: isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled'),
@@ -180,7 +183,7 @@ export async function updateFeedbackGithubSettings(
         .where(and(eq(githubRepoConnection.id, next.connectionId), eq(githubRepoConnection.projectId, proj.id)))
         .for('share', { of: githubRepoConnection })
       if (!found) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
-      const problem = feedbackConnectionProblem(found.connection, found)
+      const problem = feedbackConnectionProblem(found.connection, found, next.mode)
       if (problem === 'one_way') {
         fail(
           409,
@@ -268,7 +271,7 @@ export async function fileFeedbackOnGithub(
   if (!found || found.installation.organizationId !== input.project.organizationId) {
     fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues was disconnected')
   }
-  const problem = feedbackConnectionProblem(found.connection, found.installation)
+  const problem = feedbackConnectionProblem(found.connection, found.installation, settings.mode)
   if (problem) fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues cannot take issues right now')
   const connection = found.connection
 
@@ -425,7 +428,7 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
     await setFeedbackIssueError(ctx.row.id, 'The repository was disconnected, so the issue was not created.')
     return DONE
   }
-  const problem = feedbackConnectionProblem(ctx.connection, { suspendedAt: ctx.suspendedAt })
+  const problem = feedbackConnectionProblem(ctx.connection, { suspendedAt: ctx.suspendedAt }, 'issue_only')
   if (problem === 'one_way') throw new OneWayError()
   if (problem) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const connection = ctx.connection
@@ -438,8 +441,6 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
     throw error
   })
   if (!found || found.id !== connection.repoId) return deferFor(PAUSED_RETRY_MS, 'GitHub cannot reach the repository')
-  if (!deliverySharesContent(connection, visibilityOf(found) ?? 'private'))
-    return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const writer = `${config.slug}[bot]`
 
   if (ctx.row.createAttemptAt && ctx.row.createAttemptId) {

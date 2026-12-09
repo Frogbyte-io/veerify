@@ -23,6 +23,7 @@ import {
   listOpenIssuesPage,
   type CallContext,
 } from './issues-api'
+import { reconcileFeedbackIssues } from './feedback-issues'
 import { enqueueSyncOp, queueLinkReads } from './outbox'
 import { backgroundReadsPausedUntil } from './quota'
 import { adoptMovedRepositories, bumpRepositoryAccess, lockInstallationsForMove } from './repo-access'
@@ -54,8 +55,6 @@ import { installationToken } from './tokens'
  *   through the import rule, so a missed `opened` or `assigned` still makes the task, and pending creates whose echo
  *   was missed are adopted.
  */
-
-import { reconcileFeedbackIssues } from './feedback-issues'
 
 const logger = createLogger('github')
 
