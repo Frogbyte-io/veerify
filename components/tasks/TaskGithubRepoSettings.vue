@@ -12,32 +12,54 @@
         <DialogDescription>
           {{
             canManage
-              ? 'How issues of this repository come into the project and what Veerify sends back.'
-              : 'How this repository syncs. Only project admins can change it.'
+              ? 'How this GitHub repository works with this Veerify project.'
+              : 'How this GitHub repository works with this Veerify project. Only project admins can change it.'
           }}
         </DialogDescription>
       </DialogHeader>
 
-      <form v-if="connection" class="space-y-6" @submit.prevent="save">
-        <section class="space-y-3" aria-labelledby="repo-settings-import">
-          <h3 id="repo-settings-import" class="text-sm font-medium">Import</h3>
-          <div class="flex items-start justify-between gap-4">
-            <div class="space-y-0.5">
-              <Label for="repo-settings-auto" class="font-normal">Import assigned issues automatically</Label>
-              <p class="text-xs text-muted-foreground">
-                Open issues routed here become Backlog tasks once someone who can open the project is assigned.
-              </p>
-            </div>
-            <Switch
-              id="repo-settings-auto"
-              v-model="form.autoImport"
-              :disabled="!canManage || saving"
-              data-testid="task-github-repo-settings-auto"
-            />
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div>
-              <Label for="repo-settings-type" class="text-xs text-muted-foreground">Type without a type label</Label>
+      <form v-if="connection" class="space-y-5" @submit.prevent="save">
+        <section class="space-y-2" aria-labelledby="repo-settings-import">
+          <h3 id="repo-settings-import" class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Import from GitHub
+          </h3>
+          <div class="divide-y rounded-md border">
+            <SettingsRow label-for="repo-settings-auto" description="Issues assigned to project members become tasks">
+              <template #label>
+                <span class="inline-flex items-center gap-1.5">
+                  Auto-import
+                  <TaskGithubHelp topic="Auto-import">
+                    <p>
+                      A new or updated open issue that comes to this project (see Routing) becomes a Backlog task once
+                      someone who can open the project is assigned to it on GitHub. Their GitHub account must be
+                      connected in Veerify.
+                    </p>
+                    <p>Unassigned issues are not imported automatically; use Import issues to pick them.</p>
+                  </TaskGithubHelp>
+                </span>
+              </template>
+              <Switch
+                id="repo-settings-auto"
+                v-model="form.autoImport"
+                :disabled="!canManage || saving"
+                data-testid="task-github-repo-settings-auto"
+              />
+            </SettingsRow>
+            <SettingsRow label-for="repo-settings-type" description="For issues without a type label" stack>
+              <template #label>
+                <span class="inline-flex items-center gap-1.5">
+                  Default type
+                  <TaskGithubHelp topic="Type labels">
+                    <p>An issue with exactly one of these labels gets that type; otherwise it gets the default.</p>
+                    <ul class="space-y-0.5">
+                      <li v-for="row in typeRows" :key="row.label" class="flex justify-between gap-2">
+                        <code class="font-mono text-xs">{{ row.label }}</code>
+                        <span>{{ row.value }}</span>
+                      </li>
+                    </ul>
+                  </TaskGithubHelp>
+                </span>
+              </template>
               <select
                 id="repo-settings-type"
                 v-model="form.defaultType"
@@ -47,11 +69,23 @@
               >
                 <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
-            </div>
-            <div>
-              <Label for="repo-settings-priority" class="text-xs text-muted-foreground">
-                Priority without a priority label
-              </Label>
+            </SettingsRow>
+            <SettingsRow label-for="repo-settings-priority" description="For issues without a priority label" stack>
+              <template #label>
+                <span class="inline-flex items-center gap-1.5">
+                  Default priority
+                  <TaskGithubHelp topic="Priority labels">
+                    <p>An issue with one of these labels gets that priority; otherwise it gets the default.</p>
+                    <ul class="space-y-0.5">
+                      <li v-for="row in priorityRows" :key="row.label" class="flex justify-between gap-2">
+                        <code class="font-mono text-xs">{{ row.label }}</code>
+                        <span>{{ row.value }}</span>
+                      </li>
+                    </ul>
+                    <p>With two-way sync, a default other than No priority is added to the issue as its label.</p>
+                  </TaskGithubHelp>
+                </span>
+              </template>
               <select
                 id="repo-settings-priority"
                 v-model="form.defaultPriority"
@@ -63,52 +97,55 @@
                   {{ option.label }}
                 </option>
               </select>
-            </div>
+            </SettingsRow>
+            <SettingsRow
+              v-if="connection.contentShared && !connection.accessLost"
+              label="Existing issues"
+              description="Pick open issues to add to Backlog"
+            >
+              <Button as-child variant="outline" size="sm" data-testid="task-github-repo-settings-import">
+                <NuxtLink :to="importLink">Import issues…</NuxtLink>
+              </Button>
+            </SettingsRow>
           </div>
-          <details class="text-xs text-muted-foreground">
-            <summary class="cursor-pointer select-none">Labels that set type and priority</summary>
-            <ul class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
-              <li v-for="row in labelRows" :key="row.label" class="flex justify-between gap-2">
-                <code class="font-mono">{{ row.label }}</code>
-                <span>{{ row.value }}</span>
-              </li>
-            </ul>
-          </details>
-          <Button
-            v-if="connection.contentShared && !connection.accessLost"
-            as-child
-            variant="outline"
-            size="sm"
-            data-testid="task-github-repo-settings-import"
-          >
-            <NuxtLink :to="importLink">
-              <Icon name="lucide:download" class="mr-2 h-4 w-4" />
-              Import issues…
-            </NuxtLink>
-          </Button>
         </section>
 
-        <section class="space-y-3 border-t pt-4" aria-labelledby="repo-settings-sync">
-          <h3 id="repo-settings-sync" class="text-sm font-medium">Sync direction</h3>
-          <RadioGroup
-            v-model="form.syncDirection"
-            :disabled="!canManage || saving"
-            class="gap-3"
-            data-testid="task-github-repo-settings-direction"
-          >
-            <div v-for="option in directions" :key="option.value" class="flex items-start gap-3">
-              <RadioGroupItem
-                :id="`repo-settings-direction-${option.value}`"
-                :value="option.value"
-                class="mt-0.5"
-                :data-testid="`task-github-repo-settings-direction-${option.value}`"
-              />
-              <div class="space-y-0.5">
-                <Label :for="`repo-settings-direction-${option.value}`" class="font-normal">{{ option.label }}</Label>
-                <p class="text-xs text-muted-foreground">{{ option.description }}</p>
-              </div>
-            </div>
-          </RadioGroup>
+        <section class="space-y-2" aria-labelledby="repo-settings-sync">
+          <h3 id="repo-settings-sync" class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Sync
+          </h3>
+          <div class="divide-y rounded-md border">
+            <SettingsRow label-for="repo-settings-direction" :description="directionDescription" stack>
+              <template #label>
+                <span class="inline-flex items-center gap-1.5">
+                  Direction
+                  <TaskGithubHelp topic="Sync direction">
+                    <p>
+                      <strong class="text-foreground">Two-way:</strong> title, description, status (open / Done), type,
+                      priority, assignees and comments sync both ways. A field changed on both sides waits for you to
+                      choose.
+                    </p>
+                    <p>
+                      <strong class="text-foreground">One-way:</strong> Veerify follows GitHub and never writes to this
+                      repository. Where both sides changed, GitHub's value is kept.
+                    </p>
+                    <p>{{ backToTwoWay }}</p>
+                  </TaskGithubHelp>
+                </span>
+              </template>
+              <select
+                id="repo-settings-direction"
+                v-model="form.syncDirection"
+                :class="selectClass"
+                :disabled="!canManage || saving"
+                data-testid="task-github-repo-settings-direction"
+              >
+                <option v-for="option in directions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </SettingsRow>
+          </div>
           <Alert
             v-if="form.syncDirection === 'from_github'"
             role="note"
@@ -122,44 +159,37 @@
               <ul class="mt-1 list-disc space-y-0.5 pl-4">
                 <li v-for="item in notSent" :key="item">{{ item }}</li>
               </ul>
-              <p class="mt-2">
-                GitHub's changes still come in; where a field changed on both sides, GitHub's value is kept.
-                {{ backToTwoWay }}
-              </p>
             </AlertDescription>
           </Alert>
         </section>
 
-        <section class="space-y-3 border-t pt-4" aria-labelledby="repo-settings-routing">
-          <h3 id="repo-settings-routing" class="text-sm font-medium">Routing</h3>
-          <div class="space-y-1">
-            <Label for="repo-settings-label" class="text-xs text-muted-foreground">Label filter</Label>
-            <Input
-              id="repo-settings-label"
-              v-model="form.labelFilter"
-              class="max-w-[260px]"
-              maxlength="50"
-              placeholder="No filter"
-              :readonly="!canManage || saving"
-              data-testid="task-github-repo-settings-label"
-            />
-            <p class="text-xs text-muted-foreground">
-              New issues with this label come to this project; without a match they go to the repository's default
-              project.
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2 text-sm">
-            <Badge v-if="connection.isDefault" variant="secondary">Default project for this repository</Badge>
-            <template v-else>
-              <span class="text-xs text-muted-foreground">
-                {{
-                  connection.defaultElsewhere
-                    ? 'Another project is the default for this repository.'
-                    : 'No default project yet.'
-                }}
-              </span>
+        <section class="space-y-2" aria-labelledby="repo-settings-routing">
+          <h3 id="repo-settings-routing" class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Routing between Veerify projects
+          </h3>
+          <div class="divide-y rounded-md border">
+            <SettingsRow :description="defaultDescription">
+              <template #label>
+                <span class="inline-flex items-center gap-1.5">
+                  Default Veerify project
+                  <TaskGithubHelp topic="Routing">
+                    <p>
+                      One GitHub repository can be connected to several Veerify projects. Each new issue goes to one of
+                      them:
+                    </p>
+                    <ol class="list-decimal space-y-0.5 pl-4">
+                      <li>the first project whose label filter matches one of the issue's labels;</li>
+                      <li>otherwise the repository's default Veerify project;</li>
+                      <li>otherwise nowhere (it can still be picked in Import issues).</li>
+                    </ol>
+                  </TaskGithubHelp>
+                </span>
+              </template>
+              <Badge v-if="connection.isDefault" variant="secondary" data-testid="task-github-repo-settings-is-default">
+                This project
+              </Badge>
               <Button
-                v-if="canManage && !connection.accessLost"
+                v-else-if="canManage && !connection.accessLost"
                 type="button"
                 variant="outline"
                 size="sm"
@@ -167,9 +197,25 @@
                 data-testid="task-github-repo-settings-make-default"
                 @click="$emit('make-default', connection)"
               >
-                Make default
+                Make this project the default
               </Button>
-            </template>
+            </SettingsRow>
+            <SettingsRow
+              label="Label filter"
+              label-for="repo-settings-label"
+              description="Issues with this GitHub label come to this project"
+              stack
+            >
+              <Input
+                id="repo-settings-label"
+                v-model="form.labelFilter"
+                class="w-full sm:w-56"
+                maxlength="50"
+                placeholder="Any label"
+                :readonly="!canManage || saving"
+                data-testid="task-github-repo-settings-label"
+              />
+            </SettingsRow>
           </div>
         </section>
 
@@ -206,7 +252,7 @@ import {
 import { TASK_PRIORITIES, TASK_PRIORITY_LABELS, TASK_TYPES, TASK_TYPE_LABELS } from '~/lib/tasks'
 
 const SELECT_CLASS =
-  'mt-1 flex h-8 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60'
+  'flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 sm:w-56'
 
 /**
  * Repository settings (Stage 07C): automatic import and the type / priority imported issues get without labels, the
@@ -231,24 +277,28 @@ export default {
       selectClass: SELECT_CLASS,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
-      labelRows: [...TYPE_LABEL_ROWS, ...PRIORITY_LABEL_ROWS],
+      typeRows: TYPE_LABEL_ROWS,
+      priorityRows: PRIORITY_LABEL_ROWS,
       notSent: ONE_WAY_NOT_SENT,
       backToTwoWay: ONE_WAY_BACK_TO_TWO_WAY,
       directions: [
-        {
-          value: 'both',
-          label: SYNC_DIRECTION_LABELS.both,
-          description: 'Edits, status, assignees and comments sync both ways.',
-        },
-        {
-          value: 'from_github',
-          label: SYNC_DIRECTION_LABELS.from_github,
-          description: 'Veerify follows GitHub and never writes to this repository.',
-        },
+        { value: 'both', label: SYNC_DIRECTION_LABELS.both },
+        { value: 'from_github', label: SYNC_DIRECTION_LABELS.from_github },
       ],
     }
   },
   computed: {
+    directionDescription() {
+      return this.form.syncDirection === 'from_github'
+        ? 'Veerify never writes to GitHub'
+        : 'Changes sync both ways'
+    },
+    defaultDescription() {
+      if (this.connection?.isDefault) return 'New issues no label filter claims come here'
+      return this.connection?.defaultElsewhere
+        ? 'Another Veerify project gets the unfiltered issues'
+        : 'No project gets the unfiltered issues yet'
+    },
     changes() {
       return this.connection ? repoSettingsChanges(this.connection, this.form) : {}
     },

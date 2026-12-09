@@ -18,7 +18,7 @@ export type SyncDirection = (typeof SYNC_DIRECTIONS)[number]
 
 export const SYNC_DIRECTION_LABELS: Record<SyncDirection, string> = {
   both: 'Two-way',
-  from_github: 'GitHub → Veerify only',
+  from_github: 'One-way (GitHub → Veerify)',
 }
 
 /** What one-way leaves on the Veerify side: shown before an admin saves it, and kept in the dialog while it is on. */

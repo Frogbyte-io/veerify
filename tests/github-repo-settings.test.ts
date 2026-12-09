@@ -57,7 +57,7 @@ describe('repository settings helpers', () => {
       'Two-way · imports assigned issues · label filter “web”'
     )
     expect(connectionSummary({ ...connection, syncDirection: 'from_github' })).toBe(
-      'GitHub → Veerify only · no automatic import'
+      'One-way (GitHub → Veerify) · no automatic import'
     )
   })
 })

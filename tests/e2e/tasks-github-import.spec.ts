@@ -137,10 +137,17 @@ test('repository settings: one-way warns what is not sent back, and the defaults
   await expect(dialog.getByTestId('task-github-repo-settings-one-way')).toHaveCount(0)
   await shot(page, '07c-repo-settings')
 
-  await dialog.getByTestId('task-github-repo-settings-direction-from_github').click()
+  await dialog.getByTestId('task-github-repo-settings-direction').selectOption('from_github')
   const warning = dialog.getByTestId('task-github-repo-settings-one-way')
   await expect(warning).toContainText('Changes made in Veerify will not sync back to GitHub')
   await expect(warning).toContainText('Comments')
+  // The longer explanations are behind the help buttons.
+  await dialog.getByRole('button', { name: 'About Sync direction' }).click()
+  await expect(page.getByText('Veerify follows GitHub and never writes to this repository.')).toBeVisible()
+  // Past the popover's fade-in.
+  await page.waitForTimeout(400)
+  await shot(page, '07c-repo-settings-help')
+  await page.keyboard.press('Escape')
   await expect(warning).toContainText('Deleting a task (its issue stays open)')
   await dialog.getByTestId('task-github-repo-settings-type').selectOption('bug')
   await dialog.getByTestId('task-github-repo-settings-priority').selectOption('high')
@@ -150,7 +157,7 @@ test('repository settings: one-way warns what is not sent back, and the defaults
   await dialog.getByTestId('task-github-repo-settings-save').click()
   await expect(dialog).toHaveCount(0)
   await expect(row.getByTestId('task-github-repo-summary')).toHaveText(
-    'GitHub → Veerify only · imports assigned issues'
+    'One-way (GitHub → Veerify) · imports assigned issues'
   )
   const [stored] = await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
   expect(stored).toMatchObject({
@@ -162,7 +169,7 @@ test('repository settings: one-way warns what is not sent back, and the defaults
 
   // Back to two-way for the picker test; the warning goes with it.
   await row.getByTestId('task-github-repo-settings-open').click()
-  await dialog.getByTestId('task-github-repo-settings-direction-both').click()
+  await dialog.getByTestId('task-github-repo-settings-direction').selectOption('both')
   await expect(dialog.getByTestId('task-github-repo-settings-one-way')).toHaveCount(0)
   await dialog.getByTestId('task-github-repo-settings-auto').click()
   await dialog.getByTestId('task-github-repo-settings-save').click()
