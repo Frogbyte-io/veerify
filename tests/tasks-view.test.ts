@@ -292,6 +292,22 @@ describe('rereadTaskPages', () => {
     expect(short).toMatchObject({ projects: [], hasMore: false })
     expect(short.tasks).toHaveLength(40)
   })
+
+  it("keeps the list's workspace and starts again when a later page is another workspace's", async () => {
+    let org = 'w1'
+    const calls: number[] = []
+    const fetchPage = async (offset: number, limit: number) => {
+      calls.push(offset)
+      const page = { tasks: rows.slice(offset, offset + limit), hasMore: true, organizationId: org }
+      // The workspace switches after the first page.
+      org = 'w2'
+      return page
+    }
+    const result = await rereadTaskPages(fetchPage, 700, 100)
+    expect(calls).toEqual([0, 500, 0, 500])
+    expect(result.organizationId).toBe('w2')
+    expect(result.tasks).toHaveLength(700)
+  })
 })
 
 describe('applyPendingMoves', () => {

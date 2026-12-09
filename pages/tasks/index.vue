@@ -413,6 +413,8 @@
       allow-personal
       :project-choices="createChoices"
       :workspace-id="listOrganizationId"
+      :default-epic-id="createDefaultEpicId"
+      :default-label-names="createDefaultLabelNames"
       :lists-project-id="''"
       @created="onCreated"
     />
@@ -421,6 +423,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { loadActiveProject } from '~/lib/active-project'
 import { apiErrorMessage } from '~/lib/api-error'
 import { setPageCommands, clearPageCommands } from '~/lib/command-palette'
 import { DUE_FILTER_OPTIONS } from '~/lib/task-due'
@@ -655,6 +658,18 @@ export default {
       if (this.activeViewKey === 'my') return 'Nothing assigned to you and no personal tasks. Press N to add one.'
       return 'No tasks here yet. Press N to add one.'
     },
+    /** New task in the filtered project starts in the filtered epic, so the task stays in view. */
+    createDefaultEpicId() {
+      const epic = this.state.epic
+      return this.singleProjectId && epic && epic !== 'none' && !this.createOverride ? epic : ''
+    },
+    /** ...and with the filtered labels (by name: the destination's labels of those names). */
+    createDefaultLabelNames() {
+      const labels = this.state.labels
+      if (!labels || labels === 'none' || this.createOverride) return []
+      const ids = labels.split(',')
+      return [...new Set(this.labels.filter((label) => ids.includes(label.id)).map((label) => label.name))]
+    },
     /** Where New task puts a task: the project filter's project, No project, else Personal. */
     createProjectId() {
       if (isProjectIdFilter(this.state.project)) return this.state.project
@@ -830,6 +845,12 @@ export default {
       // Before the first load (a view link switching workspace), the first load reads the new workspace anyway.
       if (!this.started) return
       const generation = ++this.workspaceGeneration
+      const stale = () => generation !== this.workspaceGeneration || this.left
+      // Another active project in the same workspace changes nothing here (project is a filter on this page).
+      const context = await loadActiveProject({ force: true }).catch(() => null)
+      if (stale()) return
+      const organizationId = context?.organization?.id || ''
+      if (organizationId && organizationId === this.listOrganizationId) return
       this.peopleFor = null
       this.labelsFor = null
       this.epicsFor = null
@@ -840,22 +861,22 @@ export default {
       this.request++
       this.loading = true
       // The new workspace's views first: its built-in adjustments decide the filters, an unknown view is dropped.
-      await this.loadTaskViews({ quiet: true })
-      if (generation !== this.workspaceGeneration || this.left) return
-      // A project or epic of the old workspace in the URL means nothing here.
+      // Its projects tell which project filter in the URL still applies (a view link into it keeps its own).
+      const [, projects] = await Promise.all([
+        this.loadTaskViews({ quiet: true }),
+        $fetch('/api/tasks/list', { query: { limit: 1 } })
+          .then((response) => (response?.data?.projects || []).map((project) => project.id))
+          .catch(() => null),
+      ])
+      if (stale()) return
       const query = { ...this.$route.query }
-      let stale = false
-      if (isProjectIdFilter(String(query.project || ''))) {
+      const project = String(query.project || '')
+      if (isProjectIdFilter(project) && !(projects && projects.includes(project))) {
+        // A project of the old workspace (or one not known yet) means nothing here, nor does its epic.
         delete query.project
-        stale = true
-      }
-      if (query.epic) {
         delete query.epic
-        stale = true
-      }
-      if (stale) {
         await this.$router.replace({ query })
-        if (generation !== this.workspaceGeneration || this.left) return
+        if (stale()) return
       }
       this.state = this.viewStateFromRoute()
       this.load()
@@ -894,6 +915,11 @@ export default {
       try {
         const response = await $fetch('/api/tasks/list', { query: this.listQuery(this.tasks.length) })
         if (request !== this.request) return
+        // Another workspace by now (switched in another tab): its page does not belong under this list.
+        if (response.data.organizationId !== this.listOrganizationId) {
+          this.load()
+          return
+        }
         this.tasks = appendTasks(this.tasks, response.data.tasks || [])
         this.hasMore = Boolean(response.data.hasMore)
         this.moreError = null

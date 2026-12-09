@@ -292,26 +292,42 @@ export const MAX_TASK_PAGE = 500
 
 /**
  * Re-reads a cross-project list from the top, as many tasks as are shown (at least `min`), in pages the API
- * accepts. A refresh then keeps everything Load more had added instead of cutting the list back to one page.
+ * accepts. A refresh then keeps everything Load more had added instead of cutting the list back to one page. The
+ * workspace the list belongs to (`organizationId`, from the first page) is kept; a later page from another workspace
+ * (switched meanwhile) starts the read again from the top, so pages of two workspaces are never mixed.
  */
 export async function rereadTaskPages<T extends { id: string }, P>(
-  fetchPage: (offset: number, limit: number) => Promise<{ tasks?: T[]; projects?: P[]; hasMore?: boolean }>,
+  fetchPage: (
+    offset: number,
+    limit: number
+  ) => Promise<{ tasks?: T[]; projects?: P[]; hasMore?: boolean; organizationId?: string }>,
   shown: number,
   min: number
-): Promise<{ tasks: T[]; projects: P[]; hasMore: boolean }> {
+): Promise<{ tasks: T[]; projects: P[]; hasMore: boolean; organizationId?: string }> {
   const want = Math.max(min, shown)
   let tasks: T[] = []
   let projects: P[] = []
   let hasMore = false
+  let organizationId: string | undefined
+  let restarts = 0
   do {
     const page = await fetchPage(tasks.length, Math.min(MAX_TASK_PAGE, want - tasks.length))
-    if (!tasks.length) projects = page.projects || []
+    if (tasks.length && page.organizationId !== organizationId) {
+      if (++restarts > 2) throw new Error('The workspace changed while the list was read')
+      tasks = []
+      hasMore = true
+      continue
+    }
+    if (!tasks.length) {
+      projects = page.projects || []
+      organizationId = page.organizationId
+    }
     const before = tasks.length
     tasks = appendTasks(tasks, page.tasks || [])
     hasMore = Boolean(page.hasMore)
     if (tasks.length === before) break
   } while (hasMore && tasks.length < want)
-  return { tasks, projects, hasMore }
+  return { tasks, projects, hasMore, ...(organizationId !== undefined ? { organizationId } : {}) }
 }
 
 /**
