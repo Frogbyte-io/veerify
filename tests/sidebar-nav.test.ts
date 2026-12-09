@@ -19,8 +19,8 @@ function visible(
 }
 
 describe('sidebar nav visibility', () => {
-  it('lists My tasks and Personal tasks under You only when Tasks is on in some project the user can open', () => {
-    const tasksOn = ['My tasks', 'Personal tasks', 'My submissions', 'Notifications', 'Settings']
+  it('lists Tasks under You only when Tasks is on in some project the user can open', () => {
+    const tasksOn = ['Tasks', 'My submissions', 'Notifications', 'Settings']
     expect(visible(true, {}, { tasksAnywhere: true }).you).toEqual(tasksOn)
     // Any workspace counts, not only the active project: the active one may have Tasks off.
     expect(visible(true, { tasksEnabled: false }, { tasksAnywhere: true }).you).toEqual(tasksOn)
@@ -131,28 +131,16 @@ describe('All projects', () => {
 })
 
 describe('Tasks', () => {
-  function tasksItem(extra: { isAllProjects?: boolean } = {}) {
-    const groups = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, {
+  it('is one item under You (Stage 11), never in the project section', () => {
+    expect(visible(true, { tasksEnabled: true }).project).toEqual(['Overview', 'Feedback'])
+    const you = getVisibleNavGroups(SIDEBAR_NAV_GROUPS, {
       hasActiveOrganization: true,
       modules: { ...DEFAULT_PROJECT_MODULES, tasksEnabled: true },
       productCount: 1,
       isProjectAdmin: false,
-      isAllProjects: extra.isAllProjects ?? false,
-    })
-    return groups.find((group) => group.id === 'project')?.items.find((item) => item.title === 'Tasks')
-  }
-
-  it('adds Tasks with a Settings sub-item to the project section when the tool is on', () => {
-    expect(visible(true, { tasksEnabled: true }).project).toEqual(['Overview', 'Feedback', 'Tasks'])
-    expect(tasksItem()?.url).toBe('/tasks')
-    expect(tasksItem()?.subItems?.map((item) => item.title)).toEqual(['Settings'])
-  })
-
-  it('keeps Tasks but drops its Settings in All projects', () => {
-    expect(tasksItem({ isAllProjects: true })?.subItems).toEqual([])
-  })
-
-  it('hides Tasks while the tool is off', () => {
-    expect(visible(true).project).not.toContain('Tasks')
+      isAllProjects: false,
+      tasksAnywhere: true,
+    }).find((group) => group.id === 'you')
+    expect(you?.items.find((item) => item.title === 'Tasks')?.url).toBe('/tasks')
   })
 })

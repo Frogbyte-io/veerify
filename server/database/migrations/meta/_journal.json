@@ -708,6 +708,34 @@
       "when": 1796808492828,
       "tag": "0100_project_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1796814154427,
+      "tag": "0101_task_view_drop_scope_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1796814156259,
+      "tag": "0102_task_view_one_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1796814177473,
+      "tag": "0103_task_view_drop_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796819557558,
+      "tag": "0104_task_view_project_set_null",
+      "breakpoints": true
     }
   ]
 }

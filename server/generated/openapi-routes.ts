@@ -18664,7 +18664,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ tasks, projects, people?, hasMore }`; `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
+          "description": "`{ organizationId, tasks, projects, people?, hasMore }` (`organizationId`: the workspace listed); `projects` are the workspace's projects with Tasks on (name, key, isWorkspace for No project) and last `{ id: personal, name: Personal, key: ME, isPersonal: true }`; `people`: `{ id, name, image }`"
         },
         "400": {
           "description": "Invalid query parameters"
@@ -21754,6 +21754,48 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/tasks/projects/{projectId}/info": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "A project as Tasks shows it",
+      "description": "The project's id, name, slug, workspace, the caller's role and whether it is the workspace's No project (`isWorkspace`; its name is then \"No project\"). The Tasks pages use it to show a task, its settings or epics without switching the active project. Needs access to the project with Tasks on (403 otherwise). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getTaskProjectInfo",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ id, name, slug, organizationId, role, isWorkspace, modules: { tasksEnabled } }`"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the project, or Tasks is not enabled for it"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    }
+  },
   "/api/tasks/projects/{projectId}/labels": {
     "get": {
       "tags": [
@@ -22157,7 +22199,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List saved task views",
-      "description": "The saved views of one page, in tab order: the caller's own views and the views shared with the workspace. `scope=project` with `projectId` lists a project's Tasks page views (project access and Tasks on required); `scope=all` (All projects) and `scope=mine` (My tasks) list the active workspace's views. Private views of other people are never listed. Each view says whether the caller may change it (`canEdit`: its creator, or a workspace owner or admin for a shared view). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The saved views of the active workspace's Tasks page, in list order: the caller's own views and the views shared with the workspace. A view whose project filter names a project the caller cannot open (with Tasks on) is left out, and labels of projects they cannot open are dropped from what is returned. Private views of other people are never listed. Each view says whether the caller may change it (`canEdit`: its creator, or a workspace owner or admin for a shared view). The built-in views (My tasks, All tasks) are at `/api/tasks/views/builtin`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskViews",
       "security": [
         {
@@ -22167,44 +22209,12 @@ export const openapiPaths = {
           "userApiKeyAuth": []
         }
       ],
-      "parameters": [
-        {
-          "in": "query",
-          "name": "scope",
-          "required": true,
-          "schema": {
-            "type": "string",
-            "enum": [
-              "project",
-              "all",
-              "mine"
-            ]
-          }
-        },
-        {
-          "in": "query",
-          "name": "projectId",
-          "schema": {
-            "type": "string",
-            "description": "Required for scope=project, refused otherwise"
-          }
-        }
-      ],
       "responses": {
         "200": {
-          "description": "Views: id, organizationId, projectId, scope, ownerUserId, ownerName, visibility (private or workspace), name, config { layout, grouping, filters, properties }, position, createdAt, updatedAt, canEdit"
-        },
-        "400": {
-          "description": "Invalid query parameters"
+          "description": "Views: id, organizationId, projectId (the project its filter names, or null), ownerUserId, ownerName, visibility (private or workspace), name, config { layout, grouping, sort, filters, properties, timeline }, position, createdAt, updatedAt, canEdit"
         },
         "401": {
           "description": "Not authenticated"
-        },
-        "403": {
-          "description": "No access to the project, or Tasks is off"
-        },
-        "404": {
-          "description": "Project not found"
         },
         "409": {
           "description": "No workspace yet"
@@ -22216,7 +22226,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Save a task view",
-      "description": "Saves the current setup of a page as a view owned by the caller, last in its tab set. `scope=project` needs `projectId` (project access and Tasks on); `all` and `mine` views belong to the active workspace. `visibility` is `private` (only the caller; the default) or `workspace` (every member of the workspace who can open the page; each still sees only tasks they can open, and `me` in a filter means whoever looks). `config` is canonicalised for the scope: unknown keys are dropped and invalid values take the default. Up to 50 views per person per page. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Saves a view of the active workspace's Tasks page for the caller: a name, who sees it (`private`: only the caller, default; `workspace`: everyone in the workspace) and a config (layout, grouping, sort, filters, timeline). The config is canonicalised; a project filter must name a project of the workspace the caller can open with Tasks on (`personal` and `none` for No project are always allowed), and labels of projects the caller cannot open are dropped. Up to 50 views per person and workspace. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createTaskView",
       "security": [
         {
@@ -22233,22 +22243,13 @@ export const openapiPaths = {
             "schema": {
               "type": "object",
               "required": [
-                "scope",
                 "name",
                 "config"
               ],
               "properties": {
-                "scope": {
+                "organizationId": {
                   "type": "string",
-                  "enum": [
-                    "project",
-                    "all",
-                    "mine"
-                  ]
-                },
-                "projectId": {
-                  "type": "string",
-                  "description": "Required for scope=project, refused otherwise"
+                  "description": "The workspace the page shows (default: the active one; 403 when not a member)"
                 },
                 "name": {
                   "type": "string",
@@ -22268,37 +22269,42 @@ export const openapiPaths = {
                   "properties": {
                     "layout": {
                       "type": "string",
-                      "description": "project: board, list or timeline; all and mine: list or timeline"
+                      "enum": [
+                        "list",
+                        "board",
+                        "people",
+                        "timeline"
+                      ]
                     },
                     "grouping": {
                       "type": "string",
-                      "description": "mine: project or status"
+                      "enum": [
+                        "none",
+                        "mine",
+                        "project",
+                        "status",
+                        "due",
+                        "label",
+                        "assignee"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "created",
+                        "due",
+                        "priority",
+                        "key"
+                      ]
                     },
                     "filters": {
                       "type": "object",
                       "additionalProperties": {
                         "type": "string",
-                        "maxLength": 200
+                        "maxLength": 2000
                       },
-                      "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
-                    },
-                    "timeline": {
-                      "type": "object",
-                      "description": "Used by the timeline layout",
-                      "properties": {
-                        "scale": {
-                          "type": "string",
-                          "enum": [
-                            "week",
-                            "month"
-                          ],
-                          "default": "week"
-                        },
-                        "lanes": {
-                          "type": "string",
-                          "description": "project: epic or assignee (default epic); all and mine: project or assignee (default project)"
-                        }
-                      }
+                      "description": "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels (ids, comma separated, or none), type, priority, due, epic"
                     },
                     "properties": {
                       "type": "array",
@@ -22314,6 +22320,26 @@ export const openapiPaths = {
                           "assignees"
                         ]
                       }
+                    },
+                    "timeline": {
+                      "type": "object",
+                      "properties": {
+                        "scale": {
+                          "type": "string",
+                          "enum": [
+                            "week",
+                            "month"
+                          ]
+                        },
+                        "lanes": {
+                          "type": "string",
+                          "enum": [
+                            "project",
+                            "assignee",
+                            "epic"
+                          ]
+                        }
+                      }
                     }
                   }
                 }
@@ -22327,16 +22353,10 @@ export const openapiPaths = {
           "description": "The view, as in the list"
         },
         "400": {
-          "description": "Validation failed, or the 50-view limit is reached"
+          "description": "Validation failed, a project the caller cannot open, or 50 views already"
         },
         "401": {
           "description": "Not authenticated"
-        },
-        "403": {
-          "description": "No access to the project, or Tasks is off"
-        },
-        "404": {
-          "description": "Project not found"
         },
         "409": {
           "description": "No workspace yet"
@@ -22427,7 +22447,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Change a saved task view",
-      "description": "Saves changes to a view, renames it or changes who sees it. Only its creator, or a workspace owner or admin for a shared view (403 for anyone else who can see it; 404 for those who cannot). `config` replaces the stored one and is canonicalised for the view's scope. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Saves changes to a view, renames it or changes who sees it. Only its creator, or a workspace owner or admin for a shared view (403 for anyone else who can see it; 404 for those who cannot). `config` replaces the stored one and is canonicalised; a project filter must name a project of the workspace the person saving can open. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTaskView",
       "security": [
         {
@@ -22471,19 +22491,42 @@ export const openapiPaths = {
                   "properties": {
                     "layout": {
                       "type": "string",
-                      "description": "project: board or list; all and mine: list"
+                      "enum": [
+                        "list",
+                        "board",
+                        "people",
+                        "timeline"
+                      ]
                     },
                     "grouping": {
                       "type": "string",
-                      "description": "mine: project or status"
+                      "enum": [
+                        "none",
+                        "mine",
+                        "project",
+                        "status",
+                        "due",
+                        "label",
+                        "assignee"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "created",
+                        "due",
+                        "priority",
+                        "key"
+                      ]
                     },
                     "filters": {
                       "type": "object",
                       "additionalProperties": {
                         "type": "string",
-                        "maxLength": 200
+                        "maxLength": 2000
                       },
-                      "description": "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+                      "description": "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels, type, priority, due, epic"
                     },
                     "properties": {
                       "type": "array",
@@ -22586,6 +22629,14 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "organizationId",
+          "schema": {
+            "type": "string",
+            "description": "The workspace the page shows (default: the active one)"
+          }
+        },
+        {
+          "in": "query",
           "name": "target",
           "schema": {
             "type": "string",
@@ -22657,6 +22708,10 @@ export const openapiPaths = {
                 "config"
               ],
               "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "The workspace the page shows (default: the active one; 403 when not a member)"
+                },
                 "target": {
                   "type": "string",
                   "enum": [
@@ -22804,8 +22859,8 @@ export const openapiPaths = {
       "tags": [
         "Tasks"
       ],
-      "summary": "Create No project of the active workspace",
-      "description": "Returns the active workspace's \"No project\" (team tasks that fit no project), creating it on first use with its own task key (`TEAM`, or the next free one). Idempotent. Any member of the workspace may call it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "summary": "Create No project of a workspace",
+      "description": "Returns a workspace's \"No project\" (team tasks that fit no project), creating it on first use with its own task key (`TEAM`, or the next free one). Idempotent. The active workspace unless `organizationId` names another workspace the caller is a member of. Any member of the workspace may call it. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "ensureWorkspaceTaskProject",
       "security": [
         {
@@ -22815,12 +22870,34 @@ export const openapiPaths = {
           "userApiKeyAuth": []
         }
       ],
+      "requestBody": {
+        "required": false,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "organizationId": {
+                  "type": "string",
+                  "description": "A workspace the caller is a member of (default: the active one)"
+                }
+              }
+            }
+          }
+        }
+      },
       "responses": {
         "200": {
           "description": "`{ id, name, key, organizationId }`"
         },
+        "400": {
+          "description": "Invalid body"
+        },
         "401": {
           "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a member of that workspace"
         },
         "409": {
           "description": "No workspace yet"

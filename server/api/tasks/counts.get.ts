@@ -28,12 +28,7 @@
  *       401: { description: Not authenticated }
  *       409: { description: No workspace yet }
  */
-import {
-  isSingleProjectFilter,
-  migrateLegacyViewConfig,
-  viewStateFromConfig,
-  type TaskViewConfig,
-} from '~/lib/task-view-config'
+import { isSingleProjectFilter, viewStateFromConfig, type TaskViewConfig } from '~/lib/task-view-config'
 import type { DueFilter } from '~/lib/task-due'
 import { TASK_STATUSES, type TaskPriority, type TaskStatus, type TaskType } from '~/lib/tasks'
 import { listBuiltinViews } from '~/server/services/tasks/builtin-views'
@@ -93,7 +88,7 @@ export default defineEventHandler(async (event) => {
       // The same visibility rules as opening the view; another workspace's views are not counted here.
       const view = await getTaskView(userId, id)
       if (!view || view.organizationId !== organizationId) return null
-      return [id, await countFor(migrateLegacyViewConfig(view.scope, view.projectId, view.config))] as const
+      return [id, await countFor(view.config)] as const
     }),
   ])
   for (const entry of counted) if (entry) views[entry[0]] = entry[1]

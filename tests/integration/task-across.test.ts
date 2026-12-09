@@ -170,8 +170,22 @@ describe('My tasks and All projects queries (real Postgres)', () => {
   it('listTaskProjectRefs returns name, key and workspace per project', async () => {
     const refs = await listTaskProjectRefs([f.proj.id, open3.id])
     expect(refs).toEqual([
-      { id: f.proj.id, name: 'Veerify', key: 'VEER', organizationId: f.orgId, organizationName: 'task_across org' },
-      { id: open3.id, name: 'Third', key: 'THIR', organizationId: thirdOrgId, organizationName: 'Third org' },
+      {
+        id: f.proj.id,
+        name: 'Veerify',
+        key: 'VEER',
+        organizationId: f.orgId,
+        organizationName: 'task_across org',
+        isWorkspace: false,
+      },
+      {
+        id: open3.id,
+        name: 'Third',
+        key: 'THIR',
+        organizationId: thirdOrgId,
+        organizationName: 'Third org',
+        isWorkspace: false,
+      },
     ])
   })
 })

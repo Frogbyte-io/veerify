@@ -8,6 +8,7 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -79,7 +80,8 @@ async function dragCard(page: Page, card: Locator, target: Locator) {
   await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 5 })
   // Drop mid-way down the column's visible part: once scrolled, its top edge can sit at the viewport's top.
   const bottom = Math.min(to.y + to.height, page.viewportSize()?.height ?? to.y + to.height)
-  await page.mouse.move(to.x + to.width / 2, (Math.max(to.y, 0) + bottom) / 2, { steps: 20 })
+  // Near the column's left edge: on the one Tasks page a column can be cut off by the board's right edge.
+  await page.mouse.move(to.x + Math.min(to.width / 2, 60), (Math.max(to.y, 0) + bottom) / 2, { steps: 20 })
   await page.mouse.up()
 }
 
@@ -101,22 +103,24 @@ test('tasks is gated by the project tool switch', async ({ page }) => {
   const activate = await page.request.post('/api/projects/active', { data: { projectId } })
   expect(activate.ok(), await activate.text()).toBeTruthy()
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  // The first page of a fresh dev server can wait for Vite's dependency optimisation.
-  await expect(page.getByTestId('tasks-disabled')).toBeVisible({ timeout: PAGE_LOAD })
+  // Tasks off: the one Tasks page refuses that project filter and offers no shortcut to it.
+  await page.goto(`/tasks?view=all&project=${projectId}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-error')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId(`task-project-shortcut-${projectId}`)).toHaveCount(0)
   expect((await page.request.get(`/api/tasks/projects/${projectId}`, { maxRetries: 1 })).status()).toBe(403)
 
   const on = await page.request.put(`/api/projects/${PROJECT_SLUG}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
+  await openProjectTasks(page, projectId)
+  await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(page.getByTestId(`task-project-shortcut-${projectId}`)).toBeVisible()
   await expect(page.getByTestId('app-sidebar').getByRole('link', { name: 'Tasks', exact: true })).toBeVisible()
 })
 
 test('pressing N opens quick-create and the new task lands on the board', async ({ page }) => {
   await login(page)
   const key = await taskKey(page)
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
 
   await page.locator('body').press('n')
@@ -131,7 +135,7 @@ test('pressing N opens quick-create and the new task lands on the board', async 
   await page.getByTestId('task-create-submit').click()
   await expect(dialog).toBeHidden()
 
-  const card = page.getByTestId('tasks-column-backlog').getByTestId(`task-card-${key}-1`)
+  const card = page.getByTestId('task-cross-column-backlog').getByTestId(`task-card-${key}-1`)
   await expect(card).toBeVisible({ timeout: PAGE_LOAD })
   await expect(card).toContainText('New onboarding')
 })
@@ -139,18 +143,18 @@ test('pressing N opens quick-create and the new task lands on the board', async 
 test('a card dragged to another column stays there after reload', async ({ page }) => {
   await login(page)
   const task = { key: `${await taskKey(page)}-1` }
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   const card = page.getByTestId(`task-card-${task.key}`)
-  await expect(page.getByTestId('tasks-column-backlog').getByTestId(`task-card-${task.key}`)).toBeVisible({
+  await expect(page.getByTestId('task-cross-column-backlog').getByTestId(`task-card-${task.key}`)).toBeVisible({
     timeout: PAGE_LOAD,
   })
 
   const moved = page.waitForResponse((r) => /\/move$/.test(r.url()) && r.request().method() === 'POST')
-  await dragCard(page, card, page.getByTestId('tasks-column-in_progress'))
+  await dragCard(page, card, page.getByTestId('task-cross-column-in_progress'))
   expect((await moved).ok()).toBeTruthy()
 
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-column-in_progress').getByTestId(`task-card-${task.key}`)).toBeVisible({
+  await expect(page.getByTestId('task-cross-column-in_progress').getByTestId(`task-card-${task.key}`)).toBeVisible({
     timeout: PAGE_LOAD,
   })
 
@@ -164,9 +168,9 @@ test('a card dragged to another column stays there after reload', async ({ page 
 test('a task opened from a filtered list is renamed and Back keeps the filters', async ({ page }) => {
   await login(page)
   const key = `${await taskKey(page)}-1`
-  await page.goto('/tasks?layout=list&priority=high', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId, { layout: 'list', extra: { priority: 'high' } })
   // Keyboard users open a task through its link.
-  await page.getByTestId(`tasks-list-link-${key}`).focus({ timeout: PAGE_LOAD })
+  await page.getByTestId(`task-row-link-${key}`).focus({ timeout: PAGE_LOAD })
   await page.keyboard.press('Enter')
 
   await expect(page).toHaveURL(new RegExp(`/tasks/${key}`))
@@ -181,13 +185,13 @@ test('a task opened from a filtered list is renamed and Back keeps the filters',
 
   await page.getByRole('link', { name: 'Back to tasks' }).click()
   await expect(page).toHaveURL(/\/tasks\?(?=.*layout=list)(?=.*priority=high)/)
-  await expect(page.getByTestId(`tasks-list-row-${key}`)).toContainText('Onboarding checklist', { timeout: PAGE_LOAD })
+  await expect(page.getByTestId(`task-row-${key}`)).toContainText('Onboarding checklist', { timeout: PAGE_LOAD })
 })
 
 test('a task reopened while its save is pending is read only after that save', async ({ page }) => {
   await login(page)
   const task = await createTask(page, { title: 'Before reopen' })
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 90_000 })
   await expect(page.getByTestId('task-title')).toHaveValue('Before reopen', { timeout: 30_000 })
 
@@ -207,7 +211,10 @@ test('a task reopened while its save is pending is read only after that save', a
 
   // Leave and reopen in the app while the save is held: the reopened page must not read the task yet.
   await page.getByRole('link', { name: 'Back to tasks' }).click()
-  const resolved = page.waitForResponse((r) => r.url().includes('/api/tasks/resolve/'))
+  // The link names the task's project: the page looks the key up there, then reads the task once saves settle.
+  const resolved = page.waitForResponse(
+    (r) => r.url().includes(`/${task.key}`) && r.url().includes('/api/tasks/') && r.request().method() === 'GET'
+  )
   await page.getByTestId(`task-card-link-${task.key}`).click({ timeout: 30_000 })
   await resolved
   await page.waitForTimeout(1000)
@@ -226,14 +233,15 @@ test('a task is deleted from its page after confirming', async ({ page }) => {
   await page.getByTestId('task-delete').click()
   await page.getByTestId('task-delete-confirm').click()
   await expect(page).toHaveURL(/\/tasks$/)
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
-  await expect(page.getByTestId(`task-card-${task.key}`)).toHaveCount(0)
+  await expect(page.getByTestId('tasks-page')).toBeVisible({ timeout: PAGE_LOAD })
+  const gone = await page.request.get(`/api/tasks/projects/${projectId}/${task.id}`, { maxRetries: 1 })
+  expect(gone.status()).toBe(404)
 })
 
 test('a description typed and left without blurring is still saved', async ({ page }) => {
   await login(page)
   const task = await createTask(page, { title: 'Unsaved edits' })
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await page.getByTestId(`task-card-${task.key}`).click({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-description')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('task-description').fill('Typed, then browser Back')
@@ -267,9 +275,11 @@ test('an unknown task key shows not found', async ({ page }) => {
 test('an admin changes the task key and the board uses it', async ({ page }) => {
   await login(page)
   const newKey = `T${String(RUN).slice(-6)}`
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await page.getByTestId('tasks-settings-link').click({ timeout: PAGE_LOAD })
-  await expect(page).toHaveURL(/\/tasks\/settings$/)
+  await openProjectTasks(page, projectId)
+  // The project's ⋯ menu on the one Tasks page.
+  await page.getByTestId('tasks-project-menu').click({ timeout: PAGE_LOAD })
+  await page.getByTestId('tasks-project-settings').click()
+  await expect(page).toHaveURL(/\/tasks\/settings\?project=/)
 
   const keyInput = page.getByTestId('tasks-settings-key')
   await expect(keyInput).toBeEditable({ timeout: PAGE_LOAD })
@@ -281,7 +291,7 @@ test('an admin changes the task key and the board uses it', async ({ page }) => 
   // Save is disabled while it saves too: wait for the stored key, not the button.
   await expect.poll(() => taskKey(page), { timeout: 15_000 }).toBe(newKey)
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(page.getByTestId(`task-card-${newKey}-1`)).toBeVisible({ timeout: PAGE_LOAD })
 })
 
@@ -291,7 +301,7 @@ test('notification settings offer a task assigned toggle', async ({ page }) => {
   await expect(page.getByTestId('pref-task-assigned')).toBeVisible({ timeout: PAGE_LOAD })
 })
 
-test('moves still pending when the project switches never show on the new board', async ({ page }) => {
+test('moves still pending when the project filter changes never show on the new board', async ({ page }) => {
   await login(page)
   // Project B, with Tasks on and one task of its own.
   const created = await page.request.post('/api/projects', { data: { name: OTHER_NAME, slug: OTHER_SLUG } })
@@ -312,18 +322,20 @@ test('moves still pending when the project switches never show on the new board'
     held.push(route)
   })
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   const firstCard = page.getByTestId(`task-card-${first.key}`)
   await expect(firstCard).toBeVisible({ timeout: PAGE_LOAD })
-  await dragCard(page, firstCard, page.getByTestId('tasks-column-in_progress'))
+  await dragCard(page, firstCard, page.getByTestId('task-cross-column-in_progress'))
   await expect.poll(() => held.length).toBe(1)
   // Let the first drop settle (Sortable animates it) before starting the next drag.
-  await expect(page.getByTestId('tasks-column-in_progress').getByTestId(`task-card-${first.key}`)).toBeVisible()
+  await expect(page.getByTestId('task-cross-column-in_progress').getByTestId(`task-card-${first.key}`)).toBeVisible()
   await page.waitForTimeout(300)
-  await dragCard(page, page.getByTestId(`task-card-${second.key}`), page.getByTestId('tasks-column-review'))
+  await dragCard(page, page.getByTestId(`task-card-${second.key}`), page.getByTestId('task-cross-column-review'))
   await expect.poll(() => held.length).toBe(2)
 
-  await switchProjectFromSidebar(page, { projectName: OTHER_NAME })
+  // Another project picked from the shortcuts (in the app, not a reload), then the board again.
+  await page.getByTestId(`task-project-shortcut-${otherId}`).click()
+  await page.getByTestId('tasks-layout-board').click()
   await expect(page.getByTestId(`task-card-${otherKey}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId(`task-card-${first.key}`)).toHaveCount(0)
   await expect(page.getByTestId(`task-card-${second.key}`)).toHaveCount(0)

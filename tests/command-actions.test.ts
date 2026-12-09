@@ -67,15 +67,17 @@ describe('command palette sections', () => {
     const off = getCommandSections(
       context({ modules: { tasksEnabled: false, changelogEnabled: false, feedbackEnabled: false } })
     )
-    // Personal tasks follow the sidebar: Tasks on in any project the user can open, or personal tasks exist.
-    expect(ids(off, 'create')).toEqual(['tasks.new-personal'])
-    expect(ids(off, 'goto')).not.toContain('goto:/tasks')
+    // New task follows the sidebar's Tasks: on in any project the user can open, or personal tasks exist.
+    expect(ids(off, 'create')).toEqual(['tasks.new', 'tasks.new-personal'])
+    expect(ids(off, 'goto')).toContain('goto:/tasks')
+    expect(ids(off, 'goto')).not.toContain('goto:/tasks/settings')
     expect(ids(off, 'goto')).not.toContain('goto:/feedback')
     const nothing = getCommandSections(
       context({ modules: { tasksEnabled: false }, visibility: { tasksAnywhere: false } })
     )
     expect(ids(nothing, 'create')).not.toContain('tasks.new-personal')
-    expect(ids(nothing, 'goto')).not.toContain('goto:/tasks/mine')
+    expect(ids(nothing, 'create')).not.toContain('tasks.new')
+    expect(ids(nothing, 'goto')).not.toContain('goto:/tasks')
   })
 
   it('hides project-only actions in All projects, as the sidebar does', () => {

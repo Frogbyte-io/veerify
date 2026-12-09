@@ -13,6 +13,8 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  chooseTaskChip,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -84,7 +86,7 @@ test.afterAll(async () => {
   })
 })
 
-test('N creates a personal task that shows on Personal tasks and My tasks', async ({ page }) => {
+test('N creates a personal task that shows under Personal and on My tasks', async ({ page }) => {
   // Often the first test on a cold dev server: it compiles the Personal, board and My tasks pages on first visit.
   test.slow()
   await loginViaProgrammaticPage(page, owner)
@@ -93,14 +95,15 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
   await login(page)
   myId = ((await (await page.request.get('/api/auth/session', { maxRetries: 1 })).json()).data.user.id as string) || ''
 
+  // The old Personal page is All tasks filtered to Personal now, as a board.
   await page.goto('/tasks/personal', { waitUntil: 'domcontentloaded' })
-  // The first page of a fresh dev server can wait for Vite's dependency optimisation.
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
-  await expect(page.getByTestId('tasks-filter-assignee')).toHaveCount(0)
-  // Tasks is on in a project the user can open, so You lists both entries.
+  await expect(page).toHaveURL(/\/tasks\?(?=.*view=all)(?=.*project=personal)(?=.*layout=board)/, {
+    timeout: PAGE_LOAD,
+  })
+  await expect(page.getByTestId('tasks-header')).toBeVisible({ timeout: PAGE_LOAD })
+  // Tasks is on in a project the user can open, so You lists Tasks.
   const sidebar = page.getByTestId('app-sidebar')
-  await expect(sidebar.getByRole('link', { name: 'My tasks', exact: true })).toBeVisible()
-  await expect(sidebar.getByRole('link', { name: 'Personal tasks', exact: true })).toBeVisible()
+  await expect(sidebar.getByRole('link', { name: 'Tasks', exact: true })).toBeVisible()
   await expect(page.getByTestId('tasks-new')).toBeEnabled()
 
   await page.locator('body').press('n')
@@ -113,10 +116,11 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
 
   const created = await findPersonalTask(page.request, `Fix the server ${RUN}`)
   expect(created?.key).toMatch(/^ME-\d+$/)
+  // The old Personal page was a board, and the link keeps that.
   await expect(page.getByTestId(`task-card-${created!.key}`)).toBeVisible({ timeout: PAGE_LOAD })
 
   // From a project board, N offers Personal in the Project field; the task does not land on the project board.
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectA)
   await expect(page.getByTestId('tasks-new')).toBeEnabled({ timeout: PAGE_LOAD })
   await page.locator('body').press('n')
   await expect(dialog).toBeVisible()
@@ -127,9 +131,9 @@ test('N creates a personal task that shows on Personal tasks and My tasks', asyn
   await expect(dialog).toBeHidden()
   const second = await findPersonalTask(page.request, `Check the invoice ${RUN}`)
   expect(second?.key).toMatch(/^ME-\d+$/)
-  await expect(page.getByTestId('tasks-board')).not.toContainText(`Check the invoice ${RUN}`)
+  await expect(page.getByTestId('task-cross-board')).not.toContainText(`Check the invoice ${RUN}`)
 
-  await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   const personalGroup = page.getByTestId('task-group-personal')
   await expect(personalGroup).toBeVisible({ timeout: PAGE_LOAD })
   await expect(personalGroup.getByTestId(`task-row-${created!.key}`)).toContainText(`Fix the server ${RUN}`)
@@ -175,31 +179,31 @@ test('My tasks starts on assigned to me and filters by assignee, project and sta
   const unassigned = await createTask(page.request, projectA, { title: `Unassigned ${RUN}`, status: 'todo' })
   const personal = await createTask(page.request, 'personal', { title: `Mine only ${RUN}` })
 
-  await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${assigned.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId(`task-row-${personal.key}`)).toBeVisible()
   await expect(page.getByTestId(`task-row-${unassigned.key}`)).toHaveCount(0)
-  await expect(page.getByTestId(`task-group-${projectA}`)).toBeVisible()
+  await expect(page.getByTestId('task-group-assigned')).toBeVisible()
 
-  await page.getByTestId('my-tasks-filter-assignee').selectOption('none')
+  await chooseTaskChip(page, 'assignee', 'Unassigned')
   await expect(page).toHaveURL(/assignee=none/)
   await expect(page.getByTestId(`task-row-${unassigned.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId(`task-row-${personal.key}`)).toHaveCount(0)
   await expect(page.getByTestId(`task-row-${assigned.key}`)).toHaveCount(0)
 
-  await page.getByTestId('my-tasks-filter-assignee').selectOption('anyone')
-  await page.getByTestId('my-tasks-filter-project').selectOption('personal')
+  await chooseTaskChip(page, 'assignee', 'Anyone')
+  await chooseTaskChip(page, 'project', /^Personal/)
   await expect(page.getByTestId(`task-row-${personal.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId(`task-row-${unassigned.key}`)).toHaveCount(0)
 
-  await page.getByTestId('my-tasks-filter-project').selectOption(projectA)
-  await page.getByTestId('my-tasks-filter-status').selectOption('todo')
+  await chooseTaskChip(page, 'project', `E2E Personal A ${RUN}`)
+  await chooseTaskChip(page, 'status', 'Todo')
   await expect(page.getByTestId(`task-row-${unassigned.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId(`task-row-${assigned.key}`)).toHaveCount(0)
 
-  await page.getByTestId('my-tasks-group').selectOption('status')
+  await chooseTaskChip(page, 'group', 'Status')
   await expect(page.getByTestId('task-group-todo')).toBeVisible()
-  await expect(page.getByTestId(`task-group-${projectA}`)).toHaveCount(0)
+  await expect(page.getByTestId('task-group-assigned')).toHaveCount(0)
 
   // A row opens the task in its own project.
   await page.getByTestId(`task-row-link-${unassigned.key}`).click()
@@ -207,36 +211,23 @@ test('My tasks starts on assigned to me and filters by assignee, project and sta
   await expect(page.getByTestId('task-title')).toHaveValue(`Unassigned ${RUN}`, { timeout: PAGE_LOAD })
 })
 
-test('All projects shows every project tasks grouped by project, without personal tasks', async ({ page }) => {
+test('All tasks shows the tasks of every project grouped by project, and my personal tasks', async ({ page }) => {
   await login(page)
   const inA = await createTask(page.request, projectA, { title: `In A ${RUN}` })
   const inB = await createTask(page.request, projectB, { title: `In B ${RUN}` })
-  const all = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
-  expect(all.ok(), await all.text()).toBeTruthy()
-  try {
-    await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: PAGE_LOAD })
-    await expect(page.getByTestId(`task-group-${projectA}`).getByTestId(`task-row-${inA.key}`)).toBeVisible({
-      timeout: PAGE_LOAD,
-    })
-    await expect(page.getByTestId(`task-group-${projectB}`).getByTestId(`task-row-${inB.key}`)).toBeVisible()
-    await expect(page.getByTestId('task-group-personal')).toHaveCount(0)
-    await expect(page.getByTestId('tasks-all-projects')).not.toContainText(`Fix the server ${RUN}`)
-    // A combined list, not a board.
-    await expect(page.getByTestId('tasks-view-board')).toHaveCount(0)
+  await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId(`task-group-${projectA}`).getByTestId(`task-row-${inA.key}`)).toBeVisible({
+    timeout: PAGE_LOAD,
+  })
+  await expect(page.getByTestId(`task-group-${projectB}`).getByTestId(`task-row-${inB.key}`)).toBeVisible()
+  await expect(page.getByTestId('task-group-personal')).toContainText(`Fix the server ${RUN}`)
 
-    // Opening a task keeps the session in All projects, so Back returns to the combined list.
-    await page.getByTestId(`task-row-link-${inB.key}`).click()
-    await expect(page.getByTestId('task-title')).toHaveValue(`In B ${RUN}`, { timeout: PAGE_LOAD })
-    await page.getByRole('link', { name: 'Back to tasks' }).click()
-    await expect(page).toHaveURL(/\/tasks$/)
-    await expect(page.getByTestId(`task-group-${projectA}`)).toBeVisible({ timeout: PAGE_LOAD })
-    await expect(page.getByTestId(`task-group-${projectB}`)).toBeVisible()
-    const active = await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()
-    expect(active.data.scope).toBe('all')
-  } finally {
-    await page.request.post('/api/projects/active', { data: { projectId: projectA } })
-  }
+  // Back from a task returns to the same view.
+  await page.getByTestId(`task-row-link-${inB.key}`).click()
+  await expect(page.getByTestId('task-title')).toHaveValue(`In B ${RUN}`, { timeout: PAGE_LOAD })
+  await page.getByRole('link', { name: 'Back to tasks' }).click()
+  await expect(page).toHaveURL(/\/tasks\?view=all$/)
+  await expect(page.getByTestId(`task-group-${projectA}`)).toBeVisible({ timeout: PAGE_LOAD })
 })
 
 test('a personal task moves into a project (old key redirects) and back', async ({ page }) => {
@@ -327,13 +318,13 @@ test('a link naming the old project follows a task that moved to the same key in
   await page.goto(`/tasks/${task.key}?project=${projectA}`, { waitUntil: 'domcontentloaded' })
   await expect(page).toHaveURL(new RegExp(`/tasks/${task.key}\\?project=${projectInB}$`), { timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-title')).toHaveValue(`Travels ${RUN}`, { timeout: PAGE_LOAD })
+  // Tasks pages show a task where it is without switching the active project (Stage 11).
   const active = await (await page.request.get('/api/projects/active', { maxRetries: 1 })).json()
-  expect(active.data.organization.id).toBe(otherOrgId)
-  expect(active.data.project.id).toBe(projectInB)
+  expect(active.data.project.id).toBe(projectA)
   await login(page)
 })
 
-test('on a phone, My tasks and Personal tasks follow the Tasks tool switch', async ({ browser }) => {
+test('on a phone, Tasks follows the Tasks tool switch', async ({ browser }) => {
   // A new user whose only workspace and project are their own, so nothing else has Tasks on.
   const context = await browser.newContext({ baseURL: getPlaywrightBaseURL(), viewport: { width: 390, height: 844 } })
   const page = await context.newPage()
@@ -352,8 +343,7 @@ test('on a phone, My tasks and Personal tasks follow the Tasks tool switch', asy
     await page.request.post('/api/projects/active', { data: { projectId: phoneProject } })
 
     const more = page.getByTestId('mobile-more-sheet')
-    const myTasks = more.getByTestId('mobile-more-link-/tasks/mine')
-    const personal = more.getByTestId('mobile-more-link-/tasks/personal')
+    const myTasks = more.getByTestId('mobile-more-link-/tasks')
     const tasksSwitch = page.getByRole('switch', { name: 'Tasks', exact: true })
     const openMore = async () => {
       await page.keyboard.press('Escape')
@@ -365,14 +355,12 @@ test('on a phone, My tasks and Personal tasks follow the Tasks tool switch', asy
     await expect(tasksSwitch).toBeVisible({ timeout: PAGE_LOAD })
     await openMore()
     await expect(myTasks).toHaveCount(0)
-    await expect(personal).toHaveCount(0)
 
     await page.keyboard.press('Escape')
     await tasksSwitch.click()
     await expect(tasksSwitch).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
     await openMore()
     await expect(myTasks).toBeVisible({ timeout: 15_000 })
-    await expect(personal).toBeVisible()
 
     await page.keyboard.press('Escape')
     await tasksSwitch.click()
@@ -380,14 +368,12 @@ test('on a phone, My tasks and Personal tasks follow the Tasks tool switch', asy
     await expect(tasksSwitch).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 })
     await openMore()
     await expect(myTasks).toHaveCount(0, { timeout: 15_000 })
-    await expect(personal).toHaveCount(0)
 
     await page.keyboard.press('Escape')
     await tasksSwitch.click()
     await expect(tasksSwitch).toHaveAttribute('aria-checked', 'true', { timeout: 15_000 })
     await openMore()
     await expect(myTasks).toBeVisible({ timeout: 15_000 })
-    await expect(personal).toBeVisible()
   } finally {
     await context.close()
   }

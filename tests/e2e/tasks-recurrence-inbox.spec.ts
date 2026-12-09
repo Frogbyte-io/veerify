@@ -14,6 +14,7 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -163,7 +164,7 @@ test('a weekly task gets its next occurrence when it is done', async ({ page }) 
   const next = (await tasks(page.request)).find((item) => item.previousTaskId === task.id)
   expect(next).toMatchObject({ title: `Weekly report ${RUN}`, status: 'todo', dueDate: '2026-12-14' })
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   const card = page.getByTestId(`task-card-${next!.key}`)
   await expect(card).toBeVisible({ timeout: PAGE_LOAD })
   await expect(card.getByTestId('task-card-repeat')).toBeVisible()
@@ -177,7 +178,7 @@ test('a weekly task gets its next occurrence when it is done', async ({ page }) 
 
 test('quick-create can make a repeating task', async ({ page }) => {
   await login(page)
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await page.getByTestId('tasks-new').click({ timeout: PAGE_LOAD })
   await page.getByTestId('task-create-title').fill(`Daily standup ${RUN}`)
   await page.getByTestId('task-create-repeat').selectOption('daily')

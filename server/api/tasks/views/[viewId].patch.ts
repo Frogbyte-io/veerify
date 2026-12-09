@@ -7,7 +7,7 @@
  *     description: >
  *       Saves changes to a view, renames it or changes who sees it. Only its creator, or a workspace owner or admin
  *       for a shared view (403 for anyone else who can see it; 404 for those who cannot). `config` replaces the
- *       stored one and is canonicalised for the view's scope. Requires authentication: a session cookie or a
+ *       stored one and is canonicalised; a project filter must name a project of the workspace the person saving can open. Requires authentication: a session cookie or a
  *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTaskView
  *     security:
@@ -30,12 +30,13 @@
  *               config:
  *                 type: object
  *                 properties:
- *                   layout: { type: string, description: "project: board or list; all and mine: list" }
- *                   grouping: { type: string, description: "mine: project or status" }
+ *                   layout: { type: string, enum: [list, board, people, timeline] }
+ *                   grouping: { type: string, enum: [none, mine, project, status, due, label, assignee] }
+ *                   sort: { type: string, enum: [updated, created, due, priority, key] }
  *                   filters:
  *                     type: object
- *                     additionalProperties: { type: string, maxLength: 200 }
- *                     description: "project: assignee, type, priority, epic; all: assignee, type, priority; mine: assignee (me, anyone, none), project, status, type"
+ *                     additionalProperties: { type: string, maxLength: 2000 }
+ *                     description: "project ('', personal, none or a project id), assignee (mine, '', none or a user id), status (open, '', done or one status), labels, type, priority, due, epic"
  *                   properties:
  *                     type: array
  *                     items: { type: string, enum: [key, type, status, priority, updatedAt, epic, assignees] }

@@ -1,7 +1,8 @@
 <template>
-  <Card
-    class="group cursor-grab select-none [-webkit-touch-callout:none] [&.task-card-chosen]:shadow-lg transition-all hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
-    :class="{ 'border-primary bg-primary/5': selected }"
+  <!-- A compact card (Stage 11): status circle, title, one meta line; actions on hover (phones: long press). -->
+  <div
+    class="group cursor-grab select-none rounded-lg border bg-background p-2.5 text-sm [-webkit-touch-callout:none] [&.task-card-chosen]:shadow-lg transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+    :class="{ 'border-primary bg-primary-soft': selected }"
     tabindex="0"
     :data-testid="`task-card-${task.key}`"
     :data-task-id="task.id"
@@ -14,82 +15,80 @@
     @click="selectMode ? $emit('select', task) : $emit('open', task)"
     @keydown.enter.self="$emit('open', task)"
   >
-    <CardContent class="space-y-3 p-4">
-      <div class="flex items-center justify-between gap-2">
-        <span class="inline-flex min-w-0 items-center gap-2">
-          <Checkbox
-            v-if="selectMode"
-            :model-value="selected"
-            :aria-label="`Select ${task.key}`"
-            :data-testid="`task-select-${task.key}`"
-            @update:model-value="$emit('select', task)"
-            @click.stop
-            @pointerdown.stop
-            @mousedown.stop
-            @touchstart.stop
-          />
-          <TaskDoneCheck v-if="quickDone" :task="task" @toggle="$emit('toggle-done', task)" />
-          <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
+    <div class="flex items-start gap-2">
+      <Checkbox
+        v-if="selectMode"
+        class="mt-0.5"
+        :model-value="selected"
+        :aria-label="`Select ${task.key}`"
+        :data-testid="`task-select-${task.key}`"
+        @update:model-value="$emit('select', task)"
+        @click.stop
+        @pointerdown.stop
+        @mousedown.stop
+        @touchstart.stop
+      />
+      <span v-if="quickDone" class="mt-px flex shrink-0">
+        <TaskDoneCheck :task="task" @toggle="$emit('toggle-done', task)" />
+      </span>
+      <div class="min-w-0 flex-1 space-y-1.5">
+        <h4 class="line-clamp-3 text-[13.5px] font-semibold leading-snug">
+          <!-- A real link for keyboard users; not draggable itself, so dragging the card still works. -->
+          <NuxtLink
+            :to="to"
+            draggable="false"
+            class="hover:underline focus-visible:underline focus-visible:outline-none"
+            :class="{ 'text-muted-foreground line-through decoration-border': task.status === 'done' }"
+            :data-testid="`task-card-link-${task.key}`"
+            @click.stop="selectMode && $emit('select', task)"
+            >{{ task.title }}</NuxtLink
+          >
+        </h4>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span class="font-mono">{{ task.key }}</span>
           <slot name="chip" />
-        </span>
-        <span class="inline-flex items-center gap-2">
+          <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
+          <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" labels />
           <Icon
             v-if="task.recurrence"
             name="lucide:repeat"
-            class="h-3.5 w-3.5 text-muted-foreground"
+            class="h-3.5 w-3.5"
             :title="repeatLabel"
             data-testid="task-card-repeat"
           />
-          <TaskMeta :type="task.type" :priority="task.priority" />
-          <Button
-            variant="ghost"
-            size="icon"
-            class="-my-1 -mr-2 h-7 w-7 text-muted-foreground"
-            :aria-label="`Actions for ${task.key}`"
-            :data-testid="`task-actions-${task.key}`"
-            @click.stop.prevent="$emit('actions', task)"
-            @pointerdown.stop
-            @mousedown.stop
+          <span v-if="task.epic" class="max-w-[9rem] truncate" :title="task.epic.key" data-testid="task-card-epic">{{
+            task.epic.title
+          }}</span>
+        </div>
+        <div v-if="task.labels?.length" class="flex flex-wrap items-center gap-1" data-testid="task-card-labels">
+          <TaskLabelChip v-for="label in shownLabels" :key="label.id" :label="label" />
+          <span
+            v-if="hiddenLabels.length"
+            class="text-xs text-muted-foreground"
+            :title="hiddenLabels.map((label) => label.name).join(', ')"
+            data-testid="task-card-labels-more"
+            >+{{ hiddenLabels.length }}</span
           >
-            <Icon name="lucide:ellipsis" class="h-4 w-4" />
-          </Button>
-        </span>
+        </div>
+        <TaskGithubBadges v-if="task.github" :github="task.github" />
       </div>
-      <h4 class="line-clamp-3 text-sm font-medium leading-tight">
-        <!-- A real link for keyboard users; not draggable itself, so dragging the card still works. -->
-        <NuxtLink
-          :to="to"
-          draggable="false"
-          class="hover:underline focus-visible:underline focus-visible:outline-none"
-          :data-testid="`task-card-link-${task.key}`"
-          @click.stop="selectMode && $emit('select', task)"
-          >{{ task.title }}</NuxtLink
+      <div class="flex shrink-0 flex-col items-end gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          class="-mr-1 -mt-1 h-6 w-6 text-muted-foreground sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+          :aria-label="`Actions for ${task.key}`"
+          :data-testid="`task-actions-${task.key}`"
+          @click.stop.prevent="$emit('actions', task)"
+          @pointerdown.stop
+          @mousedown.stop
         >
-      </h4>
-      <div v-if="task.labels?.length" class="flex flex-wrap items-center gap-1" data-testid="task-card-labels">
-        <TaskLabelChip v-for="label in shownLabels" :key="label.id" :label="label" />
-        <span
-          v-if="hiddenLabels.length"
-          class="text-xs text-muted-foreground"
-          :title="hiddenLabels.map((label) => label.name).join(', ')"
-          data-testid="task-card-labels-more"
-          >+{{ hiddenLabels.length }}</span
-        >
+          <Icon name="lucide:ellipsis" class="h-4 w-4" />
+        </Button>
+        <TaskAssignees v-if="task.assignees.length" :assignees="task.assignees" />
       </div>
-      <TaskGithubBadges v-if="task.github" :github="task.github" />
-      <div v-if="task.epic || task.assignees.length || task.dueDate" class="flex items-center justify-between gap-2">
-        <TaskDueDate v-if="task.dueDate" :date="task.dueDate" :status="task.status" prefix class="shrink-0" />
-        <span
-          v-if="task.epic"
-          class="truncate rounded-full border px-2 py-0.5 text-xs text-muted-foreground"
-          :title="task.epic.key"
-          data-testid="task-card-epic"
-          >{{ task.epic.title }}</span
-        >
-        <TaskAssignees v-if="task.assignees.length" class="ml-auto" :assignees="task.assignees" />
-      </div>
-    </CardContent>
-  </Card>
+    </div>
+  </div>
 </template>
 
 <script>
@@ -178,9 +177,12 @@ export default {
       target.addEventListener('touchend', end)
       target.addEventListener('touchcancel', end)
     },
-    onTouchEnd() {
+    onTouchEnd(event) {
       this.cancelPress()
-      if (this.swallowClick) setTimeout(() => (this.swallowClick = false), 400)
+      if (!this.swallowClick) return
+      // The sheet opened under the finger: the click the browser makes from this touch would land on it.
+      if (event?.cancelable) event.preventDefault()
+      setTimeout(() => (this.swallowClick = false), 400)
     },
     onOtherTouch(event) {
       if (event.touches.length > 1) this.cancelPress()

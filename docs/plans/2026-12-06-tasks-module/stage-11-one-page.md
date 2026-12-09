@@ -253,6 +253,21 @@ hasMore }`:
   feedback, reminders and repeat. **Mark done** (or "Reopen") sits in the sticky header. The page keeps its two-column
   layout and gains the same Mark done button.
 
+### Built (11B), changes from the plan above
+
+- **Tasks in the sidebar** is one item under **You** (not the workspace section): it is a daily page, next to
+  Notifications; the command palette keeps "New task" and "Tasks settings" (the active project's).
+- **Look, per the user's review of the prototype (2026-12-09):** rows are the prototype's two-line rows on every width
+  (GitHub-style status circle that is also the Done checkbox: dashed Backlog, ring Todo, half In progress, three
+  quarters Review, filled check Done; `--task-*` tokens), one flat list with small group headers and a task count,
+  chips read "Veerify", "Label: github", "Sort: Updated", the view title shows a dot when filters changed, a
+  segmented layout switch, desktop Done / Assign on hover, a floating New task button on phones, compact board cards.
+- **GitHub link:** desktop rows and every card show `repo#123`; on phones the row stays two lines and the issue is
+  reached from the task's own ⋯ menu (11C detail).
+- **Task pages never switch the active project** (`/api/tasks/projects/{id}/info`): the one page is workspace-wide and
+  No project can never be active. Tasks settings and Epics take `?project=`.
+- `/tasks/mine` and `/tasks/personal` redirect on the server too (they would otherwise match `/tasks/[key]`).
+
 ### GitHub on the page and in the detail (user decision 10)
 
 - Nothing new on the server: the task DTO already carries `github` (`repoFullName`, `number`, `url`, `syncState`,
@@ -550,24 +565,24 @@ tests `tests/e2e/tasks-new-task.spec.ts`.
 - [ ] Gates for the stack: typecheck, lint (0 errors), format, `openapi:check`, `harness:docs`, drizzle no drift, unit,
       integration, and `tests/e2e/tasks*.spec.ts` on a production build, phone and desktop projects.
 
-## Open questions (recommendations)
+## Open questions (recommendations; 1–7 decided by the user on 2026-12-09)
 
 1. **What does "only admins change the workspace default" cover?** **Decided (user, 2026-12-09): yes, as recommended.** Admins edit the workspace-wide config of
    the two built-in views (what My tasks and All tasks show for people who have not adjusted them). Which view opens
    first stays My tasks for everyone in Stage 11; a per-workspace "opens first" choice can come later.
 2. **Label filter across projects by name?** **Decided (user, 2026-12-09): yes.** The alternative, ids only, makes a label filter
    useless outside one project.
-3. **Old "All projects" views now include my personal tasks** (All tasks = everything I can open). Recommended: accept
+3. **Old "All projects" views now include my personal tasks** (All tasks = everything I can open). **Decided (user, 2026-12-09): yes, as recommended.** Recommended: accept
    it; the alternative is a sixth project filter value "Any project, not personal" just for migrated views. A user who
    wants the old result sets the assignee or project filter.
-4. **No project's key:** recommended `TEAM` (else derived from the workspace name), editable by workspace admins.
-5. **Does AI need a consent switch?** Recommended: no new switch. AI runs only on the user's own action (Write title, or
+4. **No project's key:** recommended `TEAM` (else derived from the workspace name), editable by workspace admins. **Decided (user, 2026-12-09): yes, as recommended.**
+5. **Does AI need a consent switch?** **Decided (user, 2026-12-09): no new switch, as recommended.** Recommended: no new switch. AI runs only on the user's own action (Write title, or
    Create with the title left empty), on the workspace's own key and budget, and the hint says AI wrote it. Workspace
    admins who want no AI calls remove the key (as for Marketing). If the user wants an explicit switch, add a
    workspace-level "AI task titles" toggle in Workspace settings → AI keys.
-6. **My tasks across workspaces.** Today's My tasks spans every workspace; the one page shows the current workspace plus
-   Personal (agreed). Recommended: keep `/api/tasks/mine` for API clients; nothing in the UI spans workspaces any more.
-7. **Moving a personal task to Unassigned on the People board** (team work, nobody yet): recommended the same project
+6. **My tasks across workspaces.** **Decided (user, 2026-12-09): yes, as recommended.** Today's My tasks spans every workspace; the one page shows the current workspace plus
+   Personal (agreed). Recommended: keep `/api/tasks/mine` for API clients; nothing in the UI spans workspaces any more. Exception (user, 2026-12-09): a personal task's Move dialog keeps listing the projects of every workspace.
+7. **Moving a personal task to Unassigned on the People board** (team work, nobody yet): **Decided (user, 2026-12-09): yes, as recommended.** recommended the same project
    step as moving it to a person, then it lands unassigned.
 8. **11B/11C split:** the brief suggested 11A server / 11B UI / 11C AI titles; the UI is estimated at ~4500 lines, so it
    is 11B (page, views, layouts, redirects) + 11C (People board, detail), and AI titles become 11D.

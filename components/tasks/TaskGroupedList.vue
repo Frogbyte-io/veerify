@@ -1,37 +1,34 @@
 <template>
-  <!-- Phones: full-bleed groups without card borders, as many rows on screen as fit. -->
-  <div class="space-y-4 max-sm:-mx-4 max-sm:space-y-0" data-testid="task-groups">
-    <Card
-      v-for="group in groups"
-      :key="group.id"
-      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:py-0 max-sm:shadow-none"
-      :data-testid="`task-group-${group.id}`"
-    >
-      <CardContent class="p-0">
-        <div class="flex items-center justify-between border-b px-4 py-2 max-sm:bg-muted/40 max-sm:py-1">
-          <h3 class="text-sm font-semibold max-sm:text-xs max-sm:text-muted-foreground">{{ group.label }}</h3>
-          <Badge variant="secondary" class="font-mono">{{ group.tasks.length }}</Badge>
-        </div>
-        <ul class="text-sm">
-          <TaskRow
-            v-for="task in group.tasks"
-            :key="task.id"
-            :task="task"
-            :to="link(task)"
-            :quick-done="quickDone"
-            :select-mode="selectMode"
-            :selected="selectedIds.includes(task.id)"
-            :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
-            :show-labels="showLabels"
-            @toggle-done="$emit('toggle-done', $event)"
-            @done="$emit('done', $event)"
-            @select="$emit('select', $event)"
-            @actions="$emit('actions', $event)"
-            @delete="$emit('delete', $event)"
-          />
-        </ul>
-      </CardContent>
-    </Card>
+  <!-- One flat list (Stage 11): groups are small titled sections, rows are divided by hairlines; full-bleed on phones. -->
+  <div class="border-t max-sm:-mx-4" data-testid="task-groups">
+    <section v-for="group in groups" :key="group.id" :data-testid="`task-group-${group.id}`">
+      <h3
+        v-if="group.label"
+        class="flex items-center gap-1.5 px-4 pb-1 pt-4 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+      >
+        <Icon v-if="group.id === 'personal'" name="lucide:lock" class="h-3 w-3" />
+        <span>{{ group.label }}</span>
+        <span>· {{ group.tasks.length }}</span>
+      </h3>
+      <ul class="text-sm">
+        <TaskRow
+          v-for="task in group.tasks"
+          :key="task.id"
+          :task="task"
+          :to="link(task)"
+          :quick-done="quickDone"
+          :select-mode="selectMode"
+          :selected="selectedIds.includes(task.id)"
+          :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
+          :show-labels="showLabels"
+          @toggle-done="$emit('toggle-done', $event)"
+          @done="$emit('done', $event)"
+          @select="$emit('select', $event)"
+          @actions="$emit('actions', $event)"
+          @assign="$emit('assign', $event)"
+        />
+      </ul>
+    </section>
   </div>
 </template>
 
@@ -57,7 +54,7 @@ export default {
     // Each row's label chips (the project list grouped by label).
     showLabels: { type: Boolean, default: false },
   },
-  emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
+  emits: ['assign', 'toggle-done', 'done', 'select', 'actions'],
   methods: {
     link(task) {
       return taskHref(task, this.$route.fullPath)

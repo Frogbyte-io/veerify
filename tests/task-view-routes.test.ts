@@ -27,7 +27,6 @@ vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string
   Object.assign(new Error(input.statusMessage), input)
 )
 
-// `requireTaskViewTarget` runs for real; only what it calls is mocked.
 vi.mock('~/server/utils/auth-middleware', () => ({ requireAuth: mocks.requireAuth }))
 vi.mock('~/server/utils/project-access', () => ({ requireProjectRole: mocks.requireProjectRole }))
 vi.mock('~/server/utils/project-context', () => ({ requireAuthWithOrganization: mocks.requireAuthWithOrganization }))
@@ -72,49 +71,24 @@ beforeEach(() => {
 })
 
 describe('task view routes', () => {
-  it('lists a project tab set after checking project access', async () => {
-    state.query = { scope: 'project', projectId: 'p1' }
+  it('lists the active workspace views', async () => {
     mocks.listTaskViews.mockResolvedValue([view])
     const result = await (await route('index.get'))(event)
-    expect(mocks.requireProjectRole).toHaveBeenCalledWith('p1', 'u1', { allowWorkspace: true })
-    expect(mocks.listTaskViews).toHaveBeenCalledWith('u1', { project })
+    expect(mocks.requireAuthWithOrganization).toHaveBeenCalled()
+    expect(mocks.listTaskViews).toHaveBeenCalledWith('u1', 'o1')
     expect(result).toMatchObject({ data: [view] })
   })
 
-  it('refuses a project with Tasks off before reading views', async () => {
-    state.query = { scope: 'project', projectId: 'p1' }
-    mocks.requireProjectRole.mockResolvedValue({ project: { ...project, settings: { tasksEnabled: false } } })
-    expect((await rejection((await route('index.get'))(event))).statusCode).toBe(403)
-    expect(mocks.listTaskViews).not.toHaveBeenCalled()
-  })
-
-  it('passes on a project the caller cannot open', async () => {
-    state.body = { scope: 'project', projectId: 'p9', name: 'x', visibility: 'private', config: {} }
-    mocks.requireProjectRole.mockRejectedValue(Object.assign(new Error('Forbidden'), { statusCode: 403 }))
-    expect((await rejection((await route('index.post'))(event))).statusCode).toBe(403)
-    expect(mocks.createTaskView).not.toHaveBeenCalled()
-  })
-
-  it('lists My tasks views of the active workspace', async () => {
-    state.query = { scope: 'mine' }
-    mocks.listTaskViews.mockResolvedValue([])
-    await (
-      await route('index.get')
-    )(event)
-    expect(mocks.requireProjectRole).not.toHaveBeenCalled()
-    expect(mocks.listTaskViews).toHaveBeenCalledWith('u1', { organizationId: 'o1', scope: 'mine' })
-  })
-
-  it('creates a view with 201', async () => {
-    state.body = { scope: 'all', name: 'Urgent', visibility: 'workspace', config: { filters: { priority: 'urgent' } } }
+  it('creates a view in the active workspace with 201', async () => {
+    state.body = { name: 'Urgent', visibility: 'workspace', config: { filters: { priority: 'urgent' } } }
     mocks.createTaskView.mockResolvedValue(view)
     const result = await (await route('index.post'))(event)
     expect(state.status).toBe(201)
-    expect(mocks.createTaskView).toHaveBeenCalledWith(
-      'u1',
-      { organizationId: 'o1', scope: 'all' },
-      { name: 'Urgent', visibility: 'workspace', config: { filters: { priority: 'urgent' } } }
-    )
+    expect(mocks.createTaskView).toHaveBeenCalledWith('u1', 'o1', {
+      name: 'Urgent',
+      visibility: 'workspace',
+      config: { filters: { priority: 'urgent' } },
+    })
     expect(result).toMatchObject({ data: view })
   })
 

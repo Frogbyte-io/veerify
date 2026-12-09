@@ -3,8 +3,13 @@ import { z } from 'zod'
 import { DUE_FILTERS } from '~/lib/task-due'
 import { LABEL_NAME_MAX, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { parseRecurrence, RECURRENCE_FREQS, RECURRENCE_INTERVAL_MAX } from '~/lib/task-recurrence'
-import { VIEW_LABELS_MAX, VIEW_SORTS } from '~/lib/task-view-config'
-import { TASK_VIEW_NAME_MAX, TASK_VIEW_PROPERTIES, TASK_VIEW_SCOPES, TASK_VIEW_VISIBILITIES } from '~/lib/task-views'
+import {
+  TASK_VIEW_NAME_MAX,
+  TASK_VIEW_VISIBILITIES,
+  VIEW_LABELS_MAX,
+  VIEW_PROPERTIES,
+  VIEW_SORTS,
+} from '~/lib/task-view-config'
 import {
   EPIC_STATUSES,
   TASK_LINK_KINDS,
@@ -475,20 +480,7 @@ export const createTaskReminderSchema = z.object({
 })
 
 /** A project view names its project; All projects and My tasks views belong to the active workspace. */
-const viewTarget = <T extends { scope: string; projectId?: string }>(value: T, ctx: z.RefinementCtx) => {
-  if (value.scope === 'project' && !value.projectId) {
-    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'A project view needs projectId' })
-  }
-  if (value.scope !== 'project' && value.projectId) {
-    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'Only project views take projectId' })
-  }
-}
-
-export const taskViewListQuerySchema = z
-  .object({ scope: z.enum(TASK_VIEW_SCOPES), projectId: z.string().min(1).optional() })
-  .superRefine(viewTarget)
-
-/** The stored shape is canonicalised per scope by `parseViewConfig`; this only bounds what is sent. */
+/** The stored shape is canonicalised by `parseViewConfig`; this only bounds what is sent. */
 const viewConfig = z.object({
   layout: z.string().max(20).optional(),
   grouping: z.string().max(20).optional(),
@@ -498,7 +490,7 @@ const viewConfig = z.object({
     .record(z.string().max(40), z.string().max(2000))
     .refine((filters) => Object.keys(filters).length <= 20, 'Too many filters')
     .optional(),
-  properties: z.array(z.enum(TASK_VIEW_PROPERTIES)).max(20).optional(),
+  properties: z.array(z.enum(VIEW_PROPERTIES)).max(20).optional(),
   timeline: z.object({ scale: z.string().max(20).optional(), lanes: z.string().max(20).optional() }).optional(),
 })
 
@@ -512,15 +504,15 @@ const viewFields = {
   config: viewConfig,
 }
 
-export const createTaskViewSchema = z
-  .object({
-    scope: z.enum(TASK_VIEW_SCOPES),
-    projectId: z.string().min(1).optional(),
-    name: viewFields.name,
-    visibility: viewFields.visibility.default('private'),
-    config: viewFields.config,
-  })
-  .superRefine(viewTarget)
+/** The workspace the page shows, sent with workspace-scoped view writes (default: the active one). */
+const pageWorkspace = z.string().trim().min(1).max(200).optional()
+
+export const createTaskViewSchema = z.object({
+  organizationId: pageWorkspace,
+  name: viewFields.name,
+  visibility: viewFields.visibility.default('private'),
+  config: viewFields.config,
+})
 
 export const updateTaskViewSchema = z
   .object(viewFields)
@@ -529,11 +521,15 @@ export const updateTaskViewSchema = z
 
 /** A built-in view (My tasks, All tasks) saved for oneself (`me`) or as the workspace default (`workspace`). */
 export const saveBuiltinViewSchema = z.object({
+  organizationId: pageWorkspace,
   config: viewConfig,
   target: z.enum(['me', 'workspace']).default('me'),
 })
 
-export const resetBuiltinViewQuerySchema = z.object({ target: z.enum(['me', 'workspace']).default('me') })
+export const resetBuiltinViewQuerySchema = z.object({
+  organizationId: pageWorkspace,
+  target: z.enum(['me', 'workspace']).default('me'),
+})
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>
@@ -550,6 +546,5 @@ export type ListEpicsQuery = z.infer<typeof listEpicsQuerySchema>
 export type CreateTaskCommentInput = z.infer<typeof createTaskCommentSchema>
 export type UpdateTaskCommentInput = z.infer<typeof updateTaskCommentSchema>
 export type AddTaskLinkInput = z.infer<typeof addTaskLinkSchema>
-export type TaskViewListQuery = z.infer<typeof taskViewListQuerySchema>
 export type CreateTaskViewInput = z.infer<typeof createTaskViewSchema>
 export type UpdateTaskViewInput = z.infer<typeof updateTaskViewSchema>

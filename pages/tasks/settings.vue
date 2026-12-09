@@ -21,7 +21,7 @@
 
     <SettingsTabs
       v-else
-      :tabs="tabs"
+      :tabs="shownTabs"
       default-tab="general"
       test-id-prefix="tasks-settings"
       :aliases="{ repos: 'github' }"
@@ -115,6 +115,7 @@ export default {
 
   data() {
     return {
+      bootstrapOnProjectQuery: true,
       settings: null,
       form: { key: '', doneRetentionDays: 14 },
       saving: false,
@@ -127,6 +128,10 @@ export default {
   },
 
   computed: {
+    /** No project (Stage 11) cannot be connected to GitHub: its tasks move to a project first. */
+    shownTabs() {
+      return this.project?.isWorkspace ? this.tabs.filter((tab) => tab.id !== 'github') : this.tabs
+    },
     keyValid() {
       return TASK_KEY_PATTERN.test(this.form.key)
     },
