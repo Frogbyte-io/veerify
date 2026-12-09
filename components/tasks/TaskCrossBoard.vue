@@ -5,11 +5,12 @@
         v-for="column in statuses"
         :key="column.value"
         :data-testid="`task-cross-column-${column.value}`"
-        class="flex w-[80vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl border bg-muted/30 sm:w-[300px]"
+        class="flex w-[85vw] max-w-[300px] shrink-0 snap-start flex-col rounded-xl bg-muted/50 sm:w-[280px]"
       >
-        <div class="flex items-center justify-between rounded-t-xl border-b bg-card/50 p-3">
+        <div class="flex items-center gap-2 px-3 pb-1 pt-3">
+          <TaskStatusIcon :status="column.value" :size="16" />
           <h3 class="text-sm font-semibold">{{ column.label }}</h3>
-          <Badge variant="secondary" class="font-mono">{{ columns[column.value]?.length ?? 0 }}</Badge>
+          <span class="text-sm tabular-nums text-muted-foreground">{{ columns[column.value]?.length ?? 0 }}</span>
         </div>
         <div class="relative flex-1">
           <VueDraggable
@@ -21,7 +22,7 @@
             :disabled="disabled || selectMode"
             ghost-class="opacity-40"
             :chosen-class="chosenClass"
-            class="min-h-[320px] space-y-3 p-3"
+            class="min-h-[320px] space-y-2 p-2"
             :data-status="column.value"
             @start="onDragStart"
             @end="onDragEnd"
@@ -40,11 +41,9 @@
               @actions="$emit('actions', $event)"
             >
               <template #chip>
-                <span
-                  class="max-w-[120px] truncate rounded-full border px-2 py-0.5 text-xs text-muted-foreground"
-                  :data-testid="`task-card-project-${task.key}`"
-                  >{{ projectLabel(task) }}</span
-                >
+                <span class="max-w-[8rem] truncate" :data-testid="`task-card-project-${task.key}`">{{
+                  projectLabel(task)
+                }}</span>
               </template>
             </TaskCard>
           </VueDraggable>

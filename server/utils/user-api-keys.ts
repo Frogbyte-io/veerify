@@ -7,7 +7,12 @@ import { organization, user } from '~/server/database/schema/auth'
 import { userApiKey } from '~/server/database/schema/credentials'
 import { project } from '~/server/database/schema/feedback'
 import type { AuthSession } from '~/server/utils/auth-middleware'
-import { getOrganizationRole, getProjectById, resolveProjectRole } from '~/server/utils/project-access'
+import {
+  getOrganizationRole,
+  getProjectById,
+  isWorkspaceProject,
+  resolveProjectRole,
+} from '~/server/utils/project-access'
 import { createLogger } from '~/server/utils/logger'
 import { requireRateLimit } from '~/server/utils/rate-limit'
 import { ErrorCode, createErrorResponse } from '~/server/utils/response'
@@ -149,7 +154,7 @@ export async function resolveUserApiKeyPrincipal(event: H3Event): Promise<AuthSe
       proj = bySlug ?? null
     }
     const role = proj ? await resolveProjectRole(proj, owner.id) : null
-    if (!proj || !role) throw forbidden('Project not found or not accessible')
+    if (!proj || !role || isWorkspaceProject(proj)) throw forbidden('Project not found or not accessible')
     if (headerOrganizationId && proj.organizationId !== headerOrganizationId) {
       throw forbidden('Project does not belong to the requested organization')
     }

@@ -1,6 +1,10 @@
 <template>
   <PageContainer width="narrow" data-testid="epic-page">
-    <PageHeader :title="epic ? epic.key : routeKey" back-to="/tasks/epics" back-label="Back to epics">
+    <PageHeader
+      :title="epic ? epic.key : routeKey"
+      :back-to="{ path: '/tasks/epics', query: projectQuery }"
+      back-label="Back to epics"
+    >
       <template #actions>
         <Button
           variant="outline"
@@ -23,7 +27,9 @@
     <Card v-else-if="notFound" data-testid="epic-not-found">
       <CardContent class="space-y-3 py-10 text-center">
         <p class="font-medium">Epic not found</p>
-        <Button as-child variant="outline"><NuxtLink to="/tasks/epics">Go to epics</NuxtLink></Button>
+        <Button as-child variant="outline"
+          ><NuxtLink :to="{ path: '/tasks/epics', query: projectQuery }">Go to epics</NuxtLink></Button
+        >
       </CardContent>
     </Card>
 
@@ -80,7 +86,7 @@
           <span class="font-mono text-xs text-muted-foreground">{{ task.key }}</span>
           <!-- Stretched over the row, so the whole row opens the task; the checkbox sits above it. -->
           <NuxtLink
-            :to="{ path: `/tasks/${task.key}`, query: { from: `/tasks?epic=${epic.id}` } }"
+            :to="{ path: `/tasks/${task.key}`, query: { ...projectQuery, from: epicTasksFrom } }"
             class="truncate after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
             :data-testid="`epic-task-${task.key}`"
             >{{ task.title }}</NuxtLink
@@ -132,6 +138,7 @@ export default {
   mixins: [tasksPageMixin, taskActionsMixin],
   data() {
     return {
+      bootstrapOnProjectQuery: true,
       epic: null,
       form: { title: '', description: '', status: 'open', targetDate: '' },
       tasks: [],
@@ -146,6 +153,12 @@ export default {
     }
   },
   computed: {
+    /** Back from a task of this epic: the project's tasks filtered to the epic. */
+    epicTasksFrom() {
+      const location = this.projectTasksLocation
+      const query = new URLSearchParams({ ...location.query, epic: this.epic?.id || '' })
+      return `${location.path}?${query}`
+    },
     routeKey() {
       return String(this.$route.params.key || '').toUpperCase()
     },
@@ -157,17 +170,29 @@ export default {
     useHead({ title: this.routeKey || 'Epic' })
   },
   methods: {
+    /** Another `?project=`: this epic (and any unsaved edit of it) belongs to the old project. */
+    resetForProjectQuery() {
+      this.request++
+      this.epic = null
+      this.form = { title: '', description: '', status: 'open', targetDate: '' }
+      this.synced = null
+      this.tasks = []
+      this.notFound = false
+      this.showDelete = false
+      this.refreshPending = false
+    },
     async loadTasksData() {
       await this.fetchEpic()
     },
     /** Reads the epic and its tasks. A form with unsaved edits keeps them. */
     async fetchEpic() {
       const request = ++this.request
+      const run = this.bootstrapRun
       try {
         const epicResponse = await $fetch(this.tasksApi(`/epics/${encodeURIComponent(this.routeKey)}`))
         const epic = epicResponse.data
         const taskResponse = await $fetch(this.tasksApi(), { query: { epic: epic.id } })
-        if (request !== this.request) return
+        if (request !== this.request || run !== this.bootstrapRun) return
         // A Done checkbox write started meanwhile: this answer may predate it; one refresh follows the write.
         if (this.taskWritesInFlight) {
           this.taskRefreshWanted = true
@@ -180,7 +205,7 @@ export default {
         this.epic = epic
         this.tasks = taskResponse.data || []
       } catch (err) {
-        if (request !== this.request) return
+        if (request !== this.request || run !== this.bootstrapRun) return
         if (apiErrorStatus(err) === 404) this.notFound = true
         else throw err
       }
@@ -240,8 +265,11 @@ export default {
       if ('title' in body) body.title = body.title.trim()
       if ('targetDate' in body) body.targetDate = body.targetDate || null
       this.busy = true
+      // A save that ends after the page moved to another project changes nothing shown there.
+      const run = this.bootstrapRun
       try {
         const response = await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'PATCH', body })
+        if (run !== this.bootstrapRun) return
         this.request++
         const saved = formOf(response.data)
         // Fields typed while the save ran keep the new text.
@@ -252,7 +280,7 @@ export default {
         this.epic = response.data
         toast.success('Epic saved')
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not save the epic'))
+        if (run === this.bootstrapRun) toast.error(apiErrorMessage(err, 'Could not save the epic'))
       } finally {
         this.finishBusy()
       }
@@ -267,12 +295,14 @@ export default {
     },
     async remove() {
       this.busy = true
+      const run = this.bootstrapRun
       try {
         await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'DELETE' })
+        if (run !== this.bootstrapRun) return
         this.showDelete = false
-        await navigateTo('/tasks/epics')
+        await navigateTo({ path: '/tasks/epics', query: this.projectQuery })
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not delete the epic'))
+        if (run === this.bootstrapRun) toast.error(apiErrorMessage(err, 'Could not delete the epic'))
       } finally {
         this.finishBusy()
       }
@@ -280,6 +310,7 @@ export default {
     /** Another project was picked: this epic belongs to the old one. */
     async onTasksProjectChanged() {
       if (this.ignoreProjectEvent) return
+      // The project the user just picked: its epics, not the old project's.
       await navigateTo('/tasks/epics')
     },
   },

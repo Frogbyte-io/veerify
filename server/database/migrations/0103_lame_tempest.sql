@@ -1,1 +1,0 @@
-ALTER TABLE "oauth_event_subscription" ADD COLUMN "active_since" timestamp DEFAULT now() NOT NULL;

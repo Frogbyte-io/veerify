@@ -265,6 +265,26 @@ Projects post events to Discord through incoming webhooks (Project settings → 
   `/api/vN/`); the URL is rebuilt as `https://discord.com/api/webhooks/<id>/<token>`. Repeated 401/404 switches a webhook off (`disabledReason = 'webhook_gone'`).
 - `monitor_down` is the only event that may ping: with the webhook's `mentionOnDown` its `content` is `@here`.
 
+### Tasks page (Stage 11)
+
+Plan: `docs/plans/2026-12-06-tasks-module/stage-11-one-page.md`. One `/tasks` page whose views decide what shows;
+project is a filter (`lib/task-view-config.ts`).
+
+- **No project**: one hidden project per workspace (`project.kind = 'workspace'`, `server/services/tasks/workspace-project.ts`),
+  created on first use, open to every member, key `TEAM` when free (else the next free key; use the returned key). Any query that lists a workspace's projects adds
+  `standardProjectsOnly` (`server/utils/project-access.ts`); `listAccessibleProjects(..., { includeWorkspace: true })`
+  is for Tasks only. It can never be the active project, be reached by slug or be connected to GitHub. Lookups by id
+  stay unchanged.
+- Built-in views My tasks / All tasks: code defaults, a workspace default (owners/admins) and per-person adjustments
+  in `task_view_builtin` (`server/services/tasks/builtin-views.ts`).
+- The page reads `GET /api/tasks/list` (`resolveTaskListScope` in `server/utils/task-list-scope.ts`); labels filter by
+  name across the projects in view.
+- Rows and cards open the task in `TaskDetailPanel` (`?task=<key>`; right panel on desktop, full screen on phones;
+  Mark done, comments with Internal, ⋯ for the full page and GitHub). The People board (`TaskPeopleBoard`) reassigns
+  with assignee deltas; a personal task asks for a project and moves with `assigneeIds`. Task field saves (task page,
+  panel, timeline drags, People board) and the panel's reads share `lib/task-save-queue.ts` (`queueTaskSave`, one at a
+  time with a deadline).
+
 ### GitHub App
 
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
@@ -288,6 +308,13 @@ creation from feedback onto the App.
   (`task_github_issue` unique constraints). Per issue, `lockGithubIssues` (`issue-lock.ts`) before the task space
   lock; changes merge against the link's snapshot (`merge.ts`, mapping in `mapping.ts`); notifications and realtime
   run after commit. A task's GitHub state on the task DTO: `task-state.ts`.
+- Per repository (07C, Tasks settings → GitHub → Settings dialog, `TaskGithubRepoSettings.vue`): auto-import, the
+  type / priority imported issues get without labels (`default_type`, `default_priority`) and `sync_direction`
+  (`both` | `from_github`). GitHub → Veerify only never writes to the repository: the worker ends push, comment,
+  close and create ops of such links without a call (`SyncLink.oneWay`), and the merge takes GitHub's value where
+  both sides changed. Helpers in `lib/github-repo-settings.ts`.
+- Pick-and-import (07C, `/tasks/github/import`, `picker.ts`): one repository per listing; imports run
+  `importPickedIssue` / `createTaskFromIssue` in `sync-inbound.ts` under a delivery's locks, like auto-import.
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 
@@ -592,11 +619,15 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)              | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                                                                                                                        |
 | `/api/workspace/github` (+ `/install`, `/installations/[installationId]`)                    | Required | Workspace owners/admins; connecting and disconnecting need a browser session. Members: 403                                                                                                                             |
 | `/api/tasks/projects/[projectId]/github/connections` (+ `/[id]`), `…/github/repositories`    | Required | Members read connections; project admins list repositories (picker), connect, edit and disconnect                                                                                                                      |
+| `/api/tasks/projects/[projectId]/github/issues` (+ `/import`)                                | Required | Project members with Tasks on: list open issues of a connected repository and import picked ones (pick-and-import)                                                                                                     |
 | `GET /api/tasks/projects/[projectId]/github`                                                 | Required | Project members: connected GitHub accounts of the workspace (Tasks settings status line)                                                                                                                               |
 | `/api/github/app/*` (`setup`, `authorize`, `pending`, `confirm`, `webhook`)                  | Mixed    | `setup`/`authorize`: signed install cookie and OAuth check; `pending`/`confirm`: browser session (`confirm` same-origin); `webhook`: public, HMAC-signed (`docs/github-app.md`)                                        |
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |
 | `POST /api/tasks/projects/[projectId]/[taskRef]/restore`                                     | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
 | `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can open the project (in any of the caller's workspaces)                                                                                                                     |
+| `GET /api/tasks/list`, `GET /api/tasks/counts`                                               | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
+| `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves (`target: me`, the default); the workspace default (`target: workspace`) is owners/admins only                                                     |
+| `GET`/`POST /api/tasks/workspace-project`                                                    | Required | Any workspace member: the workspace's No project (POST creates it on first use)                                                                                                                                        |
 | `POST /api/orgs/[slug]/invitations` (+ `DELETE /[invitationId]`)                             | Required | Owners/admins invite and revoke, keys too; only owners invite or revoke an `owner`                                                                                                                                     |
 | `POST /api/invitations/[id]/accept`                                                          | Required | Browser session only; the invited address, in no workspace, with a free seat (Better-Auth's accept is refused)                                                                                                         |
 | `PATCH`/`DELETE /api/orgs/[slug]/members/[memberId]`                                         | Required | Owners change anyone; admins plain members only; never the last owner (`organization-membership.ts`)                                                                                                                   |

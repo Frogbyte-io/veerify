@@ -6,6 +6,7 @@ import { project } from '~/server/database/schema/feedback'
 import { githubInstallation, githubRepoConnection, taskGithubIssue } from '~/server/database/schema/github'
 import { task } from '~/server/database/schema/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { writesToGithub } from '~/lib/github-repo-settings'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import { enqueueSyncOp } from './outbox'
@@ -26,7 +27,8 @@ function fail(statusCode: 404 | 409, code: string, message: string): never {
  * connected repositories, which the worker creates (`issue_create`) with the person's GitHub token when Veerify has one,
  * else the installation token. The link is `pending_create` until GitHub answers, or until the issue's own `opened`
  * delivery adopts it. 409 `TASK_ALREADY_LINKED` when the task has an issue; 409 when the repository cannot sync now
- * (access lost, the app suspended, or a private repository whose sharing no admin confirmed).
+ * (access lost, the app suspended, a private repository whose sharing no admin confirmed, or the repository syncs
+ * GitHub → Veerify only).
  */
 export async function requestGithubIssue(input: {
   projectId: string
@@ -57,6 +59,13 @@ export async function requestGithubIssue(input: {
     }
     if (current.connection.accessLostAt || current.installation.suspendedAt) {
       fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')
+    }
+    if (!writesToGithub(current.connection)) {
+      fail(
+        409,
+        ErrorCode.CONFLICT,
+        'This repository syncs GitHub → Veerify only, so Veerify does not create issues in it'
+      )
     }
     if (!connectionSharesContent(current.connection)) {
       fail(409, ErrorCode.CONFLICT, 'A project admin must confirm sharing this repository’s issues first')

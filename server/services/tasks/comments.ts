@@ -10,7 +10,12 @@ import { recordTaskActivity } from './activity'
 import type { Tx } from './counter'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { liveTaskIn, lockLiveTask, toSpace, type SpaceRef } from './space'
-import { enqueueCommentSync, markMirrorDeleting } from '~/server/services/github/outbox'
+import {
+  enqueueCommentSync,
+  linkDirection,
+  markMirrorDeleting,
+  noteMirrorChange,
+} from '~/server/services/github/outbox'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 
 export type TaskCommentDto = {
@@ -161,7 +166,13 @@ export async function updateTaskComment(
     // internal, created when it became public (07B). An internal comment's edits never leave.
     const visible = !existing.internal || !updated.internal
     // Its GitHub copy is going away from now on: a delete delivered before the worker gets to it leaves the comment.
-    if (updated.internal && !existing.internal) await markMirrorDeleting(tx, commentId)
+    // One direction decision (07C) for both the mirror and the op, so they never disagree.
+    const direction = space.kind === 'project' ? await linkDirection(tx, taskId) : null
+    // Only a real change of text or visibility counts (an unchanged save must not clear a one-way change).
+    if (updated.body !== existing.body || updated.internal !== existing.internal) {
+      await noteMirrorChange(tx, commentId, direction)
+    }
+    if (updated.internal && !existing.internal) await markMirrorDeleting(tx, commentId, direction)
     const queued =
       space.kind === 'project' && visible && (updated.body !== existing.body || updated.internal !== existing.internal)
         ? await enqueueCommentSync(tx, {
@@ -169,6 +180,7 @@ export async function updateTaskComment(
             taskCommentId: commentId,
             actorUserId,
             remove: updated.internal,
+            direction,
           })
         : false
     return { row: updated, mentionedUserIds: mentioned, queued }
@@ -197,9 +209,11 @@ export async function deleteTaskComment(
     await tx.delete(taskMention).where(eq(taskMention.commentId, commentId))
     await recordTaskActivity(tx, taskId, actor.id, [{ kind: 'comment_deleted', data: { commentId } }])
     const space = toSpace(spaceRef)
-    await markMirrorDeleting(tx, commentId)
+    const direction = space.kind === 'project' ? await linkDirection(tx, taskId) : null
+    await noteMirrorChange(tx, commentId, direction)
+    await markMirrorDeleting(tx, commentId, direction)
     return space.kind === 'project' && !existing.internal
-      ? enqueueCommentSync(tx, { taskId, taskCommentId: commentId, actorUserId: actor.id, remove: true })
+      ? enqueueCommentSync(tx, { taskId, taskCommentId: commentId, actorUserId: actor.id, remove: true, direction })
       : false
   })
   if (queued) kickSyncOps()

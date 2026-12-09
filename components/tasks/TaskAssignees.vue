@@ -1,10 +1,18 @@
 <template>
   <div class="flex items-center">
-    <span v-if="!assignees.length && showEmpty" class="text-xs text-muted-foreground">Unassigned</span>
+    <span
+      v-if="!assignees.length && showEmpty"
+      class="flex h-6 w-6 items-center justify-center rounded-full border border-dashed bg-muted text-[10px] font-semibold text-muted-foreground"
+      title="Unassigned"
+      role="img"
+      aria-label="Unassigned"
+      data-testid="task-assignee-none"
+      >?</span
+    >
     <Avatar
       v-for="person in shown"
       :key="person.id"
-      class="-ml-1.5 h-6 w-6 border-2 border-card first:ml-0"
+      class="-ml-1.5 h-6 w-6 border-2 border-background first:ml-0"
       :title="person.name"
       role="img"
       :aria-label="person.name"

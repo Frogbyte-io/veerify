@@ -9,7 +9,9 @@
  *       and/or makes this project the repository's default (`isDefault: true`, moved from the previous default; it
  *       cannot be set to false), and/or turns automatic import of routed, assigned issues on or off (`autoImport`).
  *       `confirmPrivate: true` confirms that a private or internal repository's issue titles, bodies and comments become
- *       visible to everyone who can open the project, which its sync needs. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
+ *       visible to everyone who can open the project, which its sync needs. `syncDirection` is `both` (two-way) or
+ *       `from_github` (GitHub → Veerify only: Veerify never writes to the repository). `defaultType` and
+ *       `defaultPriority` are what imported issues without a `type:*` / `priority:*` label get. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API
  *       key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTaskGithubConnection
  *     security:
@@ -35,6 +37,9 @@
  *               isDefault: { type: boolean, enum: [true] }
  *               autoImport: { type: boolean }
  *               confirmPrivate: { type: boolean, enum: [true] }
+ *               syncDirection: { type: string, enum: [both, from_github] }
+ *               defaultType: { type: string, enum: [bug, story, task] }
+ *               defaultPriority: { type: string, enum: [none, low, medium, high, urgent] }
  *     responses:
  *       200: { description: The connection }
  *       400: { description: Validation failed }
@@ -45,6 +50,8 @@
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { z } from 'zod'
+import { SYNC_DIRECTIONS } from '~/lib/github-repo-settings'
+import { TASK_PRIORITIES, TASK_TYPES } from '~/lib/tasks'
 import { requireGithubApp } from '~/server/services/github/config'
 import { parseLabelFilter, updateConnection } from '~/server/services/github/repos'
 import { createSuccessResponse } from '~/server/utils/response'
@@ -57,15 +64,11 @@ const bodySchema = z
     isDefault: z.boolean().optional(),
     autoImport: z.boolean().optional(),
     confirmPrivate: z.literal(true).optional(),
+    syncDirection: z.enum(SYNC_DIRECTIONS).optional(),
+    defaultType: z.enum(TASK_TYPES).optional(),
+    defaultPriority: z.enum(TASK_PRIORITIES).optional(),
   })
-  .refine(
-    (body) =>
-      body.labelFilter !== undefined ||
-      body.isDefault !== undefined ||
-      body.autoImport !== undefined ||
-      body.confirmPrivate !== undefined,
-    'Nothing to change'
-  )
+  .refine((body) => Object.values(body).some((value) => value !== undefined), 'Nothing to change')
 
 export default defineEventHandler(async (event) => {
   const { session, project } = await requireTasksAccess(event, { admin: true })
@@ -76,6 +79,9 @@ export default defineEventHandler(async (event) => {
     ...(body.isDefault !== undefined ? { isDefault: body.isDefault } : {}),
     ...(body.autoImport !== undefined ? { autoImport: body.autoImport } : {}),
     ...(body.confirmPrivate ? { confirmPrivate: true } : {}),
+    ...(body.syncDirection !== undefined ? { syncDirection: body.syncDirection } : {}),
+    ...(body.defaultType !== undefined ? { defaultType: body.defaultType } : {}),
+    ...(body.defaultPriority !== undefined ? { defaultPriority: body.defaultPriority } : {}),
   })
   return createSuccessResponse(connection)
 })

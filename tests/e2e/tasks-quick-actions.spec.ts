@@ -7,6 +7,7 @@ import {
   TEST_TIMEOUT,
   testUserOrganizationIds,
   type TasksTestUser,
+  openProjectTasks,
 } from './helpers/tasks-user'
 
 /**
@@ -76,7 +77,7 @@ async function undo(page: Page, text: string | RegExp) {
 
 async function columnKeys(page: Page, status: string): Promise<string[]> {
   return page
-    .getByTestId(`tasks-column-${status}`)
+    .getByTestId(`task-cross-column-${status}`)
     .locator('[data-testid^="task-card-"]')
     .evaluateAll((cards) =>
       cards
@@ -93,20 +94,20 @@ test('ticking a card moves it to Done; Undo puts it back in its slot', async ({ 
   const b = await createTask(page.request, { title: `Bravo ${RUN}`, status: 'todo' })
   const c = await createTask(page.request, { title: `Charlie ${RUN}`, status: 'todo' })
 
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
+  await openProjectTasks(page, projectId)
   await expect(page.getByTestId(`task-card-${b.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   expect(await columnKeys(page, 'todo')).toEqual([a.key, b.key, c.key])
 
   const saved = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk') && r.request().method() === 'POST')
   await page.getByTestId(`task-done-${b.key}`).click()
   // Optimistic: in Done before the server answers.
-  await expect(page.getByTestId('tasks-column-done').getByTestId(`task-card-${b.key}`)).toBeVisible()
+  await expect(page.getByTestId('task-cross-column-done').getByTestId(`task-card-${b.key}`)).toBeVisible()
   expect((await saved).ok()).toBeTruthy()
   await expect(page.getByTestId(`task-done-${b.key}`)).toHaveAttribute('aria-checked', 'true')
   expect((await stored(page.request, b.id))?.status).toBe('done')
 
   await undo(page, 'marked done')
-  await expect(page.getByTestId('tasks-column-todo').getByTestId(`task-card-${b.key}`)).toBeVisible()
+  await expect(page.getByTestId('task-cross-column-todo').getByTestId(`task-card-${b.key}`)).toBeVisible()
   await expect.poll(async () => (await stored(page.request, b.id))?.status).toBe('todo')
   expect((await stored(page.request, b.id))?.position).toBe(b.position)
   await expect.poll(() => columnKeys(page, 'todo')).toEqual([a.key, b.key, c.key])
@@ -115,8 +116,8 @@ test('ticking a card moves it to Done; Undo puts it back in its slot', async ({ 
 test('a refused change is rolled back with an error; an unanswered one is re-read', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, { title: `Refused ${RUN}`, status: 'in_progress' })
-  await page.goto('/tasks?layout=list', { waitUntil: 'domcontentloaded' })
-  const row = page.getByTestId(`tasks-list-row-${task.key}`)
+  await openProjectTasks(page, projectId, { layout: 'list' })
+  const row = page.getByTestId(`task-row-${task.key}`)
   await expect(row).toBeVisible({ timeout: PAGE_LOAD })
   const check = row.getByTestId(`task-done-${task.key}`)
 
@@ -127,7 +128,7 @@ test('a refused change is rolled back with an error; an unanswered one is re-rea
   await check.click()
   await expect(page.getByText('Boom').first()).toBeVisible()
   await expect(check).toHaveAttribute('aria-checked', 'false')
-  await expect(row).toContainText('In progress')
+  await expect(row.locator('svg[data-status]').first()).toHaveAttribute('data-status', 'in_progress')
   await page.unroute('**/api/tasks/bulk')
 
   // No usable answer (the request may have landed): the list re-reads the task as saved.
@@ -149,9 +150,9 @@ test('My tasks: select two, set status, Undo; delete two, Undo restores both', a
   const one = await createTask(page.request, { title: `Bulk one ${RUN}`, status: 'backlog' }, 'personal')
   const two = await createTask(page.request, { title: `Bulk two ${RUN}`, status: 'todo' }, 'personal')
 
-  await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
   await expect(page.getByTestId(`task-row-${one.key}`)).toBeVisible({ timeout: PAGE_LOAD })
-  await page.getByTestId('my-tasks-select').click()
+  await page.getByTestId('tasks-select').click()
   await page.getByTestId(`task-row-${one.key}`).click()
   await page.getByTestId(`task-select-${two.key}`).click()
   await expect(page.getByTestId('task-bulk-count')).toHaveText('2 selected')
@@ -183,23 +184,23 @@ test('keyboard: X selects the focused rows, D marks them done, Esc clears; the p
   const first = await createTask(page.request, { title: `Key one ${RUN}`, status: 'todo' })
   const second = await createTask(page.request, { title: `Key two ${RUN}`, status: 'todo' })
   const third = await createTask(page.request, { title: `Key three ${RUN}`, status: 'todo' })
-  await page.goto('/tasks?layout=list', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId(`tasks-list-row-${first.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  await openProjectTasks(page, projectId, { layout: 'list' })
+  await expect(page.getByTestId(`task-row-${first.key}`)).toBeVisible({ timeout: PAGE_LOAD })
 
-  await page.getByTestId(`tasks-list-row-${first.key}`).focus()
+  await page.getByTestId(`task-row-${first.key}`).locator('[tabindex="0"]').first().focus()
   await page.keyboard.press('x')
-  await page.getByTestId(`tasks-list-row-${second.key}`).focus()
+  await page.getByTestId(`task-row-${second.key}`).locator('[tabindex="0"]').first().focus()
   await page.keyboard.press('x')
   await expect(page.getByTestId('task-bulk-count')).toHaveText('2 selected')
   await page.keyboard.press('d')
   await expect.poll(async () => (await stored(page.request, first.id))?.status).toBe('done')
-  expect((await stored(page.request, second.id))?.status).toBe('done')
+  await expect.poll(async () => (await stored(page.request, second.id))?.status).toBe('done')
   expect((await stored(page.request, third.id))?.status).toBe('todo')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('task-bulk-bar')).toHaveCount(0)
 
   // D on a focused row without a selection.
-  await page.getByTestId(`tasks-list-row-${third.key}`).focus()
+  await page.getByTestId(`task-row-${third.key}`).locator('[tabindex="0"]').first().focus()
   await page.keyboard.press('d')
   await expect.poll(async () => (await stored(page.request, third.id))?.status).toBe('done')
 
@@ -209,7 +210,7 @@ test('keyboard: X selects the focused rows, D marks them done, Esc clears; the p
   await expect(palette.getByText('Mark done (selected or focused task)')).toBeVisible()
 })
 
-test('All projects: New task asks for the project and creates the task there', async ({ page }) => {
+test('All tasks: New task asks for the project and creates the task there', async ({ page }) => {
   test.slow()
   await login(page)
   const slugB = `${SLUG}-b`
@@ -218,15 +219,14 @@ test('All projects: New task asks for the project and creates the task there', a
   projectB = (await created.json()).data.project.id as string
   const on = await page.request.put(`/api/projects/${slugB}`, { data: { settings: { tasksEnabled: true } } })
   expect(on.ok(), await on.text()).toBeTruthy()
-  const all = await page.request.post('/api/projects/active', { data: { scope: 'all' } })
-  expect(all.ok(), await all.text()).toBeTruthy()
-
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-all-projects')).toBeVisible({ timeout: PAGE_LOAD })
+  await page.goto('/tasks?view=all', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByTestId('tasks-header')).toBeVisible({ timeout: PAGE_LOAD })
   await expect(page.getByTestId('tasks-new')).toBeEnabled()
   await page.getByTestId('tasks-new').click()
   const picker = page.getByTestId('task-create-project')
   await expect(picker).toBeVisible()
+  // Without a project filter New task starts in Personal (Stage 11).
+  await expect(picker).toHaveValue('personal')
   await picker.selectOption(projectB)
   await page.getByTestId('task-create-title').fill(`Picked ${RUN}`)
   const saved = page.waitForResponse(
@@ -237,10 +237,6 @@ test('All projects: New task asks for the project and creates the task there', a
   const list = await page.request.get(`/api/tasks/projects/${projectB}`, { maxRetries: 1 })
   const titles = ((await list.json()).data as { title: string }[]).map((task) => task.title)
   expect(titles).toContain(`Picked ${RUN}`)
-
-  // Next time, the project used last is picked first.
-  await page.keyboard.press('n')
-  await expect(page.getByTestId('task-create-project')).toHaveValue(projectB)
 })
 
 test('quick-create: picking another project clears an epic that does not exist there', async ({ page }) => {
@@ -248,8 +244,8 @@ test('quick-create: picking another project clears an epic that does not exist t
   const epic = await page.request.post(`/api/tasks/projects/${projectId}/epics`, { data: { title: `Epic ${RUN}` } })
   expect(epic.status(), await epic.text()).toBe(201)
   const epicId = (await epic.json()).data.id as string
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
+  await openProjectTasks(page, projectId)
+  await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
   await page.getByTestId('tasks-new').click()
   const picker = page.getByTestId('task-create-project')
   await expect(picker).toHaveValue(projectId)
@@ -259,7 +255,9 @@ test('quick-create: picking another project clears an epic that does not exist t
     .locator('option')
     .evaluateAll(
       (options, current) =>
-        options.map((o) => (o as HTMLOptionElement).value).find((v) => v !== current && v !== 'personal'),
+        options
+          .map((o) => (o as HTMLOptionElement).value)
+          .find((v) => v !== current && v !== 'personal' && v !== 'none'),
       projectId
     )
   expect(other).toBeTruthy()
@@ -271,27 +269,14 @@ test('quick-create: picking another project clears an epic that does not exist t
   await expect(page.getByTestId('task-create-epic')).toHaveValue('')
 })
 
-/** Switches the active project the way the project switcher does, from inside the page. */
-async function switchProject(page: Page, id: string) {
-  await page.evaluate(async (projectId) => {
-    const response = await fetch('/api/projects/active', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ projectId }),
-    })
-    if (!response.ok) throw new Error(await response.text())
-    window.dispatchEvent(new CustomEvent('veerify:active-project-changed', { detail: { projectId } }))
-  }, id)
-}
-
 test('a write still pending when the project changes never shows the old project on the new board', async ({
   page,
 }) => {
   await login(page)
   const inA = await createTask(page.request, { title: `Pending in A ${RUN}`, status: 'todo' })
   const inB = await createTask(page.request, { title: `Shown in B ${RUN}`, status: 'todo' }, projectB)
-  await page.goto('/tasks?layout=list', { waitUntil: 'domcontentloaded' })
-  const rowA = page.getByTestId(`tasks-list-row-${inA.key}`)
+  await openProjectTasks(page, projectId, { layout: 'list' })
+  const rowA = page.getByTestId(`task-row-${inA.key}`)
   await expect(rowA).toBeVisible({ timeout: PAGE_LOAD })
 
   let release!: () => void
@@ -301,8 +286,9 @@ test('a write still pending when the project changes never shows the old project
     await route.continue()
   })
   await rowA.getByTestId(`task-done-${inA.key}`).click()
-  await switchProject(page, projectB)
-  await expect(page.getByTestId(`tasks-list-row-${inB.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+  // Another project picked from the shortcuts while the write is pending.
+  await page.getByTestId(`task-project-shortcut-${projectB}`).click()
+  await expect(page.getByTestId(`task-row-${inB.key}`)).toBeVisible({ timeout: PAGE_LOAD })
   await expect(rowA).toHaveCount(0)
 
   const answered = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
@@ -310,11 +296,10 @@ test('a write still pending when the project changes never shows the old project
   await answered
   await page.waitForTimeout(300)
   await expect(rowA).toHaveCount(0)
-  await expect(page.getByTestId(`tasks-list-row-${inB.key}`)).toBeVisible()
+  await expect(page.getByTestId(`task-row-${inB.key}`)).toBeVisible()
   await page.unroute('**/api/tasks/bulk')
   // The write itself still landed in A.
   expect((await stored(page.request, inA.id))?.status).toBe('done')
-  await switchProject(page, projectId)
 })
 
 test('quick-create: a late failure for a project picked earlier does not clear choices made since', async ({
@@ -324,8 +309,8 @@ test('quick-create: a late failure for a project picked earlier does not clear c
   const epic = await page.request.post(`/api/tasks/projects/${projectId}/epics`, { data: { title: `Late ${RUN}` } })
   expect(epic.status(), await epic.text()).toBe(201)
   const epicId = (await epic.json()).data.id as string
-  await page.goto('/tasks', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('tasks-board')).toBeVisible({ timeout: PAGE_LOAD })
+  await openProjectTasks(page, projectId)
+  await expect(page.getByTestId('task-cross-board')).toBeVisible({ timeout: PAGE_LOAD })
 
   let release!: () => void
   const held = new Promise<void>((resolve) => (release = resolve))

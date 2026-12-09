@@ -11,10 +11,20 @@
           <Input
             ref="title"
             v-model="title"
-            placeholder="Task title"
+            :placeholder="suggestedTitle ? suggestedTitle : 'Task title'"
             maxlength="300"
             aria-label="Title"
             data-testid="task-create-title"
+          />
+          <Textarea
+            v-model="description"
+            rows="3"
+            maxlength="50000"
+            placeholder="Description (optional; Ctrl/⌘+Enter creates). Leave the title empty to use its first sentence."
+            aria-label="Description"
+            data-testid="task-create-description"
+            @keydown.enter.meta.prevent="submit"
+            @keydown.enter.ctrl.prevent="submit"
           />
 
           <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
@@ -159,7 +169,11 @@
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
-            <Button type="submit" :disabled="!title.trim() || saving || labelCreating" data-testid="task-create-submit">
+            <Button
+              type="submit"
+              :disabled="!finalTitle || saving || labelCreating || defaultsPending"
+              data-testid="task-create-submit"
+            >
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
@@ -171,6 +185,7 @@
 </template>
 
 <script>
+import { titleFromDescription } from '~/lib/task-title'
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage } from '~/lib/api-error'
 import {
@@ -211,6 +226,8 @@ export default {
     /** Labels a new task starts with (e.g. the board's label filter). */
     defaultLabelIds: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
+    /** Label names to start with in a project whose lists the dialog loads itself (labels match by name). */
+    defaultLabelNames: { type: Array, default: () => [] },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
     allowPersonal: { type: Boolean, default: false },
@@ -223,6 +240,8 @@ export default {
     inboxConversationId: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
+    /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
+    workspaceId: { type: String, default: '' },
     /** The project `members`, `epics` and `labels` belong to; null means `projectId`, '' means none. */
     listsProjectId: { type: String, default: null },
   },
@@ -241,6 +260,9 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
+      description: '',
+      // Whether the page's default epic and labels were offered for this opening (loaded lists only).
+      defaultsApplied: false,
       // Epics, assignable people and labels of a picked project other than `listsProjectId`.
       loadedEpics: [],
       loadedMembers: [],
@@ -276,6 +298,23 @@ export default {
     },
     propsProjectId() {
       return this.listsProjectId === null ? this.projectId : this.listsProjectId
+    },
+    /** The title the description gives when none is typed (its first sentence). */
+    suggestedTitle() {
+      return titleFromDescription(this.description)
+    },
+    /** What Create sends as the title: the typed one, else the description's first sentence. */
+    finalTitle() {
+      return this.title.trim() || this.suggestedTitle
+    },
+    /**
+     * The page's default epic or labels are still waiting for the opening project's lists: Create waits too, so the
+     * task does not leave the view it was made in.
+     */
+    defaultsPending() {
+      const wanted = Boolean(this.defaultEpicId) || this.defaultLabelNames.length > 0
+      const loads = this.destination && this.destination !== 'personal' && this.destination !== 'none'
+      return wanted && loads && !this.usesPropLists && this.destination === this.projectId && !this.defaultsApplied
     },
     usesPropLists() {
       return Boolean(this.propsProjectId) && this.destination === this.propsProjectId
@@ -322,6 +361,8 @@ export default {
         return
       }
       this.destination = this.projectId
+      this.defaultsApplied = false
+      this.description = ''
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
@@ -339,6 +380,8 @@ export default {
       this.createIssue = false
       this.loadGithub()
       this.loadLists()
+      // Lists already loaded for this project: the defaults apply now.
+      if (this.listsFor === this.destination) this.applyLoadedDefaults(this.destination)
       this.$nextTick(() => this.$refs.title?.$el?.focus?.())
     },
   },
@@ -348,7 +391,7 @@ export default {
       const projectId = this.destination
       const request = ++this.githubRequest
       this.githubConnections = []
-      if (!projectId || projectId === 'personal') return
+      if (!projectId || projectId === 'personal' || projectId === 'none') return
       const usable = usableGithubConnections(await loadGithubConnections(projectId))
       if (request !== this.githubRequest || projectId !== this.destination) return
       this.githubConnections = usable
@@ -388,13 +431,33 @@ export default {
       const labels = new Set((this.shownLabels || []).map((label) => label.id))
       this.labelIds = this.labelIds.filter((id) => labels.has(id))
     },
+    /**
+     * The page's default epic and labels (its filters), once the opening destination's lists are in: only those of
+     * that project, and only while nothing was picked yet.
+     */
+    applyLoadedDefaults(projectId) {
+      if (projectId !== this.projectId || this.defaultsApplied) return
+      this.defaultsApplied = true
+      if (!this.epicId && this.loadedEpics.some((epic) => epic.id === this.defaultEpicId)) {
+        this.epicId = this.defaultEpicId
+      }
+      if (!this.labelIds.length) {
+        const names = new Set(this.defaultLabelNames.map((name) => String(name).toLowerCase()))
+        const known = new Set(this.loadedLabels.map((label) => label.id))
+        this.labelIds = this.loadedLabels
+          .filter((label) => names.has(label.name.toLowerCase()) || this.defaultLabelIds.includes(label.id))
+          .map((label) => label.id)
+          .filter((id) => known.has(id))
+      }
+    },
     async loadLists(force = false) {
       const projectId = this.destination
       if (!force && projectId && this.listsFor === projectId && !this.listsError) return
       // Any answer still on its way is for a project no longer picked (or the dialog closed): it is dropped.
       const request = ++this.listsRequest
       this.listsError = ''
-      if (!projectId || projectId === 'personal' || this.usesPropLists) return
+      // No project before it exists (`none`) has no epics or people to load yet.
+      if (!projectId || projectId === 'personal' || projectId === 'none' || this.usesPropLists) return
       this.listsFor = ''
       try {
         const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
@@ -408,9 +471,12 @@ export default {
         this.loadedMembers = people?.data || []
         this.loadedLabels = labels?.data || []
         this.listsFor = projectId
+        this.applyLoadedDefaults(projectId)
         this.dropMissingChoices()
       } catch (err) {
         if (request !== this.listsRequest || this.destination !== projectId) return
+        // No lists, no defaults: Create is not held back for them.
+        this.defaultsApplied = true
         this.loadedEpics = []
         this.loadedMembers = []
         this.loadedLabels = []
@@ -444,18 +510,32 @@ export default {
         : [...this.assigneeIds, userId]
     },
     async submit() {
-      if (!this.title.trim() || this.saving || this.labelCreating) return
+      const title = this.finalTitle
+      // What was typed when Create was pressed (the fields stay editable while No project is made).
+      const description = this.description.trim()
+      if (!title || this.saving || this.labelCreating || this.defaultsPending) return
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
-      const destination = this.destination
+      let destination = this.destination
       const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
       try {
+        // No project is created the first time a task goes there (Stage 11).
+        if (destination === 'none') {
+          // The workspace the choice was offered for, never whatever another tab made active since.
+          if (!this.workspaceId) throw new Error('No project is not ready yet. Try again.')
+          const created = await $fetch('/api/tasks/workspace-project', {
+            method: 'POST',
+            body: { organizationId: this.workspaceId },
+          })
+          destination = created.data.id
+        }
         // Personal tasks have no assignees, labels or epic.
         const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',
           body: {
-            title: this.title.trim(),
+            title,
+            ...(description ? { description } : {}),
             type: this.type,
             priority: this.priority,
             status: this.status,

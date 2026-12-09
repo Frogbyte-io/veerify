@@ -37,7 +37,7 @@ export default defineEventHandler(async (event) => {
   const userId = session.user.id
   const linked = await requireConversationAccess(getRouterParam(event, 'id') ?? '', userId)
 
-  const projects = (await listAccessibleProjectsForUser(userId)).filter((p) =>
+  const projects = (await listAccessibleProjectsForUser(userId, { includeWorkspace: true })).filter((p) =>
     isModuleEnabled(p.settings as Record<string, unknown> | null, 'tasksEnabled')
   )
   const { tasks } = await listTasksAcross({

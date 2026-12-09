@@ -23,6 +23,7 @@ import { requireAuth } from './auth-middleware'
 import {
   getOrganizationRole,
   getProjectById,
+  isWorkspaceProject,
   listAccessibleProjects,
   resolveProjectRole,
   type OrganizationRole,
@@ -86,7 +87,8 @@ export async function setActiveProjectForSession(params: {
   projectId: string
 }): Promise<ResolvedProject> {
   const proj = await getProjectById(params.projectId)
-  if (!proj) {
+  // No project (Stage 11) is reached through Tasks only; it is never the active project.
+  if (!proj || isWorkspaceProject(proj)) {
     throw createError({
       statusCode: 404,
       statusMessage: 'Not Found',
@@ -210,7 +212,7 @@ export async function resolveActiveProjectForSession(session: AuthSession): Prom
 
   if (storedProjectId) {
     const proj = await getProjectById(storedProjectId)
-    if (proj) {
+    if (proj && !isWorkspaceProject(proj)) {
       const role = await resolveProjectRole(proj, userId)
       if (role) {
         if (storedOrgId !== proj.organizationId) await repairContext(session, proj.organizationId, proj.id)

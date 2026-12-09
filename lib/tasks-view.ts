@@ -14,47 +14,10 @@ import {
 } from '~/lib/tasks'
 import { sortByDue, type DueFilter } from '~/lib/task-due'
 import { todayInZone } from '~/lib/task-timeline'
-import { applyViewQuery, defaultViewState } from '~/lib/task-views'
-
-export type TaskFilters = {
-  layout: 'board' | 'list' | 'timeline'
-  /** '' (anyone), 'me', 'none' (unassigned) or a user id */
-  assignee: string
-  type: TaskType | ''
-  priority: TaskPriority | ''
-  /** '' (any), 'none' (no epic) or an epic id */
-  epic: string
-  /** '' (any) or a due bucket (`lib/task-due.ts`) */
-  due: DueFilter | ''
-  /** '' (any), 'none' (no labels) or sorted, comma-separated label ids (any of them) */
-  labels: string
-  /** The list layout's grouping; the board and timeline ignore it. */
-  group: 'none' | 'label'
-  /** Timeline scale and lanes. */
-  scale: 'week' | 'month'
-  lanes: 'epic' | 'assignee'
-}
-
-export function parseTaskFilters(query: Record<string, unknown>): TaskFilters {
-  return applyViewQuery('project', defaultViewState('project'), query) as TaskFilters
-}
 
 /** `due` with the viewer's calendar date (`today`), which the server needs to tell overdue from today. */
 export function dueParams(due: string, today: string = todayInZone()): Record<string, string> {
   return due ? { due, today } : {}
-}
-
-/** Query for `GET /api/tasks/projects/:projectId`; the board and timeline leave out Done tasks past retention. */
-export function taskListParams(filters: TaskFilters, today?: string): Record<string, string> {
-  const params: Record<string, string> = {}
-  if (filters.assignee) params.assignee = filters.assignee
-  if (filters.type) params.type = filters.type
-  if (filters.priority) params.priority = filters.priority
-  if (filters.epic) params.epic = filters.epic
-  Object.assign(params, dueParams(filters.due, today))
-  if (filters.labels) params.labels = filters.labels
-  if (filters.layout !== 'list') params.board = '1'
-  return params
 }
 
 /**
@@ -275,40 +238,6 @@ export function reconcileDraftField(draft: string, sent: string, saved: string):
   return draft === sent ? saved : draft
 }
 
-/** My tasks (`/tasks/mine`): who, where, what and how it is grouped. */
-export type MyTaskFilters = {
-  layout: 'board' | 'list' | 'timeline'
-  assignee: 'me' | 'anyone' | 'none'
-  /** '' (everything), a project id or `personal` */
-  project: string
-  status: TaskStatus | ''
-  type: TaskType | ''
-  due: DueFilter | ''
-  group: 'project' | 'status' | 'due'
-  scale: 'week' | 'month'
-  lanes: 'project' | 'assignee'
-}
-
-const MY_TASKS_PAGE = 100
-
-export function parseMyTaskFilters(query: Record<string, unknown>): MyTaskFilters {
-  return applyViewQuery('mine', defaultViewState('mine'), query) as MyTaskFilters
-}
-
-/** Query for `GET /api/tasks/mine`, one page of 100 from `offset`. */
-export function myTaskListParams(filters: MyTaskFilters, offset: number, today?: string): Record<string, string> {
-  const params: Record<string, string> = { assignee: filters.assignee }
-  if (filters.project) params.project = filters.project
-  if (filters.status) params.status = filters.status
-  if (filters.type) params.type = filters.type
-  Object.assign(params, dueParams(filters.due, today))
-  // The board leaves out Done tasks past each project's retention, like a project board.
-  if (filters.layout === 'board') params.board = '1'
-  params.limit = String(MY_TASKS_PAGE)
-  params.offset = String(offset)
-  return params
-}
-
 export type TaskGroup<T> = { id: string; label: string; tasks: T[] }
 
 type ProjectLabelSource = { name: string; organizationId?: string | null; organizationName?: string | null }
@@ -363,26 +292,42 @@ export const MAX_TASK_PAGE = 500
 
 /**
  * Re-reads a cross-project list from the top, as many tasks as are shown (at least `min`), in pages the API
- * accepts. A refresh then keeps everything Load more had added instead of cutting the list back to one page.
+ * accepts. A refresh then keeps everything Load more had added instead of cutting the list back to one page. The
+ * workspace the list belongs to (`organizationId`, from the first page) is kept; a later page from another workspace
+ * (switched meanwhile) starts the read again from the top, so pages of two workspaces are never mixed.
  */
 export async function rereadTaskPages<T extends { id: string }, P>(
-  fetchPage: (offset: number, limit: number) => Promise<{ tasks?: T[]; projects?: P[]; hasMore?: boolean }>,
+  fetchPage: (
+    offset: number,
+    limit: number
+  ) => Promise<{ tasks?: T[]; projects?: P[]; hasMore?: boolean; organizationId?: string }>,
   shown: number,
   min: number
-): Promise<{ tasks: T[]; projects: P[]; hasMore: boolean }> {
+): Promise<{ tasks: T[]; projects: P[]; hasMore: boolean; organizationId?: string }> {
   const want = Math.max(min, shown)
   let tasks: T[] = []
   let projects: P[] = []
   let hasMore = false
+  let organizationId: string | undefined
+  let restarts = 0
   do {
     const page = await fetchPage(tasks.length, Math.min(MAX_TASK_PAGE, want - tasks.length))
-    if (!tasks.length) projects = page.projects || []
+    if (tasks.length && page.organizationId !== organizationId) {
+      if (++restarts > 2) throw new Error('The workspace changed while the list was read')
+      tasks = []
+      hasMore = true
+      continue
+    }
+    if (!tasks.length) {
+      projects = page.projects || []
+      organizationId = page.organizationId
+    }
     const before = tasks.length
     tasks = appendTasks(tasks, page.tasks || [])
     hasMore = Boolean(page.hasMore)
     if (tasks.length === before) break
   } while (hasMore && tasks.length < want)
-  return { tasks, projects, hasMore }
+  return { tasks, projects, hasMore, ...(organizationId !== undefined ? { organizationId } : {}) }
 }
 
 /**

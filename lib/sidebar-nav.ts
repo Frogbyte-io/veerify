@@ -145,21 +145,6 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
         icon: 'lucide:activity',
         module: 'statusEnabled',
       },
-      {
-        title: 'Tasks',
-        url: '/tasks',
-        icon: 'lucide:square-check-big',
-        module: 'tasksEnabled',
-        subItems: [
-          {
-            title: 'Settings',
-            commandTitle: 'Tasks settings',
-            url: '/tasks/settings',
-            icon: 'lucide:settings',
-            hideInAllProjects: true,
-          },
-        ],
-      },
     ],
   },
   {
@@ -251,9 +236,8 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     id: 'you',
     label: 'You',
     items: [
-      // Tasks across every project the user can open, and their own personal tasks.
-      { title: 'My tasks', url: '/tasks/mine', icon: 'lucide:list-checks', requiresTasksAnywhere: true },
-      { title: 'Personal tasks', url: '/tasks/personal', icon: 'lucide:user-check', requiresTasksAnywhere: true },
+      // The one Tasks page (Stage 11): views over the workspace's tasks and your personal tasks; project is a filter.
+      { title: 'Tasks', url: '/tasks', icon: 'lucide:square-check-big', requiresTasksAnywhere: true },
       { title: 'My submissions', url: '/submissions', icon: 'lucide:list' },
       { title: 'Notifications', url: '/settings?tab=notifications', icon: 'lucide:bell' },
       { title: 'Settings', commandTitle: 'Account settings', url: '/settings', icon: 'lucide:settings' },

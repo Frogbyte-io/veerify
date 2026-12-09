@@ -242,6 +242,38 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
           .slice((page - 1) * perPage, page * perPage),
       })
     }
+    if (method === 'GET' && path === '/search/issues') {
+      // Enough of GitHub's issue search for the picker: `repo:`, `is:open`, `assignee:`, `no:assignee` and quoted words
+      // matched in titles and bodies.
+      const q = call.query.get('q') ?? ''
+      const words = [...q.matchAll(/"([^"]*)"/g)].map((match) => match[1]!.toLowerCase())
+      const qualifiers = q
+        .replace(/"[^"]*"/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean)
+      const repoName = qualifiers
+        .find((item) => item.startsWith('repo:'))
+        ?.slice(5)
+        .toLowerCase()
+      const assignee = qualifiers
+        .find((item) => item.startsWith('assignee:'))
+        ?.slice(9)
+        .toLowerCase()
+      const unassigned = qualifiers.includes('no:assignee')
+      const searched = repoName ? repos.get(repoName) : undefined
+      const items = searched
+        ? [...searched.issues.values()]
+            .filter((issue) => !qualifiers.includes('is:open') || issue.state === 'open')
+            .filter((issue) => !unassigned || issue.assignees.length === 0)
+            .filter((issue) => !assignee || issue.assignees.some((item) => item.login.toLowerCase() === assignee))
+            .filter((issue) => words.every((word) => `${issue.title} ${issue.body ?? ''}`.toLowerCase().includes(word)))
+            .sort((a, b) => b.number - a.number)
+            .map((issue) => ({ ...issueOut(issue), repository_url: `${apiUrl}/repos/${searched.full_name}` }))
+        : []
+      const page = Number(call.query.get('page') || 1)
+      const perPage = Number(call.query.get('per_page') || 30)
+      return json(200, { total_count: items.length, items: items.slice((page - 1) * perPage, page * perPage) })
+    }
     const byId = /^\/repositories\/(\d+)$/.exec(path)
     const underId = /^\/repositories\/(\d+)(\/.*)$/.exec(path)
     if (method === 'GET' && byId) {
@@ -296,6 +328,13 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
           options2.exclusiveSince ? Date.parse(issue.updated_at) > since : Date.parse(issue.updated_at) >= since
         )
         .filter((issue) => call.query.get('state') !== 'open' || issue.state === 'open')
+        .filter((issue) => {
+          // `assignee=none` (unassigned) or a login.
+          const assignee = call.query.get('assignee')
+          if (!assignee) return true
+          if (assignee === 'none') return issue.assignees.length === 0
+          return issue.assignees.some((item) => item.login.toLowerCase() === assignee.toLowerCase())
+        })
         .sort((a, b) =>
           call.query.get('direction') === 'asc'
             ? Date.parse(a[key]) - Date.parse(b[key]) || a.number - b.number

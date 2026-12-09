@@ -67,6 +67,26 @@ vi.mock('~/server/utils/task-realtime', () => ({
   notifyTaskAssigned: mocks.notifyTaskAssigned,
   notifyTaskFollowers: mocks.notifyTaskFollowers,
   publishTasksChanged: mocks.publishTasksChanged,
+  // The real fan-out, over the mocked notifiers (the route calls this one helper after an update).
+  notifyAfterTaskUpdate: async (params: {
+    task: { status: string }
+    projectId: string
+    actor: { id: string; name: string }
+    addedAssigneeIds: string[]
+    mentionedUserIds: string[]
+    changed: { status: boolean; assignees: boolean }
+  }) => {
+    const { task, projectId, actor, addedAssigneeIds, mentionedUserIds, changed } = params
+    if (addedAssigneeIds.length)
+      await mocks.notifyTaskAssigned({ task, projectId, assigneeIds: addedAssigneeIds, actor })
+    const follow = { task, projectId, actor, exclude: [...addedAssigneeIds, ...mentionedUserIds] }
+    if (changed.status)
+      await mocks.notifyTaskFollowers({
+        ...follow,
+        event: { kind: 'status', statusLabel: (await import('~/lib/tasks')).TASK_STATUS_LABELS[task.status as 'todo'] },
+      })
+    if (changed.assignees) await mocks.notifyTaskFollowers({ ...follow, event: { kind: 'assignees' } })
+  },
 }))
 vi.mock('~/server/utils/auth-middleware', () => ({
   requireAuth: mocks.requireAuth,
@@ -137,6 +157,21 @@ describe('task routes', () => {
     const handler = await route('projects/[projectId]/index.get')
     await expect(handler(event)).resolves.toEqual({ success: true, data: [dto] })
     expect(mocks.listTasks).toHaveBeenCalledWith('p1', 'u1', { board: '1' })
+  })
+
+  it('patch with the client save timeout refuses to apply after that deadline (minus a margin)', async () => {
+    state.body = { title: 'Later' }
+    mocks.getTask.mockResolvedValue(dto)
+    mocks.updateTask.mockResolvedValue({ task: dto, addedAssigneeIds: [], mentionedUserIds: [], changed: {} })
+    const handler = await route('projects/[projectId]/[taskRef]/index.patch')
+    const before = Date.now()
+    await handler({ node: { req: { headers: { 'x-veerify-save-timeout': '20000' } } } } as never)
+    const options = mocks.updateTask.mock.calls.at(-1)?.[4] as { notAfter: number }
+    expect(options.notAfter).toBeGreaterThanOrEqual(before + 18_000)
+    expect(options.notAfter).toBeLessThanOrEqual(Date.now() + 18_000)
+    // Without it (API clients), no deadline.
+    await handler(event)
+    expect(mocks.updateTask.mock.calls.at(-1)).toHaveLength(4)
   })
 
   it('patch with new assignees notifies only the added ids', async () => {

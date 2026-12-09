@@ -86,6 +86,8 @@ export interface TaskGithubConnection {
   repoFullName: string
   accessLost: boolean
   contentShared: boolean
+  /** `both` or `from_github` (07C); older servers leave it out. */
+  syncDirection?: 'both' | 'from_github'
 }
 
 /** The project's repository connections, or none when GitHub is not set up or they cannot be read. */
@@ -107,7 +109,8 @@ export async function loadGithubConnections(projectId: string): Promise<TaskGith
  * installation is not visible here; the create request then answers 409 with that reason.)
  */
 export function usableGithubConnections(connections: TaskGithubConnection[]): TaskGithubConnection[] {
-  return connections.filter((item) => !item.accessLost && item.contentShared)
+  // A repository synced GitHub → Veerify only takes no new issues from Veerify (07C).
+  return connections.filter((item) => !item.accessLost && item.contentShared && item.syncDirection !== 'from_github')
 }
 
 const LAST_CONNECTION_KEY = 'veerify.tasks.githubConnection.'

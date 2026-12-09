@@ -3,7 +3,7 @@ import type { H3Event } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import { requireAuthWithOrganization } from './project-context'
-import { requireProjectRole } from './project-access'
+import { requireProjectRole, standardProjectsOnly } from './project-access'
 import { createErrorResponse, ErrorCode } from './response'
 
 export function toCategorySlug(name: string) {
@@ -43,7 +43,7 @@ export async function requireProjectBySlug(
   const [selectedProject] = await db
     .select()
     .from(project)
-    .where(and(eq(project.slug, projectSlug), eq(project.organizationId, organizationId)))
+    .where(and(eq(project.slug, projectSlug), eq(project.organizationId, organizationId), standardProjectsOnly))
     .limit(1)
 
   if (!selectedProject) {

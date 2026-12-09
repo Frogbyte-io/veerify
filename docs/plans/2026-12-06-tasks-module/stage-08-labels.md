@@ -13,9 +13,9 @@ linked issues, survives renames on GitHub and never touches a label nobody mappe
   quick-create, a `labels` filter (any of / none) in `lib/task-views.ts` so views save it, and group by label in the
   list layout. **No GitHub dependency**: it can be built in parallel with Stage 07 and is cut from `main` (or the newest
   merged Tasks branch) when it starts.
-- **08B — GitHub label mapping** (`agent/TASKS-08B-github-labels`, stacked on 07C after 08A merges into it, or on both
-  rebased onto `main`): `github_label_mapping`, `task_github_issue.snap_labels`, the mapping section in 07C's
-  Repository settings dialog, two-way label sync for linked issues through 07B's `issue_labels` op kind, and the
+- **08B — GitHub label mapping** (`agent/TASKS-08B-github-labels`, stacked on 07C2, see "Changes before building
+  08B"): `github_label_mapping`, `task_github_issue.snap_labels`, the mapping section in 07C's Repository settings
+  dialog, two-way label sync for linked issues through an `issue_labels` op kind 08B adds, and the
   `label` webhook for renames and deletes. Needs 07B (outbox, worker), 07C (the dialog it lives in) and 08A (labels).
 
 **Tech Stack:** Nuxt 3 server (h3), Drizzle ORM + Postgres 17, zod v4, Nitro scheduled tasks, vitest (unit +
@@ -25,6 +25,19 @@ Options API pages and components, `components/ui` (Popover, Command, Badge) unto
 **Spec:** `design.md` (Statuses, Views, GitHub sync), `stage-04-views.md` (view config and filters), `stage-07-github-sync.md`
 (mapping, three-way merge, outbox, reconcile, Repository settings). Base: the code at 07A (`agent/TASKS-07A-sync`) and
 the 07B / 07C plans.
+
+## Changes before building 08B (2026-12-09)
+
+- **Base:** 08A is on `main`; 08B stacks on 07C2 (`agent/TASKS-07C2-feedback-app`), whose Repository settings dialog
+  (`TaskGithubRepoSettings.vue`) gets the Labels section.
+- **`issue_labels` was not reserved by 07B** (the `github_sync_op` kind check has no such kind): 08B adds it to the
+  check (migration) and to `SyncOpKind`.
+- **The `label` event is not sent by the App yet** (the user is turning it on). Everything works without it: inbound
+  label changes on issues come with `issues` `labeled` / `unlabeled` and every read, pushes use node ids, and the
+  dialog refreshes stored names whenever it lists the repository's labels (and drops mappings whose label GitHub no
+  longer lists, like `label.deleted`). The `label` handler is built and tested with signed fake deliveries.
+- **One-way repositories (07C):** labels follow GitHub only; nothing is pushed (no `issue_labels` op).
+- **Imports (07C picker and auto-import)** set mapped labels through the shared `createTaskFromIssue`.
 
 ## User decisions this plan follows (2026-12-08)
 
@@ -45,7 +58,8 @@ the 07B / 07C plans.
    to the `label` event: renamed → the stored name is updated (the Veerify label keeps its own name); deleted → the
    mapping is dropped (the Veerify label stays). Deleting a Veerify label drops its mappings; nothing is deleted on
    GitHub. Colours are only copied when a label is created from a GitHub label.
-5. **07B** reserves an `issue_labels` op kind so 08B plugs in (`stage-07-github-sync.md`, Outbound).
+5. **`issue_labels` op kind:** planned as reserved by 07B; 07B did not add it, so 08B adds it (see "Changes before
+   building 08B").
 
 ## Decisions (builder's call, recorded here)
 

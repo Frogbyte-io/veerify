@@ -322,41 +322,30 @@ describe('task labels (real Postgres)', () => {
   })
 
   describe('saved views', () => {
-    it('keep their label filter canonical and drop a deleted label on the next save', async () => {
-      const [proj] = await db.select().from(project).where(eq(project.id, f.proj.id))
+    it('keep their label filter canonical, never name a label the reader cannot open, and drop deleted ones', async () => {
       const a = await createLabel(f.proj.id, f.memberId, { name: 'view a' })
       const b = await createLabel(f.proj.id, f.memberId, { name: 'view b' })
-      const foreign = await createLabel(f.other.id, f.memberId, { name: 'view foreign' })
-      const sorted = [a.id, b.id].sort().join(',')
-      const view = await createTaskView(
-        f.memberId,
-        { project: proj! },
-        {
-          name: 'Labelled',
-          visibility: 'private',
-          config: { layout: 'list', grouping: 'label', filters: { labels: `${b.id},${a.id},${foreign.id}` } },
-        }
-      )
-      // A label of another project is not one of this project's: dropped on write.
-      expect(view.config.filters.labels).toBe(sorted)
+      const otherLabel = await createLabel(f.other.id, f.memberId, { name: 'view other' })
+      const view = await createTaskView(f.memberId, f.orgId, {
+        name: 'Labelled',
+        visibility: 'private',
+        config: { layout: 'list', grouping: 'label', filters: { labels: `${b.id},${a.id},${otherLabel.id}` } },
+      })
+      // Labels match by name across the projects in view, so labels of every project the writer can open stay.
+      expect(view.config.filters.labels).toBe([a.id, b.id, otherLabel.id].sort().join(','))
       expect(view.config.grouping).toBe('label')
 
       await deleteLabel(f.proj.id, a.id)
-      // Reads keep the stored ids (the list query ignores the deleted one) until the view is saved again.
-      expect((await getTaskView(f.memberId, view.id))?.config.filters.labels).toBe(sorted)
-      const saved = await updateTaskView(f.memberId, view.id, { config: view.config })
+      // A deleted label is gone from what is read at once, and from what is stored on the next save.
+      expect((await getTaskView(f.memberId, view.id))?.config.filters.labels).toBe(
+        [b.id, otherLabel.id].sort().join(',')
+      )
+      const saved = await updateTaskView(f.memberId, view.id, { config: { filters: { labels: b.id } } })
       expect(saved.config.filters.labels).toBe(b.id)
-      await deleteLabel(f.proj.id, b.id)
-      const emptied = await updateTaskView(f.memberId, view.id, { config: saved.config })
-      expect(emptied.config.filters.labels).toBe('')
+      const [stored] = await db.select().from(taskView).where(eq(taskView.id, view.id))
+      expect((stored!.config as { filters: { labels: string } }).filters.labels).toBe(b.id)
       const none = await updateTaskView(f.memberId, view.id, { config: { filters: { labels: 'none' } } })
       expect(none.config.filters.labels).toBe('none')
-      // A rename alone also drops labels deleted since the last save.
-      const c = await createLabel(f.proj.id, f.memberId, { name: 'view c' })
-      await updateTaskView(f.memberId, view.id, { config: { filters: { labels: c.id } } })
-      await deleteLabel(f.proj.id, c.id)
-      const renamed = await updateTaskView(f.memberId, view.id, { name: 'Renamed' })
-      expect(renamed.config.filters.labels).toBe('')
 
       // A rename waiting behind a concurrent config save keeps that save's config.
       const d = await createLabel(f.proj.id, f.memberId, { name: 'view d' })
@@ -364,7 +353,7 @@ describe('task labels (real Postgres)', () => {
         async (tx) => {
           await tx
             .update(taskView)
-            .set({ config: { ...renamed.config, filters: { ...renamed.config.filters, labels: d.id } } })
+            .set({ config: { ...none.config, filters: { ...none.config.filters, labels: d.id } } })
             .where(eq(taskView.id, view.id))
         },
         () => updateTaskView(f.memberId, view.id, { name: 'Renamed again' })

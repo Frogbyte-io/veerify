@@ -1,1 +1,0 @@
-ALTER TABLE "oauth_grant" ADD COLUMN "all_projects" boolean DEFAULT false NOT NULL;
