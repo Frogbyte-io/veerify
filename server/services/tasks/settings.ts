@@ -8,8 +8,10 @@ import { isUniqueViolation } from '~/server/utils/support-errors'
 
 const MAX_KEY_ATTEMPTS = 100
 
-async function findSettings(projectId: string): Promise<TaskProjectSettingsRow | undefined> {
-  const [row] = await db.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
+type Executor = Pick<typeof db, 'select' | 'insert'>
+
+async function findSettings(projectId: string, executor: Executor = db): Promise<TaskProjectSettingsRow | undefined> {
+  const [row] = await executor.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
   return row
 }
 
@@ -19,25 +21,31 @@ function candidateKey(base: string, attempt: number): string {
   return `${base.slice(0, 10 - suffix.length)}${suffix}`
 }
 
-/** The project's task settings, created on first use with a key derived from its name (VEER, VEER2, …). */
-export async function ensureTaskSettings(project: {
-  id: string
-  organizationId: string
-  name: string
-}): Promise<TaskProjectSettingsRow> {
-  const existing = await findSettings(project.id)
+/**
+ * The project's task settings, created on first use with a key derived from its name (VEER, VEER2, …). Pass a
+ * transaction to create them inside it (a taken key is skipped with ON CONFLICT DO NOTHING, which never aborts it).
+ */
+export async function ensureTaskSettings(
+  project: {
+    id: string
+    organizationId: string
+    name: string
+  },
+  executor: Executor = db
+): Promise<TaskProjectSettingsRow> {
+  const existing = await findSettings(project.id, executor)
   if (existing) return existing
 
   const base = deriveTaskKey(project.name)
   for (let attempt = 1; attempt <= MAX_KEY_ATTEMPTS; attempt++) {
-    const [inserted] = await db
+    const [inserted] = await executor
       .insert(taskProjectSettings)
       .values({ projectId: project.id, organizationId: project.organizationId, key: candidateKey(base, attempt) })
       .onConflictDoNothing()
       .returning()
     if (inserted) return inserted
     // Either a concurrent call created this project's row, or the key is taken in the organization.
-    const created = await findSettings(project.id)
+    const created = await findSettings(project.id, executor)
     if (created) return created
   }
   throw createError({
