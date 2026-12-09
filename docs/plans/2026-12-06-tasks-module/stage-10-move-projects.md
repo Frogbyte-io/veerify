@@ -28,7 +28,9 @@ who may move), `stage-08-labels.md` (labels follow by name on a move). Base: the
 - **Who:** the task's creator or an admin of the source project (the 03A rule for moves to personal), who can also
   open the target project. Tasks must be on in both projects. The creator check runs again under the lock, and the
   target access and Tasks setting are checked again inside the transaction, so a role or setting change that lands
-  between the route's check and the move still refuses it (403, nothing changed).
+  between the route's check and the move still refuses it (403, nothing changed). Before those reads the move
+  share-locks the rows they depend on (both project rows, the mover's workspace membership and project memberships),
+  so a revocation that is in flight either commits first and is seen, or waits until the move has committed.
 - **Linked to GitHub:** refused with 409 "Moves of tasks linked to GitHub are not supported yet" through
   `taskHasGithubLink` (the 03A hook, still `false` on this branch). Stage 07 fills it in; a later stage may allow the
   move (re-route the issue to the target's repository or unlink it), see open question 3.
@@ -66,11 +68,22 @@ Nothing is created in the target (no labels, no epics). People who keep access k
 - Writes that race a move behave as in 03A: every task write takes its space lock and re-reads the task in that space
   (`lockLiveTask`), so a comment or edit queued behind a move lands nowhere (404 "Task not found") instead of
   reaching the task in a project its author may not open. Clients retry through `resolve`, as the task page does.
+- The preview takes the same two space locks, so it reads one state of the task (never a task that is half-way into
+  a third project) and is 404 when a move got there first.
+- **Confirmed losses only:** the preview returns `planToken`, a fingerprint of what would be dropped. The dialog sends
+  it back as `expectedPlan`; if the move, planning again under its locks, would drop something else (a target label
+  deleted, someone's access removed), it answers 409 `MOVE_PLAN_CHANGED` with the new plan and changes nothing. API
+  callers that send no `expectedPlan` get the move as planned at that moment.
+- **Repeating tasks:** a next occurrence created in the target restores mention rows only for people who can open it,
+  so the move's removals stay removed. A completed occurrence that already has a successor keeps its link to it
+  (`previousTaskId` across projects): the series continues in the source and the moved occurrence never spawns a
+  second one (one successor per task, ever).
 
 ### Activity, realtime, notifications
 
 - Activity `moved_to_project` (the 03A kind) with `fromProjectId`, `fromProject` and `toProject` (names at the time),
-  plus `droppedAssignees` (user ids), `droppedLabels` (names), `epicCleared`, `droppedFeedback` (count) when non-empty.
+  plus `droppedAssignees` (user ids) with `droppedAssigneeNames` (they are not in the target's member list to name them
+  later), `droppedLabels` (names), `epicCleared`, `droppedFeedback` (count) when non-empty.
   Text: `moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Ann, removing the epic and dropping the labels "ui"`.
 - Realtime `tasks.changed` on both projects.
 - **Nobody is notified** by a move. People who lose access lose it silently (as with moves to personal); people who keep
@@ -82,9 +95,9 @@ Nothing is created in the target (no labels, no epics). People who keep access k
   task. Errors: 400 other workspace / same project, 403 not creator or admin / no access to target / Tasks off there,
   404, 409 GitHub link.
 - `GET /api/tasks/projects/{projectId}/{taskRef}/transfer?to=<projectId>`: the same checks, then
-  `{ to: { id, name, key }, from: { id, name, key }, epic: { id, title } | null, droppedAssignees: [{ id, name }],
+  `{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees: [{ id, name }],
 droppedFollowers: [{ id, name }], keptLabels: string[], droppedLabels: string[], droppedFeedback: [{ id, title }],
-inboxUnlinked: boolean }`. Nothing is written. Personal tasks and `to: personal` are 400 here (their dialogs already
+inboxUnlinked: boolean, planToken }`. Nothing is written but the target's task settings on first use. Personal tasks and `to: personal` are 400 here (their dialogs already
   state the fixed rules).
 
 ### UI
@@ -92,7 +105,9 @@ inboxUnlinked: boolean }`. Nothing is written. Personal tasks and `to: personal`
 - Project task page: the header button **Move** (creator or project admin) opens one dialog: a select with the other
   projects of the workspace that have Tasks on and that the user can open, plus **Personal tasks**. Choosing a project
   loads the preview and lists what will be dropped (epic, assignees and followers without access, unmatched labels,
-  feedback links, the Inbox link), or says "Everything comes along." Choosing Personal shows the 03B warning.
+  feedback links, the Inbox link), or says "Everything comes along." Choosing Personal shows the 03B warning. If the
+  project list cannot load, the dialog shows the error with Retry and chooses nothing (Personal stays an explicit
+  pick). A 409 `MOVE_PLAN_CHANGED` replaces the preview with the new plan to confirm again.
 - The palette keeps "Move to personal" (opens the dialog with Personal chosen) and adds "Move to project".
 - A personal task's "Move to project" (every workspace) is unchanged.
 - Later (note only): Stage 09's long-press and bulk menus get "Move to project…" using the same preview per task.
