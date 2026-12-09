@@ -558,6 +558,10 @@ export default {
         plan.droppedFeedback.length &&
           `Feedback links to ${quoted(plan.droppedFeedback.map((post) => post.title))} are removed: feedback belongs to one project.`,
         plan.inboxUnlinked && 'The link to its Inbox conversation is removed.',
+        plan.droppedMentions &&
+          `${plan.droppedMentions === 1 ? '1 person' : `${plan.droppedMentions} people`} mentioned in it cannot open ${target}: the mentions stay as text.`,
+        plan.droppedReminders &&
+          `${plan.droppedReminders === 1 ? '1 reminder' : `${plan.droppedReminders} reminders`} of people who cannot open ${target} will be removed.`,
       ].filter(Boolean)
     },
     canConfirmMove() {

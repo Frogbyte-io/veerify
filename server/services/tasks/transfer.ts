@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { member, user } from '~/server/database/schema/auth'
+import { member, organization, user } from '~/server/database/schema/auth'
 import { feedback, project, projectMember } from '~/server/database/schema/feedback'
 import {
   epic,
@@ -190,6 +190,10 @@ export type ProjectMovePlan = {
   droppedLabels: string[]
   droppedFeedback: { id: string; title: string }[]
   inboxUnlinked: boolean
+  /** People mentioned in its texts who cannot open the target: the mentions stay as text, they get no row. */
+  droppedMentions: number
+  /** Unsent reminders of people who cannot open the target, removed (owners and times are not shown). */
+  droppedReminders: number
   /** Fingerprint of the losses above; send it back as `expectedPlan` to move only if they are still the same. */
   planToken: string
 }
@@ -221,6 +225,22 @@ type AccessSnapshot = {
 async function lockAccessSnapshot(tx: Tx, projectIds: string[], userIds: string[]): Promise<AccessSnapshot> {
   const ids = [...new Set(projectIds)].sort()
   const users = [...new Set(userIds)].sort()
+  // Parent before children, as a workspace deletion locks them (organization, then its members and projects by
+  // cascade): with the workspace row share-locked first, a deletion and a move wait for each other instead of
+  // deadlocking.
+  const parents = await tx
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(inArray(project.id, ids))
+  const parentIds = [...new Set(parents.map((row) => row.organizationId))].sort()
+  if (parentIds.length) {
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(inArray(organization.id, parentIds))
+      .orderBy(asc(organization.id))
+      .for('share')
+  }
   const projects = await tx.select().from(project).where(inArray(project.id, ids)).orderBy(asc(project.id)).for('share')
   const organizationIds = [...new Set(projects.map((row) => row.organizationId))].sort()
   const members = organizationIds.length
@@ -261,7 +281,10 @@ function roleIn(snapshot: AccessSnapshot, projectId: string, userId: string): 'a
  * losses changed after the preview (a label deleted, someone's access removed) is refused instead of dropping more
  * than the person confirmed.
  */
-function planToken(plan: Omit<ProjectMovePlan, 'planToken'>): string {
+function planToken(
+  plan: Omit<ProjectMovePlan, 'planToken'>,
+  hidden: { mentionedUserIds: string[]; reminderIds: string[] }
+): string {
   const sorted = (values: string[]) => [...values].sort()
   const losses = {
     epic: plan.epic?.id ?? null,
@@ -270,6 +293,9 @@ function planToken(plan: Omit<ProjectMovePlan, 'planToken'>): string {
     labels: sorted(plan.droppedLabels.map((name) => name.toLowerCase())),
     feedback: sorted(plan.droppedFeedback.map((post) => post.id)),
     inbox: plan.inboxUnlinked,
+    // Whose mentions and which reminders, not just how many: the plan shows counts, the token tells them apart.
+    mentions: sorted(hidden.mentionedUserIds),
+    reminders: sorted(hidden.reminderIds),
   }
   return createHash('sha256').update(JSON.stringify(losses)).digest('base64url').slice(0, 22)
 }
@@ -304,7 +330,7 @@ async function planProjectMove(
     tx.select({ id: taskFollower.userId }).from(taskFollower).where(eq(taskFollower.taskId, existing.id)),
     tx.select({ id: taskMention.mentionedUserId }).from(taskMention).where(eq(taskMention.taskId, existing.id)),
     tx
-      .select({ id: taskReminder.userId })
+      .select({ id: taskReminder.userId, reminderId: taskReminder.id })
       .from(taskReminder)
       .where(and(eq(taskReminder.taskId, existing.id), isNull(taskReminder.sentAt))),
     tx
@@ -351,6 +377,8 @@ async function planProjectMove(
     !(await mayLinkConversation(tx, existing.inboxConversationId, actorUserId, target.id))
   )
   const droppedFeedback = links.filter((link) => link.projectId !== target.id)
+  const droppedMentionIds = [...new Set(mentioned.map((row) => row.id))].filter((id) => !canOpenTarget(id))
+  const droppedReminderIds = reminded.filter((row) => !canOpenTarget(row.id)).map((row) => row.reminderId)
   const losses: Omit<ProjectMovePlan, 'planToken'> = {
     taskKey: keys.from,
     from: { id: fromProjectId, name: source.name },
@@ -362,9 +390,14 @@ async function planProjectMove(
     droppedLabels: labels.dropped,
     droppedFeedback: droppedFeedback.map(({ id, title }) => ({ id, title })),
     inboxUnlinked,
+    droppedMentions: droppedMentionIds.length,
+    droppedReminders: droppedReminderIds.length,
   }
   return {
-    plan: { ...losses, planToken: planToken(losses) },
+    plan: {
+      ...losses,
+      planToken: planToken(losses, { mentionedUserIds: droppedMentionIds, reminderIds: droppedReminderIds }),
+    },
     source,
     droppedFollowerIds,
     feedbackIds: droppedFeedback.map((link) => link.id),

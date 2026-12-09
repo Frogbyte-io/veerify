@@ -29,7 +29,7 @@
  *         required: true
  *         schema: { type: string, description: "The id of the project to move the task into" }
  *     responses:
- *       200: { description: "`{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked, planToken }`; send planToken back as expectedPlan to move only while the plan is unchanged" }
+ *       200: { description: "`{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked, droppedMentions, droppedReminders (counts), planToken }`; send planToken back as expectedPlan to move only while the plan is unchanged" }
  *       400: { description: "Validation failed, a personal task or `to: personal`, the task is already there, or the target is in another workspace" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to either project, Tasks is off there, or the caller may not move this task (not its creator or a project admin)" }
