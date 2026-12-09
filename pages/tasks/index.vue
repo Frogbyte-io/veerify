@@ -708,7 +708,9 @@ export default {
       return this.state.lanes === 'epic' ? 'project' : this.state.lanes
     },
     groups() {
-      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone())
+      const assignee = this.state.assignee || ''
+      const assigneeName = this.people.find((person) => person.id === assignee)?.name || ''
+      return groupTasksForView(this.tasks, this.state.group, this.projects, todayInZone(), { assignee, assigneeName })
     },
     countText() {
       const n = this.tasks.length

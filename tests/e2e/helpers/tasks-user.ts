@@ -122,7 +122,9 @@ export async function openProjectTasks(
   options: { layout?: 'board' | 'list' | 'timeline'; extra?: Record<string, string> } = {}
 ) {
   const layout = options.layout ?? 'board'
-  const query = new URLSearchParams({ view: 'all', project: projectId, status: '', layout, ...options.extra })
+  // `extra` adds filters; it never replaces the view, project or layout this helper waits for.
+  const query = new URLSearchParams({ ...options.extra, view: 'all', project: projectId, layout })
+  if (!(options.extra && 'status' in options.extra)) query.set('status', '')
   await page.goto(`/tasks?${query}`, { waitUntil: 'domcontentloaded' })
   const ready =
     layout === 'board'

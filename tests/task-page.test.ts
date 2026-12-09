@@ -62,6 +62,15 @@ describe('groupTasksForView', () => {
       ['Personal', ['d']],
     ])
   })
+  it('mine: the project group says whose tasks the assignee filter shows', () => {
+    const label = (assignee: string, assigneeName?: string) =>
+      groupTasksForView(tasks, 'mine', projects, today, { assignee, assigneeName })[0]!.label
+    expect(label('mine')).toBe('Assigned to you')
+    expect(label('bob', 'Bob')).toBe('Assigned to Bob')
+    expect(label('')).toBe('Project tasks')
+    expect(label('none')).toBe('Unassigned')
+    expect(label('ann,bob')).toBe('Project tasks')
+  })
   it('assignee: a task under each of its people, Unassigned, then Personal', () => {
     expect(shape('assignee')).toEqual([
       ['Ann', ['a']],
@@ -97,11 +106,11 @@ describe('legacyTasksLocation', () => {
   it('Personal becomes All tasks filtered to Personal, keeping its board, filters and New task', () => {
     expect(legacyTasksLocation('/tasks/personal', { new: '1' }, 'p1')).toEqual({
       path: '/tasks',
-      query: { view: 'all', project: 'personal', status: '', layout: 'board', new: '1' },
+      query: { view: 'all', project: 'personal', status: '', group: 'none', layout: 'board', new: '1' },
     })
     expect(legacyTasksLocation('/tasks/personal/', { layout: 'timeline', due: 'overdue' }, null)).toEqual({
       path: '/tasks',
-      query: { view: 'all', project: 'personal', status: '', layout: 'timeline', due: 'overdue' },
+      query: { view: 'all', project: 'personal', status: '', layout: 'timeline', due: 'overdue', group: 'none' },
     })
   })
   it('an old All projects link (All projects active) becomes All tasks with its filters', () => {
@@ -118,7 +127,12 @@ describe('legacyTasksLocation', () => {
   it('an old project board link becomes All tasks filtered to the active project, any status', () => {
     expect(legacyTasksLocation('/tasks', { epic: 'e1' }, 'p1')).toEqual({
       path: '/tasks',
-      query: { view: 'all', project: 'p1', status: '', epic: 'e1', layout: 'board' },
+      query: { view: 'all', project: 'p1', status: '', epic: 'e1', group: 'none', layout: 'board' },
+    })
+    // The old board's list without `group` was ungrouped, not grouped by project like All tasks.
+    expect(legacyTasksLocation('/tasks', { layout: 'list' }, 'p1')).toEqual({
+      path: '/tasks',
+      query: { view: 'all', project: 'p1', status: '', layout: 'list', group: 'none' },
     })
     expect(legacyTasksLocation('/tasks', { layout: 'list', assignee: 'me', group: 'label' }, 'p1')).toEqual({
       path: '/tasks',
