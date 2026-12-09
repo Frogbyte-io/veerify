@@ -119,16 +119,25 @@ export function effectiveUndoItems(items: readonly BulkItem[]): BulkItem[] {
   return items.filter((item) => Object.keys(item.patch ?? {}).some((key) => key !== 'position'))
 }
 
-/** Splits per-item results into the tasks that changed and the ones that did not (with the first error message). */
+/** A bulk chunk whose request got no usable answer (no response, a server error): it may or may not have committed. */
+export const UNKNOWN_OUTCOME = 'UNKNOWN_OUTCOME'
+
+/**
+ * Splits per-item results into the tasks that changed, the ones the server refused (with the first error message)
+ * and the ones whose outcome is unknown (their request got no usable answer).
+ */
 export function bulkOutcome<T>(results: readonly BulkResult<T>[]): {
   ok: { taskId: string; task: T | null }[]
   failed: { taskId: string; statusCode: number; code: string; message: string }[]
+  unknown: string[]
   message: string
 } {
   const ok: { taskId: string; task: T | null }[] = []
   const failed: { taskId: string; statusCode: number; code: string; message: string }[] = []
+  const unknown: string[] = []
   for (const result of results) {
     if (result.ok) ok.push({ taskId: result.taskId, task: result.task })
+    else if (result.error.code === UNKNOWN_OUTCOME) unknown.push(result.taskId)
     else {
       failed.push({
         taskId: result.taskId,
@@ -141,7 +150,7 @@ export function bulkOutcome<T>(results: readonly BulkResult<T>[]): {
   const message = failed.length
     ? `${failed.length === 1 ? '1 task was' : `${failed.length} tasks were`} not changed: ${failed[0]!.message}`
     : ''
-  return { ok, failed, message }
+  return { ok, failed, unknown, message }
 }
 
 function subject(tasks: readonly Pick<QuickTask, 'key'>[]): string {

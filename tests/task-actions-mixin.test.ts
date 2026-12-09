@@ -78,14 +78,41 @@ describe('task actions mixin', () => {
     expect(toast).toHaveBeenCalledWith('100 tasks deleted', expect.objectContaining({ action: expect.anything() }))
   })
 
-  it('a chunk with no usable answer is not rolled back: the list re-reads what the server kept', async () => {
+  it('a chunk with no usable answer is not rolled back and its tasks are read back', async () => {
     const tasks = Array.from({ length: 101 }, (_, n) => task(String(n)))
-    vi.stubGlobal('$fetch', firstChunkCommits().mockRejectedValueOnce(new Error('network down')))
+    const fetch = firstChunkCommits()
+      .mockRejectedValueOnce(new Error('network down'))
+      // Reading the uncertain task back: it was deleted after all.
+      .mockRejectedValueOnce(Object.assign(new Error('Not found'), { statusCode: 404 }))
+    vi.stubGlobal('$fetch', fetch)
     const self = host(tasks)
     await self.runTaskBulk('delete', tasks)
+    await vi.waitFor(() => expect(self.uncertainTasks).toEqual({}))
+    expect(fetch).toHaveBeenLastCalledWith('/api/tasks/projects/p1/100')
     expect(self.shown).toEqual([])
-    expect(self.taskActionsRefresh).toHaveBeenCalled()
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Could not confirm'))
+    expect(self.pendingTaskIds).toEqual([])
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Could not confirm the change to VEER-100'))
+    expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('not changed'))
+  })
+
+  it('an uncertain task takes no new action until its saved state is read back', async () => {
+    const one = task('a', { status: 'in_progress' })
+    let readBack: (value: unknown) => void = () => {}
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockImplementationOnce(() => new Promise((resolve) => (readBack = resolve)))
+    vi.stubGlobal('$fetch', fetch)
+    const self = host([one])
+    await self.runTaskBulk('update', [one], { status: 'done' })
+    // Shown as Done (maybe saved), but not writable: a second tick sends nothing.
+    expect(self.shown[0].status).toBe('done')
+    await self.runTaskBulk('update', [self.shown[0]], { status: 'todo' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    // The server never got it: the saved task comes back In progress, and it is free again.
+    readBack({ data: { ...one, status: 'in_progress' } })
+    await vi.waitFor(() => expect(self.pendingTaskIds).toEqual([]))
+    expect(self.shown[0].status).toBe('in_progress')
   })
 
   it('a refused restore removes only rows the Undo added, never one already shown', async () => {

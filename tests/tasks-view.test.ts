@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyPendingMoves,
   groupBoardColumns,
   isQuickCreateKey,
   finishFieldSave,
@@ -409,5 +410,30 @@ describe('rereadTaskPages', () => {
     const short = await rereadTaskPages(async () => ({ tasks: rows.slice(0, 40), hasMore: false }), 600, 100)
     expect(short).toMatchObject({ projects: [], hasMore: false })
     expect(short.tasks).toHaveLength(40)
+  })
+})
+
+describe('applyPendingMoves', () => {
+  const card = (id: string, status: 'todo' | 'review', position: number) => ({ id, status, position })
+  const columns = () =>
+    groupBoardColumns([card('a', 'todo', 1), card('b', 'todo', 2), card('x', 'review', 1), card('y', 'review', 2)])
+
+  it('puts a card in flight where it was dropped, not by its old position', () => {
+    const next = applyPendingMoves(columns(), { a: { status: 'review', beforeId: 'x', afterId: null } })
+    expect(next.todo.map((item) => item.id)).toEqual(['b'])
+    expect(next.review.map((item) => item.id)).toEqual(['x', 'a', 'y'])
+    expect(next.review[1]!.status).toBe('review')
+    expect(
+      applyPendingMoves(columns(), { a: { status: 'review', beforeId: null, afterId: 'x' } }).review.map((i) => i.id)
+    ).toEqual(['a', 'x', 'y'])
+    expect(
+      applyPendingMoves(columns(), { a: { status: 'review', beforeId: null, afterId: null } }).review.map((i) => i.id)
+    ).toEqual(['x', 'y', 'a'])
+  })
+
+  it('leaves the columns alone without moves, and ignores a card no longer listed', () => {
+    const base = columns()
+    expect(applyPendingMoves(base, {})).toBe(base)
+    expect(applyPendingMoves(base, { gone: { status: 'todo', beforeId: null, afterId: null } }).todo).toHaveLength(2)
   })
 })

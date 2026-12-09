@@ -78,6 +78,37 @@ export function moveAnchors(
   return { beforeId: null, afterId: below ? below.id : null }
 }
 
+/**
+ * Board columns with moves still in flight applied: each card taken out of its column and put into the column it
+ * was dropped in, right below `beforeId` (else above `afterId`, else at the end), as the server will place it.
+ */
+export function applyPendingMoves<T extends { id: string; status: TaskStatus }>(
+  columns: Record<TaskStatus, T[]>,
+  moves: Record<string, { status: TaskStatus; beforeId: string | null; afterId: string | null }>
+): Record<TaskStatus, T[]> {
+  const ids = Object.keys(moves)
+  if (!ids.length) return columns
+  const next = Object.fromEntries(TASK_STATUSES.map((status) => [status, [...columns[status]]])) as Record<
+    TaskStatus,
+    T[]
+  >
+  for (const id of ids) {
+    const move = moves[id]!
+    let card: T | undefined
+    for (const status of TASK_STATUSES) {
+      const index = next[status].findIndex((item) => item.id === id)
+      if (index !== -1) card = next[status].splice(index, 1)[0]
+    }
+    if (!card) continue
+    const column = next[move.status]
+    const below = move.beforeId ? column.findIndex((item) => item.id === move.beforeId) : -1
+    const above = move.afterId ? column.findIndex((item) => item.id === move.afterId) : -1
+    const at = below !== -1 ? below + 1 : above !== -1 ? above : column.length
+    column.splice(at, 0, { ...card, status: move.status })
+  }
+  return next
+}
+
 export type TaskSortKey = 'key' | 'title' | 'type' | 'status' | 'priority' | 'updatedAt' | 'dueDate'
 
 type SortableTask = {

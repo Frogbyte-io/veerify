@@ -388,6 +388,7 @@ import {
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
 import {
+  applyPendingMoves,
   groupBoardColumns,
   isQuickCreateKey,
   moveAnchors,
@@ -424,6 +425,8 @@ export default {
       loadedParams: '',
       refreshPending: false,
       createStatus: 'backlog',
+      // Moves in flight by task id: { status, beforeId, afterId } as dropped.
+      pendingMoves: {},
       // The project quick-create opens on (picked when it opens).
       createProjectId: '',
       refreshError: null,
@@ -570,6 +573,7 @@ export default {
       this.refreshPending = false
       // A drag in progress when the board unmounted never reaches onDragEnd.
       this.dragging = false
+      this.pendingMoves = {}
       // Quick actions of the board the page left: their answers are dropped and no longer hold back this board's reads.
       this.resetTaskWrites()
     },
@@ -680,7 +684,7 @@ export default {
         return false
       }
       this.tasks = list
-      this.columns = groupBoardColumns(list.map((task) => ({ ...task })))
+      this.layoutColumns()
       this.pruneTaskSelection()
       return true
     },
@@ -808,19 +812,20 @@ export default {
         return
       }
       const moved = column[index]
+      const original = this.tasks.find((task) => task.id === moved.id)
       // A quick action on this card is still being written: this drop would start from values not yet saved.
       const claimed = this.claimTasks([moved])
       if (!claimed.length) {
-        this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+        this.layoutColumns()
         this.runPendingRefresh()
         return
       }
       const claimEpoch = this.taskWriteEpoch
       const anchors = moveAnchors(column, index)
       moved.status = toStatus
-      // The list follows the drop at once, so a board rebuilt from it meanwhile (another drop refused) keeps the card
-      // where it was dropped.
+      // A board rebuilt while the move is in flight (another drop refused) shows the card where it was dropped.
       this.tasks = this.tasks.map((task) => (task.id === moved.id ? { ...task, status: toStatus } : task))
+      this.pendingMoves = { ...this.pendingMoves, [moved.id]: { status: toStatus, ...anchors } }
       // Reads started before the drop would put the card back: drop them and read once the move settles.
       this.listRequest++
       this.refreshPending = true
@@ -834,11 +839,18 @@ export default {
         })
         const updated = response.data
         if (epoch !== this.moveEpoch) return
+        this.forgetPendingMove(moved.id)
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
         Object.assign(moved, updated)
       } catch (err) {
         // Not for a move from a project the page has since left.
-        if (epoch === this.moveEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+        if (epoch === this.moveEpoch) {
+          toast.error(apiErrorMessage(err, 'Could not move the task'))
+          // Refused: the card goes back to where it was until the board re-reads.
+          this.forgetPendingMove(moved.id)
+          if (original) this.tasks = this.tasks.map((task) => (task.id === original.id ? original : task))
+          this.layoutColumns()
+        }
         failed = true
       } finally {
         this.releaseTasks(claimed, claimEpoch)
@@ -880,6 +892,16 @@ export default {
       return { path: `/tasks/${task.key}`, query: { from: this.$route.fullPath } }
     },
 
+    /** Board columns from the list, with every move still in flight placed where it was dropped. */
+    layoutColumns() {
+      this.columns = applyPendingMoves(groupBoardColumns(this.tasks.map((task) => ({ ...task }))), this.pendingMoves)
+    },
+
+    forgetPendingMove(id) {
+      if (!this.pendingMoves[id]) return
+      this.pendingMoves = Object.fromEntries(Object.entries(this.pendingMoves).filter(([key]) => key !== id))
+    },
+
     /** A palette quick action while All projects is shown: its list holds the tasks and the selection. */
     runAllProjects(id) {
       const list = this.$refs.allProjects
@@ -899,17 +921,17 @@ export default {
       const byId = new Map(changed.filter((task) => this.ownsTask(task)).map((task) => [task.id, task]))
       if (!byId.size) return
       this.tasks = this.tasks.map((task) => byId.get(task.id) || task)
-      this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+      this.layoutColumns()
     },
     taskActionsRemove(ids) {
       this.tasks = this.tasks.filter((task) => !ids.includes(task.id))
-      this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+      this.layoutColumns()
     },
     taskActionsInsert(restored) {
       const mine = restored.filter((task) => this.ownsTask(task) && !this.tasks.some((item) => item.id === task.id))
       if (!mine.length) return
       this.tasks = [...this.tasks, ...mine]
-      this.columns = groupBoardColumns(this.tasks.map((task) => ({ ...task })))
+      this.layoutColumns()
     },
     taskActionsBegin() {
       this.taskWritesInFlight++

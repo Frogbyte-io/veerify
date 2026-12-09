@@ -15,6 +15,7 @@ import {
   undoDeleteItems,
   undoUpdateItems,
   UNDO_MS,
+  UNKNOWN_OUTCOME,
   type BulkAction,
   type BulkItem,
   type BulkPatch,
@@ -52,9 +53,6 @@ function focusedTaskId(): string | null {
   return holder?.dataset.taskId || null
 }
 
-/** A bulk chunk whose request got no usable answer: it may or may not have committed. */
-const UNKNOWN_OUTCOME = 'UNKNOWN_OUTCOME'
-
 const taskActionsMixin = {
   data() {
     return {
@@ -68,6 +66,11 @@ const taskActionsMixin = {
       taskWriteEpoch: 0,
       // Tasks with a write in flight: one write per task at a time, so snapshots are of saved values.
       pendingTaskIds: [] as string[],
+      // Tasks whose last write got no usable answer, by id with their space: they stay claimed (no new action starts
+      // from a value that may not be saved) until their saved state is read back.
+      uncertainTasks: {} as Record<string, string>,
+      uncertainTimer: null as ReturnType<typeof setTimeout> | null,
+      resolvingUncertain: false,
     }
   },
 
@@ -84,6 +87,8 @@ const taskActionsMixin = {
   },
 
   beforeUnmount(this: Host) {
+    if (this.uncertainTimer) clearTimeout(this.uncertainTimer)
+    this.taskWriteEpoch++
     document.removeEventListener('keydown', this.onTaskActionKeydown)
     document.removeEventListener('focusin', this.onTaskActionFocus)
   },
@@ -197,10 +202,12 @@ const taskActionsMixin = {
       this.taskWritesInFlight = 0
       this.taskRefreshWanted = false
       this.pendingTaskIds = []
+      this.uncertainTasks = {}
     },
 
     /** Marks tasks as being written; returns those that were not already (one write per task at a time). */
     claimTasks(this: Host, tasks: Task[]): Task[] {
+      if (tasks.some((task) => this.uncertainTasks[task.id])) void this.resolveUncertainTasks()
       const free = tasks.filter((task) => !this.pendingTaskIds.includes(task.id))
       this.pendingTaskIds = [...this.pendingTaskIds, ...free.map((task) => task.id)]
       return free
@@ -208,8 +215,86 @@ const taskActionsMixin = {
 
     releaseTasks(this: Host, tasks: Task[], epoch: number) {
       if (epoch !== this.taskWriteEpoch) return
-      const ids = new Set(tasks.map((task) => task.id))
+      // Uncertain tasks stay claimed until resolveUncertainTasks has read them back.
+      const ids = new Set(tasks.map((task) => task.id).filter((id) => !this.uncertainTasks[id]))
       this.pendingTaskIds = this.pendingTaskIds.filter((id: string) => !ids.has(id))
+    },
+
+    /** Tasks whose write got no usable answer: kept claimed, told, and read back from the server. */
+    markUncertain(this: Host, tasks: Task[]) {
+      if (!tasks.length) return
+      const next = { ...this.uncertainTasks }
+      for (const task of tasks) next[task.id] = task.projectId ?? 'personal'
+      this.uncertainTasks = next
+      const ids = new Set(this.pendingTaskIds)
+      for (const task of tasks) ids.add(task.id)
+      this.pendingTaskIds = [...ids]
+      toast.error(
+        tasks.length === 1
+          ? `Could not confirm the change to ${tasks[0]!.key}; checking what was saved`
+          : `Could not confirm the changes to ${tasks.length} tasks; checking what was saved`
+      )
+      void this.resolveUncertainTasks()
+    },
+
+    /**
+     * Reads uncertain tasks back one by one: the saved task replaces what is shown, a task that is gone (or no longer
+     * open to the caller) leaves the list, and either way it is free for new actions again. Tasks that cannot be read
+     * now stay claimed and are tried again in 5 s (and on the next action on them).
+     */
+    async resolveUncertainTasks(this: Host) {
+      // One read-back at a time; a call while one runs is covered by it.
+      if (this.resolvingUncertain) return
+      if (this.uncertainTimer) {
+        clearTimeout(this.uncertainTimer)
+        this.uncertainTimer = null
+      }
+      this.resolvingUncertain = true
+      try {
+        // Tasks marked uncertain while a read-back runs are read in a further pass.
+        const tried = new Set<string>()
+        while (Object.keys(this.uncertainTasks).some((id) => !tried.has(id))) {
+          if (!(await this.readBackUncertainTasks(tried))) break
+        }
+      } finally {
+        this.resolvingUncertain = false
+      }
+    },
+
+    /** One pass over uncertain tasks not yet `tried`; false when the list the page shows has changed. */
+    async readBackUncertainTasks(this: Host, tried: Set<string>): Promise<boolean> {
+      const epoch = this.taskWriteEpoch
+      let retry = false
+      for (const [id, space] of Object.entries(this.uncertainTasks as Record<string, string>)) {
+        if (tried.has(id)) continue
+        tried.add(id)
+        let settled = false
+        try {
+          const response: any = await $fetch(
+            `/api/tasks/projects/${encodeURIComponent(space)}/${encodeURIComponent(id)}`
+          )
+          if (epoch !== this.taskWriteEpoch) return false
+          if (response?.data) this.taskActionsReplace([response.data])
+          settled = true
+        } catch (err) {
+          if (epoch !== this.taskWriteEpoch) return false
+          const status = apiErrorStatus(err) || 0
+          if (status >= 400 && status < 500) {
+            this.taskActionsRemove([id])
+            settled = true
+          } else retry = true
+        }
+        if (settled && this.uncertainTasks[id]) {
+          this.uncertainTasks = Object.fromEntries(
+            Object.entries(this.uncertainTasks as Record<string, string>).filter(([key]) => key !== id)
+          )
+          this.pendingTaskIds = this.pendingTaskIds.filter((item: string) => item !== id)
+        }
+      }
+      if (retry && epoch === this.taskWriteEpoch && !this.uncertainTimer) {
+        this.uncertainTimer = setTimeout(() => void this.resolveUncertainTasks(), 5000)
+      }
+      return epoch === this.taskWriteEpoch
     },
 
     isTaskPending(this: Host, task: { id: string }): boolean {
@@ -250,22 +335,15 @@ const taskActionsMixin = {
         const outcome = bulkOutcome(results)
         const changed = outcome.ok.map((item) => item.task).filter(Boolean) as Task[]
         if (changed.length) this.taskActionsReplace(changed)
-        const unknown = new Set(
-          outcome.failed.filter((item) => item.code === UNKNOWN_OUTCOME).map((item) => item.taskId)
-        )
-        const failed = outcome.failed
-          .filter((item) => !unknown.has(item.taskId))
-          .map((item) => byId.get(item.taskId))
-          .filter(Boolean) as Task[]
+        const failed = outcome.failed.map((item) => byId.get(item.taskId)).filter(Boolean) as Task[]
         if (failed.length) {
           if (action === 'delete') this.taskActionsInsert(failed)
           else this.taskActionsReplace(failed)
           toast.error(outcome.message)
         }
-        // Not known whether these changed: the refetch after this write shows what the server kept (no Undo).
-        if (unknown.size) {
-          this.taskRefreshWanted = true
-          if (!failed.length) toast.error(outcome.message)
+        // Not known whether these changed: no Undo, and they stay as shown until their saved state is read back.
+        if (outcome.unknown.length) {
+          this.markUncertain(outcome.unknown.map((id: string) => byId.get(id)).filter(Boolean))
         }
         const stamps = new Map<string, string>()
         for (const result of results) if (result.ok && result.updatedAt) stamps.set(result.taskId, result.updatedAt)
@@ -340,8 +418,11 @@ const taskActionsMixin = {
         const outcome = bulkOutcome(results)
         const changed = outcome.ok.map((item) => item.task).filter(Boolean) as Task[]
         if (changed.length) this.taskActionsReplace(changed)
+        if (outcome.unknown.length) {
+          this.markUncertain(claimed.filter((task) => outcome.unknown.includes(task.id)))
+        }
         if (outcome.failed.length) {
-          rollback(outcome.failed.filter((item) => item.code !== UNKNOWN_OUTCOME).map((item) => item.taskId))
+          rollback(outcome.failed.map((item) => item.taskId))
           const conflicts = outcome.failed.filter((item) => item.statusCode === 409).length
           toast.error(
             conflicts === outcome.failed.length
