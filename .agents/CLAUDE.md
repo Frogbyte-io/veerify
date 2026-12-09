@@ -295,6 +295,13 @@ creation from feedback onto the App.
   (`task_github_issue` unique constraints). Per issue, `lockGithubIssues` (`issue-lock.ts`) before the task space
   lock; changes merge against the link's snapshot (`merge.ts`, mapping in `mapping.ts`); notifications and realtime
   run after commit. A task's GitHub state on the task DTO: `task-state.ts`.
+- Per repository (07C, Tasks settings → GitHub → Settings dialog, `TaskGithubRepoSettings.vue`): auto-import, the
+  type / priority imported issues get without labels (`default_type`, `default_priority`) and `sync_direction`
+  (`both` | `from_github`). GitHub → Veerify only never writes to the repository: the worker ends push, comment,
+  close and create ops of such links without a call (`SyncLink.oneWay`), and the merge takes GitHub's value where
+  both sides changed. Helpers in `lib/github-repo-settings.ts`.
+- Pick-and-import (07C, `/tasks/github/import`, `picker.ts`): one repository per listing; imports run
+  `importPickedIssue` / `createTaskFromIssue` in `sync-inbound.ts` under a delivery's locks, like auto-import.
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
 
@@ -599,6 +606,7 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/projects/[slug]/discord-webhooks` (+ `/[webhookId]`, `/[webhookId]/test`)              | Required | Project admins manage Discord webhooks (Project settings → Integrations). See `docs/discord.md`                                                                                                                        |
 | `/api/workspace/github` (+ `/install`, `/installations/[installationId]`)                    | Required | Workspace owners/admins; connecting and disconnecting need a browser session. Members: 403                                                                                                                             |
 | `/api/tasks/projects/[projectId]/github/connections` (+ `/[id]`), `…/github/repositories`    | Required | Members read connections; project admins list repositories (picker), connect, edit and disconnect                                                                                                                      |
+| `/api/tasks/projects/[projectId]/github/issues` (+ `/import`)                                | Required | Project members with Tasks on: list open issues of a connected repository and import picked ones (pick-and-import)                                                                                                     |
 | `GET /api/tasks/projects/[projectId]/github`                                                 | Required | Project members: connected GitHub accounts of the workspace (Tasks settings status line)                                                                                                                               |
 | `/api/github/app/*` (`setup`, `authorize`, `pending`, `confirm`, `webhook`)                  | Mixed    | `setup`/`authorize`: signed install cookie and OAuth check; `pending`/`confirm`: browser session (`confirm` same-origin); `webhook`: public, HMAC-signed (`docs/github-app.md`)                                        |
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |

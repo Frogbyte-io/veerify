@@ -8,10 +8,15 @@ import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
   githubRepoConnection,
+  taskGithubComment,
+  taskGithubIssue,
   type GithubInstallationRow,
   type GithubRepoConnectionRow,
 } from '~/server/database/schema/github'
 import { isModuleEnabled } from '~/lib/modules'
+import { task } from '~/server/database/schema/tasks'
+import { importDefaultsOf, syncDirectionOf, type SyncDirection } from '~/lib/github-repo-settings'
+import type { TaskPriority, TaskType } from '~/lib/tasks'
 import { isWorkspaceProject, resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { GithubAppConfig } from './config'
@@ -19,6 +24,7 @@ import { GithubApiError, githubRequest } from './http'
 import { connectionSharesContent, stricterVisibility, visibilityOf, type RepoVisibility } from './sharing'
 import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
 import { installationToken } from './tokens'
+import { enqueueSyncOp } from './outbox'
 
 const logger = createConsola().withTag('veerify').withTag('github')
 
@@ -46,7 +52,7 @@ function fail(statusCode: number, code: string, message: string): never {
 }
 
 /** GitHub could not be reached or refused us: 502 `GITHUB_UNAVAILABLE`, nothing written. */
-async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
+export async function fromGithub<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call()
   } catch (error) {
@@ -216,6 +222,11 @@ export interface ConnectionDto {
    * nothing of the repository is imported or synced.
    */
   contentShared: boolean
+  /** `both` (two-way) or `from_github` (GitHub → Veerify only: Veerify never writes to the repository; 07C). */
+  syncDirection: SyncDirection
+  /** Type and priority of imported issues without a `type:*` / `priority:*` label (07C). */
+  defaultType: TaskType
+  defaultPriority: TaskPriority
   createdAt: string
 }
 
@@ -266,6 +277,9 @@ function toDto(row: GithubRepoConnectionRow, repoHasDefault: boolean): Connectio
     autoImport: row.autoImport ?? null,
     visibility: (row.repoVisibility as RepoVisibility | null) ?? null,
     contentShared: connectionSharesContent(row),
+    syncDirection: syncDirectionOf(row),
+    defaultType: importDefaultsOf(row).type,
+    defaultPriority: importDefaultsOf(row).priority,
     createdAt: row.createdAt.toISOString(),
   }
 }
@@ -410,7 +424,15 @@ export async function updateConnection(
   proj: { id: string; organizationId: string },
   userId: string,
   connectionId: string,
-  changes: { labelFilter?: string | null; isDefault?: boolean; autoImport?: boolean; confirmPrivate?: boolean }
+  changes: {
+    labelFilter?: string | null
+    isDefault?: boolean
+    autoImport?: boolean
+    confirmPrivate?: boolean
+    syncDirection?: SyncDirection
+    defaultType?: TaskType
+    defaultPriority?: TaskPriority
+  }
 ): Promise<ConnectionDto> {
   if (changes.isDefault === false) {
     fail(400, ErrorCode.VALIDATION_ERROR, 'Make another connection the default instead')
@@ -434,6 +456,15 @@ export async function updateConnection(
         ...(changes.labelFilter !== undefined ? { labelFilter: changes.labelFilter } : {}),
         ...(changes.isDefault ? { isDefault: true } : {}),
         ...(changes.autoImport !== undefined ? { autoImport: changes.autoImport } : {}),
+        ...(changes.syncDirection !== undefined && changes.syncDirection !== syncDirectionOf(connection)
+          ? {
+              syncDirection: changes.syncDirection,
+              // Comment ops queued before this change end without writing (`direction_revision`).
+              directionRevision: sql`${githubRepoConnection.directionRevision} + 1`,
+            }
+          : {}),
+        ...(changes.defaultType !== undefined ? { defaultType: changes.defaultType } : {}),
+        ...(changes.defaultPriority !== undefined ? { defaultPriority: changes.defaultPriority } : {}),
         // Confirming again keeps the first confirmation. A public repository needs none, and none is stored for it: a
         // repository made private later still needs an admin to confirm.
         ...(changes.confirmPrivate && !connection.contentSharedAt && connection.repoVisibility !== 'public'
@@ -443,6 +474,9 @@ export async function updateConnection(
       })
       .where(eq(githubRepoConnection.id, connection.id))
       .returning()
+    if (changes.syncDirection === 'both' && syncDirectionOf(connection) !== 'both') {
+      await resumeTwoWay(tx, connection)
+    }
     const [repoDefault] = row.isDefault
       ? [row]
       : await tx
@@ -451,6 +485,56 @@ export async function updateConnection(
           .where(and(sameRepository(row), eq(githubRepoConnection.isDefault, true)))
     return toDto(row, Boolean(repoDefault))
   })
+}
+
+/**
+ * Back to two-way (07C): the project's links of the repository are read again, so what differs on the Veerify side is
+ * pushed after the merge, and issues asked for just before it turned one-way are created.
+ */
+async function resumeTwoWay(tx: Tx, connection: GithubRepoConnectionRow) {
+  const links = await tx
+    .select({ taskId: taskGithubIssue.taskId, state: taskGithubIssue.state })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(
+      and(
+        eq(task.projectId, connection.projectId),
+        eq(taskGithubIssue.repoId, connection.repoId),
+        ne(taskGithubIssue.state, 'broken')
+      )
+    )
+  for (const link of links) {
+    await enqueueSyncOp(tx, {
+      kind: link.state === 'pending_create' ? 'issue_create' : 'issue_read',
+      taskId: link.taskId,
+    })
+  }
+  // Comments whose post or delete was stopped by one-way (a mirror still `pending` or `deleting`): one op each makes the
+  // issue show the comment as it is now (posted when public, deleted when hidden), at the new direction revision.
+  const [current] = await tx
+    .select({ directionRevision: githubRepoConnection.directionRevision })
+    .from(githubRepoConnection)
+    .where(eq(githubRepoConnection.id, connection.id))
+  const stranded = await tx
+    .select({ taskCommentId: taskGithubComment.taskCommentId, taskId: taskGithubIssue.taskId })
+    .from(taskGithubComment)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.id, taskGithubComment.issueLinkId))
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(
+      and(
+        eq(task.projectId, connection.projectId),
+        eq(taskGithubIssue.repoId, connection.repoId),
+        inArray(taskGithubComment.state, ['pending', 'deleting'])
+      )
+    )
+  for (const mirror of stranded) {
+    await enqueueSyncOp(tx, {
+      kind: 'comment_push',
+      taskId: mirror.taskId,
+      taskCommentId: mirror.taskCommentId,
+      directionRevision: current?.directionRevision ?? null,
+    })
+  }
 }
 
 /**

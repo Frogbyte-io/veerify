@@ -12,16 +12,24 @@
             default project. Issues that match nothing are not imported.
           </CardDescription>
         </div>
-        <Button
-          v-if="canManage"
-          size="sm"
-          :disabled="isLoading || busy !== null"
-          data-testid="task-github-repos-connect"
-          @click="openPicker"
-        >
-          <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
-          Connect repositories
-        </Button>
+        <div class="flex shrink-0 flex-wrap justify-end gap-2">
+          <Button v-if="hasImportable" as-child variant="outline" size="sm" data-testid="task-github-repos-import">
+            <NuxtLink :to="{ path: '/tasks/github/import', query: { project: projectId } }">
+              <Icon name="lucide:download" class="mr-2 h-4 w-4" />
+              Import issues
+            </NuxtLink>
+          </Button>
+          <Button
+            v-if="canManage"
+            size="sm"
+            :disabled="isLoading || busy !== null"
+            data-testid="task-github-repos-connect"
+            @click="openPicker"
+          >
+            <Icon name="lucide:plus" class="mr-2 h-4 w-4" />
+            Connect repositories
+          </Button>
+        </div>
       </div>
     </CardHeader>
     <CardContent>
@@ -104,9 +112,19 @@
                 Access lost
               </Badge>
             </div>
-            <div v-if="canManage" class="flex shrink-0 items-center gap-1">
+            <div class="flex shrink-0 items-center gap-1">
               <Button
-                v-if="!connection.isDefault && !connection.accessLost"
+                variant="ghost"
+                size="sm"
+                :disabled="busy !== null"
+                data-testid="task-github-repo-settings-open"
+                @click="settingsFor = connection.id"
+              >
+                <Icon name="lucide:settings-2" class="mr-1.5 h-4 w-4" />
+                Settings
+              </Button>
+              <Button
+                v-if="canManage && !connection.isDefault && !connection.accessLost"
                 variant="ghost"
                 size="sm"
                 :disabled="busy !== null"
@@ -116,6 +134,7 @@
                 Make default
               </Button>
               <Button
+                v-if="canManage"
                 variant="ghost"
                 size="sm"
                 class="text-destructive"
@@ -127,34 +146,8 @@
               </Button>
             </div>
           </div>
-          <div
-            v-if="canManage"
-            class="flex flex-wrap items-center gap-2"
-            :data-testid="`task-github-repo-auto-${connection.repoFullName}`"
-          >
-            <span class="text-xs text-muted-foreground">Import assigned issues automatically</span>
-            <span class="inline-flex overflow-hidden rounded-md border" role="group" aria-label="Automatic import">
-              <button
-                v-for="choice in autoChoices"
-                :key="String(choice.value)"
-                type="button"
-                :disabled="busy !== null"
-                :aria-pressed="(connection.autoImport === true) === choice.value"
-                :class="[
-                  'px-2.5 py-1 text-xs transition-colors',
-                  (connection.autoImport === true) === choice.value
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                ]"
-                :data-testid="`task-github-repo-auto-${choice.value ? 'yes' : 'no'}`"
-                @click="setAutoImport(connection, choice.value)"
-              >
-                {{ choice.label }}
-              </button>
-            </span>
-          </div>
-          <p v-else class="text-xs text-muted-foreground" data-testid="task-github-repo-auto">
-            {{ autoImportText(connection) }}
+          <p class="text-xs text-muted-foreground" data-testid="task-github-repo-summary">
+            {{ summary(connection) }}
           </p>
           <p
             v-if="!connection.contentShared"
@@ -173,29 +166,6 @@
           </p>
           <p v-if="connection.accessLost" class="text-xs text-destructive">
             The repository was removed from the GitHub app's access. Add it back on GitHub to route its issues again.
-          </p>
-          <form v-if="canManage" class="flex items-center gap-2" @submit.prevent="saveLabel(connection)">
-            <Label :for="`label-${connection.id}`" class="shrink-0 text-xs text-muted-foreground">Label filter</Label>
-            <Input
-              :id="`label-${connection.id}`"
-              v-model="labels[connection.id]"
-              class="h-8 max-w-[220px]"
-              maxlength="50"
-              placeholder="No filter"
-              data-testid="task-github-repo-label"
-            />
-            <Button
-              type="submit"
-              variant="outline"
-              size="sm"
-              :disabled="busy !== null || (labels[connection.id] || '').trim() === (connection.labelFilter || '')"
-              data-testid="task-github-repo-label-save"
-            >
-              Save
-            </Button>
-          </form>
-          <p v-else-if="connection.labelFilter" class="text-xs text-muted-foreground">
-            Label filter: <span class="font-mono">{{ connection.labelFilter }}</span>
           </p>
         </li>
       </ul>
@@ -363,6 +333,15 @@
       </DialogContent>
     </Dialog>
 
+    <TaskGithubRepoSettings
+      :open="!!settingsConnection"
+      :connection="settingsConnection || lastSettingsConnection"
+      :project-id="projectId"
+      :can-manage="canManage"
+      @update:open="settingsFor = $event ? settingsFor : null"
+      @saved="load()"
+    />
+
     <Dialog :open="!!disconnecting" @update:open="disconnecting = $event ? disconnecting : null">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
@@ -392,7 +371,8 @@
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
 import { isGithubNotConfigured } from '~/lib/github-install'
-import { connectReposInSequence, mergeLabelDrafts, reposNeedingShareConfirmation } from '~/lib/github-repos'
+import { connectionSummary } from '~/lib/github-repo-settings'
+import { connectReposInSequence, reposNeedingShareConfirmation } from '~/lib/github-repos'
 
 /** Tasks settings: the project's GitHub repositories, their label filters and default, and the repository picker. */
 export default {
@@ -409,7 +389,6 @@ export default {
       notConfigured: false,
       canManage: false,
       connections: [],
-      labels: {},
       busy: null,
       disconnecting: null,
       pickerOpen: false,
@@ -436,14 +415,21 @@ export default {
       sharing: null,
       /** Counts connect batches; a project switch or unmount bumps it, which stops the running batch. */
       batch: 0,
-      autoChoices: [
-        { value: true, label: 'Yes' },
-        { value: false, label: 'No' },
-      ],
+      /** The connection whose Repository settings dialog is open. */
+      settingsFor: null,
+      /** The connection the dialog showed last: kept while it closes, so it does not blank out. */
+      lastSettingsConnection: null,
     }
   },
 
   computed: {
+    settingsConnection() {
+      return this.connections.find((connection) => connection.id === this.settingsFor) || null
+    },
+    /** Import issues is offered only when a repository can be read (reachable, sharing confirmed). */
+    hasImportable() {
+      return this.connections.some((connection) => !connection.accessLost && connection.contentShared)
+    },
     api() {
       return `/api/tasks/projects/${encodeURIComponent(this.projectId)}/github`
     },
@@ -465,6 +451,9 @@ export default {
   },
 
   watch: {
+    settingsConnection(value) {
+      if (value) this.lastSettingsConnection = value
+    },
     projectId() {
       // The picker and the disconnect dialog belong to the previous project; a running batch stops.
       this.batch++
@@ -478,6 +467,7 @@ export default {
       this.notes = {}
       this.sharing = null
       this.disconnecting = null
+      this.settingsFor = null
       this.repositories = []
       this.pickerError = null
       this.repositoriesRequest++
@@ -496,16 +486,11 @@ export default {
   },
 
   methods: {
-    /**
-     * `keepDrafts`: a reload after a write keeps label filters still being edited in other rows (they stay editable
-     * while it runs); `savedId` is the connection whose label filter the write saved, which shows the saved value.
-     */
-    apply(connections, { keepDrafts = false, savedId = null } = {}) {
-      this.labels = mergeLabelDrafts(keepDrafts ? this.connections : [], this.labels, connections, savedId)
+    apply(connections) {
       this.connections = connections
     },
 
-    async load(options = {}) {
+    async load() {
       const projectId = this.projectId
       this.isLoading = true
       this.error = null
@@ -514,7 +499,7 @@ export default {
         const response = await $fetch(`${this.api}/connections`)
         if (projectId !== this.projectId) return
         this.canManage = response.data.canManage
-        this.apply(response.data.connections, options)
+        this.apply(response.data.connections)
       } catch (err) {
         if (projectId !== this.projectId) return
         if (isGithubNotConfigured(err)) this.notConfigured = true
@@ -612,7 +597,7 @@ export default {
         this.progress = null
         this.refreshing = true
         // One reload, also when everything failed: it shows repositories connected meanwhile as connected.
-        await this.load({ keepDrafts: true })
+        await this.load()
         if (batch !== this.batch) return
         const ok = results.filter((result) => result.ok)
         this.markConnected(ok.map((result) => result.repoId))
@@ -676,7 +661,7 @@ export default {
       try {
         await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'PATCH', body })
         toast.success(success)
-        await this.load({ keepDrafts: true, savedId: 'labelFilter' in body ? connection.id : null })
+        await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the repository'))
       } finally {
@@ -684,25 +669,8 @@ export default {
       }
     },
 
-    saveLabel(connection) {
-      const label = (this.labels[connection.id] || '').trim()
-      return this.patch(
-        connection,
-        { labelFilter: label || null },
-        label ? 'Label filter saved' : 'Label filter removed'
-      )
-    },
-
-    setAutoImport(connection, autoImport) {
-      // Connections from before automatic import existed (`null`) count as off.
-      if ((connection.autoImport === true) === autoImport) return
-      return this.patch(
-        connection,
-        { autoImport },
-        autoImport
-          ? `Issues from ${connection.repoFullName} are imported automatically`
-          : `Issues from ${connection.repoFullName} are not imported automatically`
-      )
+    summary(connection) {
+      return connectionSummary(connection)
     },
 
     shareQuestion(connection) {
@@ -718,11 +686,6 @@ export default {
         { confirmPrivate: true },
         `Issues from ${connection.repoFullName} are shared with the project`
       )
-    },
-
-    autoImportText(connection) {
-      if (connection.autoImport === true) return 'Imports issues assigned to project members automatically'
-      return 'Does not import issues automatically'
     },
 
     makeDefault(connection) {
@@ -741,7 +704,7 @@ export default {
         await $fetch(`${this.api}/connections/${encodeURIComponent(connection.id)}`, { method: 'DELETE' })
         this.disconnecting = null
         toast.success(`Disconnected ${connection.repoFullName}`)
-        await this.load({ keepDrafts: true })
+        await this.load()
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not disconnect the repository'))
       } finally {

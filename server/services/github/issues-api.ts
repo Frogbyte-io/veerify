@@ -251,3 +251,33 @@ export async function listInstallationRepositories(ctx: CallContext, maxPages = 
   }
   return { repositories, complete: false }
 }
+
+/** The pick-and-import page's page size (Stage 07C). */
+export const PICKER_PAGE_SIZE = 50
+
+/**
+ * One page of the repository's open issues for the picker (07C), newest first; `assignee` is a login or `none`.
+ * Pull requests are in GitHub's list too: the caller leaves them out (a short page then still has more).
+ */
+export async function listOpenIssuesForPicker(ctx: CallContext, repoId: number, page: number, assignee?: string) {
+  return (
+    (await cachedGet<GithubIssuePayload[]>(ctx, `${repoPath(repoId)}/issues`, {
+      state: 'open',
+      sort: 'created',
+      direction: 'desc',
+      per_page: PICKER_PAGE_SIZE,
+      page,
+      ...(assignee ? { assignee } : {}),
+    })) ?? []
+  )
+}
+
+/** GitHub's issue search (`q` already built by the caller, qualifiers included), one page, newest first. */
+export async function searchIssues(ctx: CallContext, q: string, page: number) {
+  const data = await cachedGet<{ total_count?: number; items?: (GithubIssuePayload & { repository_url?: string })[] }>(
+    ctx,
+    '/search/issues',
+    { q, sort: 'created', order: 'desc', per_page: PICKER_PAGE_SIZE, page }
+  )
+  return { total: data?.total_count ?? 0, items: Array.isArray(data?.items) ? data.items : [] }
+}

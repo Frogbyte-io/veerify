@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
+import { githubRepoConnection, githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
+import { task } from '~/server/database/schema/tasks'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Executor = Tx | typeof db
@@ -47,6 +48,8 @@ export interface EnqueueInput {
   githubCommentId?: number | null
   /** Whose token writes (the latest one wins when ops coalesce). */
   actorUserId?: string | null
+  /** Comment ops: the connection's `direction_revision` read when queuing (07C). */
+  directionRevision?: number | null
   delayMs?: number
   now?: Date
 }
@@ -61,16 +64,17 @@ export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Pr
   await executor.execute(sql`
     insert into github_sync_op
       (id, kind, task_id, feedback_id, task_comment_id, connection_id, github_comment_id, actor_user_id, not_before,
-       created_at, updated_at)
+       direction_revision, created_at, updated_at)
     values (${randomUUID()}, ${input.kind}, ${input.taskId ?? null}, ${input.feedbackId ?? null},
       ${input.taskCommentId ?? null}, ${input.connectionId ?? null}, ${input.githubCommentId ?? null},
-      ${input.actorUserId ?? null}, ${notBefore}, now(), now())
+      ${input.actorUserId ?? null}, ${notBefore}, ${input.directionRevision ?? null}, now(), now())
     on conflict (kind, coalesce(task_id, ''), coalesce(feedback_id, ''), coalesce(task_comment_id, ''),
       coalesce(connection_id, ''))
     do update set
       revision = github_sync_op.revision + 1,
       actor_user_id = coalesce(excluded.actor_user_id, github_sync_op.actor_user_id),
       github_comment_id = coalesce(excluded.github_comment_id, github_sync_op.github_comment_id),
+      direction_revision = coalesce(excluded.direction_revision, github_sync_op.direction_revision),
       not_before = case when github_sync_op.last_status in (403, 429)
         then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
       updated_at = now()
@@ -106,7 +110,14 @@ export async function enqueueTaskSync(
 /** Queues a comment's sync (create, edit, or delete when it became internal or was deleted) on a linked task. */
 export async function enqueueCommentSync(
   tx: Tx,
-  input: { taskId: string; taskCommentId: string; actorUserId: string | null; remove?: boolean }
+  input: {
+    taskId: string
+    taskCommentId: string
+    actorUserId: string | null
+    remove?: boolean
+    /** The caller's direction decision (`linkDirection`), shared with `markMirrorDeleting`; read here when absent. */
+    direction?: LinkDirection | null
+  }
 ): Promise<boolean> {
   const [link] = await tx
     .select({ state: taskGithubIssue.state })
@@ -114,14 +125,62 @@ export async function enqueueCommentSync(
     .where(eq(taskGithubIssue.taskId, input.taskId))
   // A comment written while the issue is still being created goes out once it exists (the create queues a push).
   if (!link || link.state === 'broken') return false
+  // A repository synced GitHub → Veerify only (07C): comments stay in Veerify, also after switching back. The op
+  // carries the direction revision read here: queued around a switch to one-way, it ends at send time without writing.
+  const direction = input.direction !== undefined ? input.direction : await linkDirection(tx, input.taskId)
+  if (direction && direction.syncDirection === 'from_github') return false
   await enqueueSyncOp(tx, {
     kind: input.remove ? 'comment_delete' : 'comment_push',
     taskId: input.taskId,
     taskCommentId: input.taskCommentId,
     actorUserId: input.actorUserId,
+    directionRevision: direction?.directionRevision ?? null,
     delayMs: link.state === 'pending_create' ? 60_000 : 0,
   })
   return true
+}
+
+/**
+ * Whether Veerify writes to the GitHub repository of the task's issue link: its connection in the task's project
+ * syncs both ways (07C). No link or no connection: true (the worker's own checks pause or end such ops).
+ */
+export async function linkWritesToGithub(executor: Executor, taskId: string): Promise<boolean> {
+  return (await linkDirection(executor, taskId))?.syncDirection !== 'from_github'
+}
+
+export type LinkDirection = { syncDirection: string; directionRevision: number }
+
+/**
+ * Records on the comment's mirror (if any) whether its latest change was made in one-way (07C): set in one-way, cleared
+ * by a change in two-way, so a sync after switching back never sends text changed in one-way.
+ */
+export async function noteMirrorChange(tx: Tx, taskCommentId: string, direction: LinkDirection | null) {
+  if (!direction) return
+  await tx
+    .update(taskGithubComment)
+    .set({ oneWayChangedAt: direction.syncDirection === 'from_github' ? new Date() : null })
+    .where(eq(taskGithubComment.taskCommentId, taskCommentId))
+}
+
+/** The direction and its revision of the connection the task's issue link syncs through; null without one. */
+export async function linkDirection(executor: Executor, taskId: string): Promise<LinkDirection | null> {
+  const [row] = await executor
+    .select({
+      syncDirection: githubRepoConnection.syncDirection,
+      directionRevision: githubRepoConnection.directionRevision,
+    })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(
+      githubRepoConnection,
+      and(
+        eq(githubRepoConnection.projectId, task.projectId),
+        eq(githubRepoConnection.repoId, taskGithubIssue.repoId),
+        eq(githubRepoConnection.installationRowId, taskGithubIssue.installationRowId)
+      )
+    )
+    .where(eq(taskGithubIssue.taskId, taskId))
+  return row ?? null
 }
 
 /** How long a task page's look at its issue counts as fresh. */
@@ -152,7 +211,14 @@ export async function requestFreshRead(taskId: string, now = new Date()): Promis
  * copy's delete delivery then only completes it, and the worker deletes it on GitHub (a copy still being posted is
  * deleted once its answer arrives).
  */
-export async function markMirrorDeleting(tx: Tx, taskCommentId: string): Promise<void> {
+export async function markMirrorDeleting(
+  tx: Tx,
+  taskCommentId: string,
+  direction: LinkDirection | null
+): Promise<void> {
+  // One-way (07C): no delete is queued, so the mirror stays as it is (it would wait in `deleting` for nothing). The
+  // caller passes the one direction decision it also queues the delete with.
+  if (direction?.syncDirection === 'from_github') return
   await tx
     .update(taskGithubComment)
     .set({ state: 'deleting', updatedAt: new Date() })

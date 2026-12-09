@@ -12,6 +12,7 @@ import {
 } from '~/server/database/schema/github'
 import { task, taskAssignee, taskComment, type TaskRow } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
+import { writesToGithub } from '~/lib/github-repo-settings'
 import { parseMentions } from '~/lib/task-mentions'
 import { TASK_PRIORITIES, TASK_TYPES } from '~/lib/tasks'
 import { installationAuth, writeAuthFor, type WriteAuth } from './actor-token'
@@ -112,6 +113,10 @@ export interface SyncLink {
   link: TaskGithubIssueRow
   task: TaskRow
   organizationId: string
+  /** The link's connection syncs GitHub → Veerify only (07C): nothing is written to GitHub for it. */
+  oneWay: boolean
+  /** The connection's `direction_revision` (07C); comment ops queued at another one are never sent. */
+  directionRevision: number | null
   /**
    * Why the link may not sync now, checked for this link's own installation and repository (pending creates too):
    * Tasks off, no connection of the repository through that installation in the task's project, access lost, the
@@ -139,6 +144,8 @@ export async function loadSyncLink(taskId: string | null): Promise<SyncLink | nu
     .where(eq(taskGithubIssue.taskId, taskId))
   if (!row || !row.task.projectId) return null
   let paused: PauseReason | null = null
+  let oneWay = false
+  let directionRevision: number | null = null
   if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) paused = 'tasks_off'
   else if (!row.link.installationRowId || row.installationOrg !== row.organizationId) paused = 'not_connected'
   else if (row.suspendedAt) paused = 'suspended'
@@ -153,11 +160,13 @@ export async function loadSyncLink(taskId: string | null): Promise<SyncLink | nu
           eq(githubRepoConnection.installationRowId, row.link.installationRowId)
         )
       )
+    oneWay = Boolean(connection && !writesToGithub(connection))
+    directionRevision = connection?.directionRevision ?? null
     if (!connection) paused = 'not_connected'
     else if (connection.accessLostAt) paused = 'access_lost'
     else if (!connectionSharesContent(connection)) paused = 'not_shared'
   }
-  return { link: row.link, task: row.task, organizationId: row.organizationId, paused }
+  return { link: row.link, task: row.task, organizationId: row.organizationId, paused, oneWay, directionRevision }
 }
 
 export function readContext(config: GithubAppConfig, link: TaskGithubIssueRow): Promise<CallContext> {
@@ -235,6 +244,65 @@ export async function verifyRepository(
   return { repository: { id: found.id, full_name: found.full_name, visibility } }
 }
 
+/**
+ * Thrown right before a write to GitHub when the link's repository was switched to GitHub → Veerify only (07C) after the
+ * op started: the write is not sent and the op ends (`sync-worker.ts`).
+ */
+export class OneWayError extends Error {
+  constructor() {
+    super('The repository syncs GitHub → Veerify only')
+    this.name = 'OneWayError'
+  }
+}
+
+/** Thrown right before a write when the link's connection is gone: the op waits like a paused link's. */
+export class PausedError extends Error {
+  constructor() {
+    super('The repository is no longer connected')
+    this.name = 'PausedError'
+  }
+}
+
+export const ONE_WAY_CREATE_MESSAGE =
+  'Not created: this repository syncs GitHub → Veerify only. Switch it back to two-way to create the issue.'
+
+/**
+ * The write boundary's check (with the lease): the link's connection still syncs both ways. Read right before every
+ * single write, so a direction saved while the op was reading GitHub stops it before its next write.
+ */
+async function assertTwoWay(link: TaskGithubIssueRow, op: SyncOpRow): Promise<void> {
+  if (!link.installationRowId) return
+  const [row] = await db
+    .select({
+      syncDirection: githubRepoConnection.syncDirection,
+      directionRevision: githubRepoConnection.directionRevision,
+    })
+    .from(task)
+    .innerJoin(
+      githubRepoConnection,
+      and(
+        eq(githubRepoConnection.projectId, task.projectId),
+        eq(githubRepoConnection.repoId, link.repoId),
+        eq(githubRepoConnection.installationRowId, link.installationRowId)
+      )
+    )
+    .where(eq(task.id, link.taskId))
+  // Disconnected meanwhile: nothing is written; the op waits like any paused link's (never dropped).
+  if (!row) throw new PausedError()
+  if (!writesToGithub(row)) throw new OneWayError()
+  // A comment op queued before the direction last changed (around a switch to one-way): never sent.
+  // Revisions only grow on a connection; a reconnected repository's new row starts again at 0 and is not a switch.
+  if (op.directionRevision !== null && op.directionRevision < row.directionRevision) throw new OneWayError()
+}
+
+/** Renews the op's lease and checks the direction: what runs right before every write to GitHub. */
+function beforeWriteOf(op: SyncOpRow, link: TaskGithubIssueRow) {
+  return async () => {
+    await holdLease(op)
+    await assertTwoWay(link, op)
+  }
+}
+
 /** Whether a failure with a person's token should be tried once more with the installation token. */
 function retryAsInstallation(error: unknown): boolean {
   return (
@@ -263,7 +331,7 @@ export async function withWriteAuth<T>(
     config,
     auth: auth.auth,
     quotaKey: auth.as === 'installation' ? link.installationRowId! : undefined,
-    beforeWrite: () => holdLease(op),
+    beforeWrite: beforeWriteOf(op, link),
   })
   try {
     return await write(ctx(first), first.as)
@@ -327,7 +395,7 @@ async function ensureLabel(config: GithubAppConfig, op: SyncOpRow, link: TaskGit
   const key = `${link.repoId}:${name.toLowerCase()}`
   const seen = knownLabels.get(key)
   if (seen && seen > Date.now()) return
-  const ctx = { ...(await readContext(config, link)), beforeWrite: () => holdLease(op) }
+  const ctx = { ...(await readContext(config, link)), beforeWrite: beforeWriteOf(op, link) }
   if (!(await labelExists(ctx, link.repoId, name))) {
     await createLabel(ctx, link.repoId, name, LABEL_COLORS[name] ?? 'ededed')
   }
@@ -534,6 +602,9 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
     return DONE
   }
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  // GitHub → Veerify only (07C): nothing is written; switching back to two-way reads the issue and pushes then. The
+  // worker ends the op and undoes what it marked (`settleStoppedOp`).
+  if (sync.oneWay) throw new OneWayError()
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
@@ -811,6 +882,8 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'pending_create') return DONE
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  // Asked for just before the repository was switched to one-way: switching back queues the create again.
+  if (sync.oneWay) throw new OneWayError()
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
@@ -1087,6 +1160,14 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   if (!op.taskCommentId) return DONE
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state === 'broken') return DONE
+  // GitHub → Veerify only, or queued before the direction last changed (07C): never sent, so it ends here, before any
+  // wait for a create or a recovery listing (`settleStoppedOp`).
+  if (
+    sync.oneWay ||
+    (op.directionRevision !== null && sync.directionRevision !== null && op.directionRevision < sync.directionRevision)
+  ) {
+    throw new OneWayError()
+  }
   if (sync.link.state === 'pending_create') return deferFor(60_000, 'The issue is being created')
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
   const { link } = sync
@@ -1114,6 +1195,19 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
       row = { ...row, state: state ?? row.state, githubCommentId: found.id, snapBody: found.body ?? '' }
     }
   }
+  // Changed while the repository synced one-way (07C): only the earlier attempt is settled above; nothing newer is
+  // sent until the comment changes again in two-way. A post that never landed is forgotten (a later two-way change
+  // posts it then).
+  if (row?.oneWayChangedAt) {
+    // A delete that may have landed earlier: GitHub says whether the copy is still there.
+    if (row.state === 'deleting' && row.githubCommentId) await settleUncertainDelete(config, link, row)
+    if (!row.githubCommentId) {
+      await db
+        .delete(taskGithubComment)
+        .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), isNull(taskGithubComment.githubCommentId)))
+    }
+    return DONE
+  }
   if (row && !row.githubCommentId && (row.state === 'deleting' || (row.state === 'pending' && !wanted))) {
     await db
       .delete(taskGithubComment)
@@ -1132,6 +1226,30 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
     return postComment(config, op, sync, comment!, row)
   }
   return editComment(config, op, sync, verified.repository, comment!, row)
+}
+
+/**
+ * A mirror left `deleting` by a delete that may or may not have reached GitHub (07C, after a one-way change): read the
+ * comment with the installation token and record what GitHub has (`linked` while it is there, `deleted` when gone),
+ * without sending anything.
+ */
+async function settleUncertainDelete(
+  config: GithubAppConfig,
+  link: TaskGithubIssueRow,
+  row: typeof taskGithubComment.$inferSelect
+) {
+  let state: 'linked' | 'deleted'
+  try {
+    await getComment(await readContext(config, link), link.repoId, row.githubCommentId!)
+    state = 'linked'
+  } catch (error) {
+    if (!(error instanceof GithubApiError) || (error.status !== 404 && error.status !== 410)) throw error
+    state = 'deleted'
+  }
+  await db
+    .update(taskGithubComment)
+    .set({ state, updatedAt: new Date() })
+    .where(and(eq(taskGithubComment.taskCommentId, row.taskCommentId), eq(taskGithubComment.state, 'deleting')))
 }
 
 async function postComment(

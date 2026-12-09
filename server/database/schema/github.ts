@@ -147,6 +147,20 @@ export const githubRepoConnection = pgTable(
      * (inclusive), page by page with the newest `updated_at` seen as the next `since`, so nothing slips behind it.
      */
     sinceSweptAt: timestamp('since_swept_at'),
+    /**
+     * `both` (two-way, the default) or `from_github` (GitHub → Veerify only: Veerify never writes to the repository;
+     * Stage 07C, `stage-07-github-sync.md` "Changes before building 07C").
+     */
+    syncDirection: text('sync_direction').notNull().default('both'),
+    /**
+     * Bumped by every change of `sync_direction`. Comment ops carry the value they were queued at and are sent only
+     * while it is unchanged, so a comment queued around a switch to one-way is never sent after switching back (07C).
+     */
+    directionRevision: integer('direction_revision').notNull().default(0),
+    /** The type an imported issue gets without a single `type:*` label; `null` = `task` (Stage 07C). */
+    defaultType: text('default_type'),
+    /** The priority an imported issue gets without a single `priority:*` label; `null` = `none` (Stage 07C). */
+    defaultPriority: text('default_priority'),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
@@ -163,6 +177,10 @@ export const githubRepoConnection = pgTable(
       .where(sql`${table.isDefault}`),
     repoIdx: index('github_repo_connection_repo_idx').on(table.repoId),
     installationIdx: index('github_repo_connection_installation_idx').on(table.installationRowId),
+    directionCheck: check(
+      'github_repo_connection_direction_check',
+      sql`${table.syncDirection} in ('both','from_github')`
+    ),
   })
 )
 
@@ -328,6 +346,11 @@ export const taskGithubComment = pgTable(
     postAttemptBy: text('post_attempt_by'),
     /** The attempt's id, carried in the posted text as a hidden marker. */
     postAttemptId: text('post_attempt_id'),
+    /**
+     * Set when the comment was edited, hidden or deleted while its repository synced one-way (07C); cleared by its next
+     * change in two-way. While set, a sync only settles an earlier post attempt and sends nothing newer.
+     */
+    oneWayChangedAt: timestamp('one_way_changed_at'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
@@ -377,6 +400,11 @@ export const githubSyncOp = pgTable(
      * still the one it claimed; a change made meanwhile runs the op again.
      */
     revision: integer('revision').notNull().default(0),
+    /**
+     * For comment ops: the connection's `direction_revision` when queued (07C). A different one at send time means the
+     * repository was switched to one-way since: the op ends without writing.
+     */
+    directionRevision: integer('direction_revision'),
     /** Veerify's own message, never GitHub's response body. */
     lastError: text('last_error'),
     /**

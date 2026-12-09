@@ -1,5 +1,6 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, isNotNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
+import { taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
 import { task } from '~/server/database/schema/tasks'
 import { projectSpace } from '~/server/services/tasks/space'
 import { createLogger } from '~/server/utils/logger'
@@ -8,6 +9,7 @@ import { safeErrorFields } from '~/server/utils/safe-error'
 import { readGithubAppConfig, type GithubAppConfig } from './config'
 import { GithubApiError } from './http'
 import {
+  assertLeaseIn,
   BACKGROUND_KINDS,
   claimDueOps,
   deferOp,
@@ -20,7 +22,18 @@ import {
 } from './outbox'
 import './quota'
 import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
-import { createIssueForOp, pushIssue, setSyncError, syncComment, type OpOutcome } from './sync-outbound'
+import {
+  createIssueForOp,
+  DONE,
+  ONE_WAY_CREATE_MESSAGE,
+  OneWayError,
+  PAUSED_RETRY_MS,
+  PausedError,
+  pushIssue,
+  setSyncError,
+  syncComment,
+  type OpOutcome,
+} from './sync-outbound'
 
 /**
  * The GitHub sync worker (Stage 07B): claims due `github_sync_op` rows (`for update skip locked` with a lease, so
@@ -33,6 +46,8 @@ const logger = createLogger('github')
 
 /** A run stops claiming new ops after this long (the next tick or kick continues). */
 const RUN_BUDGET_MS = 45_000
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 type Handler = (config: GithubAppConfig, op: SyncOpRow) => Promise<OpOutcome>
 
@@ -109,6 +124,22 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
   } catch (error) {
     // Another worker holds it now: it sends and finishes the op; this one leaves it alone.
     if (error instanceof LeaseLostError) return 'failed'
+    // Switched to GitHub → Veerify only while the op ran (07C): nothing more is written, the op ends.
+    if (error instanceof PausedError) {
+      // Nothing was sent: the push marker goes, as for a one-way stop.
+      if (!(await settleStoppedOp(op))) return 'failed'
+      await deferOp(op, new Date(Date.now() + PAUSED_RETRY_MS), 'Not syncing')
+      return { kind: 'defer', at: new Date(), reason: 'Not syncing' }
+    }
+    if (error instanceof OneWayError) {
+      // Another worker took the op over meanwhile: it decides; this one writes nothing more.
+      if (!(await settleStoppedOp(op))) return 'failed'
+      if (showsOnTask(op)) {
+        await setSyncError(op.taskId, op.kind === 'issue_create' ? ONE_WAY_CREATE_MESSAGE : null, source)
+      }
+      await finishOp(op)
+      return DONE
+    }
     const { message, status } = failureMessage(error)
     if (error instanceof GithubApiError && error.status === 422) {
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
@@ -134,6 +165,49 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     })
     return 'failed'
   }
+}
+
+/**
+ * An op stopped at the write boundary because the repository syncs one-way now (07C): what it marked for a write it
+ * did not send is undone. The push marker goes (an echo of a value never sent must not hide a GitHub edit; a value
+ * sent earlier and echoed later is GitHub's, which one-way keeps anyway). A stopped comment delete keeps its mirror
+ * `deleting`, so switching back to two-way removes the copy. Also run when a disconnect pauses the op before a write.
+ */
+async function settleStoppedOp(op: SyncOpRow): Promise<boolean> {
+  if (!op.taskId) return true
+  const taskId = op.taskId
+  try {
+    // Only while this worker still holds the op: another worker that took it over decides for itself.
+    await db.transaction(async (tx) => {
+      // The link (and mirror) rows before the op row, as deliveries and write-backs lock them.
+      await tx
+        .select({ id: taskGithubIssue.id })
+        .from(taskGithubIssue)
+        .where(eq(taskGithubIssue.taskId, taskId))
+        .for('update')
+      if (op.taskCommentId) {
+        await tx
+          .select({ id: taskGithubComment.taskCommentId })
+          .from(taskGithubComment)
+          .where(eq(taskGithubComment.taskCommentId, op.taskCommentId))
+          .for('update')
+      }
+      await assertLeaseIn(tx, op)
+      await settleStoppedOpIn(tx, op, taskId)
+    })
+  } catch (error) {
+    if (!(error instanceof LeaseLostError)) throw error
+    return false
+  }
+  return true
+}
+
+async function settleStoppedOpIn(tx: Tx, op: SyncOpRow, taskId: string) {
+  if (op.kind === 'issue_push' || op.kind === 'issue_close' || op.kind === 'issue_create') {
+    await tx.update(taskGithubIssue).set({ pushInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
+  }
+  // A stopped comment delete keeps its mirror `deleting`: switching back to two-way queues a sync for it
+  // (`resumeTwoWay`), which removes the copy from GitHub then (the comment was hidden or deleted in two-way).
 }
 
 /** Runs due ops until none are left or the run's time is up. */

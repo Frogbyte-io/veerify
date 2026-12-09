@@ -736,6 +736,27 @@
       "when": 1796819557558,
       "tag": "0104_task_view_project_set_null",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1796837479289,
+      "tag": "0105_supreme_stone_men",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1796837481057,
+      "tag": "0106_comment_op_direction_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1796837482960,
+      "tag": "0107_thankful_orphan",
+      "breakpoints": true
     }
   ]
 }

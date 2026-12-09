@@ -119,6 +119,7 @@
           :personal-owner-id="isPersonal ? task.ownerUserId || '' : ''"
           :mention-note="mentionNote"
           :github-issue="githubIssueRef"
+          :github-one-way="Boolean(task.github && task.github.oneWay)"
         />
         <TaskActivity ref="activity" :api="taskApi" :members="members" />
       </div>
@@ -1041,7 +1042,8 @@ export default {
 
     openDelete() {
       if (!this.task) return
-      const issue = this.githubIssueRef || null
+      // A one-way repository (07C) is not written to: its issue stays open.
+      const issue = this.task.github?.oneWay ? null : this.githubIssueRef || null
       this.deleteTarget = { id: this.task.id, key: this.task.key, title: this.task.title, issue }
       this.showDelete = true
     },

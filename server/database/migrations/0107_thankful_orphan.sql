@@ -1,0 +1,1 @@
+ALTER TABLE "task_github_comment" ADD COLUMN "one_way_changed_at" timestamp;
