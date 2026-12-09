@@ -139,6 +139,25 @@ test('People board: a personal task moved to Unassigned asks for a project first
   expect(personal.status()).toBe(404)
 })
 
+test('New task with only a description takes its first sentence as the title', async ({ page }) => {
+  await login(page)
+  await page.goto(`/tasks?view=all&project=${projectId}&layout=list`, { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('tasks-new').click({ timeout: PAGE_LOAD })
+  await page.getByTestId('task-create-description').fill(`Call the supplier ${RUN} about chairs. They were late.`)
+  await expect(page.getByTestId('task-create-title')).toHaveAttribute(
+    'placeholder',
+    `Call the supplier ${RUN} about chairs`
+  )
+  const created = page.waitForResponse(
+    (r) => r.url().endsWith(`/api/tasks/projects/${projectId}`) && r.request().method() === 'POST'
+  )
+  await page.getByTestId('task-create-submit').click()
+  const task = (await (await created).json()).data as { key: string; title: string; description: string }
+  expect(task.title).toBe(`Call the supplier ${RUN} about chairs`)
+  expect(task.description).toBe(`Call the supplier ${RUN} about chairs. They were late.`)
+  await expect(page.getByTestId(`task-row-${task.key}`)).toBeVisible({ timeout: PAGE_LOAD })
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
