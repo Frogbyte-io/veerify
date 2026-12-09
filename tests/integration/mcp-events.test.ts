@@ -140,7 +140,10 @@ describe('MCP Events (real Postgres)', () => {
 
   it('advertises events and lists only events the grant may use', async () => {
     // The SDK client drops capabilities it does not know; the server sends `events: {}` in initialize.
-    expect(createConnectionMcpServer(ctx).server.getCapabilities()).toMatchObject({ events: {}, tools: {} })
+    const capabilities = (
+      createConnectionMcpServer(ctx).server as unknown as { getCapabilities(): Record<string, unknown> }
+    ).getCapabilities()
+    expect(capabilities).toMatchObject({ events: {}, tools: {} })
     const { result } = await rpc(client, 'events/list', {})
     const names = result!.events.map((e: { name: string }) => e.name)
     expect(names).toEqual(
