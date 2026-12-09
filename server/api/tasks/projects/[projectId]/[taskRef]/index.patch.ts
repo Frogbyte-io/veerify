@@ -27,6 +27,9 @@
  *         name: taskRef
  *         required: true
  *         schema: { type: string, description: "Task id or key, e.g. VEER-31" }
+ *       - in: header
+ *         name: X-Veerify-Save-Timeout
+ *         schema: { type: integer, minimum: 1000, maximum: 120000, description: "How long (ms) the client waits for this save. A save that only gets the task's lock after that (minus 2 s) is refused with 409 SAVE_EXPIRED, so a save the client gave up never lands after a newer one" }
  *     requestBody:
  *       required: true
  *       content:
@@ -65,6 +68,7 @@
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off (project tasks)" }
  *       404: { description: Project or task not found }
+ *       409: { description: "`SAVE_EXPIRED`: the save outlived `X-Veerify-Save-Timeout` and was not applied" }
  */
 import { getTask, updateTask } from '~/server/services/tasks/tasks'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
@@ -79,7 +83,20 @@ import {
 } from '~/server/utils/task-realtime'
 import { validateBody } from '~/server/utils/validation'
 
+/**
+ * `X-Veerify-Save-Timeout`: how long (ms) the client waits for this save. Measured from when the request arrives, minus
+ * a margin; a save that only gets the task lock after that is refused, since the client gave it up already.
+ */
+function saveDeadline(event: Parameters<typeof getHeader>[0]): number | undefined {
+  const value = Number(getHeader(event, 'x-veerify-save-timeout'))
+  if (!Number.isFinite(value) || value < 1_000) return undefined
+  return Date.now() + Math.min(value, 120_000) - SAVE_DEADLINE_MARGIN_MS
+}
+
+const SAVE_DEADLINE_MARGIN_MS = 2_000
+
 export default defineEventHandler(async (event) => {
+  const notAfter = saveDeadline(event)
   const { session, project, space } = await requireTaskSpace(event)
   const body = await validateBody(event, project ? updateTaskSchema : updatePersonalTaskSchema)
   const existing = await getTask(space, getRouterParam(event, 'taskRef') ?? '')
@@ -94,7 +111,8 @@ export default defineEventHandler(async (event) => {
     space,
     existing.id,
     session.user.id,
-    body
+    body,
+    notAfter === undefined ? {} : { notAfter }
   )
   await publishTasksChanged(space)
   const actor = { id: session.user.id, name: session.user.name }
