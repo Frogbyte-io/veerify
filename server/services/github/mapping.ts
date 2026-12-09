@@ -124,7 +124,8 @@ export function taskToIssueFields(
 }
 
 /** Code spans and fenced blocks: mentions inside them are left alone both ways. */
-const CODE_PATTERN = /(```[\s\S]*?(?:```|$)|(?<![^\n]) {0,3}~~~[\s\S]*?(?:\n {0,3}~~~|$)|`[^`\n]*`)/g
+const CODE_PATTERN =
+  /(```[\s\S]*?(?:```|$)|(?<![^\n])(?:[ \t]*>)*[ \t]{0,3}~~~[\s\S]*?(?:\n(?:[ \t]*>)*[ \t]{0,3}~~~|$)|`[^`\n]*`)/g
 
 function outsideCode(text: string, transform: (part: string) => string): string {
   return text
@@ -133,15 +134,16 @@ function outsideCode(text: string, transform: (part: string) => string): string 
     .join('')
 }
 
-const MENTION_TOKEN_START = /@\[(?=[^\]\n]{1,100}\]\([a-z]+:[A-Za-z0-9_-]{1,128}\))/g
-const ESCAPED_TOKEN_START = /@\\\[(?=[^\]\n]{1,100}\]\([a-z]+:[A-Za-z0-9_-]{1,128}\))/g
+const MENTION_TOKEN_START = /@(\\*)\[(?=[^\]\n]{1,100}\]\([a-z]+:[A-Za-z0-9_-]{1,128}\))/g
+const ESCAPED_TOKEN_START = /@\\(\\*)\[(?=[^\]\n]{1,100}\]\([a-z]+:[A-Za-z0-9_-]{1,128}\))/g
 
 /**
- * GitHub text that looks like a Veerify mention token (`@[Name](user:<id>)`) is kept as text: its `[` is escaped
- * (Markdown shows it the same), and `toGithubMarkdown` writes it back unescaped, so both sides still compare equal.
+ * GitHub text that looks like a Veerify mention token (`@[Name](user:<id>)`) is kept as text: one backslash is added
+ * before its `[` (also when it has some already, so nothing is lost), and `toGithubMarkdown` takes exactly that one
+ * away again, so both sides still compare equal.
  */
 export function escapeMentionTokens(text: string): string {
-  return text.replace(MENTION_TOKEN_START, '@\\[')
+  return text.replace(MENTION_TOKEN_START, '@\\$1[')
 }
 
 /** `@[Name](user:<id>)` → `@login` when that user has a GitHub account, else the plain name. */
@@ -154,7 +156,7 @@ export function toGithubMarkdown(markdown: string, loginOf: (userId: string) => 
         return login ? `@${login}` : segment.mention.name
       })
       .join('')
-  ).replace(ESCAPED_TOKEN_START, '@[')
+  ).replace(ESCAPED_TOKEN_START, '@$1[')
 }
 
 /** A GitHub `@login` not preceded by a word character, `@`, `/` or `` ` `` (emails, paths, team mentions). */

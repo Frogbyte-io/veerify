@@ -143,6 +143,14 @@ describe('mentions', () => {
     expect(stored).toBe('see @\\[Mara](user:someone-else) and @[Mara](user:user-mara)')
     expect(parseMentions(stored).map((mention) => mention.id)).toEqual(['user-mara'])
     expect(toGithubMarkdown(stored, loginOf)).toBe(typed)
+    // A token GitHub text escaped already round trips too.
+    const escaped = 'see @\\[Mara](user:x)'
+    expect(toGithubMarkdown(fromGithubMarkdown(escapeMentionTokens(escaped), userOf), loginOf)).toBe(escaped)
+  })
+
+  it('leaves tilde fences in block quotes alone', () => {
+    const text = '> ~~~text\n> @mara-gh\n> ~~~\nafter @mara-gh'
+    expect(fromGithubMarkdown(text, userOf)).toBe('> ~~~text\n> @mara-gh\n> ~~~\nafter @[Mara](user:user-mara)')
   })
 
   it('round trips: a member mention comes back as the same text, a plain name compares equal', () => {
