@@ -20,12 +20,12 @@ import { listTaskActivity } from '../../server/services/tasks/activity'
 import { createTaskComment, listTaskComments } from '../../server/services/tasks/comments'
 import { createEpic } from '../../server/services/tasks/epics'
 import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
-import { createLabel } from '../../server/services/tasks/labels'
+import { createLabel, deleteLabel } from '../../server/services/tasks/labels'
 import { resolveTaskKey } from '../../server/services/tasks/resolve'
 import { createTask, getTask, updateTask } from '../../server/services/tasks/tasks'
 import { previewProjectMove, transferBetweenProjects } from '../../server/services/tasks/transfer'
 import { formatMention } from '../../lib/task-mentions'
-import { raceBehindLock, taskFixture } from './task-fixtures'
+import { raceBehindLock, settleBlockedBehind, taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_move_proj')
 /** An org member who can open `proj` (workspace access) but not `other` (restricted, no project_member row). */
@@ -272,5 +272,108 @@ describe('moving tasks between projects (real Postgres)', () => {
     for (const key of [t.key, there.key]) {
       expect(await resolveTaskKey(f.ownerId, f.orgId, key)).toMatchObject({ projectId: f.proj.id, key: back.key })
     }
+  })
+
+  it("a move waits for a revocation of the mover's target access that is in flight, then refuses (403)", async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Revoked mid-move' })
+    const [row] = await db
+      .select()
+      .from(projectMember)
+      .where(and(eq(projectMember.projectId, f.other.id), eq(projectMember.userId, f.memberId)))
+    try {
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx.delete(projectMember).where(eq(projectMember.id, row!.id))
+        },
+        () => transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+      )
+      expect(settled).toMatchObject({ status: 'rejected', reason: { statusCode: 403 } })
+    } finally {
+      await db.insert(projectMember).values(row!).onConflictDoNothing()
+    }
+    expect(await taskRow(t.id)).toMatchObject({ projectId: f.proj.id, number: t.number })
+  })
+
+  it('a move waits for Tasks being switched off in the target, then refuses (403)', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Switched off mid-move' })
+    try {
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx
+            .update(project)
+            .set({ settings: { tasksEnabled: false } })
+            .where(eq(project.id, f.other.id))
+        },
+        () => transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)
+      )
+      expect(settled).toMatchObject({ status: 'rejected', reason: { statusCode: 403 } })
+    } finally {
+      await db
+        .update(project)
+        .set({ settings: { tasksEnabled: true } })
+        .where(eq(project.id, f.other.id))
+    }
+    expect((await taskRow(t.id)).projectId).toBe(f.proj.id)
+  })
+
+  it('a preview queued behind a move of the same task is 404, never a mix of the two states', async () => {
+    const t = await createTask(f.proj, f.ownerId, { title: 'Preview behind move' })
+    // Both take the two space locks in sorted order; queue them on the first of the two keys.
+    const first = [f.proj.id, f.other.id].sort((a, b) => (`tasks:${a}` < `tasks:${b}` ? -1 : 1))[0]!
+    const [move, preview] = await raceBehindLock(first, [
+      () => transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId),
+      () => previewProjectMove(f.proj.id, t.id, f.other, f.ownerId),
+    ])
+    expect(move.status).toBe('fulfilled')
+    expect(preview).toMatchObject({ status: 'rejected', reason: { statusCode: 404 } })
+  })
+
+  it("with the preview's planToken, a move whose losses changed since is refused (409) and changes nothing", async () => {
+    const source = await createLabel(f.proj.id, f.ownerId, { name: `Keep ${randomUUID().slice(0, 6)}` })
+    const target = await createLabel(f.other.id, f.ownerId, { name: source.name.toLowerCase() })
+    const t = await createTask(f.proj, f.ownerId, { title: 'Token', labelIds: [source.id] })
+    const first = await previewProjectMove(f.proj.id, t.id, f.other, f.ownerId)
+    expect(first).toMatchObject({ keptLabels: [target.name], droppedLabels: [] })
+    // Same losses, same token.
+    expect((await previewProjectMove(f.proj.id, t.id, f.other, f.ownerId)).planToken).toBe(first.planToken)
+
+    await deleteLabel(f.other.id, target.id)
+    await expect(
+      transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId, { expectedPlan: first.planToken })
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      data: { error: { code: 'MOVE_PLAN_CHANGED', details: { plan: { droppedLabels: [source.name] } } } },
+    })
+    expect(await taskRow(t.id)).toMatchObject({ projectId: f.proj.id, number: t.number })
+    expect(await db.select().from(taskLabelAssignment).where(eq(taskLabelAssignment.taskId, t.id))).toHaveLength(1)
+
+    const second = await previewProjectMove(f.proj.id, t.id, f.other, f.ownerId)
+    expect(second.planToken).not.toBe(first.planToken)
+    await expect(
+      transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId, { expectedPlan: second.planToken })
+    ).resolves.toMatchObject({ projectId: f.other.id })
+  })
+
+  it('the next occurrence of a moved repeating task does not bring back mention rows the move removed', async () => {
+    const t = await createTask(f.proj, f.memberId, {
+      title: 'Weekly',
+      dueDate: '2026-12-14',
+      recurrence: { freq: 'weekly', interval: 1, weekdays: [1], fromCompletion: false, monthDay: null },
+      description: `${mention(annId)} and ${mention(f.ownerId)}`,
+    })
+    await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+    await updateTask(f.other.id, t.id, f.memberId, { status: 'done' })
+    const [next] = await db.select().from(task).where(eq(task.previousTaskId, t.id))
+    expect(next).toMatchObject({ projectId: f.other.id, description: `${mention(annId)} and ${mention(f.ownerId)}` })
+    const rows = await db.select().from(taskMention).where(eq(taskMention.taskId, next!.id))
+    expect(rows.map((row) => row.mentionedUserId)).toEqual([f.ownerId])
+  })
+
+  it('the move entry keeps the names of removed assignees', async () => {
+    const t = await createTask(f.proj, f.memberId, { title: 'Names', assigneeIds: [annId] })
+    await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+    expect((await listTaskActivity(f.other.id, t.id)).at(-1)).toMatchObject({
+      data: { droppedAssignees: [annId], droppedAssigneeNames: ['Ann'] },
+    })
   })
 })

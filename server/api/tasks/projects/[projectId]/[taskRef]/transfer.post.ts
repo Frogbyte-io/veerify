@@ -42,13 +42,14 @@
  *             required: [to]
  *             properties:
  *               to: { type: string, description: "personal, or the id of the project to move the task into" }
+ *               expectedPlan: { type: string, description: "For a move between projects: the planToken of the preview (GET on this path). The move then happens only if it would still drop the same things; otherwise 409 MOVE_PLAN_CHANGED with the new plan in error.details.plan" }
  *     responses:
  *       200: { description: "The moved task, with its new key" }
  *       400: { description: "Validation failed, the task is already there, or the target is in another workspace" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to the project, Tasks is off there, or the caller may not move this task (not its creator or a project admin)" }
  *       404: { description: Project or task not found }
- *       409: { description: The task is linked to a GitHub issue }
+ *       409: { description: "The task is linked to a GitHub issue, or (with expectedPlan) what the move would drop has changed: code MOVE_PLAN_CHANGED" }
  */
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import { personalSpace } from '~/server/services/tasks/space'
@@ -70,7 +71,7 @@ function badRequest(message: string): never {
 
 export default defineEventHandler(async (event) => {
   const { session, project, space, task, canManage } = await loadSpaceRouteTask(event)
-  const { to } = await validateBody(event, transferTaskSchema)
+  const { to, expectedPlan } = await validateBody(event, transferTaskSchema)
 
   if (!project) {
     if (to === PERSONAL_SPACE) badRequest('The task is already a personal task')
@@ -83,7 +84,7 @@ export default defineEventHandler(async (event) => {
 
   if (to !== PERSONAL_SPACE) {
     const target = await requireMoveTarget(session.user.id, to, project)
-    const moved = await transferBetweenProjects(project.id, task.id, target, session.user.id)
+    const moved = await transferBetweenProjects(project.id, task.id, target, session.user.id, { expectedPlan })
     await publishTasksChanged(project.id)
     await publishTasksChanged(target.id)
     return createSuccessResponse(moved)

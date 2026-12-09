@@ -130,6 +130,8 @@ export const moveTaskSchema = z.object({
 /** Where a task moves: `personal` (the caller's personal tasks) or a project id. */
 export const transferTaskSchema = z.object({
   to: z.string().trim().min(1, 'Choose where to move the task'),
+  // The preview's `planToken`: a move between projects then happens only if it would drop the same things.
+  expectedPlan: z.string().trim().min(1).max(100).optional(),
 })
 
 /** A due bucket and the viewer's calendar date it is measured from (the UTC date when missing). */

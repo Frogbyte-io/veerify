@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { user } from '~/server/database/schema/auth'
-import { feedback } from '~/server/database/schema/feedback'
+import { member, user } from '~/server/database/schema/auth'
+import { feedback, project, projectMember } from '~/server/database/schema/feedback'
 import {
   epic,
   task,
@@ -190,6 +190,8 @@ export type ProjectMovePlan = {
   droppedLabels: string[]
   droppedFeedback: { id: string; title: string }[]
   inboxUnlinked: boolean
+  /** Fingerprint of the losses above; send it back as `expectedPlan` to move only if they are still the same. */
+  planToken: string
 }
 
 async function peopleByName(executor: Tx | typeof db, ids: string[]): Promise<Person[]> {
@@ -215,6 +217,7 @@ async function assertMayMoveBetweenProjects(
   actorUserId: string
 ) {
   if (target.id === fromProjectId) fail(400, 'The task is already in this project')
+  await lockAccessRows(executor, actorUserId, [fromProjectId, target.id])
   const [source, destination] = await Promise.all([
     getProjectById(fromProjectId, executor),
     getProjectById(target.id, executor),
@@ -242,8 +245,58 @@ async function assertMayMoveBetweenProjects(
 }
 
 /**
+ * Share-locks the rows that decide whether `userId` may move between these projects, until the transaction ends: both
+ * project rows (access mode, Tasks setting, workspace), the user's workspace membership and their project memberships.
+ * Removing them from the workspace or a project, changing their role, restricting a project or switching Tasks off
+ * then waits for the move, or the move waits for it and reads the new state, so a move never commits on access that
+ * was revoked while it ran. Run before the access reads; they then see the latest committed rows.
+ */
+async function lockAccessRows(tx: Tx, userId: string, projectIds: string[]) {
+  const ids = [...new Set(projectIds)].sort()
+  const projects = await tx
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(inArray(project.id, ids))
+    .orderBy(asc(project.id))
+    .for('share')
+  const organizationIds = [...new Set(projects.map((row) => row.organizationId))].sort()
+  if (organizationIds.length) {
+    await tx
+      .select({ id: member.id })
+      .from(member)
+      .where(and(inArray(member.organizationId, organizationIds), eq(member.userId, userId)))
+      .orderBy(asc(member.id))
+      .for('share')
+  }
+  await tx
+    .select({ id: projectMember.id })
+    .from(projectMember)
+    .where(and(inArray(projectMember.projectId, ids), eq(projectMember.userId, userId)))
+    .orderBy(asc(projectMember.id))
+    .for('share')
+}
+
+/**
+ * A short fingerprint of what a move would drop. The preview returns it and the dialog sends it back, so a move whose
+ * losses changed after the preview (a label deleted, someone's access removed) is refused instead of dropping more
+ * than the person confirmed.
+ */
+function planToken(plan: Omit<ProjectMovePlan, 'planToken'>): string {
+  const sorted = (values: string[]) => [...values].sort()
+  const losses = {
+    epic: plan.epic?.id ?? null,
+    assignees: sorted(plan.droppedAssignees.map((person) => person.id)),
+    followers: sorted(plan.droppedFollowers.map((person) => person.id)),
+    labels: sorted(plan.droppedLabels.map((name) => name.toLowerCase())),
+    feedback: sorted(plan.droppedFeedback.map((post) => post.id)),
+    inbox: plan.inboxUnlinked,
+  }
+  return createHash('sha256').update(JSON.stringify(losses)).digest('base64url').slice(0, 22)
+}
+
+/**
  * Works out what moving `existing` into `target` keeps and drops, reading through `executor`. The move runs it under
- * both space locks and applies the result; the preview runs it without locks and writes nothing.
+ * both space locks and applies the result; the preview takes the same locks and writes nothing.
  */
 async function planProjectMove(
   executor: Tx,
@@ -280,7 +333,7 @@ async function planProjectMove(
     !(await mayLinkConversation(executor, existing.inboxConversationId, actorUserId, target.id))
   )
   const droppedFeedback = links.filter((link) => link.projectId !== target.id)
-  const plan: ProjectMovePlan = {
+  const losses: Omit<ProjectMovePlan, 'planToken'> = {
     taskKey: keys.from,
     from: { id: fromProjectId, name: names.from },
     to: { id: target.id, name: names.to, key: keys.to },
@@ -292,6 +345,7 @@ async function planProjectMove(
     droppedFeedback: droppedFeedback.map(({ id, title }) => ({ id, title })),
     inboxUnlinked,
   }
+  const plan: ProjectMovePlan = { ...losses, planToken: planToken(losses) }
   return { plan, droppedFollowerIds, feedbackIds: droppedFeedback.map((link) => link.id) }
 }
 
@@ -309,6 +363,9 @@ export async function previewProjectMove(
   // Settings are created on first use anyway (opening the board does it); the preview needs the key.
   const [fromInfo, settings] = await Promise.all([spaceInfo(from), ensureTaskSettings(target)])
   return db.transaction(async (tx) => {
+    // The space locks every task write takes: the task and its rows cannot change (or leave the project) while the
+    // preview reads them, so it never shows a mix of two states.
+    await lockTaskSpaces(tx, [from, projectSpace(target.id)])
     const existing = await lockedTaskRow(tx, from, taskId)
     const { source } = await assertMayMoveBetweenProjects(tx, existing, fromProjectId, target, actorUserId)
     const { plan } = await planProjectMove(
@@ -334,7 +391,8 @@ export async function transferBetweenProjects(
   fromProjectId: string,
   taskId: string,
   target: MoveTarget,
-  actorUserId: string
+  actorUserId: string,
+  options: { expectedPlan?: string } = {}
 ): Promise<TaskDto> {
   const from = projectSpace(fromProjectId)
   const to = projectSpace(target.id)
@@ -356,6 +414,17 @@ export async function transferBetweenProjects(
       target,
       actorUserId
     )
+    if (options.expectedPlan !== undefined && options.expectedPlan !== plan.planToken) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse(
+          'MOVE_PLAN_CHANGED',
+          'What the move would drop has changed since the preview. Check it again.',
+          { plan }
+        ),
+      })
+    }
     const droppedAssigneeIds = plan.droppedAssignees.map((person) => person.id)
     const lostAccess = [...new Set([...droppedAssigneeIds, ...droppedFollowerIds])]
 
@@ -403,7 +472,13 @@ export async function transferBetweenProjects(
           fromProjectId,
           fromProject: source.name,
           toProject: target.name,
-          ...(droppedAssigneeIds.length ? { droppedAssignees: droppedAssigneeIds } : {}),
+          // Names too: people who cannot open the target are not in its member list to name them later.
+          ...(droppedAssigneeIds.length
+            ? {
+                droppedAssignees: droppedAssigneeIds,
+                droppedAssigneeNames: plan.droppedAssignees.map((person) => person.name),
+              }
+            : {}),
           ...(labels.dropped.length ? { droppedLabels: labels.dropped } : {}),
           ...(plan.epic ? { epicCleared: true } : {}),
           ...(plan.droppedFeedback.length ? { droppedFeedback: plan.droppedFeedback.length } : {}),

@@ -20158,7 +20158,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked }`"
+          "description": "`{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked, planToken }`; send planToken back as expectedPlan to move only while the plan is unchanged"
         },
         "400": {
           "description": "Validation failed, a personal task or `to: personal`, the task is already there, or the target is in another workspace"
@@ -20225,6 +20225,10 @@ export const openapiPaths = {
                 "to": {
                   "type": "string",
                   "description": "personal, or the id of the project to move the task into"
+                },
+                "expectedPlan": {
+                  "type": "string",
+                  "description": "For a move between projects: the planToken of the preview (GET on this path). The move then happens only if it would still drop the same things; otherwise 409 MOVE_PLAN_CHANGED with the new plan in error.details.plan"
                 }
               }
             }
@@ -20248,7 +20252,7 @@ export const openapiPaths = {
           "description": "Project or task not found"
         },
         "409": {
-          "description": "The task is linked to a GitHub issue"
+          "description": "The task is linked to a GitHub issue, or (with expectedPlan) what the move would drop has changed: code MOVE_PLAN_CHANGED"
         }
       }
     }
