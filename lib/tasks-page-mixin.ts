@@ -56,7 +56,10 @@ const tasksPageMixin = {
 
   watch: {
     '$route.query.project'(this: Host, next: unknown, previous: unknown) {
-      if (this.bootstrapOnProjectQuery && next !== previous) this.bootstrap()
+      if (!this.bootstrapOnProjectQuery || next === previous) return
+      // The page drops what it showed for the old project (drafts included) before loading the new one.
+      if (typeof this.resetForProjectQuery === 'function') this.resetForProjectQuery()
+      this.bootstrap()
     },
     // Epics belong to one project: drop the old choices. An answer for the old project is ignored by
     // loadEpics; this runs after the new project's load has started, so it must not invalidate that one.

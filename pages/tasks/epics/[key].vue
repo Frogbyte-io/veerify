@@ -170,17 +170,29 @@ export default {
     useHead({ title: this.routeKey || 'Epic' })
   },
   methods: {
+    /** Another `?project=`: this epic (and any unsaved edit of it) belongs to the old project. */
+    resetForProjectQuery() {
+      this.request++
+      this.epic = null
+      this.form = { title: '', description: '', status: 'open', targetDate: '' }
+      this.synced = null
+      this.tasks = []
+      this.notFound = false
+      this.showDelete = false
+      this.refreshPending = false
+    },
     async loadTasksData() {
       await this.fetchEpic()
     },
     /** Reads the epic and its tasks. A form with unsaved edits keeps them. */
     async fetchEpic() {
       const request = ++this.request
+      const run = this.bootstrapRun
       try {
         const epicResponse = await $fetch(this.tasksApi(`/epics/${encodeURIComponent(this.routeKey)}`))
         const epic = epicResponse.data
         const taskResponse = await $fetch(this.tasksApi(), { query: { epic: epic.id } })
-        if (request !== this.request) return
+        if (request !== this.request || run !== this.bootstrapRun) return
         // A Done checkbox write started meanwhile: this answer may predate it; one refresh follows the write.
         if (this.taskWritesInFlight) {
           this.taskRefreshWanted = true
@@ -193,7 +205,7 @@ export default {
         this.epic = epic
         this.tasks = taskResponse.data || []
       } catch (err) {
-        if (request !== this.request) return
+        if (request !== this.request || run !== this.bootstrapRun) return
         if (apiErrorStatus(err) === 404) this.notFound = true
         else throw err
       }
@@ -253,8 +265,11 @@ export default {
       if ('title' in body) body.title = body.title.trim()
       if ('targetDate' in body) body.targetDate = body.targetDate || null
       this.busy = true
+      // A save that ends after the page moved to another project changes nothing shown there.
+      const run = this.bootstrapRun
       try {
         const response = await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'PATCH', body })
+        if (run !== this.bootstrapRun) return
         this.request++
         const saved = formOf(response.data)
         // Fields typed while the save ran keep the new text.
@@ -265,7 +280,7 @@ export default {
         this.epic = response.data
         toast.success('Epic saved')
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not save the epic'))
+        if (run === this.bootstrapRun) toast.error(apiErrorMessage(err, 'Could not save the epic'))
       } finally {
         this.finishBusy()
       }
@@ -280,12 +295,14 @@ export default {
     },
     async remove() {
       this.busy = true
+      const run = this.bootstrapRun
       try {
         await $fetch(this.tasksApi(`/epics/${this.epic.id}`), { method: 'DELETE' })
+        if (run !== this.bootstrapRun) return
         this.showDelete = false
         await navigateTo({ path: '/tasks/epics', query: this.projectQuery })
       } catch (err) {
-        toast.error(apiErrorMessage(err, 'Could not delete the epic'))
+        if (run === this.bootstrapRun) toast.error(apiErrorMessage(err, 'Could not delete the epic'))
       } finally {
         this.finishBusy()
       }
