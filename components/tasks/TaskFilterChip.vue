@@ -67,7 +67,7 @@
 </template>
 
 <script>
-import { isPhoneScreen } from '~/lib/task-page-screen'
+import { watchPhoneScreen } from '~/lib/task-page-screen'
 
 /**
  * One filter of the Tasks page as a chip: a popover on wider screens, a bottom sheet on phones. `options` are
@@ -128,7 +128,14 @@ export default {
     },
   },
   mounted() {
-    this.phone = isPhoneScreen()
+    // Follows the breakpoint: crossing it closes an open picker, which then opens in the new form.
+    this.stopWatchingScreen = watchPhoneScreen((phone) => {
+      if (phone !== this.phone) this.open = false
+      this.phone = phone
+    })
+  },
+  beforeUnmount() {
+    this.stopWatchingScreen?.()
   },
   methods: {
     labelOf(value) {
