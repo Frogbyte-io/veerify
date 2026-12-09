@@ -18,6 +18,7 @@ import {
 } from '../../server/database/schema/tasks'
 import { listTaskActivity } from '../../server/services/tasks/activity'
 import { createTaskComment, listTaskComments } from '../../server/services/tasks/comments'
+import { linkTaskFeedback } from '../../server/services/tasks/feedback-links'
 import { createEpic } from '../../server/services/tasks/epics'
 import { addTaskLink, listTaskLinks } from '../../server/services/tasks/links'
 import { createLabel, deleteLabel } from '../../server/services/tasks/labels'
@@ -375,5 +376,71 @@ describe('moving tasks between projects (real Postgres)', () => {
     expect((await listTaskActivity(f.other.id, t.id)).at(-1)).toMatchObject({
       data: { droppedAssignees: [annId], droppedAssigneeNames: ['Ann'] },
     })
+  })
+
+  it('a recipient whose target access is being revoked is handled from one locked state', async () => {
+    const boId = `task_move_proj_bo_${randomUUID()}`
+    await db.insert(user).values({ id: boId, name: 'Bo', email: `${boId}@example.com` })
+    await db.insert(member).values({ id: randomUUID(), organizationId: f.orgId, userId: boId, role: 'member' })
+    const grant = { id: randomUUID(), projectId: f.other.id, userId: boId, role: 'member' as const }
+    await db.insert(projectMember).values(grant)
+    try {
+      const t = await createTask(f.proj, f.memberId, {
+        title: 'Bo loses access',
+        assigneeIds: [boId],
+        description: mention(boId),
+      })
+      await db.insert(taskReminder).values({
+        id: randomUUID(),
+        taskId: t.id,
+        userId: boId,
+        kind: 'custom',
+        remindAt: new Date(Date.now() + 86_400_000),
+      })
+      // Bo can open Other when the dialog previews: nothing to drop.
+      const before = await previewProjectMove(f.proj.id, t.id, f.other, f.memberId)
+      expect(before.droppedAssignees).toEqual([])
+      // An admin removes Bo from Other while the move runs; the move waits on Bo's membership row.
+      const settled = await settleBlockedBehind(
+        async (tx) => {
+          await tx.delete(projectMember).where(eq(projectMember.id, grant.id))
+        },
+        () => transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId, { expectedPlan: before.planToken })
+      )
+      // The confirmed plan no longer holds: refused, nothing changed.
+      expect(settled).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } })
+      expect((await taskRow(t.id)).projectId).toBe(f.proj.id)
+
+      // Without a token the move applies one consistent decision: every row of Bo goes.
+      const moved = await transferBetweenProjects(f.proj.id, t.id, f.other, f.memberId)
+      expect(moved.assignees).toEqual([])
+      expect(await db.select().from(taskFollower).where(eq(taskFollower.userId, boId))).toEqual([])
+      expect(await db.select().from(taskMention).where(eq(taskMention.mentionedUserId, boId))).toEqual([])
+      expect(await db.select().from(taskReminder).where(eq(taskReminder.userId, boId))).toEqual([])
+    } finally {
+      await db.delete(user).where(eq(user.id, boId))
+    }
+  })
+
+  it("feedback entries of the old project lose the post's title in the new project's activity", async () => {
+    const feedbackId = randomUUID()
+    await db.insert(feedback).values({
+      id: feedbackId,
+      projectId: f.proj.id,
+      productId: f.productIds.proj,
+      title: 'Secret post',
+      status: 'open',
+    })
+    const t = await createTask(f.proj, f.ownerId, { title: 'History' })
+    await linkTaskFeedback(f.proj.id, t.id, feedbackId, f.ownerId)
+    const linked = (entries: { kind: string; data: Record<string, unknown> }[]) =>
+      entries.find((entry) => entry.kind === 'feedback_linked')?.data
+    expect(linked(await listTaskActivity(f.proj.id, t.id))).toMatchObject({ feedbackId, title: 'Secret post' })
+
+    await transferBetweenProjects(f.proj.id, t.id, f.other, f.ownerId)
+    expect(linked(await listTaskActivity(f.other.id, t.id))).toEqual({ otherProject: true })
+    // Back home, the post is the project's own again.
+    await transferBetweenProjects(f.other.id, t.id, f.proj, f.ownerId)
+    expect(linked(await listTaskActivity(f.proj.id, t.id))).toMatchObject({ title: 'Secret post' })
   })
 })
