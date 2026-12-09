@@ -160,6 +160,21 @@ describe('describeTaskActivity moves', () => {
         () => 'someone'
       )
     ).toBe('moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Cy')
+    expect(
+      describeTaskActivity(
+        {
+          kind: 'moved_to_project',
+          data: {
+            ...base,
+            droppedAssignees: ['u8', 'u9'],
+            droppedAssigneeNames: ['Dee', 'Cy'],
+            droppedFollowers: ['u7'],
+            droppedFollowerNames: ['Eve'],
+          },
+        },
+        () => 'someone'
+      )
+    ).toBe('moved it from Veerify (VEER-4) to Ops (OPS-12), unassigning Dee and Cy and removing Eve from its followers')
     expect(describeTaskActivity({ kind: 'moved_to_project', data: { ...base, epicCleared: true } }, names)).toBe(
       'moved it from Veerify (VEER-4) to Ops (OPS-12), removing the epic'
     )
