@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { member, organization, user } from '~/server/database/schema/auth'
-import { feedback, project, projectMember } from '~/server/database/schema/feedback'
+import { user } from '~/server/database/schema/auth'
+import { feedback, type project } from '~/server/database/schema/feedback'
 import { taskGithubIssue } from '~/server/database/schema/github'
 import {
   epic,
@@ -22,6 +22,7 @@ import { formatTaskKey, PERSONAL_TASK_KEY, positionBetween, type TaskStatus } fr
 import { isOrganizationAdminRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { requireConversationAccess } from '~/server/utils/support-access'
+import { lockAccessSnapshot, roleIn, type AccessSnapshot } from './access-lock'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
 import { addTaskFollowers, keepOnlyFollower } from './followers'
@@ -68,6 +69,54 @@ async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, u
   }
 }
 
+/** Assignees a task may have at once (as on create and update). */
+const ASSIGNEES_MAX = 20
+
+/**
+ * Assigns people to a task that has just moved into `targetId`, inside the move's transaction (Stage 11: moving a
+ * personal task to someone on the People board). Every one must be able to open the target (400 otherwise, and the
+ * whole move rolls back). Returns who was newly assigned.
+ */
+async function assignAfterMove(
+  tx: Tx,
+  taskId: string,
+  targetId: string,
+  assigneeIds: string[],
+  actorUserId: string
+): Promise<string[]> {
+  if (!assigneeIds.length) return []
+  // Share-locked: an access removal waits for this move instead of landing between the check and the insert.
+  const access = await lockAccessSnapshot(tx, [targetId], assigneeIds)
+  if (assigneeIds.some((id) => !roleIn(access, targetId, id))) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'An assignee cannot open the project the task moves to'),
+    })
+  }
+  const current = new Set(
+    (await tx.select({ userId: taskAssignee.userId }).from(taskAssignee).where(eq(taskAssignee.taskId, taskId))).map(
+      (row) => row.userId
+    )
+  )
+  const added = assigneeIds.filter((id) => !current.has(id))
+  if (!added.length) return []
+  if (current.size + added.length > ASSIGNEES_MAX) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      data: createErrorResponse(ErrorCode.VALIDATION_ERROR, `A task can have at most ${ASSIGNEES_MAX} assignees`),
+    })
+  }
+  await tx
+    .insert(taskAssignee)
+    .values(added.map((userId) => ({ taskId, userId })))
+    .onConflictDoNothing()
+  await addTaskFollowers(tx, taskId, added)
+  await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'assignees_changed', data: { added, removed: [] } }])
+  return added
+}
+
 /**
  * Moves the owner's personal task into a project: it takes the project's next key and the end of its status
  * column, and keeps its comments, links, activity, status, priority, type and description. The old `ME-n`
@@ -76,14 +125,35 @@ async function mayLinkConversation(tx: Tx | typeof db, conversationId: string, u
 export async function transferToProject(
   ownerUserId: string,
   taskId: string,
-  target: { id: string; organizationId: string; name: string }
+  target: { id: string; organizationId: string; name: string },
+  /** `result.addedAssigneeIds` is filled with who the move really assigned, once it has committed. */
+  options: { assigneeIds?: string[]; result?: { addedAssigneeIds: string[] } } = {}
 ): Promise<TaskDto> {
   const from = personalSpace(ownerUserId)
   const to = projectSpace(target.id)
   const settings = await ensureTaskSettings(target)
+  let added: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [from, to])
     const existing = await lockedTaskRow(tx, from, taskId)
+    if (options.assigneeIds?.length) {
+      // The route checked the mover's access and the target's Tasks setting before the transaction; a move that also
+      // assigns people decides again on locked rows, so the assignment never outlives a revocation it raced with.
+      // Assignees too, before the task row is written: an account deletion holds the user row and then needs task rows.
+      const access = await lockAccessSnapshot(tx, [target.id], [ownerUserId, ...options.assigneeIds])
+      const locked = access.projects.get(target.id)
+      if (
+        !locked ||
+        !roleIn(access, target.id, ownerUserId) ||
+        !isModuleEnabled(locked.settings as Record<string, unknown> | null, 'tasksEnabled')
+      ) {
+        throw createError({
+          statusCode: 403,
+          statusMessage: 'Forbidden',
+          data: createErrorResponse(ErrorCode.FORBIDDEN, 'You cannot move tasks into this project'),
+        })
+      }
+    }
     const number = await allocateTaskNumber(tx, target.id)
     const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
     // An Inbox link follows the project rule of new tasks: only a conversation of the target project the mover
@@ -120,8 +190,10 @@ export async function transferToProject(
         },
       },
     ])
+    added = await assignAfterMove(tx, taskId, target.id, options.assigneeIds ?? [], ownerUserId)
     return updated!
   })
+  if (options.result) options.result.addedAssigneeIds = added
   return taskToDto(to, row)
 }
 
@@ -220,73 +292,6 @@ async function peopleByName(executor: Tx | typeof db, ids: string[]): Promise<Pe
 type ProjectRow = typeof project.$inferSelect
 
 /**
- * The rows that decide who can open the two projects of a move, read with a share lock that holds until the
- * transaction ends: both project rows (workspace, access mode, Tasks setting), and the workspace and project
- * memberships of the people involved. Every access decision of the move is made from these rows only, never from a
- * later read, so a grant that appears after the lock is not used and a revocation of a row that was used waits until
- * the move has committed (or committed first and was read).
- */
-type AccessSnapshot = {
-  projects: Map<string, ProjectRow>
-  orgRoles: Map<string, string>
-  projectRoles: Map<string, string>
-}
-
-async function lockAccessSnapshot(tx: Tx, projectIds: string[], userIds: string[]): Promise<AccessSnapshot> {
-  const ids = [...new Set(projectIds)].sort()
-  const users = [...new Set(userIds)].sort()
-  // Parent before children, as a workspace deletion locks them (organization, then its members and projects by
-  // cascade): with the workspace row share-locked first, a deletion and a move wait for each other instead of
-  // deadlocking.
-  const parents = await tx
-    .select({ organizationId: project.organizationId })
-    .from(project)
-    .where(inArray(project.id, ids))
-  const parentIds = [...new Set(parents.map((row) => row.organizationId))].sort()
-  if (parentIds.length) {
-    await tx
-      .select({ id: organization.id })
-      .from(organization)
-      .where(inArray(organization.id, parentIds))
-      .orderBy(asc(organization.id))
-      .for('share')
-  }
-  const projects = await tx.select().from(project).where(inArray(project.id, ids)).orderBy(asc(project.id)).for('share')
-  const organizationIds = [...new Set(projects.map((row) => row.organizationId))].sort()
-  const members = organizationIds.length
-    ? await tx
-        .select({ organizationId: member.organizationId, userId: member.userId, role: member.role })
-        .from(member)
-        .where(and(inArray(member.organizationId, organizationIds), inArray(member.userId, users)))
-        .orderBy(asc(member.id))
-        .for('share')
-    : []
-  const memberships = await tx
-    .select({ projectId: projectMember.projectId, userId: projectMember.userId, role: projectMember.role })
-    .from(projectMember)
-    .where(and(inArray(projectMember.projectId, ids), inArray(projectMember.userId, users)))
-    .orderBy(asc(projectMember.id))
-    .for('share')
-  return {
-    projects: new Map(projects.map((row) => [row.id, row])),
-    orgRoles: new Map(members.map((row) => [`${row.organizationId}:${row.userId}`, row.role || 'member'])),
-    projectRoles: new Map(memberships.map((row) => [`${row.projectId}:${row.userId}`, row.role])),
-  }
-}
-
-/** `resolveProjectRole` on the locked rows (see `AccessSnapshot`). */
-function roleIn(snapshot: AccessSnapshot, projectId: string, userId: string): 'admin' | 'member' | null {
-  const proj = snapshot.projects.get(projectId)
-  if (!proj) return null
-  const orgRole = snapshot.orgRoles.get(`${proj.organizationId}:${userId}`)
-  if (orgRole === undefined) return null
-  if (isOrganizationAdminRole(orgRole)) return 'admin'
-  const membership = snapshot.projectRoles.get(`${projectId}:${userId}`)
-  if (membership !== undefined) return membership === 'admin' ? 'admin' : 'member'
-  return proj.accessMode === 'restricted' ? null : 'member'
-}
-
-/**
  * A short fingerprint of what a move would drop. The preview returns it and the dialog sends it back, so a move whose
  * losses changed after the preview (a label deleted, someone's access removed) is refused instead of dropping more
  * than the person confirmed.
@@ -332,7 +337,9 @@ async function planProjectMove(
   existing: TaskRow,
   target: MoveTarget,
   actorUserId: string,
-  mode: 'preview' | 'move'
+  mode: 'preview' | 'move',
+  /** People the move will also assign: locked with the rest up front (user rows before any task row is written). */
+  extraUserIds: string[] = []
 ): Promise<PlannedMove> {
   const fromProjectId = existing.projectId!
   if (target.id === fromProjectId) fail(400, 'The task is already in this project')
@@ -359,7 +366,7 @@ async function planProjectMove(
   const people = [
     ...new Set([...assigneeIds, ...followerIds, ...mentioned.map((r) => r.id), ...reminded.map((r) => r.id)]),
   ]
-  const access = await lockAccessSnapshot(tx, [fromProjectId, target.id], [actorUserId, ...people])
+  const access = await lockAccessSnapshot(tx, [fromProjectId, target.id], [actorUserId, ...people, ...extraUserIds])
   // The source key, after the workspace and project rows (a deletion locks those before cascading to the settings
   // row). The move share-locks it, so a key rename waits for the move and the old key it records is the one the
   // task had.
@@ -466,9 +473,10 @@ export async function transferBetweenProjects(
   taskId: string,
   target: MoveTarget,
   actorUserId: string,
-  options: { expectedPlan?: string } = {}
+  options: { expectedPlan?: string; assigneeIds?: string[]; result?: { addedAssigneeIds: string[] } } = {}
 ): Promise<TaskDto> {
   const from = projectSpace(fromProjectId)
+  let added: string[] = []
   const to = projectSpace(target.id)
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [from, to])
@@ -478,7 +486,8 @@ export async function transferBetweenProjects(
       existing,
       target,
       actorUserId,
-      'move'
+      'move',
+      options.assigneeIds ?? []
     )
     const oldKey = plan.taskKey
     if (options.expectedPlan !== undefined && options.expectedPlan !== plan.planToken) {
@@ -575,7 +584,9 @@ export async function transferBetweenProjects(
         },
       },
     ])
+    added = await assignAfterMove(tx, taskId, target.id, options.assigneeIds ?? [], actorUserId)
     return updated!
   })
+  if (options.result) options.result.addedAssigneeIds = added
   return taskToDto(to, row)
 }

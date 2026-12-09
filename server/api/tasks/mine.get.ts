@@ -53,6 +53,7 @@
 import { isModuleEnabled } from '~/lib/modules'
 import { PERSONAL_SPACE } from '~/lib/tasks'
 import { listTaskProjectRefs, listTasksAcross } from '~/server/services/tasks/tasks'
+import { workspaceProjectsWithTasks } from '~/server/services/tasks/workspace-project'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
@@ -64,9 +65,14 @@ export default defineEventHandler(async (event) => {
   const userId = session.user.id
   const query = validateQuery(event, myTasksQuerySchema)
 
-  const projectIds = (await listAccessibleProjectsForUser(userId))
-    .filter((p) => isModuleEnabled(p.settings as Record<string, unknown> | null, 'tasksEnabled'))
-    .map((p) => p.id)
+  const open = (await listAccessibleProjectsForUser(userId, { includeWorkspace: true })).filter((p) =>
+    isModuleEnabled(p.settings as Record<string, unknown> | null, 'tasksEnabled')
+  )
+  // No project counts only once it holds a task: preparing it (and then cancelling) must not make Tasks look in use.
+  const usedWorkspaceProjects = await workspaceProjectsWithTasks(
+    open.filter((p) => p.kind === 'workspace').map((p) => p.id)
+  )
+  const projectIds = open.filter((p) => p.kind !== 'workspace' || usedWorkspaceProjects.has(p.id)).map((p) => p.id)
 
   let inView = projectIds
   let personalOwnerId: string | null = userId

@@ -16,6 +16,7 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 import { db } from '~/server/database/drizzle'
 import { project } from '~/server/database/schema/feedback'
 import { organization } from '~/server/database/schema/auth'
+import { standardProjectsOnly } from '~/server/utils/project-access'
 
 export default defineEventHandler(async (event) => {
   const orgSlug = getRouterParam(event, 'orgSlug')
@@ -40,7 +41,7 @@ export default defineEventHandler(async (event) => {
   const projects = await db
     .select()
     .from(project)
-    .where(and(eq(project.organizationId, org.id), eq(project.isPublic, true)))
+    .where(and(eq(project.organizationId, org.id), eq(project.isPublic, true), standardProjectsOnly))
     .orderBy(project.createdAt)
 
   return createSuccessResponse({

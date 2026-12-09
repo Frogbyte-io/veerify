@@ -32,12 +32,14 @@ export async function ensureTaskSettings(
     organizationId: string
     name: string
   },
-  executor: Executor = db
+  executor: Executor = db,
+  /** The key to try first instead of one derived from the name (No project: `TEAM`). */
+  baseKey?: string
 ): Promise<TaskProjectSettingsRow> {
   const existing = await findSettings(project.id, executor)
   if (existing) return existing
 
-  const base = deriveTaskKey(project.name)
+  const base = baseKey ?? deriveTaskKey(project.name)
   for (let attempt = 1; attempt <= MAX_KEY_ATTEMPTS; attempt++) {
     const [inserted] = await executor
       .insert(taskProjectSettings)

@@ -31,7 +31,7 @@ export async function requireTasksAccess(event: H3Event, options: { admin?: bool
       data: createErrorResponse(ErrorCode.NOT_FOUND, 'Project not found'),
     })
   }
-  const { project, role } = await requireProjectRole(projectId, session.user.id)
+  const { project, role } = await requireProjectRole(projectId, session.user.id, { allowWorkspace: true })
   if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
     forbidden('Tasks is not enabled for this project')
   }

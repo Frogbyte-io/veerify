@@ -14,6 +14,12 @@ import { sql } from 'drizzle-orm'
 import { user, organization } from './auth'
 
 export type ProjectAccessMode = 'workspace' | 'restricted'
+/**
+ * `standard`: a project people create. `workspace`: the one hidden project per workspace that holds team tasks fitting
+ * no project ("No project" in Tasks, Stage 11; `server/services/tasks/workspace-project.ts`). It is open to every
+ * member, never public, never listed among the workspace's projects and never the active project.
+ */
+export type ProjectKind = 'standard' | 'workspace'
 export type ProjectMemberRole = 'admin' | 'member'
 
 // Projects - the top level inside an organization (workspace). A project owns its
@@ -37,6 +43,7 @@ export const project = pgTable(
     // Who can open the project: 'workspace' = every organization member,
     // 'restricted' = organization owners/admins plus `project_member` rows only.
     accessMode: text('access_mode').$type<ProjectAccessMode>().default('workspace').notNull(),
+    kind: text('kind').$type<ProjectKind>().default('standard').notNull(),
     settings: jsonb('settings').$type<Record<string, any>>(),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
@@ -56,6 +63,11 @@ export const project = pgTable(
     publicIdx: index('project_public_idx').on(table.isPublic),
     // Unique custom domain per project
     customDomainIdx: uniqueIndex('project_custom_domain_idx').on(table.customDomain),
+    // At most one workspace project (No project) per workspace.
+    workspaceProjectIdx: uniqueIndex('project_workspace_kind_idx')
+      .on(table.organizationId)
+      .where(sql`${table.kind} = 'workspace'`),
+    kindCheck: check('project_kind_check', sql`${table.kind} in ('standard','workspace')`),
   })
 )
 
