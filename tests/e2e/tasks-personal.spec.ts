@@ -249,7 +249,7 @@ test('a personal task moves into a project (old key redirects) and back', async 
   await expect(page.getByTestId('task-title')).toHaveValue(`Round trip ${RUN}`, { timeout: PAGE_LOAD })
   await expect(page.getByTestId('task-personal-note')).toBeVisible()
   await expect(page.getByTestId('task-epic')).toHaveCount(0)
-  await expect(page.getByTestId('task-move-to-personal')).toHaveCount(0)
+  await expect(page.getByTestId('task-move')).toHaveCount(0)
   // Typing @ explains that personal tasks cannot mention people.
   await page.getByTestId('task-description').click()
   await page.getByTestId('task-description').pressSequentially('@an')
@@ -274,7 +274,8 @@ test('a personal task moves into a project (old key redirects) and back', async 
   await expect(page.getByTestId('task-title')).toHaveValue(`Round trip ${RUN}`, { timeout: PAGE_LOAD })
 
   // And back: the creator may, after a confirmation saying who loses access.
-  await page.getByTestId('task-move-to-personal').click()
+  await page.getByTestId('task-move').click()
+  await page.getByTestId('task-move-destination').selectOption('personal')
   await expect(page.getByTestId('task-move-personal-warning')).toContainText('lose access')
   await page.getByTestId('task-move-confirm').click()
   await expect(page).toHaveURL(/\/tasks\/ME-\d+/, { timeout: PAGE_LOAD })

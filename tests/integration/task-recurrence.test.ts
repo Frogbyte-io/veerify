@@ -78,7 +78,7 @@ describe('recurring tasks (real Postgres)', () => {
     const dto = await getTask(f.proj.id, next!.id)
     expect(dto?.assignees.map((person) => person.id)).toEqual([f.memberId])
     expect(dto?.recurrence).toEqual(created.recurrence)
-    expect((await getTaskFollowState(next!.id, f.memberId)).followers.map((p) => p.id).sort()).toEqual(
+    expect((await getTaskFollowState(f.proj.id, next!.id, f.memberId)).followers.map((p) => p.id).sort()).toEqual(
       [f.memberId, f.ownerId].sort()
     )
     const activity = await listTaskActivity(f.proj.id, next!.id)
@@ -99,7 +99,7 @@ describe('recurring tasks (real Postgres)', () => {
     })
     const [next] = await nextOf(created.id)
     expect((await getTask(f.proj.id, next!.id))?.assignees.map((person) => person.id)).toEqual([f.memberId])
-    expect((await getTaskFollowState(next!.id, f.ownerId)).followers.map((p) => p.id).sort()).toEqual(
+    expect((await getTaskFollowState(f.proj.id, next!.id, f.ownerId)).followers.map((p) => p.id).sort()).toEqual(
       [f.memberId, f.ownerId].sort()
     )
     expect(next!.description).toContain('over to you')

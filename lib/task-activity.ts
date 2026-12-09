@@ -158,13 +158,36 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return [added && `assigned ${added}`, removed && `unassigned ${removed}`].filter(Boolean).join(' and ')
     }
     case 'feedback_linked':
-      return `linked feedback "${String(title ?? '')}"`
+      return entry.data.otherProject
+        ? 'linked a feedback post of another project'
+        : `linked feedback "${String(title ?? '')}"`
     case 'feedback_unlinked':
-      return `unlinked feedback "${String(title ?? '')}"`
+      return entry.data.otherProject
+        ? 'unlinked a feedback post of another project'
+        : `unlinked feedback "${String(title ?? '')}"`
     case 'comment_deleted':
       return 'deleted a comment'
     case 'moved_to_project': {
-      return `moved it to ${String(to)}${droppedText(entry.data.droppedLabels)}`
+      const labels = droppedText(entry.data.droppedLabels).replace(/^, /, '')
+      if (!entry.data.fromProjectId) return `moved it to ${String(to)}${labels ? `, ${labels}` : ''}`
+      // Between two projects: say where from and what did not come along.
+      // The move stored their names: people who lost access are not in the target's member list.
+      const stored = Array.isArray(entry.data.droppedAssigneeNames) ? entry.data.droppedAssigneeNames : []
+      const ids = Array.isArray(entry.data.droppedAssignees) ? entry.data.droppedAssignees : []
+      const unassigned = people(ids, (id) => {
+        const index = ids.indexOf(id)
+        return typeof stored[index] === 'string' && stored[index] ? String(stored[index]) : name(id)
+      })
+      const feedback = Number(entry.data.droppedFeedback) || 0
+      const losses = [
+        unassigned && `unassigning ${unassigned}`,
+        entry.data.epicCleared && 'removing the epic',
+        feedback && `unlinking ${feedback === 1 ? '1 feedback post' : `${feedback} feedback posts`}`,
+        labels,
+      ].filter(Boolean)
+      const lossText = losses.length > 1 ? `${losses.slice(0, -1).join(', ')} and ${losses.at(-1)}` : losses[0]
+      const where = (project: unknown, key: unknown) => (project ? `${String(project)} (${String(key)})` : String(key))
+      return `moved it from ${where(entry.data.fromProject, from)} to ${where(entry.data.toProject, to)}${lossText ? `, ${lossText}` : ''}`
     }
     case 'moved_to_personal': {
       return `moved it to personal tasks as ${String(to)}${droppedText(entry.data.droppedLabels)}`

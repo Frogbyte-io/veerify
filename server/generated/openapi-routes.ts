@@ -18981,7 +18981,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List task activity",
-      "description": "The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed, type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked, comment_deleted, moved_to_project and moved_to_personal, each with its data and actor. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The task's activity log, oldest first: created, status_changed, assignees_changed, priority_changed, type_changed, title_changed, epic_changed, feedback_linked, feedback_unlinked, comment_deleted, moved_to_project and moved_to_personal, each with its data and actor. Feedback entries about a post of another project (a task moved from there) carry only `{ otherProject: true }`. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTaskActivity",
       "security": [
         {
@@ -20345,12 +20345,77 @@ export const openapiPaths = {
     }
   },
   "/api/tasks/projects/{projectId}/{taskRef}/transfer": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Preview moving a task to another project",
+      "description": "What moving the project task into another project of the same workspace (`to`) would keep and drop, with the same checks as the move (`POST` on this path): the epic it would lose, assignees and followers who cannot open the target, the labels that follow by name and the ones dropped, feedback links to other projects' posts and whether its Inbox link would be cleared. Nothing changes. Only for project tasks; moves to and from personal tasks follow fixed rules. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "previewTaskTransfer",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The id of the task's project"
+          }
+        },
+        {
+          "in": "path",
+          "name": "taskRef",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Task id or key, e.g. VEER-31"
+          }
+        },
+        {
+          "in": "query",
+          "name": "to",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "The id of the project to move the task into"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "`{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked, droppedMentions, droppedReminders (counts), planToken }`; send planToken back as expectedPlan to move only while the plan is unchanged"
+        },
+        "400": {
+          "description": "Validation failed, a personal task or `to: personal`, the task is already there, or the target is in another workspace"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to either project, Tasks is off there, or the caller may not move this task (not its creator or a project admin)"
+        },
+        "404": {
+          "description": "Project or task not found"
+        },
+        "409": {
+          "description": "The task is linked to a GitHub issue"
+        }
+      }
+    },
     "post": {
       "tags": [
         "Tasks"
       ],
-      "summary": "Move a task between personal tasks and a project",
-      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, or a project task into the caller's personal tasks (`to: personal`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). Both moves are recorded in the activity log. Moving between two projects is not supported. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "summary": "Move a task to another project or between personal tasks and a project",
+      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified. Every move is recorded in the activity log. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "transferTask",
       "security": [
         {
@@ -20392,7 +20457,11 @@ export const openapiPaths = {
               "properties": {
                 "to": {
                   "type": "string",
-                  "description": "personal, or the id of the project to move a personal task into"
+                  "description": "personal, or the id of the project to move the task into"
+                },
+                "expectedPlan": {
+                  "type": "string",
+                  "description": "For a move between projects: the planToken of the preview (GET on this path). The move then happens only if it would still drop the same things; otherwise 409 MOVE_PLAN_CHANGED with the new plan in error.details.plan"
                 }
               }
             }
@@ -20404,19 +20473,19 @@ export const openapiPaths = {
           "description": "The moved task, with its new key"
         },
         "400": {
-          "description": "Validation failed, or a move between two projects"
+          "description": "Validation failed, the task is already there, or the target is in another workspace"
         },
         "401": {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to the project, Tasks is off there, or the caller may not move this task to personal tasks"
+          "description": "No access to the project, Tasks is off there, or the caller may not move this task (not its creator or a project admin)"
         },
         "404": {
           "description": "Project or task not found"
         },
         "409": {
-          "description": "The task is linked to a GitHub issue"
+          "description": "The task is linked to a GitHub issue, or (with expectedPlan) what the move would drop has changed: code MOVE_PLAN_CHANGED"
         }
       }
     }

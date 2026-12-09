@@ -9,6 +9,7 @@ import {
   labelNameKey,
   LABELS_PER_PROJECT,
   LABELS_PER_TASK,
+  matchLabelsByName,
   normalizeLabelColor,
   normalizeLabelName,
   sortLabels,
@@ -347,6 +348,49 @@ export async function copyTaskLabels(tx: Tx, fromTaskId: string, toTaskId: strin
     .onConflictDoNothing()
 }
 
+type NamedLabel = { id: string; name: string }
+
+async function labelsForMove(
+  executor: Tx | typeof db,
+  taskId: string,
+  toProjectId: string | null,
+  lock: boolean
+): Promise<{ current: NamedLabel[]; kept: NamedLabel[]; dropped: NamedLabel[] }> {
+  const current = await executor
+    .select({ id: taskLabel.id, name: taskLabel.name })
+    .from(taskLabelAssignment)
+    .innerJoin(taskLabel, eq(taskLabel.id, taskLabelAssignment.labelId))
+    .where(eq(taskLabelAssignment.taskId, taskId))
+  if (!current.length) return { current, kept: [], dropped: [] }
+  let targets: NamedLabel[] = []
+  if (toProjectId) {
+    const query = executor
+      .select({ id: taskLabel.id, name: taskLabel.name })
+      .from(taskLabel)
+      .where(
+        and(
+          eq(taskLabel.projectId, toProjectId),
+          inArray(
+            sql`lower(${taskLabel.name})`,
+            current.map((label) => labelNameKey(label.name))
+          )
+        )
+      )
+    targets = lock ? await query.for('share') : await query
+  }
+  return { current, ...matchLabelsByName(current, targets) }
+}
+
+/** What `relabelForMove` would keep and drop, without writing (the move's preview). */
+export async function previewRelabelForMove(
+  executor: Tx | typeof db,
+  taskId: string,
+  toProjectId: string | null
+): Promise<{ kept: string[]; dropped: string[] }> {
+  const { kept, dropped } = await labelsForMove(executor, taskId, toProjectId, false)
+  return { kept: kept.map((label) => label.name), dropped: dropped.map((label) => label.name) }
+}
+
 /**
  * Re-points a task's labels at another space when it moves, inside the move's transaction (both spaces locked):
  * into a project, each label follows to the destination's label of the same name (ignoring case), and the rest are
@@ -358,39 +402,14 @@ export async function relabelForMove(
   taskId: string,
   toProjectId: string | null
 ): Promise<{ kept: string[]; dropped: string[] }> {
-  const current = await tx
-    .select({ id: taskLabel.id, name: taskLabel.name })
-    .from(taskLabelAssignment)
-    .innerJoin(taskLabel, eq(taskLabel.id, taskLabelAssignment.labelId))
-    .where(eq(taskLabelAssignment.taskId, taskId))
+  const { current, kept, dropped } = await labelsForMove(tx, taskId, toProjectId, true)
   if (!current.length) return { kept: [], dropped: [] }
-  const targets = toProjectId
-    ? await tx
-        .select({ id: taskLabel.id, name: taskLabel.name })
-        .from(taskLabel)
-        .where(
-          and(
-            eq(taskLabel.projectId, toProjectId),
-            inArray(
-              sql`lower(${taskLabel.name})`,
-              current.map((label) => labelNameKey(label.name))
-            )
-          )
-        )
-        .for('share')
-    : []
-  const byKey = new Map(targets.map((label) => [labelNameKey(label.name), label]))
   await tx.delete(taskLabelAssignment).where(eq(taskLabelAssignment.taskId, taskId))
-  const kept = current.map((label) => byKey.get(labelNameKey(label.name))).filter((label) => label !== undefined)
   if (kept.length) {
     await tx
       .insert(taskLabelAssignment)
       .values(kept.map((label) => ({ taskId, labelId: label.id })))
       .onConflictDoNothing()
   }
-  const dropped = current.filter((label) => !byKey.has(labelNameKey(label.name)))
-  return {
-    kept: sortLabels(kept).map((label) => label.name),
-    dropped: sortLabels(dropped).map((label) => label.name),
-  }
+  return { kept: kept.map((label) => label.name), dropped: dropped.map((label) => label.name) }
 }

@@ -27,25 +27,25 @@ describe('following tasks (real Postgres)', () => {
 
   it('the creator and the assignees follow a new task', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Auto', assigneeIds: [f.memberId] })
-    const state = await getTaskFollowState(created.id, f.memberId)
+    const state = await getTaskFollowState(f.proj.id, created.id, f.memberId)
     expect(state.following).toBe(true)
     expect(ids(state)).toEqual([f.memberId, f.ownerId].sort())
   })
 
   it('added assignees and newly mentioned people follow; unassigning keeps them', async () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Later' })
-    expect(ids(await getTaskFollowState(created.id, f.ownerId))).toEqual([f.ownerId])
+    expect(ids(await getTaskFollowState(f.proj.id, created.id, f.ownerId))).toEqual([f.ownerId])
 
     const updated = await updateTask(f.proj.id, created.id, f.ownerId, { assigneeIds: [f.memberId] })
     expect(updated.changed).toEqual({ status: false, assignees: true, labels: false })
     await updateTask(f.proj.id, created.id, f.ownerId, { assigneeIds: [] })
-    expect((await getTaskFollowState(created.id, f.memberId)).following).toBe(true)
+    expect((await getTaskFollowState(f.proj.id, created.id, f.memberId)).following).toBe(true)
 
     const mentioned = await createTask(f.proj, f.ownerId, { title: 'Mention' })
     await createTaskComment(f.proj.id, mentioned.id, f.ownerId, {
       body: `${formatMention({ kind: 'user', id: f.memberId, name: 'Member' })} look`,
     })
-    expect((await getTaskFollowState(mentioned.id, f.memberId)).following).toBe(true)
+    expect((await getTaskFollowState(f.proj.id, mentioned.id, f.memberId)).following).toBe(true)
   })
 
   it('follow and unfollow are idempotent', async () => {
@@ -126,19 +126,19 @@ describe('following tasks (real Postgres)', () => {
     const created = await createTask(f.proj, f.ownerId, { title: 'Private soon', assigneeIds: [f.memberId] })
     await setTaskFollowing(f.proj.id, created.id, f.memberId, true)
     await transferToPersonal(f.proj.id, created.id, { id: f.ownerId, canManage: true })
-    expect(ids(await getTaskFollowState(created.id, f.ownerId))).toEqual([f.ownerId])
+    expect(ids(await getTaskFollowState(personalSpace(f.ownerId), created.id, f.ownerId))).toEqual([f.ownerId])
 
     // The mover follows it even when they had unfollowed it in the project.
     const unfollowed = await createTask(f.proj, f.ownerId, { title: 'Not followed' })
     await setTaskFollowing(f.proj.id, unfollowed.id, f.ownerId, false)
     await transferToPersonal(f.proj.id, unfollowed.id, { id: f.ownerId, canManage: true })
-    expect(ids(await getTaskFollowState(unfollowed.id, f.ownerId))).toEqual([f.ownerId])
+    expect(ids(await getTaskFollowState(personalSpace(f.ownerId), unfollowed.id, f.ownerId))).toEqual([f.ownerId])
 
     const personal = await createPersonalTask(f.memberId, { title: 'Mine' })
-    expect(ids(await getTaskFollowState(personal.id, f.memberId))).toEqual([f.memberId])
+    expect(ids(await getTaskFollowState(personalSpace(f.memberId), personal.id, f.memberId))).toEqual([f.memberId])
     await setTaskFollowing(personalSpace(f.memberId), personal.id, f.memberId, false)
     await transferToProject(f.memberId, personal.id, f.proj)
-    expect(ids(await getTaskFollowState(personal.id, f.memberId))).toEqual([f.memberId])
+    expect(ids(await getTaskFollowState(f.proj.id, personal.id, f.memberId))).toEqual([f.memberId])
 
     // Moved back into a project, the people its texts mention follow it again.
     const mentioning = await createTask(f.proj, f.ownerId, {
@@ -146,9 +146,9 @@ describe('following tasks (real Postgres)', () => {
       description: `${formatMention({ kind: 'user', id: f.memberId, name: 'Member' })} see this`,
     })
     await transferToPersonal(f.proj.id, mentioning.id, { id: f.ownerId, canManage: true })
-    expect(ids(await getTaskFollowState(mentioning.id, f.ownerId))).toEqual([f.ownerId])
+    expect(ids(await getTaskFollowState(personalSpace(f.ownerId), mentioning.id, f.ownerId))).toEqual([f.ownerId])
     await transferToProject(f.ownerId, mentioning.id, f.proj)
-    expect(ids(await getTaskFollowState(mentioning.id, f.ownerId))).toEqual([f.memberId, f.ownerId].sort())
+    expect(ids(await getTaskFollowState(f.proj.id, mentioning.id, f.ownerId))).toEqual([f.memberId, f.ownerId].sort())
 
     // Only people who can open the project it moves into.
     const restricted = await createTask(f.proj, f.ownerId, {
@@ -159,7 +159,7 @@ describe('following tasks (real Postgres)', () => {
     await db.update(project).set({ accessMode: 'restricted' }).where(eq(project.id, f.proj.id))
     try {
       await transferToProject(f.ownerId, restricted.id, f.proj)
-      expect(ids(await getTaskFollowState(restricted.id, f.ownerId))).toEqual([f.ownerId])
+      expect(ids(await getTaskFollowState(f.proj.id, restricted.id, f.ownerId))).toEqual([f.ownerId])
     } finally {
       await db.update(project).set({ accessMode: 'workspace' }).where(eq(project.id, f.proj.id))
     }
