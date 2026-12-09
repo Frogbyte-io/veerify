@@ -124,6 +124,11 @@ export interface SafeHttpOptions {
   body?: string
   /** Overrides `STATUS_MONITOR_ALLOW_PRIVATE` for callers with their own switch (e.g. agent webhooks). */
   allowPrivate?: boolean
+  /**
+   * An address the caller already resolved and checked with `resolveTarget` (for the first hop): the request connects
+   * to it without a new lookup, so the caller can authorize after DNS and start the request right away.
+   */
+  target?: ResolvedTarget
   timeoutMs?: number
   maxBodyBytes?: number
   maxRedirects?: number
@@ -150,10 +155,13 @@ const USER_AGENT = 'VeerifyStatus/1.0 (+https://veerify.com)'
 
 async function requestOnce(
   url: URL,
-  options: Required<Omit<SafeHttpOptions, 'maxRedirects' | 'sockets' | 'body' | 'allowPrivate'>> &
-    Pick<SafeHttpOptions, 'sockets' | 'body' | 'allowPrivate'>
+  options: Required<Omit<SafeHttpOptions, 'maxRedirects' | 'sockets' | 'body' | 'allowPrivate' | 'target'>> &
+    Pick<SafeHttpOptions, 'sockets' | 'body' | 'allowPrivate' | 'target'>
 ): Promise<SafeHttpResponse> {
-  const target = await resolveTarget(url.hostname, options.allowPrivate ?? privateTargetsAllowed())
+  const target =
+    options.target && options.target.hostname === url.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+      ? options.target
+      : await resolveTarget(url.hostname, options.allowPrivate ?? privateTargetsAllowed())
   const transport = url.protocol === 'https:' ? https : http
   const started = performance.now()
   return await new Promise<SafeHttpResponse>((resolve, reject) => {
@@ -240,6 +248,7 @@ export async function safeHttpRequest(rawUrl: string, options: SafeHttpOptions =
     sockets: options.sockets,
     body: options.method === 'POST' ? options.body : undefined,
     allowPrivate: options.allowPrivate,
+    target: options.target,
   }
   let url = new URL(rawUrl)
   for (let hop = 0; ; hop++) {

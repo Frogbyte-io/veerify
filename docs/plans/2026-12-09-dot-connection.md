@@ -372,6 +372,26 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - App-suggested replies write no `message_created` automation event (they must not run workspace rules).
 - A project key that now leads to the user's personal task resolves when Personal is shared.
 
+### Security review, round 4 (behaviour that changed)
+
+- Event delivery: DNS is resolved and checked first; then one transaction locks the grant, then the subscription
+  (lock order everywhere: grant, subscription, token), re-checks the current scope and projects (also against the
+  subscription's snapshot), where the resource is now and the user's access to it, and starts the POST while still
+  holding those share locks. A disconnect, unsubscribe or grant change that completes always comes before any later
+  POST. The request connects to the address resolved and checked before the transaction.
+- App replies share-lock the contact, the CC participants and their contacts, and the inbox until the reply
+  commits, and compare the resolved From address with the built reply: an email edit, a removed CC or a changed
+  sender address while the reply waited stops it (`CONVERSATION_CHANGED`).
+- The access token is checked (and share-locked) inside each write transaction after its waits: Inbox writes,
+  handoffs and subscribe; unsubscribe also needs a live token.
+- Narrowing a grant trims every subscription's project snapshot and Personal flag; a subscription whose scope was
+  removed ends (`scope_removed`). Restoring permissions needs a fresh subscribe.
+- `inbox_changes` cursors that start a feed carry a floor and a start time: on every page, a row counts only if its
+  message time is at least the floor or it was stored after the feed started. The query and an empty page's cursor
+  share one settled cutoff.
+- A capped late sweep stores its range (cursor and end) and finishes it before starting a new window.
+- Ambiguous task keys name the granted project whose key led to each task, which `project` accepts.
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),

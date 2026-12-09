@@ -57,13 +57,27 @@ export function insufficientScopeMeta(scope: OAuthScope): Record<string, unknown
 }
 
 /** The request's access token is still live (not revoked by a Disconnect or a widened grant, not expired). */
-export async function requireLiveToken(ctx: ConnectionContext, executor: Pick<typeof db, 'select'> = db) {
+export async function requireLiveToken(
+  ctx: ConnectionContext,
+  executor: Pick<typeof db, 'select'> = db,
+  options: { lock?: boolean } = {}
+) {
   if (!ctx.tokenId) return
-  const [token] = await executor
+  const query = executor
     .select({ id: oauthToken.id })
     .from(oauthToken)
-    .where(and(eq(oauthToken.id, ctx.tokenId), isNull(oauthToken.revokedAt), gt(oauthToken.expiresAt, new Date())))
+    .where(
+      and(
+        eq(oauthToken.id, ctx.tokenId),
+        eq(oauthToken.grantId, ctx.grant.id),
+        eq(oauthToken.kind, 'access'),
+        isNull(oauthToken.revokedAt),
+        gt(oauthToken.expiresAt, new Date())
+      )
+    )
     .limit(1)
+  // Inside a write transaction (after the grant row): a share lock makes a concurrent /oauth/revoke wait for it.
+  const [token] = options.lock ? await query.for('share') : await query
   if (!token) {
     throw new ConnectionToolError('TOKEN_RENEWED', 'This access token is no longer valid. Refresh it and try again.')
   }
@@ -194,7 +208,8 @@ export async function requireGrantTask(
     const projectIds = projectRef
       ? [(await requireGrantProject(ctx, projectRef, 'tasksEnabled')).project.id]
       : ctx.grant.projectIds
-    const found = new Map<string, ResolvedTaskKey>()
+    // Keyed by task; each remembers the granted project whose key led to it (what `project` must name to pick it).
+    const found = new Map<string, ResolvedTaskKey & { via: string }>()
     for (const projectId of projectIds) {
       const match = await resolveTaskKey(ctx.user.id, null, value, { projectId })
       // Only tasks that are in a granted project now count: a key that led to a task moved elsewhere is neither
@@ -204,12 +219,12 @@ export async function requireGrantTask(
         (match.projectId === PERSONAL_SPACE
           ? ctx.grant.includePersonal
           : ctx.grant.projectIds.includes(match.projectId))
-      if (match && allowed) found.set(match.taskId, match)
+      if (match && allowed) found.set(match.taskId, { ...match, via: projectId })
     }
     if (found.size > 1) {
       throw new ConnectionToolError(
         'AMBIGUOUS_TASK_KEY',
-        `${value} exists in more than one workspace. Pass project (one of: ${[...found.values()].map((m) => m.projectId).join(', ')}).`
+        `${value} exists in more than one workspace. Pass project (one of: ${[...found.values()].map((m) => m.via).join(', ')}).`
       )
     }
     resolved = [...found.values()][0] ?? null

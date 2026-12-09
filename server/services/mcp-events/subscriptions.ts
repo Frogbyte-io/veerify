@@ -9,7 +9,7 @@ import { and, count, eq, gt, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oauth'
 import type { ModuleKey } from '~/lib/modules'
-import { resolveTarget, safeHttpRequest } from '~/server/services/status/net'
+import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
 import { decryptSecret, encryptSecret } from '~/server/utils/secrets'
 import {
   requireGrantProject,
@@ -51,7 +51,7 @@ export class McpEventError extends Error {
 
 export type EventSender = (
   url: string,
-  init: { body: string; headers: Record<string, string> }
+  init: { body: string; headers: Record<string, string>; target?: ResolvedTarget }
 ) => Promise<{ status: number; body: string }>
 
 /** Public addresses only, socket pinned to the checked address, no redirects, 10 s. */
@@ -64,11 +64,18 @@ const defaultSender: EventSender = async (url, init) => {
     maxRedirects: 0,
     maxBodyBytes: 4096,
     allowPrivate: false,
+    target: init.target,
   })
   return { status: response.statusCode, body: response.body }
 }
 
 let sender: EventSender = defaultSender
+/** Resolves and checks a callback host before authorization (tests replace it with the callback check). */
+let resolver: (url: string) => Promise<ResolvedTarget | undefined> = async (url) =>
+  resolveTarget(new URL(url).hostname, false)
+export function eventResolver() {
+  return resolver
+}
 /** Tests only: replace the HTTP sender (null restores the SSRF-safe default). */
 export function setEventSenderForTests(next: EventSender | null): void {
   sender = next ?? defaultSender
@@ -106,6 +113,7 @@ let callbackCheck: (raw: unknown) => Promise<string> = assertPublicCallback
 /** Tests only: replace the callback address check (null restores the real one). */
 export function setCallbackCheckForTests(next: ((raw: unknown) => Promise<string>) | null): void {
   callbackCheck = next ?? assertPublicCallback
+  resolver = next ? async () => undefined : async (url) => resolveTarget(new URL(url).hostname, false)
 }
 
 const MODULE_BY_SCOPE: Record<string, ModuleKey> = {
@@ -303,6 +311,12 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
       .where(eq(oauthEventSubscription.id, id))
       .limit(1)
       .for('update')
+    // Again after the quota and subscription waits, with a share lock until the write commits.
+    await requireLiveToken(ctx, tx, { lock: true }).catch(() => {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', {
+        reason: 'token_renewed',
+      })
+    })
     const now = new Date()
     // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
     // deliveries queued for the earlier one, and no signing grace for the earlier secret.
@@ -386,6 +400,9 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
 
 /** Idempotent: an unknown key is fine. */
 export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParams) {
+  await requireLiveToken(ctx).catch(() => {
+    throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', { reason: 'token_renewed' })
+  })
   const definition = findMcpEvent(params.name)
   if (!definition) return {}
   let args: Record<string, unknown>

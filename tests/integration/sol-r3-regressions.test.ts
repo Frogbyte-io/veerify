@@ -343,4 +343,158 @@ describe('security review round 3 regressions (real Postgres)', () => {
     expect(result.body.error.code).toBe('DELIVERY_FAILED')
     expect(calls).toBe(0)
   })
+
+  it('r4-1: a project removed while the worker waits at its final check stops the POST', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id, f.other.id] })
+    let status = 500
+    const got: string[] = []
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string; eventId?: string }
+      if (parsed.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      if (url.endsWith('/r4-1')) got.push(parsed.eventId!)
+      return { status, body: '' }
+    })
+    await subscribeTo(ctx, 'inbox.message.received', '/r4-1')
+    await runMcpEvents()
+    await incoming('Narrowed away')
+    await runMcpEvents()
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    await db
+      .update(schema.oauthEventDelivery)
+      .set({ nextAttemptAt: new Date(0) })
+      .where(eq(schema.oauthEventDelivery.subscriptionId, sub!.id))
+    status = 200
+    got.length = 0
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx
+          .update(schema.oauthGrant)
+          .set({ projectIds: [f.other.id] })
+          .where(eq(schema.oauthGrant.id, ctx.grant.id))
+      },
+      () => deliverMcpEvents()
+    )
+    expect(outcome.status).toBe('fulfilled')
+    expect(got).toHaveLength(0)
+  })
+
+  it('r4-2: a CC removed or a sender address changed while the reply waits stops the reply', async () => {
+    const ccId = `sol_r3_cc_${randomUUID()}`
+    await db.insert(support.contact).values({ id: ccId, projectId: f.proj.id, name: 'CC', email: 'cc@example.org' })
+    const participantId = randomUUID()
+    await db
+      .insert(support.conversationParticipant)
+      .values({ id: participantId, conversationId: ids.conv, contactId: ccId, role: 'cc' })
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const removed = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`oauth-outgoing:${ctx.grant.id}`}, 0))`)
+        await tx.delete(support.conversationParticipant).where(eq(support.conversationParticipant.id, participantId))
+      },
+      () => call(ctx, 'send_reply', { id: ids.conv, body: 'CC race' })
+    )
+    expect((removed as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.body.error.code).toBe(
+      'CONVERSATION_CHANGED'
+    )
+    const sender = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`oauth-outgoing:${ctx.grant.id}`}, 0))`)
+        await tx
+          .update(support.supportInbox)
+          .set({ emailAddress: `moved-${randomUUID()}@example.com` })
+          .where(eq(support.supportInbox.id, ids.inbox))
+      },
+      () => call(ctx, 'send_reply', { id: ids.conv, body: 'Sender race' })
+    )
+    expect((sender as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.body.error.code).toBe(
+      'CONVERSATION_CHANGED'
+    )
+  })
+
+  it('r4-3: revoking only the access token while a reply waits stops the reply', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`oauth-outgoing:${ctx.grant.id}`}, 0))`)
+        await tx.update(schema.oauthToken).set({ revokedAt: new Date() }).where(eq(schema.oauthToken.id, ctx.tokenId!))
+      },
+      () => call(ctx, 'send_reply', { id: ids.conv, body: 'Token race' })
+    )
+    expect((outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value.body.error.code).toBe(
+      'TOKEN_RENEWED'
+    )
+  })
+
+  it('r4-4: removing a project trims subscriptions, and adding it back does not restore them', async () => {
+    const { ctx } = await connect(f.memberId, {
+      scopes: ['inbox:read', 'feedback:read'],
+      projectIds: [f.proj.id, f.other.id],
+    })
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { challenge?: string }
+      return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+    })
+    await subscribeTo(ctx, 'feedback.created', '/r4-4')
+    await flow.updateConnectedApp(f.memberId, ctx.grant.id, {
+      scopes: ['inbox:read', 'feedback:read'],
+      projectIds: [f.proj.id],
+      includePersonal: false,
+    })
+    await flow.updateConnectedApp(f.memberId, ctx.grant.id, {
+      scopes: ['inbox:read', 'feedback:read'],
+      projectIds: [f.proj.id, f.other.id],
+      includePersonal: false,
+    })
+    const [sub] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(
+        and(
+          eq(schema.oauthEventSubscription.grantId, ctx.grant.id),
+          eq(schema.oauthEventSubscription.name, 'feedback.created')
+        )
+      )
+    expect(sub!.projectIds).toEqual([f.proj.id])
+    // Removing the scope ends the subscription.
+    await flow.updateConnectedApp(f.memberId, ctx.grant.id, {
+      scopes: ['inbox:read'],
+      projectIds: [f.proj.id],
+      includePersonal: false,
+    })
+    const [ended] = await db
+      .select()
+      .from(schema.oauthEventSubscription)
+      .where(eq(schema.oauthEventSubscription.id, sub!.id))
+    expect(ended).toMatchObject({ active: false, disabledReason: 'scope_removed' })
+  })
+
+  it('r4-5: rows stamped with the migration time never appear on later pages of a fresh feed', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['inbox:read'], projectIds: [f.proj.id] })
+    const stamp = new Date(Date.now() - 60 * 60_000)
+    await incoming('Recent at migration', {
+      id: `aaaa-${randomUUID()}`,
+      ingestedAt: stamp,
+      createdAt: new Date(Date.now() - 2 * 3600_000),
+    })
+    await incoming('Ancient at migration', {
+      id: `zzzz-${randomUUID()}`,
+      ingestedAt: stamp,
+      createdAt: new Date(Date.now() - 90 * 24 * 3600_000),
+    })
+    let cursor: string | undefined
+    const seen: string[] = []
+    for (let i = 0; i < 30; i++) {
+      const page = await call(ctx, 'inbox_changes', { ...(cursor ? { cursor } : {}), limit: 1 })
+      seen.push(...page.body.changes.map((c: { untrustedExcerpt: string }) => c.untrustedExcerpt))
+      cursor = page.body.nextCursor
+      if (!page.body.hasMore) break
+    }
+    expect(seen).toContain('Recent at migration')
+    expect(seen).not.toContain('Ancient at migration')
+  })
 })

@@ -45,6 +45,7 @@ import {
   requireGrantProject,
   requireGrantTask,
   requireLiveGrant,
+  requireLiveToken,
   requireScope,
   requireTaskSpaceRef,
   taskUrl,
@@ -620,6 +621,7 @@ const handOffToAgent = defineTool({
           if (!grant) {
             throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
           }
+          await requireLiveToken(ctx, tx, { lock: true })
           for (const scope of ['agents:handoff', 'tasks:read'] as const) {
             if (!grant.scopes.includes(scope)) {
               throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)

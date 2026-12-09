@@ -7,7 +7,14 @@ import { and, asc, desc, eq, gt, inArray, isNull, or, sql, isNotNull } from 'dri
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
-import { contact, conversation, conversationMessage, conversationParticipant } from '~/server/database/schema/support'
+import {
+  contact,
+  conversation,
+  conversationMessage,
+  conversationParticipant,
+  supportInbox,
+} from '~/server/database/schema/support'
+import { resolveConversationSender } from '~/server/utils/conversation-sender'
 import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
@@ -24,6 +31,7 @@ import {
   ConnectionToolError,
   requireGrantProject,
   requireLiveGrant,
+  requireLiveToken,
   taskUrl,
   type ConnectionContext,
 } from './context'
@@ -272,6 +280,7 @@ async function assertStillAllowed(tx: Tx, ctx: ConnectionContext, scope: OAuthSc
     .limit(1)
     .for('share')
   if (!grant) throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
+  await requireLiveToken(ctx, tx, { lock: true })
   if (!grant.scopes.includes(scope)) {
     throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
   }
@@ -301,7 +310,10 @@ async function assertRecipientsUnchanged(
   tx: Tx,
   fresh: typeof conversation.$inferSelect,
   before: typeof conversation.$inferSelect,
-  outgoing: { inReplyTo: string | null; deliveryPayload: { to: string | string[]; cc?: string[] } } | null
+  outgoing: {
+    inReplyTo: string | null
+    deliveryPayload: { to: string | string[]; cc?: string[]; from?: { address: string } }
+  } | null
 ) {
   const changed = () =>
     new ConnectionToolError('CONVERSATION_CHANGED', 'The conversation changed while sending. Read it again and retry.')
@@ -313,25 +325,41 @@ async function assertRecipientsUnchanged(
   ) {
     throw changed()
   }
+  // Share locks until the reply commits: an email edit, a removed CC or an inbox address change made meanwhile either
+  // completed before (and is seen here) or waits until the reply is written. Lock order: conversation (locked by the
+  // caller), contact, participants, inbox.
   const [customer] = await tx
     .select({ email: contact.email })
     .from(contact)
     .where(eq(contact.id, fresh.contactId))
     .limit(1)
+    .for('share')
   const to = outgoing.deliveryPayload.to
   if (!customer?.email || (Array.isArray(to) ? to.length !== 1 || to[0] !== customer.email : to !== customer.email)) {
     throw changed()
   }
-  const ccRows = await tx
-    .select({ email: contact.email })
+  const participants = await tx
+    .select({ contactId: conversationParticipant.contactId })
     .from(conversationParticipant)
-    .innerJoin(contact, eq(contact.id, conversationParticipant.contactId))
     .where(and(eq(conversationParticipant.conversationId, fresh.id), eq(conversationParticipant.role, 'cc')))
+    .for('share')
+  const ccIds = participants.map((p) => p.contactId).filter((id): id is string => Boolean(id))
+  const ccRows = ccIds.length
+    ? await tx.select({ email: contact.email }).from(contact).where(inArray(contact.id, ccIds)).for('share')
+    : []
   const cc = ccRows
     .map((r) => r.email)
     .filter((e): e is string => Boolean(e))
     .sort()
   if (JSON.stringify(cc) !== JSON.stringify([...(outgoing.deliveryPayload.cc ?? [])].sort())) throw changed()
+  const [inbox] = await tx.select().from(supportInbox).where(eq(supportInbox.id, fresh.inboxId)).limit(1).for('share')
+  const sender = inbox
+    ? await resolveConversationSender(
+        { inboxId: inbox.id, inboxEmailAddress: inbox.emailAddress, mailAddressId: fresh.mailAddressId },
+        tx
+      )
+    : null
+  if (!sender || sender !== outgoing.deliveryPayload.from?.address) throw changed()
   const [previous] = await tx
     .select({ channelMessageId: conversationMessage.channelMessageId })
     .from(conversationMessage)

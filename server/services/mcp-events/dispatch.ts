@@ -35,7 +35,8 @@ import { getProjectById, resolveProjectRole } from '~/server/utils/project-acces
 import { requireInboxAccess } from '~/server/utils/support-access'
 import { findMcpEvent, type McpEventName } from './catalog'
 import { decodeWebhookSecret, signatureHeader } from './signing'
-import { decryptEventSecret, eventSender } from './subscriptions'
+import { decryptEventSecret, eventResolver, eventSender } from './subscriptions'
+import type { ResolvedTarget } from '~/server/services/status/net'
 
 const log = createLogger('mcp-events')
 const PAGE = 500
@@ -76,7 +77,14 @@ type Subscriber = Pick<OAuthEventSubscriptionRow, 'userId' | 'projectIds' | 'inc
  * Whether this subscription's user may still receive an event about this place, through this grant. A project must
  * be in the grant now and in the subscription's snapshot (a widened grant never widens an existing subscription).
  */
-export async function mayReceive(sub: Subscriber, grant: Grant | null | undefined, check: Check) {
+type Executor = Pick<typeof db, 'select'>
+
+export async function mayReceive(
+  sub: Subscriber,
+  grant: Grant | null | undefined,
+  check: Check,
+  executor: Executor = db
+) {
   if (!grant || grant.revokedAt || !grant.scopes.includes(check.scope)) return false
   if (check.personalOwnerId) {
     return grant.includePersonal && sub.includePersonal && check.personalOwnerId === sub.userId
@@ -84,11 +92,11 @@ export async function mayReceive(sub: Subscriber, grant: Grant | null | undefine
   if (!check.projectId || !grant.projectIds.includes(check.projectId) || !sub.projectIds.includes(check.projectId)) {
     return false
   }
-  const row = await getProjectById(check.projectId)
-  if (!row || !(await resolveProjectRole(row, sub.userId))) return false
+  const row = await getProjectById(check.projectId, executor)
+  if (!row || !(await resolveProjectRole(row, sub.userId, executor))) return false
   if (!isModuleEnabled(row.settings as Record<string, unknown> | null, MODULE_BY_SCOPE[check.scope]!)) return false
   if (check.inboxId) {
-    const canWork = await requireInboxAccess(check.inboxId, sub.userId).then(
+    const canWork = await requireInboxAccess(check.inboxId, sub.userId, executor).then(
       (access) => access.capabilities.canWorkConversations,
       () => false
     )
@@ -101,21 +109,21 @@ export async function mayReceive(sub: Subscriber, grant: Grant | null | undefine
  * Where the event's resource is now: a task, conversation or feedback that was deleted, marked spam or moved is
  * checked at its current place (or not delivered at all). Null: drop the event.
  */
-export async function currentCheck(check: Check): Promise<Check | null> {
+export async function currentCheck(check: Check, executor: Executor = db): Promise<Check | null> {
   if (check.taskId) {
-    const [row] = await db.select().from(task).where(eq(task.id, check.taskId)).limit(1)
+    const [row] = await executor.select().from(task).where(eq(task.id, check.taskId)).limit(1)
     if (!row || row.deletedAt) return null
     return row.projectId
       ? { scope: check.scope, taskId: row.id, projectId: row.projectId }
       : { scope: check.scope, taskId: row.id, personalOwnerId: row.ownerUserId ?? '' }
   }
   if (check.conversationId) {
-    const [row] = await db.select().from(conversation).where(eq(conversation.id, check.conversationId)).limit(1)
+    const [row] = await executor.select().from(conversation).where(eq(conversation.id, check.conversationId)).limit(1)
     if (!row || row.deletedAt || row.spamAt) return null
     return { scope: check.scope, conversationId: row.id, projectId: row.projectId, inboxId: row.inboxId }
   }
   if (check.feedbackId) {
-    const [row] = await db.select().from(feedback).where(eq(feedback.id, check.feedbackId)).limit(1)
+    const [row] = await executor.select().from(feedback).where(eq(feedback.id, check.feedbackId)).limit(1)
     if (!row) return null
     return { scope: check.scope, feedbackId: row.id, projectId: row.projectId }
   }
@@ -209,25 +217,28 @@ async function withWatermark<R extends { id: string; at: Date }>(
     return 0
   }
   const position: Position = { t: mark.position, id: mark.ids[0] ?? '' }
-  const behind = (row: R) =>
-    row.at.getTime() < mark.position.getTime() ||
-    (row.at.getTime() === mark.position.getTime() && row.id <= position.id)
   let queued = 0
   // The whole late window, page by page (deliveries are unique, so rows already handled cost a lookup only). A
   // pass is capped; when it stops early, the next pass resumes where it stopped instead of starting over.
   const windowStart = new Date(mark.position.getTime() - LATE_WINDOW_MS)
-  const resume = mark.sweep && Date.parse(mark.sweep.t) >= windowStart.getTime() ? mark.sweep : null
-  let cursor: Position = resume ? { t: new Date(resume.t), id: resume.id } : { t: windowStart, id: '' }
-  let sweep: { t: string; id: string } | null = null
+  // A sweep that stopped at its cap keeps its own range (where it is, and where it ends) and finishes that range
+  // first, however far the main watermark moved since: no row of it is abandoned.
+  const pending =
+    mark.sweep && 'end' in mark.sweep ? (mark.sweep as { t: string; id: string; end: string; endId: string }) : null
+  let cursor: Position = pending ? { t: new Date(pending.t), id: pending.id } : { t: windowStart, id: '' }
+  const end: Position = pending ? { t: new Date(pending.end), id: pending.endId } : position
+  const inRange = (row: R) =>
+    row.at.getTime() < end.t.getTime() || (row.at.getTime() === end.t.getTime() && row.id <= end.id)
+  let sweep: { t: string; id: string; end: string; endId: string } | null = null
   for (let pages = 0; ; pages++) {
     const raw = await read(cursor)
-    const page = raw.filter(behind)
+    const page = raw.filter(inRange)
     for (const row of page) queued += await enqueue(await handle(row))
     if (raw.length < PAGE || page.length < raw.length) break
     const tail = raw[raw.length - 1]!
     cursor = { t: tail.at, id: tail.id }
     if (pages >= 19) {
-      sweep = { t: tail.at.toISOString(), id: tail.id }
+      sweep = { t: tail.at.toISOString(), id: tail.id, end: end.t.toISOString(), endId: end.id }
       break
     }
   }
@@ -696,71 +707,111 @@ export async function deliverMcpEvents(): Promise<{
       result.dropped++
       continue
     }
-    // The authorization point: right before the POST, in one transaction, this worker still owns the claim, the
-    // subscription is still this activation of this grant, and the grant is live. The lease restarts here, so the
-    // bounded request (DNS 5 s + 10 s) always ends inside it.
-    const go = await db.transaction(async (tx) => {
-      const [claim] = await tx
-        .select({ id: oauthEventDelivery.id })
-        .from(oauthEventDelivery)
-        .where(
-          and(
-            eq(oauthEventDelivery.id, row.id),
-            eq(oauthEventDelivery.claimToken, claimToken),
-            eq(oauthEventDelivery.status, 'pending')
-          )
-        )
-        .limit(1)
-        .for('update')
-      if (!claim) return 'lost' as const
-      const [still] = await tx
-        .select({ id: oauthEventSubscription.id })
-        .from(oauthEventSubscription)
-        .innerJoin(oauthGrant, eq(oauthGrant.id, oauthEventSubscription.grantId))
-        .where(
-          and(
-            eq(oauthEventSubscription.id, sub.id),
-            eq(oauthEventSubscription.active, true),
-            eq(oauthEventSubscription.generation, row.generation),
-            eq(oauthEventSubscription.grantId, found.grant.id),
-            gt(oauthEventSubscription.refreshBefore, new Date()),
-            isNull(oauthGrant.revokedAt)
-          )
-        )
-        .limit(1)
-        .for('share')
-      if (!still) return 'stale' as const
-      await tx
-        .update(oauthEventDelivery)
-        .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
-        .where(eq(oauthEventDelivery.id, row.id))
-      return 'send' as const
-    })
-    if (go === 'lost') continue
-    if (go === 'stale') {
-      await finish({ status: 'dropped', lastError: 'subscription changed' })
-      result.dropped++
-      continue
+    // DNS first (outside any transaction): the request below connects to this checked, pinned address.
+    let target: ResolvedTarget | undefined
+    let resolveError: string | null = null
+    try {
+      target = await eventResolver()(sub.callbackUrl)
+    } catch (err) {
+      resolveError = (err instanceof Error ? err.message : 'could not resolve the callback').slice(0, 300)
     }
     const timestamp = String(Math.floor(Date.now() / 1000))
     const attempts = row.attempts + 1
     let status: number | null = null
-    let error: string | null = null
-    try {
-      const response = await send(sub.callbackUrl, {
-        body,
-        headers: {
-          'content-type': 'application/json',
-          'user-agent': 'Veerify-MCP-Events/1.0',
-          'webhook-id': row.id,
-          'webhook-timestamp': timestamp,
-          'webhook-signature': signatureHeader(keys, row.id, timestamp, body),
-          'x-mcp-subscription-id': sub.id,
-        },
+    let error: string | null = resolveError
+    // The authorization point. In one transaction: this worker still owns the claim; the subscription is still this
+    // generation of this grant; the grant is live with the event's scope and the resource's project (also in the
+    // subscription's snapshot); the resource is still where it was and the user can still open it. The POST then
+    // starts inside that transaction, holding share locks on the subscription and grant: a disconnect, unsubscribe
+    // or grant change that completes therefore always comes before any later POST, never between check and send.
+    const authorizeAndSend = () =>
+      db.transaction(async (tx) => {
+        const [claim] = await tx
+          .select({ id: oauthEventDelivery.id })
+          .from(oauthEventDelivery)
+          .where(
+            and(
+              eq(oauthEventDelivery.id, row.id),
+              eq(oauthEventDelivery.claimToken, claimToken),
+              eq(oauthEventDelivery.status, 'pending')
+            )
+          )
+          .limit(1)
+          .for('update')
+        if (!claim) return 'lost' as const
+        // Lock order everywhere: grant, then subscription (then tokens).
+        const [liveGrant] = await tx
+          .select()
+          .from(oauthGrant)
+          .where(and(eq(oauthGrant.id, found.grant.id), isNull(oauthGrant.revokedAt)))
+          .limit(1)
+          .for('share')
+        const [liveSub] = liveGrant
+          ? await tx
+              .select()
+              .from(oauthEventSubscription)
+              .where(
+                and(
+                  eq(oauthEventSubscription.id, sub.id),
+                  eq(oauthEventSubscription.active, true),
+                  eq(oauthEventSubscription.generation, row.generation),
+                  eq(oauthEventSubscription.grantId, found.grant.id),
+                  gt(oauthEventSubscription.refreshBefore, new Date())
+                )
+              )
+              .limit(1)
+              .for('share')
+          : []
+        const current = liveGrant && liveSub ? { sub: liveSub, grant: liveGrant } : null
+        if (!current) return 'stale' as const
+        const now = await currentCheck(queued, tx)
+        if (
+          !now ||
+          (now.projectId ?? null) !== (queued.projectId ?? null) ||
+          (now.personalOwnerId ?? null) !== (queued.personalOwnerId ?? null) ||
+          (now.inboxId ?? null) !== (queued.inboxId ?? null) ||
+          !(await mayReceive(current.sub, current.grant, now, tx))
+        ) {
+          return 'stale' as const
+        }
+        await tx
+          .update(oauthEventDelivery)
+          .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
+          .where(eq(oauthEventDelivery.id, row.id))
+        try {
+          const response = await send(sub.callbackUrl, {
+            body,
+            target,
+            headers: {
+              'content-type': 'application/json',
+              'user-agent': 'Veerify-MCP-Events/1.0',
+              'webhook-id': row.id,
+              'webhook-timestamp': timestamp,
+              'webhook-signature': signatureHeader(keys, row.id, timestamp, body),
+              'x-mcp-subscription-id': sub.id,
+            },
+          })
+          status = response.status
+        } catch (err) {
+          error = (err instanceof Error ? err.message : 'request failed').slice(0, 300)
+        }
+        return 'sent' as const
       })
-      status = response.status
-    } catch (err) {
-      error = (err instanceof Error ? err.message : 'request failed').slice(0, 300)
+    let go: 'lost' | 'stale' | 'sent' | 'send-failed'
+    if (resolveError) go = 'send-failed'
+    else {
+      try {
+        go = await authorizeAndSend()
+      } catch {
+        // E.g. a lock conflict: leave the row leased; a later pass retries it once the lease ends.
+        continue
+      }
+    }
+    if (go === 'lost') continue
+    if (go === 'stale') {
+      await finish({ status: 'dropped', lastError: 'subscription or access changed' })
+      result.dropped++
+      continue
     }
     if (status !== null && status >= 200 && status < 300) {
       await finish({ status: 'delivered', attempts, lastStatus: status, lastError: null, deliveredAt: new Date() })

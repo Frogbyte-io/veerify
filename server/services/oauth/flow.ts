@@ -10,6 +10,7 @@ import { user } from '~/server/database/schema/auth'
 import {
   oauthAuthorizationRequest,
   oauthClient,
+  oauthEventSubscription,
   oauthGrant,
   oauthToken,
   type OAuthGrantRow,
@@ -19,6 +20,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { describeClient, resolveOAuthClient } from './clients'
+import { findMcpEvent } from '~/server/services/mcp-events/catalog'
 import {
   ACCESS_TOKEN_PREFIX,
   ACCESS_TOKEN_TTL_SECONDS,
@@ -623,6 +625,31 @@ export async function updateConnectedApp(userId: string, grantId: string, input:
       projectIds.some((id) => !current.projectIds.includes(id)) ||
       (includePersonal && !current.includePersonal)
     await tx.update(oauthGrant).set({ scopes, projectIds, includePersonal }).where(eq(oauthGrant.id, grantId))
+    // Event subscriptions only ever shrink with the grant: removed projects (and Personal) leave their snapshot, and
+    // a subscription whose event needs a removed scope ends. Restored permissions need a fresh subscribe.
+    const subscriptions = await tx
+      .select()
+      .from(oauthEventSubscription)
+      .where(and(eq(oauthEventSubscription.grantId, grantId), eq(oauthEventSubscription.active, true)))
+      .for('update')
+    for (const subscription of subscriptions) {
+      const scope = findMcpEvent(subscription.name)?.scope
+      if (!scope || !scopes.includes(scope)) {
+        await tx
+          .update(oauthEventSubscription)
+          .set({ active: false, disabledReason: 'scope_removed', updatedAt: new Date() })
+          .where(eq(oauthEventSubscription.id, subscription.id))
+        continue
+      }
+      await tx
+        .update(oauthEventSubscription)
+        .set({
+          projectIds: subscription.projectIds.filter((id) => projectIds.includes(id)),
+          includePersonal: subscription.includePersonal && includePersonal,
+          updatedAt: new Date(),
+        })
+        .where(eq(oauthEventSubscription.id, subscription.id))
+    }
     if (wider) {
       await tx
         .update(oauthToken)
