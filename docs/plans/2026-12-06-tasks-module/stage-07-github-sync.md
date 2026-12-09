@@ -99,12 +99,18 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   `repo_full_name`, `issue_number`, `issue_id`, `issue_node_id` (unique), `state` (`pending_create` | `linked` |
   `broken`), `issue_open`, `issue_state_reason`, `remote_updated_at`, timestamps. Unique `(repo_id, issue_number)`.
   It syncs only the issue's open / closed state back to the feedback; title and body are not synced afterwards.
-- **`github_sync_op`** (table in 07A, which only queues `comments_read`; worker and other kinds in 07B; the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
+- **`github_sync_op`** (table in 07A, which queues only reads: `comments_read`, `issue_read` and `repo_read`; worker and the other kinds in 07B; the outbox; Postgres, like `support_outbound_delivery`): `id`, `kind`
   (`issue_create`, `issue_push`, `issue_close`, `comment_push`, `comment_delete`, `issue_read`, `comments_read`,
-  `feedback_issue`), `task_id?`, `feedback_id?` (for `feedback_issue`, which has no task), `task_comment_id?`, `github_comment_id?` (for deletes after the comment row is gone),
+  `feedback_issue`, `repo_read`), `task_id?`, `feedback_id?` (for `feedback_issue`, which has no task), `task_comment_id?`,
+  `connection_id?` (for `repo_read`: the connection whose repository visibility is read again), `github_comment_id?` (for deletes after the comment row is gone),
   `actor_user_id?`, `not_before`, `attempts`, `last_error` (our message, never GitHub's body), `locked_until`,
-  timestamps. Partial unique `(kind, task_id, coalesce(task_comment_id, ''))` while pending, so a burst of edits is one
+  timestamps. Unique `(kind, task_id, feedback_id, task_comment_id, connection_id)` (nulls as `''`) while pending, so a burst of edits is one
   row: the worker pushes whatever differs **at send time**, never a queued payload.
+- Added by the review rounds below (listed here so the schema is in one place): `task_github_issue.remote_state`
+  (jsonb, the issue content last applied, S6) and `task_github_issue.github_assignees` (jsonb, the issue's assignees as
+  last seen, for GitHub-only assignees); **`github_issue_marker`** (`kind`: `issue_closed` | `issue_deleted` |
+  `comment_deleted` | `issue_transferred`, `repo_id`, `issue_number`, `issue_node_id`, `github_comment_id?`,
+  `remote_at`, `source_link_id?` (cascade: a transfer's reservation lasts as long as that link), `created_at`).
 - Migrations only via `yarn db:generate` (07A starts at `0094`, after 06C's `0093`).
 
 ### Field mapping (`server/services/github/mapping.ts`, pure)
@@ -115,7 +121,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 | description             | `body`                                            | `toGithubMarkdown` / `fromGithubMarkdown` (mentions below); `null` body = `''`                                                                                                                                                                          |
 | status Done / not Done  | `state` closed / open                             | closed (any `state_reason`: completed, not_planned, duplicate) → Done; reopened → Todo; leaving Done reopens; Done closes with `state_reason: completed`. Backlog / Todo / In progress / Review are local only.                                         |
 | type                    | one `type:bug` / `type:story` / `type:task` label | exactly one known `type:*` label sets it; none or several → unchanged. Push removes our other `type:*` labels and adds the one; creates the label if missing.                                                                                           |
-| priority                | `priority:low` … `priority:urgent`                | same rule; `none` = no `priority:*` label                                                                                                                                                                                                               |
+| priority                | `priority:low` … `priority:urgent`                | exactly one known `priority:*` label sets it; none → `none`; several → unchanged                                                                                                                                                                        |
 | assignees               | `assignees`                                       | by **numeric GitHub id** ↔ `account.accountId` (`providerId = 'github'`) of a user who can open the project. GitHub assignees who are not such users are kept on GitHub (push adds / removes only the difference) and shown read-only on the task page. |
 | other labels, milestone | —                                                 | not mirrored; labels are kept on GitHub untouched and used for routing                                                                                                                                                                                  |
 | comments                | issue comments                                    | non-internal only; below                                                                                                                                                                                                                                |
@@ -166,8 +172,10 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Ordering:** per issue, an advisory transaction lock on `('github-issue', repo_id, issue_number)` serializes
   deliveries, pushes' write-back and the reconcile. Every `issues` action carries the full issue, so it is applied as
   "the issue is now this" (`applyIssueState`), and skipped when `issue.updated_at < remote_updated_at` (an older
-  delivery that came late). Equal timestamps apply (idempotent). Comments do the same with `comment.updated_at`.
-  Lock order everywhere: delivery row → issue lock → task space lock (`lockTaskSpaces`).
+  delivery that came late). Equal timestamps: the same content is a no-op, other content applies only when its
+  `changes.*.from` matches what was applied, else a read is queued (S6; comments also queue a read when it applies). Comments do the same with `comment.updated_at`.
+  Lock order everywhere (final, Round 5): workspace repository locks (`repo-lock.ts`) → installation and connection
+  rows → issue locks → task space lock (`lockTaskSpaces`). A delivery writes its delivery row before all of them.
 - **Linked issue** (any action but `deleted` / `transferred`): merge and apply; activity recorded with
   `data.source = 'github'` and the sender's login (actor = the mapped user or null); `publishTasksChanged`; follower
   notifications as for local edits. Labels never move a linked task to another project.
@@ -373,7 +381,7 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
 - **Feedback completed on a GitHub close ships in 07A** for posts linked to the task (`task_feedback_link`): the
   inbound handler already sees the task closed from GitHub (`completeFeedbackForGithubClose`, after commit, never
   throws). 07C adds the `feedback_github_issue` side.
-- **`github_sync_op` is created in 07A** (all planned columns), since 07A queues `comments_read`.
+- **`github_sync_op` is created in 07A** (all planned columns), since 07A queues reads (`comments_read`, `issue_read`, `repo_read`).
 - **Notifications (user decision):** `task_imported` and `task_sync_conflict` have their own preference, "GitHub sync"
   (`githubSync`, default on, Settings → Notifications → Tasks).
 - **Assignees never conflict:** merged per person against one base, an add and a remove of the same person cannot

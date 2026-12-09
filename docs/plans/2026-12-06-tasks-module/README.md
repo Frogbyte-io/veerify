@@ -93,4 +93,4 @@ tables, auto-import, badges), 07B (outbound pushes as the acting user through an
 resolve dialog, create issue), 07B2 (the reconcile job and since sweep from `design.md`, installation lifecycle
 hardening), 07C (pick-and-import page, feedback → task + issue on
 the App, migrating the old feedback integration's settings and links) and 07D (removing the old integration and
-`GITHUB_CLIENT_*` once the legacy report is empty; user decision 2026-12-08).
+`GITHUB_CLIENT_*` once the legacy report is empty or the user accepts what it lists; user decision 2026-12-08).
