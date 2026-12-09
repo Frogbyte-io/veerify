@@ -171,6 +171,8 @@ export async function raceBehindLock(
     }
   } finally {
     release()
+    // Jobs already started finish before this returns or throws, so a failed race never leaks into the next test.
+    await Promise.allSettled(running)
     await holder
   }
   return Promise.allSettled(running)

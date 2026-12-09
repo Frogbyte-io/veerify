@@ -111,7 +111,7 @@ Nothing is created in the target (no labels, no epics). People who keep access k
   `{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees: [{ id, name }],
 droppedFollowers: [{ id, name }], keptLabels: string[], droppedLabels: string[], droppedFeedback: [{ id, title }],
 inboxUnlinked: boolean, droppedMentions: number, droppedReminders: number, planToken }`. Mentions and reminders
-  are counts (reminder owners and times are private); the token covers whose and which. Nothing is written but the target's task settings on first use, and those only for an allowed move, inside its transaction after the checks (the move does the same). Personal tasks and `to: personal` are 400 here (their dialogs already
+  are counts (reminder owners and times are private); the token covers whose and which. Nothing is written; for a target that never used Tasks, `to.key` is `null` (the move creates its settings inside the transaction, only after the checks and the `expectedPlan` comparison). Personal tasks and `to: personal` are 400 here (their dialogs already
   state the fixed rules).
 
 ### UI

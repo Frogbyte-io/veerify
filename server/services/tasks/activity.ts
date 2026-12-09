@@ -3,7 +3,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { feedback } from '~/server/database/schema/feedback'
-import { hasProjectAccess } from '~/server/utils/project-access'
+import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
 import { task, taskActivity } from '~/server/database/schema/tasks'
 import type { TaskActivityEntry, TaskActivityKind } from '~/lib/task-activity'
 import type { Tx } from './counter'
@@ -109,11 +109,8 @@ async function feedbackFromOtherProjects(
     .select({ id: feedback.id, projectId: feedback.projectId })
     .from(feedback)
     .where(inArray(feedback.id, ids))
-  const projectIds = [...new Set(posts.map((post) => post.projectId))]
-  const open = new Set<string>()
-  for (const projectId of projectIds) {
-    if (await hasProjectAccess(projectId, space.userId)) open.add(projectId)
-  }
+  // Every project the owner can open, in one lookup (however many projects the posts came from).
+  const open = new Set((await listAccessibleProjectsForUser(space.userId)).map((proj) => proj.id))
   const visible = new Set(posts.filter((post) => open.has(post.projectId)).map((post) => post.id))
   // A deleted post (no row) is hidden too: nothing says which project it was in.
   return new Set(ids.filter((id) => !visible.has(id)))

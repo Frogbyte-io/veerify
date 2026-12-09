@@ -53,6 +53,9 @@ function focusedTaskId(): string | null {
   return holder?.dataset.taskId || null
 }
 
+/** A move between personal tasks and a project whose answer was lost: the list re-read shows where the task is. */
+const UNCONFIRMED_MOVE = 'Could not confirm the move; showing the tasks as saved'
+
 /** How far apart two agreeing reads of an uncertain task must be before it counts as settled. */
 export const UNCERTAIN_SETTLE_MS = 2000
 
@@ -121,6 +124,9 @@ const taskActionsMixin = {
     taskActionsActive() {
       return true
     },
+
+    /** Hosts drop whatever they still show for these tasks as pending (the board's move overlay) once settled. */
+    taskActionsSettled(_ids: string[]) {},
 
     taskActionsBegin(this: Host) {
       this.taskWritesInFlight++
@@ -198,7 +204,19 @@ const taskActionsMixin = {
             method: 'POST',
             body: { action, items: chunk, ...(patch ? { patch } : {}) },
           })
-          results.push(...((response?.data?.results || []) as BulkResult<Task>[]))
+          const answered = (response?.data?.results || []) as BulkResult<Task>[]
+          results.push(...answered)
+          // An item the answer leaves out may or may not have been written.
+          const seen = new Set(answered.map((result) => result.taskId))
+          for (const item of chunk) {
+            if (seen.has(item.taskId)) continue
+            results.push({
+              projectId: item.projectId,
+              taskId: item.taskId,
+              ok: false,
+              error: { statusCode: 0, code: UNKNOWN_OUTCOME, message: 'No answer for this task' },
+            })
+          }
         } catch (err) {
           // A refusal (4xx) changed nothing. Anything else (no answer, a server error) may have committed: its
           // outcome is unknown, so nothing is rolled back and the list re-reads instead.
@@ -322,12 +340,20 @@ const taskActionsMixin = {
         if (seen === GONE) this.taskActionsRemove([id])
         else if (saved) {
           if (this.taskActionsList().some((task: Task) => task.id === id)) this.taskActionsReplace([saved])
-          else this.taskActionsInsert([saved])
+          // Not listed (an uncertain delete hid it, or it left the filter): whether it belongs here is the list's
+          // call, so the list is read again instead of the task being added back.
+          else this.taskRefreshWanted = true
         }
+        this.taskActionsSettled([id])
         this.uncertainTasks = Object.fromEntries(
           Object.entries(this.uncertainTasks as Record<string, UncertainTask>).filter(([key]) => key !== id)
         )
         this.pendingTaskIds = this.pendingTaskIds.filter((item: string) => item !== id)
+      }
+      // A refresh asked for by a settled task runs now if no write holds it back.
+      if (this.taskRefreshWanted && this.taskWritesInFlight === 0) {
+        this.taskRefreshWanted = false
+        this.taskActionsRefresh()
       }
       return Object.keys(this.uncertainTasks).length > 0
     },
@@ -525,12 +551,18 @@ const taskActionsMixin = {
           body: { to },
         })
         if (epoch === this.taskWriteEpoch) {
-          toast.success(
-            `Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response?.data?.key ?? ''}`
-          )
+          if (response?.data?.key) {
+            toast.success(`Moved to ${to === 'personal' ? 'personal tasks' : 'the project'} as ${response.data.key}`)
+          } else toast.error(UNCONFIRMED_MOVE)
         }
       } catch (err) {
-        if (epoch === this.taskWriteEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+        if (epoch === this.taskWriteEpoch) {
+          const status = apiErrorStatus(err) || 0
+          // Refused (4xx): nothing moved. Anything else may have moved it to the other space (where a read-back by its
+          // old space cannot find it): the list re-read after this write shows where it is.
+          if (status >= 400 && status < 500) toast.error(apiErrorMessage(err, 'Could not move the task'))
+          else toast.error(UNCONFIRMED_MOVE)
+        }
       } finally {
         this.releaseTasks(claimed, epoch)
         if (epoch === this.taskWriteEpoch) {
@@ -565,7 +597,10 @@ const taskActionsMixin = {
           method: 'POST',
           body: { status, ...anchors },
         })
-        if (epoch === this.taskWriteEpoch && response?.data) this.taskActionsReplace([response.data])
+        if (epoch !== this.taskWriteEpoch) return
+        // An answer without the moved task says nothing about where it is: read back like an unanswered move.
+        if (response?.data?.id === task.id) this.taskActionsReplace([response.data])
+        else this.markUncertain([before])
       } catch (err) {
         if (epoch !== this.taskWriteEpoch) return
         const status = apiErrorStatus(err) || 0
@@ -596,6 +631,8 @@ const taskActionsMixin = {
 
     /** `X`: select or unselect the focused task. Returns whether it acted. */
     shortcutSelect(this: Host, useLast = false): boolean {
+      // Also from the palette: nothing while the list has no selection (loading, an error, the timeline).
+      if (!this.taskActionsActive()) return false
       const task = this.shortcutTask(useLast)
       if (!task) return false
       this.toggleTaskSelected(task)
@@ -604,6 +641,7 @@ const taskActionsMixin = {
 
     /** `D`: the selection (or else the focused task) to Done. Returns whether it acted. */
     shortcutDone(this: Host, useLast = false): boolean {
+      if (!this.taskActionsActive()) return false
       if (this.selectedTasks.length) {
         void this.markTasksDone(this.selectedTasks)
         return true

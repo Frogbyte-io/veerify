@@ -136,6 +136,26 @@ export function applyPendingMoves<T extends { id: string; status: TaskStatus }>(
   return next
 }
 
+/**
+ * Moves in flight after one of them got its answer. A move answered while an earlier one (in drop order) is still in
+ * flight stays in the replay, marked `settled`, so the board keeps showing the cards in the order they were dropped;
+ * settled moves leave only once nothing unsettled comes before them.
+ */
+export function settleMove<M extends { status: string; settled?: boolean }>(
+  moves: Record<string, M>,
+  id: string,
+  outcome: 'answered' | 'dropped'
+): Record<string, M> {
+  const entries = Object.entries(moves)
+  const next = entries
+    .filter(([key]) => !(key === id && outcome === 'dropped'))
+    .map(([key, move]) => [key, key === id ? { ...move, settled: true } : move] as [string, M])
+  // Drop the leading run of settled moves.
+  let start = 0
+  while (start < next.length && next[start]![1].settled) start++
+  return Object.fromEntries(next.slice(start))
+}
+
 export type TaskSortKey = 'key' | 'title' | 'type' | 'status' | 'priority' | 'updatedAt' | 'dueDate'
 
 type SortableTask = {
@@ -449,9 +469,8 @@ export function shortAge(iso: string | null | undefined, now: Date = new Date())
   if (hours < 24) return `${hours}h`
   const days = Math.floor(hours / 24)
   if (days < 30) return `${days}d`
-  const months = Math.floor(days / 30)
-  if (months < 12) return `${months}mo`
-  return `${Math.floor(days / 365)}y`
+  if (days < 360) return `${Math.floor(days / 30)}mo`
+  return `${Math.max(1, Math.floor(days / 365))}y`
 }
 
 type DropTask = { id: string; status: string; projectId: string | null }

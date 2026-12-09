@@ -155,7 +155,7 @@ export async function notifyTaskFollowers(params: {
 }
 
 /**
- * The notifications of a project task update (the PATCH route and bulk updates): newly added assignees, people newly
+ * The notifications of a project task update made by a bulk change (the same sequence the PATCH route runs inline): newly added assignees, people newly
  * mentioned in the description, and followers about status and assignee changes (minus those just told more
  * specifically). Never throws.
  */

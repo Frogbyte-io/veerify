@@ -190,7 +190,7 @@
         </template>
       </TaskPullRefresh>
       <TaskBulkBar
-        v-if="selectMode && filters.layout !== 'timeline'"
+        v-if="selectMode && filters.layout !== 'timeline' && !loading && !error"
         :tasks="selectedTasks"
         @update="bulkUpdateSelected"
         @delete="bulkDeleteSelected"
@@ -531,7 +531,8 @@ export default {
     },
     /** Pull to refresh: a quiet re-read of everything shown. */
     pullRefresh() {
-      return this.refresh()
+      // After a failed first load the error card goes only with a fresh load.
+      return this.error ? this.load() : this.refresh()
     },
     taskActionsActive() {
       return !this.loading && !this.error && this.filters.layout !== 'timeline'

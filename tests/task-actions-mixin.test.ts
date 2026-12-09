@@ -126,7 +126,7 @@ describe('task actions mixin', () => {
       expect(self.shown[0].status).toBe('done')
     })
 
-    it('a transient error (429) never removes the task; a live task an uncertain delete hid comes back', async () => {
+    it('a transient error (429) never removes the task; a live task an uncertain delete hid is re-read via the list', async () => {
       vi.useFakeTimers()
       const one = task('a')
       const busy = Object.assign(new Error('Too many'), { statusCode: 429 })
@@ -138,14 +138,49 @@ describe('task actions mixin', () => {
       vi.stubGlobal('$fetch', fetch)
       const self = host([one])
       await self.runTaskBulk('delete', [one])
-      // Optimistically gone; the 429 read settles nothing.
       expect(self.shown).toEqual([])
       expect(self.pendingTaskIds).toEqual(['a'])
+      self.taskActionsRefresh.mockClear()
       await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
       await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
-      // The delete never landed: the live task is listed again and free.
-      expect(self.shown.map((item: Task) => item.id)).toEqual(['a'])
+      // The delete never landed: free again, and whether it belongs in this (maybe filtered) list is the list's call.
       expect(self.pendingTaskIds).toEqual([])
+      expect(self.shown).toEqual([])
+      expect(self.taskActionsRefresh).toHaveBeenCalled()
+    })
+
+    it('a per-item server error or an item the answer leaves out is unknown, not refused', async () => {
+      vi.useFakeTimers()
+      const a = task('a')
+      const b = task('b')
+      const c = task('c')
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            results: [
+              { projectId: 'p1', taskId: 'a', ok: true, task: { ...a, priority: 'high' }, updatedAt: 'ua' },
+              {
+                projectId: 'p1',
+                taskId: 'b',
+                ok: false,
+                error: { statusCode: 500, code: 'INTERNAL_ERROR', message: 'Something went wrong' },
+              },
+            ],
+          },
+        })
+        .mockImplementation(() => new Promise(() => {}))
+      vi.stubGlobal('$fetch', fetch)
+      const self = host([a, b, c])
+      await self.runTaskBulk('update', [a, b, c], { priority: 'high' })
+      // B (500) and C (left out) keep their new look and stay locked; A is confirmed and offers Undo.
+      expect(self.shown.map((item: Task) => item.priority)).toEqual(['high', 'high', 'high'])
+      expect(Object.keys(self.uncertainTasks).sort()).toEqual(['b', 'c'])
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('not changed'))
+      expect(toast).toHaveBeenCalledWith(
+        'VEER-a: priority High',
+        expect.objectContaining({ action: expect.anything() })
+      )
     })
 
     it('a read-back of a list the page left does not block the next list', async () => {
@@ -169,6 +204,54 @@ describe('task actions mixin', () => {
       expect(self.pendingTaskIds).toEqual([])
       expect(self.uncertainTasks).toEqual({})
     })
+  })
+
+  it('a cross-project board move with an empty answer or a 5xx stays locked until it is read back', async () => {
+    vi.useFakeTimers()
+    try {
+      const failures = [
+        async () => ({}),
+        async () => Promise.reject(Object.assign(new Error('Bad'), { statusCode: 502 })),
+      ]
+      for (const failure of failures) {
+        const one = task('a')
+        // The move landed after all: the read-back finds it Done.
+        const saved = { data: { ...one, status: 'done', updatedAt: 'u1' } }
+        vi.stubGlobal('$fetch', vi.fn().mockImplementationOnce(failure).mockResolvedValue(saved))
+        const self = host([one])
+        await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+        expect(self.pendingTaskIds).toEqual(['a'])
+        expect(self.shown[0].status).toBe('done')
+        await vi.advanceTimersByTimeAsync(UNCERTAIN_SETTLE_MS)
+        expect(self.pendingTaskIds).toEqual([])
+        expect(self.uncertainTasks).toEqual({})
+        expect(self.shown[0]).toMatchObject({ status: 'done', updatedAt: 'u1' })
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a move to personal tasks or a project with no usable answer re-reads the list instead of the task', async () => {
+    const one = task('a')
+    vi.stubGlobal('$fetch', vi.fn().mockRejectedValueOnce(new Error('network down')))
+    const self = host([one])
+    self.actionsTask = one
+    await self.taskActionTransfer('personal')
+    // Not a per-task read-back (it may live in the other space now): the list is read again and the task is free.
+    expect(self.uncertainTasks).toEqual({})
+    expect(self.pendingTaskIds).toEqual([])
+    expect(self.taskActionsRefresh).toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('Could not confirm the move; showing the tasks as saved')
+  })
+
+  it('a refused cross-project board move goes back', async () => {
+    vi.stubGlobal('$fetch', vi.fn().mockRejectedValueOnce(Object.assign(new Error('No'), { statusCode: 403 })))
+    const one = task('a')
+    const self = host([one])
+    await self.moveTaskAcross(one, 'done', { beforeId: null, afterId: null })
+    expect(self.shown[0].status).toBe('todo')
+    expect(self.pendingTaskIds).toEqual([])
   })
 
   it('a refused restore removes only rows the Undo added, never one already shown', async () => {

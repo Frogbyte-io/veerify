@@ -19143,7 +19143,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Delete a task",
-      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. It can be brought back by id for 24 hours (`restoreTask`). A linked GitHub issue is closed (as not planned) in the background; the link is kept, and a restore does not reopen the issue. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Soft-deletes the task: it disappears from lists and its key stops resolving; the number is not reused. A linked GitHub issue is closed (as not planned) in the background; the link is kept. The task can be brought back by id for 24 hours (`restoreTask`), which pushes it to its issue again. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "deleteTask",
       "security": [
         {
@@ -20826,7 +20826,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Restore a deleted task",
-      "description": "Brings back a task of this project (or of the caller's personal tasks) that was deleted in the last 24 hours, with its key, status and position; the Undo of a delete. `taskRef` is the task id: a deleted task's key no longer resolves. Same permission as deleting: project tasks, any project member with the Tasks tool on; with `projectId` = `personal`, the caller's own personal task only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Brings back a task of this project (or of the caller's personal tasks) that was deleted in the last 24 hours, with its key, status and position; the Undo of a delete. A linked GitHub issue the delete closed is pushed again in the background (reopened when the task is open). `taskRef` is the task id: a deleted task's key no longer resolves. Same permission as deleting: project tasks, any project member with the Tasks tool on; with `projectId` = `personal`, the caller's own personal task only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "restoreTask",
       "security": [
         {
@@ -20919,7 +20919,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "`{ taskKey, from: { id, name }, to: { id, name, key }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked, droppedMentions, droppedReminders (counts), planToken }`; send planToken back as expectedPlan to move only while the plan is unchanged"
+          "description": "`{ taskKey, from: { id, name }, to: { id, name, key (null when the target has never used Tasks) }, epic: { id, title } | null, droppedAssignees, droppedFollowers ([{ id, name }]), keptLabels, droppedLabels (names), droppedFeedback ([{ id, title }]), inboxUnlinked, droppedMentions, droppedReminders (counts), planToken }`; send planToken back as expectedPlan to move only while the plan is unchanged"
         },
         "400": {
           "description": "Validation failed, a personal task or `to: personal`, the task is already there, or the target is in another workspace"
@@ -20943,7 +20943,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Move a task to another project or between personal tasks and a project",
-      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified, except people assigned with `assigneeIds`. Every move is recorded in the activity log. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Moves a personal task (`projectId` = `personal`) into a project the caller can open with Tasks on, a project task into the caller's personal tasks (`to: personal`), or a project task into another project of the same workspace (`to: <projectId>`). A task moved into a project takes that project's next key and keeps its comments, links, activity, status, priority and description; project members can open it from then on. Moving a project task to personal tasks is allowed to its creator and project admins, and not while it is linked to a GitHub issue; it clears assignees, epic and feedback links, keeps comments (including other people's) and takes a personal key. The old key redirects for whoever can still open the task (`GET /api/tasks/resolve/{ref}`). A move between two projects is allowed to the task's creator and admins of its project who can open the target, with Tasks on in both, and not while it is linked to a GitHub issue. It keeps everything but the epic (cleared), assignees, followers, mentions and reminders of people who cannot open the target (removed), labels the target has no label of the same name for (dropped; the others follow by name), feedback links to other projects' posts and an Inbox link the target may not hold (cleared). `GET` on this path previews exactly that. Nobody is notified, except people assigned with `assigneeIds`. Every move is recorded in the activity log. Access: with `projectId` = `personal` the task must be the caller's own personal task (project membership and the Tasks setting do not apply to it); a project task needs access to its project with Tasks on there. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "transferTask",
       "security": [
         {
@@ -21061,8 +21061,7 @@ export const openapiPaths = {
           "description": "Not authenticated"
         },
         "403": {
-          "description": "No access to this project",
-          "or Tasks is off": null
+          "description": "No access to this project, or Tasks is off"
         },
         "404": {
           "description": "Project not found"
@@ -22916,6 +22915,87 @@ export const openapiPaths = {
         },
         "404": {
           "description": "Key not found, not yours, or already revoked"
+        }
+      }
+    }
+  },
+  "/api/user/navigation": {
+    "get": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Get navigation preferences",
+      "description": "Returns which dashboard menu entries the caller hides and which pages they pinned to the phone tab bar. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getNavigationPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "hidden: entry keys (page URLs, `group:marketing` for the Marketing group); mobileTabs: up to 6 page URLs in order, or null for the automatic tabs"
+        },
+        "401": {
+          "description": "Not authenticated"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "User"
+      ],
+      "summary": "Update navigation preferences",
+      "description": "Replaces the given fields of the caller's menu preferences; omitted fields keep their value. Unknown entries are dropped, Settings (`/settings`) cannot be hidden, and `mobileTabs` takes at most 6 pages (more is a 400). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateNavigationPreferences",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "hidden": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Entries to hide from the sidebar and the phone menu: page URLs such as /dashboard/roadmap, or group:marketing"
+                },
+                "mobileTabs": {
+                  "type": "array",
+                  "nullable": true,
+                  "maxItems": 6,
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Page URLs for the phone tab bar, in order; null restores the automatic tabs"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The stored preferences after the update"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
         }
       }
     }

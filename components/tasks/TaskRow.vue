@@ -37,7 +37,6 @@
       :class="[{ 'bg-primary/5': selectMode && selected }, sliding ? 'transition-transform duration-200' : '']"
       :style="offset !== 0 ? { transform: `translateX(${offset}px)` } : undefined"
       tabindex="0"
-      :aria-selected="selectMode ? (selected ? 'true' : 'false') : undefined"
       :data-task-id="task.id"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
@@ -46,6 +45,7 @@
       @contextmenu="onContextMenu"
       @click.capture="onClickCapture"
       @click="selectMode && $emit('select', task)"
+      @keydown.enter.self="selectMode ? $emit('select', task) : navigateTo(to)"
     >
       <Checkbox
         v-if="selectMode"
@@ -81,6 +81,14 @@
             class="max-w-[45%] shrink-0 truncate rounded-full border px-2 py-px text-[11px] leading-4 text-muted-foreground"
             >{{ secondary }}</span
           >
+          <TaskLabelChip
+            v-for="label in phoneLabels"
+            :key="label.id"
+            :label="label"
+            class="max-w-[30%] shrink-0"
+            data-testid="task-row-label"
+          />
+          <span v-if="moreLabels" class="shrink-0 text-[11px] text-muted-foreground">+{{ moreLabels }}</span>
           <TaskMeta v-if="task.priority !== 'none'" :priority="task.priority" only="priority" class="shrink-0" />
           <TaskDueDate :date="task.dueDate" :status="task.status" class="shrink-0" />
           <TaskAssignees v-if="task.assignees?.length" :assignees="task.assignees" class="ml-auto shrink-0" />
@@ -138,9 +146,9 @@ export default {
     selected: { type: Boolean, default: false },
     /** Shown on wider screens: the project or the status. */
     secondary: { type: String, default: '' },
-    /** Each row's label chips (the project list grouped by label). */
-    showLabels: { type: Boolean, default: false },
     testid: { type: String, default: '' },
+    /** Label chips on wider screens too (phones always show up to two on the meta line). */
+    showLabels: { type: Boolean, default: false },
     linkTestid: { type: String, default: '' },
   },
   emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
@@ -159,9 +167,19 @@ export default {
     age() {
       return shortAge(this.task.updatedAt)
     },
+    phoneLabels() {
+      return (this.task.labels || []).slice(0, 2)
+    },
+    moreLabels() {
+      return Math.max(0, (this.task.labels || []).length - 2)
+    },
     hasMeta() {
       return Boolean(
-        this.secondary || this.task.priority !== 'none' || this.task.dueDate || this.task.assignees?.length
+        this.secondary ||
+        this.task.labels?.length ||
+        this.task.priority !== 'none' ||
+        this.task.dueDate ||
+        this.task.assignees?.length
       )
     },
   },
@@ -238,8 +256,20 @@ export default {
       const touch = this.touch
       this.touch = null
       if (!touch || touch.axis !== 'x') {
-        // A tap elsewhere on an open row closes it.
-        if (touch && this.offset !== 0 && !touch.axis) this.close()
+        // A tap on an open row closes it, and the click that follows must not open the task.
+        if (touch && this.offset !== 0 && !touch.axis) {
+          this.swallowClick = true
+          setTimeout(() => (this.swallowClick = false), 400)
+          this.close()
+        }
+        return
+      }
+      // Select mode has no swipes: a sideways slip is still a tap that selects (the browser sends no click after one,
+      // so the row selects itself and ignores a click that might still follow).
+      if (this.selectMode) {
+        this.swallowClick = true
+        setTimeout(() => (this.swallowClick = false), 400)
+        this.$emit('select', this.task)
         return
       }
       // The swipe ends in a click on the row: it must not open the task.
@@ -319,6 +349,8 @@ export default {
     },
     onContextMenu(event) {
       if (this.selectMode) return
+      // A right-click on the title keeps the browser's link menu; a touch long press always opens the sheet.
+      if (event.pointerType !== 'touch' && event.target?.closest?.('a')) return
       event.preventDefault()
       this.openActions()
     },

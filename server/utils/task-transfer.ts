@@ -23,14 +23,15 @@ export async function requireMoveTarget(
   sameWorkspaceAs?: { id: string; organizationId: string }
 ) {
   const { project } = await requireProjectRole(projectId, userId, { allowWorkspace: true })
-  if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
-    refuse(403, 'Tasks is not enabled for this project')
-  }
+  // Where first, then whether Tasks is on there: the same order (and answers) as the move's own checks.
   if (sameWorkspaceAs) {
     if (project.id === sameWorkspaceAs.id) refuse(400, 'The task is already in this project')
     if (project.organizationId !== sameWorkspaceAs.organizationId) {
       refuse(400, 'Tasks can only be moved between projects of the same workspace')
     }
+  }
+  if (!isModuleEnabled(project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+    refuse(403, 'Tasks is not enabled for this project')
   }
   return project
 }

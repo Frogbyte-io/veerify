@@ -64,9 +64,9 @@ Builder's calls (recorded here):
 - **Unticking a Done task moves it to Todo** (end of the column). Not "its previous open status": that is not stored,
   and Todo is where reopened work belongs. Undo after ticking is different: it puts back the exact status and
   position the task had.
-- **Undo is conditional.** An undo sends `expectStatus` (the status the action set); a task someone changed since
-  then is skipped with 409 for that task, so Undo never overwrites a later edit. The toast then says how many could
-  not be undone.
+- **Undo is conditional.** An undo sends `expectUpdatedAt` (the `updatedAt` its write returned); a task someone
+  changed since (even back to the same status) is skipped with 409 for that task, so Undo never overwrites a later
+  edit. The toast then says how many could not be undone.
 - **Exact position on undo.** The bulk endpoint accepts `position` together with `status` (the number the task had,
   from the DTO). The task goes back to that slot; equal positions are ordered by number. The public PATCH is
   unchanged.
@@ -143,7 +143,7 @@ patch? }], patch? }`, at most 100 items. `projectId` is a project id or `persona
   only ever means the caller's own space), the 100-item cap, `assigneeIds` across projects, per-item error mapping
   (only `createError` errors are reported with their status; anything else is a 500 for that item and is logged).
 - Restore: same permission as delete, the 24-hour window, only tasks of the named space, not a live task.
-- Undo correctness: `expectStatus` and `position`; rollback of optimistic state when some items fail.
+- Undo correctness: `expectUpdatedAt` and `position`; rollback of optimistic state when some items fail.
 - Gestures: no accidental deletes while scrolling, no swipe on desktop pointers, board drag and long press do not
   both fire.
 
@@ -163,15 +163,15 @@ patch? }], patch? }`, at most 100 items. `projectId` is a project id or `persona
 ### 09A-2 Server: bulk endpoint and assignable people
 
 - `server/utils/task-input.ts`: `bulkTasksSchema` (action, items ≤ 100, patch: status, position (with status),
-  priority, dueDate, assigneeIds, expectStatus).
+  priority, dueDate, assigneeIds; per item `expectUpdatedAt`).
 - `server/services/tasks/bulk.ts`: `runTaskBulk(actor, input) → { results, spaces }`, `resolveTaskSpaceFor(userId,
 projectId)` (personal → own space; project → `requireProjectRole` + `tasksEnabled`, cached per request).
-  `updateTask` gains an internal `options: { position?, expectStatus? }`.
+  `updateTask` gains an internal `options: { position?, expectUpdatedAt? }`.
 - `server/utils/task-realtime.ts`: `notifyAfterTaskUpdate(...)` extracted from the PATCH route and used by both.
 - `server/api/tasks/bulk.post.ts`, `server/api/tasks/projects/[projectId]/assignees.get.ts`; `yarn openapi:generate`.
 - Tests: integration: mixed spaces with one inaccessible item (403 for it, others applied); personal item of another
   user is 404; Tasks off → 403 for that item; `assigneeIds` across two projects → 400 for the request; `position`
-  restores the slot; `expectStatus` mismatch → 409 for that item; delete then restore round trip; 101 items → 400.
+  restores the slot; `expectUpdatedAt` mismatch → 409 for that item; delete then restore round trip; 101 items → 400.
   Unit: schema (`tests/task-input.test.ts`).
 
 ### 09A-3 Client: quick done and Undo
@@ -220,6 +220,16 @@ projects)`, `crossMoveAnchors(column, index)`; `board=1` param for the board on 
   long press on rows and cards, "…" button.
 - Tests: unit thresholds; Playwright (390×844, `hasTouch`): swipe right → Done + Undo, swipe left full → deleted +
   Undo, long press opens the sheet and sets priority.
+
+### 09B-4 Compact phone lists
+
+- `components/tasks/TaskRow.vue` (one row markup, restyled below `sm`: status gutter, two-line title with its key, age
+  top right, one meta line with project or status, up to two labels, priority, due date, assignees; "…" visually
+  hidden but focusable), `components/tasks/TaskMobileHeader.vue`, chip rows in `pages/tasks/mine.vue`,
+  `components/tasks/TaskAllProjects.vue`, `pages/tasks/index.vue` and `TaskViewTabs.vue`; full-bleed groups in
+  `TaskGroupedList.vue`. `shortAge` in `lib/tasks-view.ts` (unit tested).
+- Tests: Playwright at 390×844 (`tests/e2e/tasks-mobile.spec.ts`): a one-line row is at most 62 px and spans the
+  screen, the filter chips scroll sideways on one line; the swipe, long-press and select-mode tests run on these rows.
 
 ### 09B-3 Pull to refresh
 

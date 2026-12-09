@@ -458,6 +458,33 @@ test.describe('on a phone', () => {
     expect((await stored(page.request, task))?.status).toBe('todo')
   })
 
+  test('a tap on a row left open closes it without opening the task; a sideways slip in select mode selects', async ({
+    page,
+  }) => {
+    await login(page)
+    const task = await createTask(page.request, { title: `Open row ${RUN}`, status: 'todo' }, 'personal')
+    await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })
+    const row = page.getByTestId(`task-row-${task.key}`)
+    await expect(row).toBeVisible({ timeout: PAGE_LOAD })
+    const client = await page.context().newCDPSession(page)
+    // A short left swipe leaves the row open on its Delete button.
+    let box = await centerOf(row)
+    await touch(client, { x: box.left + box.width - 40, y: box.y }, { dx: -110, dy: 2 })
+    await expect(page.getByTestId(`task-swipe-delete-${task.key}`)).toBeVisible()
+    // A tap on the row closes it and stays on the list.
+    box = await centerOf(row)
+    await touch(client, { x: box.left + 60, y: box.y }, { dx: 0, dy: 0 })
+    await expect(page.getByTestId(`task-swipe-delete-${task.key}`)).toHaveCount(0)
+    await page.waitForTimeout(300)
+    await expect(page).toHaveURL(/\/tasks\/mine/)
+    expect(await stored(page.request, task)).not.toBeNull()
+
+    await page.getByTestId('my-tasks-select').click()
+    box = await centerOf(row)
+    await touch(client, { x: box.left + 120, y: box.y }, { dx: 24, dy: 1, steps: 4 })
+    await expect(page.getByTestId('task-bulk-count')).toHaveText('1 selected')
+  })
+
   test('pull to refresh re-reads the list', async ({ page }) => {
     await login(page)
     await page.goto('/tasks/mine', { waitUntil: 'domcontentloaded' })

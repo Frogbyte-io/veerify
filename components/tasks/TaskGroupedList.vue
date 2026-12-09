@@ -4,7 +4,7 @@
     <Card
       v-for="group in groups"
       :key="group.id"
-      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:shadow-none"
+      class="max-sm:rounded-none max-sm:border-x-0 max-sm:border-t-0 max-sm:py-0 max-sm:shadow-none"
       :data-testid="`task-group-${group.id}`"
     >
       <CardContent class="p-0">
@@ -21,8 +21,8 @@
             :quick-done="quickDone"
             :select-mode="selectMode"
             :selected="selectedIds.includes(task.id)"
-            :show-labels="showLabels"
             :secondary="showProject ? projectLabel(task) : statusLabel(task.status)"
+            :show-labels="showLabels"
             @toggle-done="$emit('toggle-done', $event)"
             @done="$emit('done', $event)"
             @select="$emit('select', $event)"
@@ -51,11 +51,11 @@ export default {
     groups: { type: Array, required: true },
     projects: { type: Array, default: () => [] },
     showProject: { type: Boolean, default: false },
-    // Each row's label chips (the project list grouped by label).
-    showLabels: { type: Boolean, default: false },
     quickDone: { type: Boolean, default: false },
     selectMode: { type: Boolean, default: false },
     selectedIds: { type: Array, default: () => [] },
+    // Each row's label chips (the project list grouped by label).
+    showLabels: { type: Boolean, default: false },
   },
   emits: ['toggle-done', 'done', 'select', 'actions', 'delete'],
   methods: {

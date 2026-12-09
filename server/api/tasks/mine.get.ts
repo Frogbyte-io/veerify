@@ -99,7 +99,7 @@ export default defineEventHandler(async (event) => {
       type: query.type,
       due: query.due,
       today: query.today,
-      board: query.board === '1',
+      ...(query.board === '1' ? { board: true } : {}),
     },
     limit: query.limit,
     offset: query.offset,

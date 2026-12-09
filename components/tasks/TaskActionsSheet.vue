@@ -49,12 +49,12 @@
           <h3 class="text-xs font-medium text-muted-foreground">Due date</h3>
           <div class="flex flex-wrap items-center gap-1.5">
             <Button
-              v-for="pick in duePicks"
+              v-for="pick in duePicks()"
               :key="pick.label"
               size="sm"
               :variant="task.dueDate === pick.value ? 'secondary' : 'outline'"
               :data-testid="`task-actions-due-${pick.label.toLowerCase().replace(' ', '-')}`"
-              @click="change({ dueDate: pick.value })"
+              @click="pickQuick(pick.label)"
               >{{ pick.label }}</Button
             >
             <input
@@ -174,9 +174,6 @@ export default {
     }
   },
   computed: {
-    duePicks() {
-      return dueQuickPicks(todayInZone())
-    },
     assigned() {
       return (this.task?.assignees || []).map((person) => person.id)
     },
@@ -201,6 +198,14 @@ export default {
     },
   },
   methods: {
+    /** Read when the sheet renders, and again when a pick is chosen, so the dates are always today's. */
+    duePicks() {
+      return dueQuickPicks(todayInZone())
+    },
+    pickQuick(label) {
+      const pick = this.duePicks().find((item) => item.label === label)
+      if (pick) this.change({ dueDate: pick.value })
+    },
     change(patch) {
       this.$emit('update', patch)
     },

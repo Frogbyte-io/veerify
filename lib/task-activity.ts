@@ -174,15 +174,21 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       if (!entry.data.fromProjectId) return `moved it to ${String(to)}${labels ? `, ${labels}` : ''}`
       // Between two projects: say where from and what did not come along.
       // The move stored their names: people who lost access are not in the target's member list.
-      const stored = Array.isArray(entry.data.droppedAssigneeNames) ? entry.data.droppedAssigneeNames : []
-      const ids = Array.isArray(entry.data.droppedAssignees) ? entry.data.droppedAssignees : []
-      const unassigned = people(ids, (id) => {
-        const index = ids.indexOf(id)
-        return typeof stored[index] === 'string' && stored[index] ? String(stored[index]) : name(id)
-      })
+      // Ids and names are stored in the same order (one list at the move).
+      const storedPeople = (idsKey: string, namesKey: string) => {
+        const ids = Array.isArray(entry.data[idsKey]) ? (entry.data[idsKey] as unknown[]) : []
+        const stored = Array.isArray(entry.data[namesKey]) ? (entry.data[namesKey] as unknown[]) : []
+        return people(ids, (id) => {
+          const named = stored[ids.indexOf(id)]
+          return typeof named === 'string' && named ? named : name(id)
+        })
+      }
+      const unassigned = storedPeople('droppedAssignees', 'droppedAssigneeNames')
+      const unfollowed = storedPeople('droppedFollowers', 'droppedFollowerNames')
       const feedback = Number(entry.data.droppedFeedback) || 0
       const losses = [
         unassigned && `unassigning ${unassigned}`,
+        unfollowed && `removing ${unfollowed} from its followers`,
         entry.data.epicCleared && 'removing the epic',
         feedback && `unlinking ${feedback === 1 ? '1 feedback post' : `${feedback} feedback posts`}`,
         labels,

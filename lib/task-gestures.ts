@@ -46,8 +46,10 @@ export type SwipeOutcome = 'done' | 'delete' | 'reveal' | 'cancel'
 
 /** What releasing a horizontal swipe of `dx` pixels on a row `width` pixels wide does. */
 export function swipeOutcome(dx: number, width: number): SwipeOutcome {
+  // An unmeasured row (width 0) never commits or stays open.
+  if (width <= 0) return 'cancel'
   if (dx >= Math.min(SWIPE_DONE_MAX_PX, width * SWIPE_DONE_RATIO)) return 'done'
-  if (width > 0 && dx <= -width * SWIPE_DELETE_RATIO) return 'delete'
+  if (dx <= -width * SWIPE_DELETE_RATIO) return 'delete'
   if (dx <= -SWIPE_REVEAL_PX) return 'reveal'
   return 'cancel'
 }

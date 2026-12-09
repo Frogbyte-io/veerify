@@ -6,7 +6,8 @@
  *     summary: Restore a deleted task
  *     description: >
  *       Brings back a task of this project (or of the caller's personal tasks) that was deleted in the last 24 hours,
- *       with its key, status and position; the Undo of a delete. `taskRef` is the task id: a deleted task's key no
+ *       with its key, status and position; the Undo of a delete. A linked GitHub issue the delete closed is pushed
+ *       again in the background (reopened when the task is open). `taskRef` is the task id: a deleted task's key no
  *       longer resolves. Same permission as deleting: project tasks, any project member with the Tasks tool on; with
  *       `projectId` = `personal`, the caller's own personal task only. Requires authentication: a session cookie or a
  *       personal API key (`Authorization: Bearer vfy_usr_...`).

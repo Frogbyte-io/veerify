@@ -137,7 +137,8 @@ export function bulkOutcome<T>(results: readonly BulkResult<T>[]): {
   const unknown: string[] = []
   for (const result of results) {
     if (result.ok) ok.push({ taskId: result.taskId, task: result.task })
-    else if (result.error.code === UNKNOWN_OUTCOME) unknown.push(result.taskId)
+    // No usable answer, or the server failed after the write may have committed (5xx): outcome unknown.
+    else if (result.error.code === UNKNOWN_OUTCOME || result.error.statusCode >= 500) unknown.push(result.taskId)
     else {
       failed.push({
         taskId: result.taskId,

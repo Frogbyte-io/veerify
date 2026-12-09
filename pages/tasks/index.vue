@@ -318,10 +318,10 @@
             :select-mode="selectMode"
             :selected-ids="selectedTaskIds"
             @toggle-done="toggleTaskDone"
+            @done="markTasksDone([$event])"
             @select="toggleTaskSelected"
             @actions="openTaskActions"
             @delete="deleteTasks([$event])"
-            @done="markTasksDone([$event])"
           />
         </div>
 
@@ -377,7 +377,7 @@
                   @click.capture="selectMode && $event.target?.closest?.('a') && $event.preventDefault()"
                   @click="selectMode ? toggleTaskSelected(task) : openTask(task)"
                   @keydown.enter.self="openTask(task)"
-                  @contextmenu.prevent="!selectMode && openTaskActions(task)"
+                  @contextmenu="onRowContextMenu($event, task)"
                 >
                   <td class="px-4 py-2">
                     <span class="inline-flex items-center gap-3">
@@ -522,6 +522,7 @@ import {
 import { splitViewSet } from '~/lib/task-views'
 import {
   applyPendingMoves,
+  settleMove,
   groupBoardColumns,
   groupTasksByLabel,
   isQuickCreateKey,
@@ -1006,8 +1007,9 @@ export default {
         const updated = response.data
         if (epoch !== this.moveEpoch) return
         // The saved task goes into the list and the board is laid out from it (the card being dragged now, if any,
-        // keeps its indices: the layout waits for its drop).
-        this.forgetPendingMove(moved.id)
+        // keeps its indices: the layout waits for its drop). Its drop stays in the replay while an earlier move is
+        // still in flight, so cards keep the order they were dropped in.
+        this.pendingMoves = settleMove(this.pendingMoves, moved.id, 'answered')
         this.tasks = this.tasks.map((task) => (task.id === updated.id ? updated : task))
         this.layoutColumns()
       } catch (err) {
@@ -1017,7 +1019,7 @@ export default {
           if (status >= 400 && status < 500) {
             // Refused: nothing changed, the card goes back to where it was.
             toast.error(apiErrorMessage(err, 'Could not move the task'))
-            this.forgetPendingMove(moved.id)
+            this.pendingMoves = settleMove(this.pendingMoves, moved.id, 'dropped')
             this.layoutColumns()
           } else if (original) {
             // No usable answer: the move may have landed. The card stays where it was dropped and locked until its
@@ -1081,6 +1083,12 @@ export default {
       if (this.layoutPending) this.layoutColumns()
     },
 
+    /** A task read back after an unconfirmed write is shown as saved: its drop leaves the replay. */
+    taskActionsSettled(ids) {
+      for (const id of ids) this.forgetPendingMove(id)
+      this.layoutColumns()
+    },
+
     forgetPendingMove(id) {
       if (!this.pendingMoves[id]) return
       this.pendingMoves = Object.fromEntries(Object.entries(this.pendingMoves).filter(([key]) => key !== id))
@@ -1129,6 +1137,12 @@ export default {
     taskActionsRefresh() {
       this.refreshPending = false
       this.onTasksRealtimeChange()
+    },
+    /** Right-click on a list row opens the action sheet; on the title link the browser's own menu stays. */
+    onRowContextMenu(event, task) {
+      if (this.selectMode || event.target?.closest?.('a')) return
+      event.preventDefault()
+      this.openTaskActions(task)
     },
     /** Pull to refresh: the board's quiet refetch. */
     pullRefresh() {

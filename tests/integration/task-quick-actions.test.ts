@@ -1,8 +1,9 @@
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { db } from '../../server/database/drizzle'
 import { project } from '../../server/database/schema/feedback'
+import { githubSyncOp, taskGithubIssue } from '../../server/database/schema/github'
 import { task, taskActivity } from '../../server/database/schema/tasks'
 import { runTaskBulk } from '../../server/services/tasks/bulk'
 import { personalSpace } from '../../server/services/tasks/space'
@@ -18,6 +19,7 @@ import {
 } from '../../server/services/tasks/tasks'
 import { bulkTasksSchema } from '../../server/utils/task-input'
 import { transferToPersonal, transferToProject } from '../../server/services/tasks/transfer'
+import { randomUUID } from 'node:crypto'
 import { taskFixture } from './task-fixtures'
 
 const f = taskFixture('task_quick')
@@ -400,12 +402,20 @@ describe('restore and bulk task changes (real Postgres)', () => {
         false
       )
       expect(bulkTasksSchema.safeParse({ action: 'update', items: [item(1)] }).success).toBe(false)
+      // A version alone is nothing to update.
       expect(
         bulkTasksSchema.safeParse({
           action: 'update',
           items: [{ ...item(1), expectUpdatedAt: '2026-12-08T10:00:00Z' }],
         }).success
       ).toBe(false)
+      // With a change it is accepted (any ISO timestamp; the service compares it to the millisecond).
+      expect(
+        bulkTasksSchema.safeParse({
+          action: 'update',
+          items: [{ ...item(1), patch: { priority: 'low' }, expectUpdatedAt: '2026-12-08T10:00:00Z' }],
+        }).success
+      ).toBe(true)
       expect(
         bulkTasksSchema.safeParse({
           action: 'delete',
@@ -428,6 +438,47 @@ describe('restore and bulk task changes (real Postgres)', () => {
       expect(bulkTasksSchema.safeParse({ action: 'update', items: [item(1)], patch: { title: 'nope' } }).success).toBe(
         false
       )
+    })
+
+    it('a GitHub-linked task: bulk changes, delete and restore go through the outbox like single-task writes', async () => {
+      const t = await createTask(f.proj, f.ownerId, { title: 'Linked', status: 'todo' })
+      await db.insert(taskGithubIssue).values({
+        id: randomUUID(),
+        taskId: t.id,
+        repoId: 4242,
+        repoFullName: 'acme/app',
+        issueNumber: 7,
+        issueId: 70,
+        issueNodeId: 'I_7',
+        state: 'linked',
+        snapTitle: 'Linked',
+      })
+      const ops = async () =>
+        (
+          await db
+            .select({ kind: githubSyncOp.kind })
+            .from(githubSyncOp)
+            .where(eq(githubSyncOp.taskId, t.id))
+            .orderBy(asc(githubSyncOp.createdAt))
+        ).map((op) => op.kind)
+
+      const done = await runTaskBulk(owner(), {
+        action: 'update',
+        patch: { status: 'done' },
+        items: [{ projectId: f.proj.id, taskId: t.id }],
+      })
+      expect(done).toMatchObject([{ ok: true }])
+      expect(await ops()).toContain('issue_push')
+
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, t.id))
+      await runTaskBulk(owner(), { action: 'delete', items: [{ projectId: f.proj.id, taskId: t.id }] })
+      expect(await ops()).toEqual(['issue_close'])
+
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, t.id))
+      const back = await runTaskBulk(owner(), { action: 'restore', items: [{ projectId: f.proj.id, taskId: t.id }] })
+      expect(back).toMatchObject([{ ok: true }])
+      // The restored task is pushed to its issue again (the issue the delete closed is reopened when it is open).
+      expect(await ops()).toEqual(['issue_push'])
     })
 
     it('records the deleting user in the activity', async () => {

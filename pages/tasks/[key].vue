@@ -375,7 +375,8 @@
           data-testid="task-move-personal-warning"
         >
           Only you will see {{ moveTarget?.key }} afterwards: people in {{ project?.name }} lose access to it. Its
-          assignees, epic and feedback links are removed; comments stay.
+          assignees, other followers, labels, epic, feedback links, mentions and other people's reminders are removed;
+          comments stay.
         </p>
         <div v-else-if="moveDestination && !moveProjectsLoading" class="text-sm" data-testid="task-move-preview">
           <div v-if="movePreviewLoading" class="space-y-2">
@@ -426,6 +427,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { describeMoveLosses } from '~/lib/task-move'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
@@ -555,31 +557,7 @@ export default {
     },
     /** What the previewed move between projects leaves behind, one sentence each. */
     moveDrops() {
-      const plan = this.movePreview
-      if (!plan) return []
-      const list = (items) =>
-        items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items[0] || ''
-      const quoted = (items) => list(items.map((item) => `"${item}"`))
-      const target = plan.to.name
-      const assignees = plan.droppedAssignees.map((person) => person.name)
-      const assigneeIds = new Set(plan.droppedAssignees.map((person) => person.id))
-      const followers = plan.droppedFollowers
-        .filter((person) => !assigneeIds.has(person.id))
-        .map((person) => person.name)
-      return [
-        plan.epic && `The epic "${plan.epic.title}" is removed: epics belong to one project.`,
-        assignees.length && `${list(assignees)} cannot open ${target} and will be unassigned.`,
-        followers.length && `${list(followers)} cannot open ${target} and will stop following it.`,
-        plan.droppedLabels.length &&
-          `${target} has no ${plan.droppedLabels.length > 1 ? 'labels' : 'label'} ${quoted(plan.droppedLabels)}: dropped.`,
-        plan.droppedFeedback.length &&
-          `Feedback links to ${quoted(plan.droppedFeedback.map((post) => post.title))} are removed: feedback belongs to one project.`,
-        plan.inboxUnlinked && 'The link to its Inbox conversation is removed.',
-        plan.droppedMentions &&
-          `${plan.droppedMentions === 1 ? '1 person' : `${plan.droppedMentions} people`} mentioned in it cannot open ${target}: the mentions stay as text.`,
-        plan.droppedReminders &&
-          `${plan.droppedReminders === 1 ? '1 reminder' : `${plan.droppedReminders} reminders`} of people who cannot open ${target} will be removed.`,
-      ].filter(Boolean)
+      return this.movePreview ? describeMoveLosses(this.movePreview) : []
     },
     canConfirmMove() {
       if (this.moving || this.busy || this.moveProjectsLoading || !this.moveDestination) return false

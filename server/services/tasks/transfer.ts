@@ -13,6 +13,7 @@ import {
   taskFeedbackLink,
   taskKeyRedirect,
   taskMention,
+  taskProjectSettings,
   taskReminder,
   type TaskRow,
 } from '~/server/database/schema/tasks'
@@ -262,8 +263,11 @@ export type ProjectMovePlan = {
   /** The task's current key, e.g. VEER-4. */
   taskKey: string
   from: { id: string; name: string }
-  /** `key`: the target's task key prefix; the task gets its next number. */
-  to: { id: string; name: string; key: string }
+  /**
+   * `key`: the target's task key prefix (the task gets its next number); null in a preview when the target has never
+   * used Tasks (the move picks it then).
+   */
+  to: { id: string; name: string; key: string | null }
   epic: { id: string; title: string } | null
   droppedAssignees: Person[]
   droppedFollowers: Person[]
@@ -317,6 +321,7 @@ function planToken(
 type PlannedMove = {
   plan: ProjectMovePlan
   source: ProjectRow
+  destination: ProjectRow
   droppedFollowerIds: string[]
   feedbackIds: string[]
   /** Everyone with a row on the task (assignee, follower, mention, unsent reminder) who cannot open the target. */
@@ -335,7 +340,7 @@ async function planProjectMove(
   existing: TaskRow,
   target: MoveTarget,
   actorUserId: string,
-  fromKey: string,
+  mode: 'preview' | 'move',
   /** People the move will also assign: locked with the rest up front (user rows before any task row is written). */
   extraUserIds: string[] = []
 ): Promise<PlannedMove> {
@@ -365,6 +370,15 @@ async function planProjectMove(
     ...new Set([...assigneeIds, ...followerIds, ...mentioned.map((r) => r.id), ...reminded.map((r) => r.id)]),
   ]
   const access = await lockAccessSnapshot(tx, [fromProjectId, target.id], [actorUserId, ...people, ...extraUserIds])
+  // The source key, after the workspace and project rows (a deletion locks those before cascading to the settings
+  // row). The move share-locks it, so a key rename waits for the move and the old key it records is the one the
+  // task had.
+  const sourceKeyQuery = tx
+    .select({ key: taskProjectSettings.key })
+    .from(taskProjectSettings)
+    .where(eq(taskProjectSettings.projectId, fromProjectId))
+  const [sourceSettings] = mode === 'move' ? await sourceKeyQuery.for('share') : await sourceKeyQuery
+  const fromKey = formatTaskKey(sourceSettings?.key ?? '', existing.number)
 
   const source = access.projects.get(fromProjectId)
   const destination = access.projects.get(target.id)
@@ -383,9 +397,13 @@ async function planProjectMove(
     }
   }
   if (await taskHasGithubLink(tx, existing.id)) fail(409, 'Moves of tasks linked to GitHub are not supported yet')
-  // Only now, allowed and with both projects locked: the target's task settings (its key), created on first use. A
-  // refused move creates nothing, and a workspace deletion in flight is seen above instead of failing this insert.
-  const targetSettings = await ensureTaskSettings(destination, tx)
+  // The target's key if it has one; a target that never used Tasks has none yet (null). Planning writes nothing: the
+  // move creates the settings only once the plan is confirmed (`expectedPlan`), see `transferBetweenProjects`.
+  const [targetSettings] = await tx
+    .select({ key: taskProjectSettings.key })
+    .from(taskProjectSettings)
+    .where(eq(taskProjectSettings.projectId, target.id))
+  const targetKey = targetSettings?.key ?? null
 
   const canOpenTarget = (userId: string) => roleIn(access, target.id, userId) !== null
   const droppedAssigneeIds = assigneeIds.filter((id) => !canOpenTarget(id))
@@ -401,7 +419,7 @@ async function planProjectMove(
   const losses: Omit<ProjectMovePlan, 'planToken'> = {
     taskKey: fromKey,
     from: { id: fromProjectId, name: source.name },
-    to: { id: target.id, name: destination.name, key: targetSettings.key },
+    to: { id: target.id, name: destination.name, key: targetKey },
     epic: epicRow[0] ?? null,
     droppedAssignees: await peopleByName(tx, droppedAssigneeIds),
     droppedFollowers: await peopleByName(tx, droppedFollowerIds),
@@ -418,6 +436,7 @@ async function planProjectMove(
       planToken: planToken(losses, { mentionedUserIds: droppedMentionIds, reminderIds: droppedReminderIds }),
     },
     source,
+    destination,
     droppedFollowerIds,
     feedbackIds: droppedFeedback.map((link) => link.id),
     lostAccess: people.filter((id) => !canOpenTarget(id)),
@@ -435,19 +454,12 @@ export async function previewProjectMove(
   actorUserId: string
 ): Promise<ProjectMovePlan> {
   const from = projectSpace(fromProjectId)
-  const fromInfo = await spaceInfo(from)
   return db.transaction(async (tx) => {
     // The space locks every task write takes: the task and its rows cannot change (or leave the project) while the
     // preview reads them, so it never shows a mix of two states.
     await lockTaskSpaces(tx, [from, projectSpace(target.id)])
     const existing = await lockedTaskRow(tx, from, taskId)
-    const { plan } = await planProjectMove(
-      tx,
-      existing,
-      target,
-      actorUserId,
-      formatTaskKey(fromInfo?.key ?? '', existing.number)
-    )
+    const { plan } = await planProjectMove(tx, existing, target, actorUserId, 'preview')
     return plan
   })
 }
@@ -469,19 +481,18 @@ export async function transferBetweenProjects(
   const from = projectSpace(fromProjectId)
   let added: string[] = []
   const to = projectSpace(target.id)
-  const fromKey = (await spaceInfo(from))?.key ?? ''
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [from, to])
     const existing = await lockedTaskRow(tx, from, taskId)
-    const oldKey = formatTaskKey(fromKey, existing.number)
-    const { plan, source, droppedFollowerIds, feedbackIds, lostAccess } = await planProjectMove(
+    const { plan, source, destination, droppedFollowerIds, feedbackIds, lostAccess } = await planProjectMove(
       tx,
       existing,
       target,
       actorUserId,
-      oldKey,
+      'move',
       options.assigneeIds ?? []
     )
+    const oldKey = plan.taskKey
     if (options.expectedPlan !== undefined && options.expectedPlan !== plan.planToken) {
       throw createError({
         statusCode: 409,
@@ -493,10 +504,14 @@ export async function transferBetweenProjects(
         ),
       })
     }
+    // Confirmed and allowed, with both projects and the workspace locked: the target's task settings, created on first
+    // use (a refused or stale move creates nothing; a workspace deletion in flight was seen by the checks).
+    const targetKey = plan.to.key ?? (await ensureTaskSettings(destination, tx)).key
     const number = await allocateTaskNumber(tx, target.id)
     const position = positionBetween(await lastPosition(tx, to, existing.status as TaskStatus), null)
-    const newKey = formatTaskKey(plan.to.key, number)
+    const newKey = formatTaskKey(targetKey, number)
     const droppedAssigneeIds = plan.droppedAssignees.map((person) => person.id)
+    const followersOnly = plan.droppedFollowers.filter((person) => !droppedAssigneeIds.includes(person.id))
 
     if (droppedAssigneeIds.length) {
       await tx
@@ -557,6 +572,13 @@ export async function transferBetweenProjects(
             ? {
                 droppedAssignees: droppedAssigneeIds,
                 droppedAssigneeNames: plan.droppedAssignees.map((person) => person.name),
+              }
+            : {}),
+          // Followers who were not also assignees (those are named above), so nobody disappears silently.
+          ...(followersOnly.length
+            ? {
+                droppedFollowers: followersOnly.map((person) => person.id),
+                droppedFollowerNames: followersOnly.map((person) => person.name),
               }
             : {}),
           ...(labels.dropped.length ? { droppedLabels: labels.dropped } : {}),

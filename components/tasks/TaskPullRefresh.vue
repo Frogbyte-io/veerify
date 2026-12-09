@@ -27,7 +27,13 @@
     <div
       class="flex min-w-0 flex-col gap-4"
       :class="{ 'transition-transform duration-200': settling && !reducedMotion }"
-      :style="distance > 0 ? { transform: `translateY(${distance}px)` } : undefined"
+      :style="
+        distance > 0
+          ? { transform: `translateY(${distance}px)` }
+          : refreshing
+            ? { transform: `translateY(${commitAt / 2 + 40}px)` }
+            : undefined
+      "
     >
       <slot />
     </div>
@@ -35,7 +41,14 @@
 </template>
 
 <script>
-import { prefersReducedMotion, pullCommits, pullDistance, PULL_COMMIT_PX, swipeAxis } from '~/lib/task-gestures'
+import {
+  prefersReducedMotion,
+  pullCommits,
+  pullDistance,
+  PULL_COMMIT_PX,
+  swipeAxis,
+  TASK_DRAG_START,
+} from '~/lib/task-gestures'
 
 /**
  * Pull to refresh on phones: a downward pull that starts with the page scrolled to the top runs `refresh()` (a
@@ -60,20 +73,31 @@ export default {
     }
   },
   mounted() {
+    // A board card being dragged down is a drag, not a pull.
+    window.addEventListener(TASK_DRAG_START, this.reset)
     this.reducedMotion = prefersReducedMotion()
     // The browser's own pull-to-refresh (a full reload) would fire on the same gesture.
     this.previousOverscroll = document.documentElement.style.overscrollBehaviorY
     document.documentElement.style.overscrollBehaviorY = 'contain'
   },
   beforeUnmount() {
+    window.removeEventListener(TASK_DRAG_START, this.reset)
+    document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
     document.documentElement.style.overscrollBehaviorY = this.previousOverscroll || ''
   },
   methods: {
     onTouchStart(event) {
-      if (this.disabled || this.refreshing || event.touches.length !== 1 || window.scrollY > 0) return
+      // A second finger ends a pull in progress.
+      if (event.touches.length !== 1) {
+        if (this.touch) this.reset()
+        return
+      }
+      if (this.disabled || this.refreshing || window.scrollY > 0) return
       const point = event.touches[0]
       this.touch = { x: point.clientX, y: point.clientY, axis: null }
       this.settling = false
+      // A second finger anywhere on the page (the header too, outside this wrapper) ends the pull.
+      document.addEventListener('touchstart', this.onOtherTouch, { capture: true, passive: true })
     },
     onTouchMove(event) {
       if (!this.touch) return
@@ -87,8 +111,14 @@ export default {
       }
       if (this.touch.axis === 'y') this.distance = pullDistance(dy)
     },
-    async onTouchEnd() {
+    async onTouchEnd(event) {
+      // Another finger is still down: not a one-finger pull.
+      if (event?.touches?.length) {
+        this.reset()
+        return
+      }
       const commit = Boolean(this.touch) && pullCommits(this.distance)
+      document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
       this.touch = null
       this.settling = true
       this.distance = 0
@@ -100,7 +130,11 @@ export default {
         this.refreshing = false
       }
     },
+    onOtherTouch(event) {
+      if (this.touch && event.touches.length > 1) this.reset()
+    },
     reset() {
+      document.removeEventListener('touchstart', this.onOtherTouch, { capture: true })
       this.touch = null
       this.settling = true
       this.distance = 0

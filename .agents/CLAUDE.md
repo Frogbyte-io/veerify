@@ -598,8 +598,8 @@ A `project_member` row with role `admin` makes them a project admin.
 | `GET /api/tasks/projects/[projectId]/github`                                                 | Required | Project members: connected GitHub accounts of the workspace (Tasks settings status line)                                                                                                                               |
 | `/api/github/app/*` (`setup`, `authorize`, `pending`, `confirm`, `webhook`)                  | Mixed    | `setup`/`authorize`: signed install cookie and OAuth check; `pending`/`confirm`: browser session (`confirm` same-origin); `webhook`: public, HMAC-signed (`docs/github-app.md`)                                        |
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |
-| `POST /api/tasks/projects/[projectId]/[taskId]/restore`                                      | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
-| `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can be assigned (any workspace of the caller)                                                                                                                                |
+| `POST /api/tasks/projects/[projectId]/[taskRef]/restore`                                     | Required | Same as delete; tasks deleted in the last 24 hours (Undo)                                                                                                                                                              |
+| `GET /api/tasks/projects/[projectId]/assignees`                                              | Required | Project members with Tasks on: people who can open the project (in any of the caller's workspaces)                                                                                                                     |
 | `GET /api/tasks/list`, `GET /api/tasks/counts`                                               | Required | Active workspace: tasks of projects the caller can open with Tasks on (No project included) plus their own personal tasks                                                                                              |
 | `/api/tasks/views/builtin` (+ `/[key]`)                                                      | Required | Anyone in the workspace adjusts My tasks / All tasks for themselves; `target: workspace` (the default for everyone) owners/admins only                                                                                 |
 | `GET`/`POST /api/tasks/workspace-project`                                                    | Required | Any workspace member: the workspace's No project (POST creates it on first use)                                                                                                                                        |
@@ -688,6 +688,11 @@ Veerify wins. Agent guide: `docs/mcp.md`.
   underline tabs on phones). Each tab renders `SettingsSection`s, never cards inside cards. That includes every tool's
   settings page (see Multi-Tenant Data Isolation). A tool that is off shows `ToolSwitchedOff`.
 - Pages that work in the active project read it from `lib/active-project.ts` (`loadActiveProject`), not a raw fetch.
+- Users customise the menu (`lib/nav-preferences.ts`, stored in `user.settings.navigation`, `/api/user/navigation`):
+  hide entries (eye buttons from NavUser → Customize menu, or Edit in the phone More sheet; Settings cannot be
+  hidden; Marketing is hidden as one `group:marketing`) and hold a phone tab to edit the bar in place (`MobileTabBar`: delete badges, drag to reorder, Add tile opens
+  `MobileTabPicker`). Hiding
+  applies after `getVisibleNavGroups`, never shows what the project or role does not allow, and does not affect the ⌘K palette.
 - The public site is one persistent `PublicProjectShell` (`PublicProjectSite`); tab data goes through
   `lib/public-cache.ts`.
 

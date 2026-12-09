@@ -132,7 +132,7 @@ function assertUnchangedSince(row: TaskRow, updatedAt: string) {
     throw createError({
       statusCode: 409,
       statusMessage: 'Conflict',
-      data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since'),
+      data: createErrorResponse(ErrorCode.CONFLICT, 'The task changed since it was last loaded'),
     })
   }
 }
@@ -836,8 +836,8 @@ export async function startNextOccurrence(tx: Tx, space: TaskSpace, completed: T
 }
 
 /**
- * Soft-deletes a task; returns the deletion's `updatedAt`, which a later restore may require (Undo). A linked GitHub
- * issue is closed (07B), its link kept, with `actorUserId`'s token when given; a restore does not reopen it.
+ * Soft-deletes a task; a linked GitHub issue is closed (07B), its link kept, with `actorUserId`'s token when given.
+ * Returns the deletion's `updatedAt`, which a later restore may require (Undo); a restore does not reopen the issue.
  */
 export async function softDeleteTask(
   spaceRef: SpaceRef,
@@ -869,6 +869,7 @@ export const TASK_RESTORE_WINDOW_MS = DAY_MS
 /**
  * Brings back a task of the space deleted within `TASK_RESTORE_WINDOW_MS`, by id (a deleted task's key no longer
  * resolves). It keeps its number, status and position. 404 for a live task, one deleted earlier, or another space's.
+ * A linked GitHub issue the delete closed is pushed again (reopened when the task is open), like any task change.
  */
 export async function restoreTask(
   spaceRef: SpaceRef,
@@ -878,7 +879,7 @@ export async function restoreTask(
   options: { expectUpdatedAt?: string } = {}
 ): Promise<TaskDto> {
   const space = toSpace(spaceRef)
-  const row = await db.transaction(async (tx) => {
+  const { row, queued } = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
     const cutoff = new Date(Date.now() - TASK_RESTORE_WINDOW_MS)
     const [deleted] = await tx
@@ -893,8 +894,10 @@ export async function restoreTask(
       .where(eq(task.id, taskId))
       .returning()
     await recordTaskActivity(tx, taskId, actorUserId, [{ kind: 'restored', data: {} }])
-    return restored!
+    const queued = space.kind === 'project' ? await enqueueTaskSync(tx, taskId, actorUserId) : false
+    return { row: restored!, queued }
   })
+  if (queued) kickSyncOps()
   return taskToDto(space, row)
 }
 
