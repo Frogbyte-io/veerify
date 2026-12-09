@@ -14,14 +14,14 @@
           Move to project
         </Button>
         <Button
-          v-if="task && canMoveToPersonal"
+          v-if="task && canMove"
           variant="outline"
           :disabled="busy || moving"
-          data-testid="task-move-to-personal"
-          @click="openMoveToPersonal"
+          data-testid="task-move"
+          @click="openMove()"
         >
-          <Icon name="lucide:user-check" class="mr-2 h-4 w-4" />
-          Move to personal
+          <Icon name="lucide:folder-input" class="mr-2 h-4 w-4" />
+          Move
         </Button>
         <Button
           variant="outline"
@@ -328,20 +328,82 @@
       </DialogContent>
     </Dialog>
 
-    <Dialog :open="showMoveToPersonal" @update:open="!moving && (showMoveToPersonal = $event)">
+    <Dialog :open="showMove" @update:open="!moving && !$event && closeMoveDialogs()">
       <DialogContent class="sm:max-w-[450px]">
         <DialogHeader>
-          <DialogTitle>Move to your personal tasks</DialogTitle>
-          <DialogDescription data-testid="task-move-personal-warning">
-            Only you will see {{ moveTarget?.key }} afterwards: people in {{ project?.name }} lose access to it. Its
-            assignees, epic and feedback links are removed; comments stay.
+          <DialogTitle>Move {{ moveTarget?.key }}</DialogTitle>
+          <DialogDescription>
+            It gets the next key where it goes; the old key keeps working for whoever can open it there.
           </DialogDescription>
         </DialogHeader>
+        <Skeleton v-if="moveProjectsLoading" class="h-9 w-full" />
+        <div
+          v-else-if="moveProjectsError"
+          class="flex items-center gap-2 text-sm text-destructive"
+          data-testid="task-move-projects-error"
+        >
+          <span>{{ moveProjectsError }}</span>
+          <Button variant="outline" size="sm" data-testid="task-move-projects-retry" @click="retryMoveProjects">
+            Retry
+          </Button>
+        </div>
+        <p
+          v-else-if="!workspaceMoveProjects.length"
+          class="text-sm text-muted-foreground"
+          data-testid="task-move-no-projects"
+        >
+          No other project in this workspace has Tasks switched on for you.
+        </p>
+        <select
+          v-if="!moveProjectsLoading"
+          :value="moveDestination"
+          :class="selectClass"
+          :disabled="moving"
+          aria-label="Move to"
+          data-testid="task-move-destination"
+          @change="chooseMoveDestination($event.target.value)"
+        >
+          <option v-if="!moveDestination" value="" disabled>Choose where to move it</option>
+          <option v-for="option in workspaceMoveProjects" :key="option.id" :value="option.id">
+            {{ option.name }}
+          </option>
+          <option :value="personalSpace">Personal tasks</option>
+        </select>
+        <p
+          v-if="moveDestination === personalSpace"
+          class="text-sm text-muted-foreground"
+          data-testid="task-move-personal-warning"
+        >
+          Only you will see {{ moveTarget?.key }} afterwards: people in {{ project?.name }} lose access to it. Its
+          assignees, other followers, labels, epic, feedback links, mentions and other people's reminders are removed;
+          comments stay.
+        </p>
+        <div v-else-if="moveDestination && !moveProjectsLoading" class="text-sm" data-testid="task-move-preview">
+          <div v-if="movePreviewLoading" class="space-y-2">
+            <Skeleton class="h-4 w-3/4" />
+            <Skeleton class="h-4 w-1/2" />
+          </div>
+          <div v-else-if="movePreviewError" class="flex items-center gap-2 text-destructive">
+            <span>{{ movePreviewError }}</span>
+            <Button variant="outline" size="sm" data-testid="task-move-preview-retry" @click="loadMovePreview">
+              Retry
+            </Button>
+          </div>
+          <div v-else-if="moveDrops.length" class="space-y-1">
+            <p class="text-muted-foreground">Not everything comes along:</p>
+            <ul class="list-disc space-y-1 pl-5" data-testid="task-move-drops">
+              <li v-for="line in moveDrops" :key="line">{{ line }}</li>
+            </ul>
+          </div>
+          <p v-else class="text-muted-foreground" data-testid="task-move-keeps-all">
+            Everything comes along: assignees, followers, labels, comments, links and activity.
+          </p>
+        </div>
         <DialogFooter>
-          <Button variant="outline" :disabled="moving" @click="showMoveToPersonal = false">Cancel</Button>
-          <Button :disabled="moving || busy" data-testid="task-move-confirm" @click="moveTo('personal')">
+          <Button variant="outline" :disabled="moving" @click="closeMoveDialogs">Cancel</Button>
+          <Button :disabled="!canConfirmMove" data-testid="task-move-confirm" @click="moveTo(moveDestination)">
             <Icon v-if="moving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
-            Move to personal
+            {{ moveDestination === personalSpace ? 'Move to personal' : 'Move' }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -364,7 +426,8 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { apiErrorCode, apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
+import { describeMoveLosses } from '~/lib/task-move'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
 import tasksPageMixin from '~/lib/tasks-page-mixin'
 import {
@@ -424,9 +487,19 @@ export default {
       moveTarget: null,
       moving: false,
       showMoveToProject: false,
-      showMoveToPersonal: false,
+      // A project task's Move dialog: another project of the workspace or `personal`, and what a project move drops.
+      showMove: false,
+      moveDestination: '',
+      movePreview: null,
+      movePreviewLoading: false,
+      movePreviewError: '',
+      movePreviewRequest: 0,
+      // Bumped each time the Move dialog opens or closes: answers for an earlier opening are dropped.
+      moveOpening: 0,
       moveProjects: [],
       moveProjectsLoading: false,
+      moveProjectsError: '',
+      moveProjectsRequest: 0,
       moveProjectId: '',
       // The URL named a key the task left behind: the page is going to its current key.
       redirecting: false,
@@ -471,9 +544,30 @@ export default {
     mentionNote() {
       return this.isPersonal ? "Personal tasks can't mention people. Move it to a project first." : ''
     },
+    personalSpace() {
+      return PERSONAL_SPACE
+    },
+    /** The other projects of this task's workspace it can move to (Tasks on, the caller can open them). */
+    workspaceMoveProjects() {
+      const here = this.moveProjects.find((option) => option.id === this.task?.projectId)
+      if (!here) return []
+      return this.moveProjects.filter(
+        (option) => option.organizationId === here.organizationId && option.id !== here.id
+      )
+    },
+    /** What the previewed move between projects leaves behind, one sentence each. */
+    moveDrops() {
+      return this.movePreview ? describeMoveLosses(this.movePreview) : []
+    },
+    canConfirmMove() {
+      if (this.moving || this.busy || this.moveProjectsLoading || !this.moveDestination) return false
+      if (this.moveDestination === PERSONAL_SPACE) return true
+      return Boolean(this.movePreview) && !this.movePreviewLoading && !this.movePreviewError
+    },
     /** Only the creator or a project admin, and never a personal task. */
-    canMoveToPersonal() {
-      // A task linked to a GitHub issue stays in its project (personal tasks never sync).
+    canMove() {
+      // A task linked to a GitHub issue stays in its project (personal tasks never sync; project moves wait for a
+      // later stage).
       if (!this.task || this.isPersonal || this.task.github) return false
       return this.isAdmin || (Boolean(this.me?.id) && this.task.createdByUserId === this.me.id)
     },
@@ -524,13 +618,20 @@ export default {
           run: () => this.openMoveToProject(),
         })
       }
-      if (this.canMoveToPersonal && !busy) {
+      if (this.canMove && !busy) {
+        actions.push({
+          id: 'task.move-to-project',
+          title: 'Move to project',
+          icon: 'lucide:folder-input',
+          opensDialog: true,
+          run: () => this.openMove(),
+        })
         actions.push({
           id: 'task.move-to-personal',
           title: 'Move to personal',
           icon: 'lucide:user-check',
           opensDialog: true,
-          run: () => this.openMoveToPersonal(),
+          run: () => this.openMove(PERSONAL_SPACE),
         })
       }
       if (!this.busy) {
@@ -932,29 +1033,47 @@ export default {
 
     closeMoveDialogs() {
       this.showMoveToProject = false
-      this.showMoveToPersonal = false
+      this.showMove = false
       this.moving = false
       this.moveTarget = null
+      this.movePreview = null
+      this.movePreviewLoading = false
+      this.movePreviewRequest++
+      this.moveOpening++
     },
 
     async openMoveToProject() {
       if (!this.task) return
       this.moveTarget = { id: this.task.id, key: this.task.key }
       this.showMoveToProject = true
+      await this.loadMoveProjects()
+    },
+
+    /** Every project with Tasks on the caller can open, across workspaces (the list My tasks uses). */
+    async loadMoveProjects() {
+      // Only the newest load writes: one from an earlier opening of the dialog must not clear a newer one's state.
+      const request = ++this.moveProjectsRequest
+      const current = () => request === this.moveProjectsRequest
       this.moveProjectsLoading = true
-      const epoch = this.taskEpoch
+      this.moveProjectsError = ''
       try {
         // My tasks lists every project with Tasks on that the caller can open, across workspaces.
         const response = await $fetch('/api/tasks/mine', { query: { limit: 1 } })
-        if (epoch !== this.taskEpoch) return
+        if (!current()) return false
         this.moveProjects = response.data.projects || []
         if (!this.moveProjects.some((option) => option.id === this.moveProjectId)) {
           this.moveProjectId = this.moveProjects[0]?.id || ''
         }
+        return true
       } catch (err) {
-        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not load your projects'))
+        if (current()) {
+          this.moveProjectsError = apiErrorMessage(err, 'Could not load your projects')
+          // The personal task's dialog has no error slot of its own.
+          if (this.showMoveToProject) toast.error(this.moveProjectsError)
+        }
+        return false
       } finally {
-        if (epoch === this.taskEpoch) this.moveProjectsLoading = false
+        if (current()) this.moveProjectsLoading = false
       }
     },
 
@@ -963,10 +1082,71 @@ export default {
       return workspaces.size > 1 ? `${option.name} · ${option.organizationName}` : option.name
     },
 
-    openMoveToPersonal() {
+    /** A project task's Move dialog, with `destination` (a project id or `personal`) chosen, else the first project. */
+    async openMove(destination = '') {
       if (!this.task) return
-      this.moveTarget = { id: this.task.id, key: this.task.key }
-      this.showMoveToPersonal = true
+      this.moveTarget = { id: this.task.id, key: this.task.key, projectId: this.task.projectId }
+      this.movePreview = null
+      this.movePreviewError = ''
+      this.moveDestination = destination
+      this.showMove = true
+      const opening = ++this.moveOpening
+      const loaded = await this.loadMoveProjects()
+      if (opening !== this.moveOpening) return
+      this.pickDefaultMoveDestination(loaded)
+    },
+
+    /**
+     * After the project list loads: keep a destination already chosen, else the first project of the workspace. Nothing
+     * is chosen for the person when the list failed or has no project; Personal stays one explicit pick away.
+     */
+    pickDefaultMoveDestination(loaded) {
+      const chosen = this.moveDestination
+      if (chosen === PERSONAL_SPACE) return
+      if (chosen && this.workspaceMoveProjects.some((option) => option.id === chosen)) {
+        if (!this.movePreview && !this.movePreviewLoading) this.loadMovePreview()
+        return
+      }
+      this.chooseMoveDestination(loaded ? this.workspaceMoveProjects[0]?.id || '' : '')
+    },
+
+    async retryMoveProjects() {
+      const opening = this.moveOpening
+      const loaded = await this.loadMoveProjects()
+      if (opening === this.moveOpening && this.showMove) this.pickDefaultMoveDestination(loaded)
+    },
+
+    chooseMoveDestination(destination) {
+      this.moveDestination = destination
+      this.movePreview = null
+      this.movePreviewError = ''
+      this.movePreviewRequest++
+      if (destination && destination !== PERSONAL_SPACE) this.loadMovePreview()
+    },
+
+    /** What moving to the chosen project would drop, from the server's own planning (nothing is written). */
+    async loadMovePreview() {
+      const target = this.moveTarget
+      const to = this.moveDestination
+      if (!target || !to || to === PERSONAL_SPACE) return
+      const request = ++this.movePreviewRequest
+      this.movePreviewLoading = true
+      this.movePreviewError = ''
+      try {
+        const response = await $fetch(
+          `/api/tasks/projects/${encodeURIComponent(target.projectId)}/${target.id}/transfer`,
+          {
+            query: { to },
+          }
+        )
+        if (request === this.movePreviewRequest) this.movePreview = response.data
+      } catch (err) {
+        if (request === this.movePreviewRequest) {
+          this.movePreviewError = apiErrorMessage(err, 'Could not check what the move would change')
+        }
+      } finally {
+        if (request === this.movePreviewRequest) this.movePreviewLoading = false
+      }
     },
 
     /** Moves the task (`to`: a project id or `personal`) and opens it under its new key. */
@@ -977,7 +1157,11 @@ export default {
       const epoch = this.taskEpoch
       this.moving = true
       try {
-        const response = await $fetch(this.tasksApi(`/${target.id}/transfer`), { method: 'POST', body: { to } })
+        // A move between projects carries the preview's fingerprint: if it would now drop something else, the server
+        // refuses it (409) and the dialog shows the new preview to confirm instead.
+        const body =
+          to !== PERSONAL_SPACE && this.movePreview ? { to, expectedPlan: this.movePreview.planToken } : { to }
+        const response = await $fetch(this.tasksApi(`/${target.id}/transfer`), { method: 'POST', body })
         if (epoch !== this.taskEpoch) return
         const moved = response.data
         toast.success(`Moved to ${moved.key}`)
@@ -987,7 +1171,18 @@ export default {
         const query = moved.projectId ? { project: moved.projectId, from: this.backTo } : { from: '/tasks/personal' }
         await navigateTo({ path: `/tasks/${moved.key}`, query }, { replace: true })
       } catch (err) {
-        if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not move the task'))
+        if (epoch !== this.taskEpoch) return
+        if (apiErrorCode(err) === 'MOVE_PLAN_CHANGED' && this.showMove && this.moveDestination === to) {
+          const plan = (err?.data?.data?.error ?? err?.data?.error)?.details?.plan
+          this.movePreviewRequest++
+          this.movePreviewLoading = false
+          this.movePreviewError = ''
+          this.movePreview = plan || null
+          if (!plan) this.loadMovePreview()
+          toast.error('What the move would drop has changed. Check the list again, then move.')
+        } else {
+          toast.error(apiErrorMessage(err, 'Could not move the task'))
+        }
       } finally {
         if (epoch === this.taskEpoch) this.moving = false
       }

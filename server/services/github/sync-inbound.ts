@@ -1222,12 +1222,14 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
   if (!mapped.size) return
 
+  // The task space lock before the settings insert (first use of the project), as a move into the project takes them:
+  // the other order could deadlock with a move creating the same settings row.
+  const space = projectSpace(projectId)
+  await lockTaskSpaces(tx, [space])
   const settings = await ensureTaskSettings(
     { id: projectId, organizationId: connection.organizationId, name: connection.name },
     tx
   )
-  const space = projectSpace(projectId)
-  await lockTaskSpaces(tx, [space])
   const { userId: creatorId, notifyAs } = await actorFor(tx, projectId, sender)
   const assigneeIds = [...new Set([...mapped.values()].map((user) => user.id))]
   const type = remote.type ?? 'task'

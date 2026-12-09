@@ -160,13 +160,42 @@ export function describeTaskActivity(entry: TaskActivityEntry, name: (userId: st
       return [added && `assigned ${added}`, removed && `unassigned ${removed}`].filter(Boolean).join(' and ')
     }
     case 'feedback_linked':
-      return `linked feedback "${String(title ?? '')}"`
+      return entry.data.otherProject
+        ? 'linked a feedback post of another project'
+        : `linked feedback "${String(title ?? '')}"`
     case 'feedback_unlinked':
-      return `unlinked feedback "${String(title ?? '')}"`
+      return entry.data.otherProject
+        ? 'unlinked a feedback post of another project'
+        : `unlinked feedback "${String(title ?? '')}"`
     case 'comment_deleted':
       return 'deleted a comment'
     case 'moved_to_project': {
-      return `moved it to ${String(to)}${droppedText(entry.data.droppedLabels)}`
+      const labels = droppedText(entry.data.droppedLabels).replace(/^, /, '')
+      if (!entry.data.fromProjectId) return `moved it to ${String(to)}${labels ? `, ${labels}` : ''}`
+      // Between two projects: say where from and what did not come along.
+      // The move stored their names: people who lost access are not in the target's member list.
+      // Ids and names are stored in the same order (one list at the move).
+      const storedPeople = (idsKey: string, namesKey: string) => {
+        const ids = Array.isArray(entry.data[idsKey]) ? (entry.data[idsKey] as unknown[]) : []
+        const stored = Array.isArray(entry.data[namesKey]) ? (entry.data[namesKey] as unknown[]) : []
+        return people(ids, (id) => {
+          const named = stored[ids.indexOf(id)]
+          return typeof named === 'string' && named ? named : name(id)
+        })
+      }
+      const unassigned = storedPeople('droppedAssignees', 'droppedAssigneeNames')
+      const unfollowed = storedPeople('droppedFollowers', 'droppedFollowerNames')
+      const feedback = Number(entry.data.droppedFeedback) || 0
+      const losses = [
+        unassigned && `unassigning ${unassigned}`,
+        unfollowed && `removing ${unfollowed} from its followers`,
+        entry.data.epicCleared && 'removing the epic',
+        feedback && `unlinking ${feedback === 1 ? '1 feedback post' : `${feedback} feedback posts`}`,
+        labels,
+      ].filter(Boolean)
+      const lossText = losses.length > 1 ? `${losses.slice(0, -1).join(', ')} and ${losses.at(-1)}` : losses[0]
+      const where = (project: unknown, key: unknown) => (project ? `${String(project)} (${String(key)})` : String(key))
+      return `moved it from ${where(entry.data.fromProject, from)} to ${where(entry.data.toProject, to)}${lossText ? `, ${lossText}` : ''}`
     }
     case 'moved_to_personal': {
       return `moved it to personal tasks as ${String(to)}${droppedText(entry.data.droppedLabels)}`

@@ -80,12 +80,19 @@ export function assertNoNewMentions(previous: string, next: string): void {
 }
 
 /**
- * Stores mention rows for the mentions already in a task's description and live comments, without access checks
- * or notifications. Used when a personal task moves into a project: its texts may still carry mentions from an
- * earlier project, and those are not new, so later edits neither re-notify those people nor fail on them. The people
- * mentioned follow the task again when they can open `projectId`.
+ * Stores mention rows for the mentions already in a task's description and live comments, without notifications.
+ * Default (a personal task moving into a project): rows for everyone mentioned who still exists, without an access
+ * check, because the texts may carry mentions from an earlier project that are not new, so later edits neither
+ * re-notify those people nor fail on them. With `onlyWithAccess` (the next occurrence of a repeating task): rows only
+ * for people who can open `projectId`, so a copy never brings back rows a move to another project removed. Either way,
+ * mentioned people who can open `projectId` follow the task.
  */
-export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: string): Promise<void> {
+export async function restoreTaskMentions(
+  tx: Tx,
+  taskId: string,
+  projectId: string,
+  options: { onlyWithAccess?: boolean } = {}
+): Promise<void> {
   const [row] = await tx.select({ description: task.description }).from(task).where(eq(task.id, taskId))
   const comments = await tx
     .select({ id: taskComment.id, body: taskComment.body })
@@ -114,10 +121,17 @@ export async function restoreTaskMentions(tx: Tx, taskId: string, projectId: str
         .where(inArray(user.id, [...new Set(values.map((value) => value.mentionedUserId))]))
     ).map((row) => row.id)
   )
-  const kept = values.filter((value) => existing.has(value.mentionedUserId))
+  let kept = values.filter((value) => existing.has(value.mentionedUserId))
+  if (!kept.length) return
+  // One access check for everyone mentioned: it decides who follows, and with `onlyWithAccess` who gets a row.
+  const allowed = new Set(
+    await filterProjectAccess(projectId, [...new Set(kept.map((value) => value.mentionedUserId))], tx)
+  )
+  // A copy within the project (the next occurrence) gives rows only to people who can open it: a move to another
+  // project removed the others' rows, and a copy must not bring them back.
+  if (options.onlyWithAccess) kept = kept.filter((value) => allowed.has(value.mentionedUserId))
   if (!kept.length) return
   await tx.insert(taskMention).values(kept).onConflictDoNothing()
   // Mentioned people who can open the project follow the task again (moving it to personal had removed them).
-  const followers = await filterProjectAccess(projectId, [...new Set(kept.map((value) => value.mentionedUserId))], tx)
-  await addTaskFollowers(tx, taskId, followers)
+  await addTaskFollowers(tx, taskId, [...allowed])
 }
