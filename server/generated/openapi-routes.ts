@@ -18358,7 +18358,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "List tasks",
-      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post), `due` (a due bucket, measured from `today`, the viewer's calendar date). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's tasks (deleted ones excluded), ordered by status (backlog, todo, in_progress, review, done) and position. Filters: `status` (one or a comma list), `assignee` (a user id, `me` or `none`), `type`, `priority`, `epic` (an epic id or `none`), `feedback` (tasks linked to that post), `labels` (`none`, or up to 20 comma-separated label ids: tasks with any of them), `due` (a due bucket, measured from `today`, the viewer's calendar date). `board=1` also hides Done tasks completed more than `doneRetentionDays` ago. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal tasks (`ME-n`) only; project membership and the Tasks setting do not apply. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listTasks",
       "security": [
         {
@@ -18438,6 +18438,14 @@ export const openapiPaths = {
         },
         {
           "in": "query",
+          "name": "labels",
+          "schema": {
+            "type": "string",
+            "description": "none for tasks without labels, or comma-separated label ids (up to 20): tasks carrying any of them"
+          }
+        },
+        {
+          "in": "query",
           "name": "board",
           "schema": {
             "type": "string",
@@ -18473,7 +18481,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt"
+          "description": "Array of tasks: id, projectId, number, key (VEER-31), type, status, priority, title, description, position, assignees, labels (id, name, color), epicId, epic (id, key, title), createdByUserId, createdAt, updatedAt, completedAt"
         },
         "400": {
           "description": "Invalid query parameters"
@@ -18573,6 +18581,15 @@ export const openapiPaths = {
                   },
                   "maxItems": 20,
                   "uniqueItems": true
+                },
+                "labelIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Labels of this project (activity labels_changed); refused on personal tasks"
                 },
                 "epicId": {
                   "type": "string",
@@ -18768,7 +18785,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Update a task",
-      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified), the epic (`epicId`) and the start and due dates (`startDate`, `dueDate`; a patch with one of them is checked against the stored other). People newly mentioned in the description as `@[Name](user:<id>)` are notified once. Followers of the task are notified of status and assignee changes. Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, feedback link and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly added assignees are notified), the epic (`epicId`), the labels (`labelIds` replaces the set with labels of the project) and the start and due dates (`startDate`, `dueDate`; a patch with one of them is checked against the stored other). People newly mentioned in the description as `@[Name](user:<id>)` are notified once. Followers of the task are notified of status and assignee changes. Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint. Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, labels, feedback link and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateTask",
       "security": [
         {
@@ -18851,6 +18868,33 @@ export const openapiPaths = {
                   },
                   "maxItems": 20,
                   "uniqueItems": true
+                },
+                "labelIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400"
+                },
+                "addLabelIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay"
+                },
+                "removeLabelIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "description": "Removes these labels from the task's current set (not with labelIds)"
                 },
                 "epicId": {
                   "type": "string",
@@ -21058,6 +21102,244 @@ export const openapiPaths = {
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/labels": {
+    "get": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "List task labels",
+      "description": "The project's task labels by name, each with how many live tasks carry it. Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listTaskLabels",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Array of labels. Label: id, projectId, name, color (#rrggbb), taskCount, createdAt, updatedAt"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "post": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Create a task label",
+      "description": "Creates a label in the project. Names are trimmed, inner spaces collapsed, and unique in the project ignoring case. Without a colour, one of the preset colours is picked from the name. A project has at most 200 labels. Any project member (labels are created from the task's label picker); the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "createTaskLabel",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$",
+                  "description": "Stored in lower case"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "Label created. Label: id, projectId, name, color, taskCount, createdAt, updatedAt"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "409": {
+          "description": "LABEL_NAME_TAKEN (a label with this name exists) or LABEL_LIMIT (200 labels)"
+        }
+      }
+    }
+  },
+  "/api/tasks/projects/{projectId}/labels/{labelId}": {
+    "delete": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Delete a task label",
+      "description": "Deletes a label and takes it off every task. Saved views drop it from their label filter the next time they are saved, and ignore it until then. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "deleteTaskLabel",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "labelId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Deleted. Data: removedFrom (how many live tasks carried the label)"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or label not found"
+        }
+      }
+    },
+    "patch": {
+      "tags": [
+        "Tasks"
+      ],
+      "summary": "Rename or recolour a task label",
+      "description": "Renames and / or recolours a label; tasks keep it. Names stay unique in the project ignoring case. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateTaskLabel",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "labelId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50
+                },
+                "color": {
+                  "type": "string",
+                  "pattern": "^#[0-9a-fA-F]{6}$"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The label. Label: id, projectId, name, color, taskCount, createdAt, updatedAt"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin, no access to this project, or Tasks is off"
+        },
+        "404": {
+          "description": "Project or label not found"
+        },
+        "409": {
+          "description": "LABEL_NAME_TAKEN: another label has this name"
         }
       }
     }

@@ -74,6 +74,30 @@
             </select>
           </label>
 
+          <div v-if="labels && !isPersonal" class="space-y-1">
+            <p class="text-xs text-muted-foreground">Labels</p>
+            <div class="flex flex-wrap items-center gap-1.5" data-testid="task-create-labels">
+              <TaskLabelChip
+                v-for="label in chosenLabels"
+                :key="label.id"
+                :label="label"
+                removable
+                :disabled="saving"
+                @remove="labelIds = labelIds.filter((id) => id !== label.id)"
+              />
+              <TaskLabelPicker
+                :labels="labels"
+                :selected="labelIds"
+                :api="`/api/tasks/projects/${projectId}`"
+                testid="task-create-label-picker"
+                :disabled="saving"
+                @change="labelIds = $event"
+                @created="$emit('label-created', $event)"
+                @creating="labelCreating = $event"
+              />
+            </div>
+          </div>
+
           <div v-if="members.length && !isPersonal" class="space-y-1">
             <p class="text-xs text-muted-foreground">Assignees</p>
             <div class="flex flex-wrap gap-1.5">
@@ -118,7 +142,7 @@
 
           <DialogFooter>
             <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
-            <Button type="submit" :disabled="!title.trim() || saving" data-testid="task-create-submit">
+            <Button type="submit" :disabled="!title.trim() || saving || labelCreating" data-testid="task-create-submit">
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
@@ -131,7 +155,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { apiErrorMessage } from '~/lib/api-error'
+import { apiErrorCode, apiErrorMessage } from '~/lib/api-error'
 import {
   TASK_PRIORITIES,
   TASK_PRIORITY_LABELS,
@@ -147,9 +171,9 @@ const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
- * Quick-create: title, type, priority, status, due date, repeat, epic and assignees, then POST to the project's tasks, or to the
- * caller's personal tasks when "Personal" is picked (or `projectId` is `personal`). "Also create GitHub issue" (07B)
- * asks for an issue in one of the project's connected repositories right after.
+ * Quick-create: title, type, priority, status, due date, repeat, epic, labels and assignees, then POST to the
+ * project's tasks, or to the caller's personal tasks when "Personal" is picked (or `projectId` is `personal`). "Also
+ * create GitHub issue" (07B) asks for an issue in one of the project's connected repositories right after.
  */
 export default {
   name: 'TaskQuickCreateDialog',
@@ -159,6 +183,10 @@ export default {
     members: { type: Array, default: () => [] },
     defaultStatus: { type: String, default: 'backlog' },
     epics: { type: Array, default: () => [] },
+    /** The project's labels; null hides the Labels field (pages that do not load them). */
+    labels: { type: Array, default: null },
+    /** Labels a new task starts with (e.g. the board's label filter). */
+    defaultLabelIds: { type: Array, default: () => [] },
     defaultEpicId: { type: String, default: '' },
     projectName: { type: String, default: '' },
     /** Offer "Personal" next to the project (`projectId` may also be `personal` itself). */
@@ -171,7 +199,7 @@ export default {
     /** Links the new task to this Inbox conversation. */
     inboxConversationId: { type: String, default: '' },
   },
-  emits: ['update:open', 'created'],
+  emits: ['update:open', 'created', 'label-created'],
   data() {
     return {
       title: '',
@@ -179,6 +207,9 @@ export default {
       priority: 'none',
       status: this.defaultStatus,
       assigneeIds: [],
+      labelIds: [],
+      // A label is being created from the picker: the task waits for it.
+      labelCreating: false,
       epicId: '',
       dueDate: '',
       repeat: '',
@@ -198,8 +229,17 @@ export default {
     isPersonal() {
       return this.destination === 'personal'
     },
+    chosenLabels() {
+      return (this.labels || []).filter((label) => this.labelIds.includes(label.id))
+    },
   },
   watch: {
+    // A label deleted meanwhile (the list refreshes on tasks.changed) leaves the selection instead of failing the create.
+    labels(list) {
+      if (!list) return
+      const known = new Set(list.map((label) => label.id))
+      if (this.labelIds.some((id) => !known.has(id))) this.labelIds = this.labelIds.filter((id) => known.has(id))
+    },
     destination(value) {
       const offered = this.personalTitle.slice(0, 300)
       if (!offered) return
@@ -214,6 +254,8 @@ export default {
       this.priority = 'none'
       this.status = this.defaultStatus
       this.assigneeIds = []
+      this.labelIds = [...this.defaultLabelIds]
+      this.labelCreating = false
       this.dueDate = ''
       this.repeat = ''
       this.epicId = this.epics.some((epic) => epic.id === this.defaultEpicId) ? this.defaultEpicId : ''
@@ -258,14 +300,14 @@ export default {
         : [...this.assigneeIds, userId]
     },
     async submit() {
-      if (!this.title.trim() || this.saving) return
+      if (!this.title.trim() || this.saving || this.labelCreating) return
       this.saving = true
       this.error = null
       // What was chosen when Create was pressed: the dialog's fields may change while the requests run.
       const destination = this.destination
       const issueConnectionId = this.createIssue && destination !== 'personal' ? this.githubConnectionId : ''
       try {
-        // Personal tasks have no assignees or epic.
+        // Personal tasks have no assignees, labels or epic.
         const response = await $fetch(`/api/tasks/projects/${destination}`, {
           method: 'POST',
           body: {
@@ -277,6 +319,7 @@ export default {
             ...(this.repeat ? { recurrence: { freq: this.repeat, interval: 1 } } : {}),
             ...(this.inboxConversationId ? { inboxConversationId: this.inboxConversationId } : {}),
             ...(this.isPersonal ? {} : { assigneeIds: this.assigneeIds }),
+            ...(this.isPersonal || !this.labelIds.length ? {} : { labelIds: this.labelIds }),
             ...(this.epicId && !this.isPersonal ? { epicId: this.epicId } : {}),
           },
         })
@@ -288,8 +331,20 @@ export default {
         this.$emit('update:open', false)
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not create the task')
+        if (apiErrorCode(err) === 'UNKNOWN_LABEL') await this.pruneDeletedLabels()
       } finally {
         this.saving = false
+      }
+    },
+    /** A label was deleted meanwhile: drop it from the selection (the rest of the draft stays) so a retry works. */
+    async pruneDeletedLabels() {
+      try {
+        const response = await $fetch(`/api/tasks/projects/${this.projectId}/labels`)
+        const known = new Set((response.data || []).map((label) => label.id))
+        this.labelIds = this.labelIds.filter((id) => known.has(id))
+        this.error = 'A label was deleted meanwhile and has been removed. Create the task again.'
+      } catch {
+        // Keep the error shown; the user can remove the label by hand.
       }
     },
   },

@@ -152,6 +152,23 @@
           <option value="">Any due date</option>
           <option v-for="option in dueOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
         </select>
+        <TaskLabelFilter
+          v-if="!isPersonal"
+          :model-value="filters.labels"
+          :labels="labels"
+          @update:model-value="setFilter('labels', $event)"
+        />
+        <select
+          v-if="!isPersonal && filters.layout === 'list'"
+          :value="filters.group"
+          :class="selectClass"
+          aria-label="Group"
+          data-testid="tasks-group"
+          @change="setFilter('group', $event.target.value)"
+        >
+          <option value="none">No grouping</option>
+          <option value="label">Group by label</option>
+        </select>
         <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="tasks-filter-clear" @click="clearFilters">
           Clear filters
         </Button>
@@ -231,6 +248,14 @@
         @update:lanes="setFilter('lanes', $event)"
       />
 
+      <!-- List grouped by label -->
+      <div v-else-if="groupByLabel" data-testid="tasks-list-grouped">
+        <p v-if="!sortedTasks.length" class="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
+          {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
+        </p>
+        <TaskGroupedList v-else :groups="labelGroups" show-labels />
+      </div>
+
       <!-- List -->
       <Card v-else data-testid="tasks-list">
         <CardContent class="overflow-x-auto p-0">
@@ -253,6 +278,7 @@
                   </button>
                 </th>
                 <template v-if="!isPersonal">
+                  <th class="px-4 py-2 font-medium">Labels</th>
                   <th class="px-4 py-2 font-medium">Epic</th>
                   <th class="px-4 py-2 font-medium">Assignees</th>
                 </template>
@@ -260,7 +286,7 @@
             </thead>
             <tbody>
               <tr v-if="!sortedTasks.length">
-                <td :colspan="isPersonal ? 7 : 9" class="px-4 py-10 text-center text-muted-foreground">
+                <td :colspan="isPersonal ? 7 : 10" class="px-4 py-10 text-center text-muted-foreground">
                   {{ hasFilters ? 'No tasks match these filters.' : 'No tasks yet. Press N to create one.' }}
                 </td>
               </tr>
@@ -287,6 +313,11 @@
                 <td class="px-4 py-2"><TaskDueDate :date="task.dueDate" :status="task.status" /></td>
                 <td class="whitespace-nowrap px-4 py-2 text-muted-foreground">{{ formatDate(task.updatedAt) }}</td>
                 <template v-if="!isPersonal">
+                  <td class="px-4 py-2">
+                    <div class="flex flex-wrap gap-1">
+                      <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
+                    </div>
+                  </td>
                   <td class="px-4 py-2 text-muted-foreground">{{ task.epic?.title || '' }}</td>
                   <td class="px-4 py-2"><TaskAssignees :assignees="task.assignees" /></td>
                 </template>
@@ -305,9 +336,12 @@
       allow-personal
       :members="isPersonal ? [] : members"
       :epics="epics"
+      :labels="labels"
+      :default-label-ids="defaultLabelIds"
       :default-epic-id="filters.epic && filters.epic !== 'none' ? filters.epic : ''"
       :default-status="createStatus"
       @created="onCreated"
+      @label-created="onLabelCreated"
     />
   </PageContainer>
 </template>
@@ -328,8 +362,10 @@ import {
   TASK_TYPES,
   TASK_TYPE_LABELS,
 } from '~/lib/tasks'
+import { splitViewSet } from '~/lib/task-views'
 import {
   groupBoardColumns,
+  groupTasksByLabel,
   isQuickCreateKey,
   moveAnchors,
   parseTaskFilters,
@@ -404,8 +440,24 @@ export default {
       // Personal tasks have no assignee or epic filter (a URL may still carry one).
       if (this.personalPage) return Boolean(this.filters.type || this.filters.priority || this.filters.due)
       return Boolean(
-        this.filters.assignee || this.filters.type || this.filters.priority || this.filters.epic || this.filters.due
+        this.filters.assignee ||
+        this.filters.type ||
+        this.filters.priority ||
+        this.filters.epic ||
+        this.filters.due ||
+        this.filters.labels
       )
+    },
+    groupByLabel() {
+      return !this.isPersonal && this.filters.layout === 'list' && this.filters.group === 'label'
+    },
+    labelGroups() {
+      return groupTasksByLabel(this.sortedTasks)
+    },
+    /** A new task made while filtering by labels starts with those labels (that still exist). */
+    defaultLabelIds() {
+      if (this.filters.labels === 'none') return []
+      return splitViewSet(this.filters.labels).filter((id) => this.labels.some((label) => label.id === id))
     },
     epicChoice() {
       return this.epics.find((epic) => epic.id === this.filters.epic) || null
@@ -440,6 +492,7 @@ export default {
       const query = { ...this.$route.query }
       delete query.view
       if (typeof query.epic === 'string' && query.epic !== 'none') delete query.epic
+      if (typeof query.labels === 'string' && query.labels !== 'none') delete query.labels
       if (JSON.stringify(query) !== JSON.stringify(this.$route.query)) this.$router.replace({ query })
     },
     // All projects or a switched-off tool hides the board, even when the project stays the same.
@@ -481,7 +534,7 @@ export default {
 
     /** List query; personal tasks have no assignees or epics, so those filters never apply there. */
     listParams() {
-      return taskListParams(this.isPersonal ? { ...this.filters, assignee: '', epic: '' } : this.filters)
+      return taskListParams(this.isPersonal ? { ...this.filters, assignee: '', epic: '', labels: '' } : this.filters)
     },
 
     /**
@@ -552,7 +605,7 @@ export default {
         await views
         this.filters = this.viewStateFromRoute()
       }
-      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics()])
+      await Promise.all([this.fetchTasks({ initial: true }), this.loadMembers(), this.loadEpics(), this.loadLabels()])
       // Filters changed while members were still loading (controls work before the page is ready).
       if (this.loadedParams !== JSON.stringify(this.listParams())) await this.fetchTasks()
     },
@@ -613,8 +666,9 @@ export default {
         if (this.isLoading) this.refreshPending = true
         return
       }
-      // Epics may have been added or renamed too; their list never moves cards.
+      // Epics and labels may have been added or renamed too; their lists never move cards.
       this.loadEpics()
+      this.loadLabels()
       if (this.dragging || this.movesInFlight > 0) {
         this.refreshPending = true
         return
@@ -639,8 +693,8 @@ export default {
 
     clearFilters() {
       // Only the filters: layout, scale and lanes are how the tasks are shown.
-      const { layout, scale, lanes } = this.filters
-      this.writeViewState({ ...parseTaskFilters({}), layout, scale, lanes })
+      const { layout, group, scale, lanes } = this.filters
+      this.writeViewState({ ...parseTaskFilters({}), layout, group, scale, lanes })
     },
 
     toggleSort(key) {

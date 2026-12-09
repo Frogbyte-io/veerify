@@ -164,6 +164,55 @@ export const taskAssignee = pgTable(
   })
 )
 
+/**
+ * A project's task labels (Stage 08A): a name, unique in the project ignoring case, and a `#rrggbb` colour. Members
+ * create them from the picker; project admins rename, recolour and delete them (`server/services/tasks/labels.ts`).
+ * Personal tasks carry no labels.
+ */
+export const taskLabel = pgTable(
+  'task_label',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => project.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+    updatedAt: timestamp('updated_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    projectNameIdx: uniqueIndex('task_label_project_name_idx').on(table.projectId, sql`lower(${table.name})`),
+    colorCheck: check('task_label_color_check', sql`${table.color} ~ '^#[0-9a-f]{6}$'`),
+    nameCheck: check('task_label_name_check', sql`char_length(${table.name}) between 1 and 50`),
+  })
+)
+
+/** A label on a task. The task and the label are always of the same project (checked under the task space lock). */
+export const taskLabelAssignment = pgTable(
+  'task_label_assignment',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    labelId: text('label_id')
+      .notNull()
+      .references(() => taskLabel.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.taskId, table.labelId] }),
+    labelIdx: index('task_label_assignment_label_idx').on(table.labelId),
+  })
+)
+
 /** Epics group tasks. Their numbers come from `task_counter` too, shown as `VEER-E12` (`formatEpicKey`). */
 export const epic = pgTable(
   'epic',
@@ -442,5 +491,6 @@ export type EpicRow = typeof epic.$inferSelect
 export type TaskCommentRow = typeof taskComment.$inferSelect
 export type TaskActivityRow = typeof taskActivity.$inferSelect
 export type TaskLinkRow = typeof taskLink.$inferSelect
+export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect

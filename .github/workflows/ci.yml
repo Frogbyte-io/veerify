@@ -81,6 +81,8 @@ jobs:
       - run: yarn build
         env:
           E2E_AUTH_RATE_LIMIT_BYPASS_BUILD: '1'
+          # The default heap is no longer enough for the client and server bundles.
+          NODE_OPTIONS: --max-old-space-size=8192
 
       # The E2E job (push only) serves this build instead of building again.
       # Tarred so permissions and symlinks survive, and because .output is a hidden path.

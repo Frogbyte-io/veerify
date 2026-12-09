@@ -96,7 +96,7 @@ test('an admin sees the workspace’s GitHub installations and disconnects one',
   await login(page)
 
   // Tasks settings only shows the status and links to Workspace settings → GitHub.
-  await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+  await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
   // Other GitHub specs may have their own installation in the seeded workspace at the same time (two workers): only
   // this spec's account is checked, wherever it is in the list.
   await expect(page.getByTestId('task-github-status-text')).toContainText('GitHub connected:', { timeout: 90_000 })
@@ -231,7 +231,7 @@ test('a workspace member sees the GitHub status in Tasks settings but cannot man
     const list = await page.request.get(`/api/workspace/github?organizationId=${encodeURIComponent(organizationId)}`)
     expect(list.status()).toBe(403)
 
-    await page.goto('/tasks/settings', { waitUntil: 'domcontentloaded' })
+    await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('task-github-status-text')).toContainText(`${ACCOUNT}-two`, { timeout: 90_000 })
 
     await page.goto('/workspace', { waitUntil: 'domcontentloaded' })

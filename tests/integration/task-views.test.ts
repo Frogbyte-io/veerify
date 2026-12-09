@@ -192,7 +192,7 @@ describe('saved task views (real Postgres)', () => {
     expect(view.config).toEqual({
       layout: 'list',
       grouping: 'none',
-      filters: { assignee: '', type: '', priority: '', epic: 'none', due: '' },
+      filters: { assignee: '', type: '', priority: '', epic: 'none', due: '', labels: '' },
       properties: [],
       timeline: { scale: 'week', lanes: 'epic' },
     })
@@ -200,7 +200,7 @@ describe('saved task views (real Postgres)', () => {
     expect(stored!.config).toEqual(view.config)
     const updated = await updateTaskView(f.memberId, view.id, { config: { layout: 'grid', filters: { type: 'bug' } } })
     expect(updated.config.layout).toBe('board')
-    expect(updated.config.filters).toEqual({ assignee: '', type: 'bug', priority: '', epic: '', due: '' })
+    expect(updated.config.filters).toEqual({ assignee: '', type: 'bug', priority: '', epic: '', due: '', labels: '' })
   })
 
   it('appends new views and caps one owner per tab set', async () => {

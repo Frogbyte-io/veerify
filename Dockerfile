@@ -17,7 +17,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # Compile only. Database migration remains an explicit runtime operation in
 # docker-entrypoint.sh; no image-build or install hook mutates a database.
-RUN yarn build
+# The default heap is no longer enough for the client and server bundles.
+RUN NODE_OPTIONS=--max-old-space-size=6144 yarn build
 
 # ---- runtime -----------------------------------------------------------------
 FROM node:22-alpine AS runtime

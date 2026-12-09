@@ -6,13 +6,13 @@
  *     summary: Update a task
  *     description: >
  *       Changes any of title, description, type, status, priority or assignees (`assigneeIds` replaces the set; newly
- *       added assignees are notified), the epic (`epicId`) and the start and due dates (`startDate`, `dueDate`; a
+ *       added assignees are notified), the epic (`epicId`), the labels (`labelIds` replaces the set with labels of the project) and the start and due dates (`startDate`, `dueDate`; a
  *       patch with one of them is checked against the stored other). People newly mentioned in the description as
  *       `@[Name](user:<id>)` are notified once. Followers of the task are notified of status and assignee changes.
  *       Moving into Done sets `completedAt`, moving out clears it. To reorder on the board use the move endpoint.
  *       Project tasks: any project member, with the Tasks tool on. With `projectId` = `personal`: the caller's own
- *       personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, feedback link
- *       and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a
+ *       personal task (`ME-n`) only, without project membership or the Tasks setting; assignees, epic, labels,
+ *       feedback link and new mentions are refused with 400 and nobody is notified. Requires authentication: a session cookie or a
  *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateTask
  *     security:
@@ -41,6 +41,9 @@
  *               status: { type: string, enum: [backlog, todo, in_progress, review, done] }
  *               priority: { type: string, enum: [none, low, medium, high, urgent] }
  *               assigneeIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true }
+ *               labelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Replaces the task's labels with these labels of its project (activity labels_changed); personal tasks: 400" }
+ *               addLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Adds these labels to the task's current set (not with labelIds), so concurrent edits of other labels stay" }
+ *               removeLabelIds: { type: array, items: { type: string }, maxItems: 20, uniqueItems: true, description: "Removes these labels from the task's current set (not with labelIds)" }
  *               epicId: { type: string, nullable: true, description: "An epic of this project, or null" }
  *               startDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or before dueDate; null clears it" }
  *               dueDate: { type: string, format: date, nullable: true, description: "Calendar date YYYY-MM-DD, on or after startDate; null clears it" }

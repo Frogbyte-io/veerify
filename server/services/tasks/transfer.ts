@@ -17,6 +17,7 @@ import { requireConversationAccess } from '~/server/utils/support-access'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
 import { addTaskFollowers, keepOnlyFollower } from './followers'
+import { relabelForMove } from './labels'
 import { restoreTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import { lockTaskSpaces, personalSpace, projectSpace, spaceColumns } from './space'
@@ -93,6 +94,8 @@ export async function transferToProject(
     await tx.insert(taskKeyRedirect).values({ id: randomUUID(), taskId, ownerUserId, number: existing.number })
     if (!keepLink) await recordTaskActivity(tx, taskId, ownerUserId, [{ kind: 'inbox_unlinked', data: {} }])
     await restoreTaskMentions(tx, taskId, target.id)
+    // Personal tasks carry no labels today; any would follow by name like a move between projects.
+    const labels = await relabelForMove(tx, taskId, target.id)
     // The owner keeps following it in the project (tasks made before following existed have no row yet).
     await addTaskFollowers(tx, taskId, [ownerUserId])
     await recordTaskActivity(tx, taskId, ownerUserId, [
@@ -102,6 +105,7 @@ export async function transferToProject(
           from: formatTaskKey(PERSONAL_TASK_KEY, existing.number),
           to: formatTaskKey(settings.key, number),
           projectId: target.id,
+          ...(labels.dropped.length ? { droppedLabels: labels.dropped } : {}),
         },
       },
     ])
@@ -112,8 +116,8 @@ export async function transferToProject(
 
 /**
  * Moves a project task into the actor's personal space. Only its creator or a project admin may, and not while
- * it is linked to GitHub. Assignees, epic, feedback links and mentions are cleared; comments, including other
- * people's, stay. The old project key then redirects for the new owner only.
+ * it is linked to GitHub. Assignees, epic, feedback links, labels and mentions are cleared; comments, including
+ * other people's, stay. The old project key then redirects for the new owner only.
  */
 export async function transferToPersonal(
   projectId: string,
@@ -136,6 +140,8 @@ export async function transferToPersonal(
     await tx.delete(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, taskId))
     await tx.delete(taskMention).where(eq(taskMention.taskId, taskId))
     await keepOnlyFollower(tx, taskId, actor.id)
+    // Personal tasks have no labels.
+    const labels = await relabelForMove(tx, taskId, null)
     // Other people's reminders could never be sent any more.
     await tx
       .delete(taskReminder)
@@ -149,7 +155,11 @@ export async function transferToPersonal(
     await recordTaskActivity(tx, taskId, actor.id, [
       {
         kind: 'moved_to_personal',
-        data: { from: formatTaskKey(fromKey, existing.number), to: formatTaskKey(PERSONAL_TASK_KEY, number) },
+        data: {
+          from: formatTaskKey(fromKey, existing.number),
+          to: formatTaskKey(PERSONAL_TASK_KEY, number),
+          ...(labels.dropped.length ? { droppedLabels: labels.dropped } : {}),
+        },
       },
     ])
     return updated!

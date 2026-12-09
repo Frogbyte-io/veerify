@@ -27,6 +27,7 @@ import {
   task,
   taskAssignee,
   taskFeedbackLink,
+  taskLabelAssignment,
   taskProjectSettings,
   type TaskRow,
 } from '~/server/database/schema/tasks'
@@ -35,6 +36,7 @@ import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { diffTaskActivity, type TaskSnapshot } from '~/lib/task-activity'
 import { dueRange, type DueFilter } from '~/lib/task-due'
+import type { TaskLabelRef } from '~/lib/task-labels'
 import { anchorRecurrence, parseRecurrence, type TaskRecurrence } from '~/lib/task-recurrence'
 import { todayInZone } from '~/lib/task-timeline'
 import {
@@ -64,6 +66,7 @@ import { isProjectEpic } from './epics'
 import { addTaskFollowers } from './followers'
 import { createNextOccurrence } from './recurrence'
 import { linkTaskFeedback } from './feedback-links'
+import { labelsByTask, liveFilterLabelIds, setTaskLabels } from './labels'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { ensureTaskSettings } from './settings'
 import {
@@ -101,6 +104,8 @@ export type TaskDto = {
   /** The Inbox conversation the task was created from. */
   inboxConversationId: string | null
   assignees: { id: string; name: string; image: string | null }[]
+  /** The task's labels, sorted by name; always empty for a personal task. */
+  labels: TaskLabelRef[]
   epicId: string | null
   epic: { id: string; key: string; title: string } | null
   createdByUserId: string | null
@@ -144,6 +149,22 @@ function dueConditions(filter: DueFilter | undefined, today: string | undefined)
   return conditions
 }
 
+/**
+ * A `labels` filter: `['none']` for tasks without labels, else tasks carrying any of the ids. The caller drops ids that
+ * are not labels of the project (`liveFilterLabelIds`), so a filter of only deleted labels filters nothing.
+ */
+function labelsCondition(labels: string[]): SQL {
+  if (labels.length === 1 && labels[0] === 'none') {
+    return notExists(db.select().from(taskLabelAssignment).where(eq(taskLabelAssignment.taskId, task.id)))
+  }
+  return exists(
+    db
+      .select()
+      .from(taskLabelAssignment)
+      .where(and(eq(taskLabelAssignment.taskId, task.id), inArray(taskLabelAssignment.labelId, labels)))
+  )
+}
+
 async function getSettings(projectId: string, executor: Pick<typeof db, 'select'> = db) {
   const [row] = await executor.select().from(taskProjectSettings).where(eq(taskProjectSettings.projectId, projectId))
   return row ?? null
@@ -158,10 +179,20 @@ export async function spaceInfo(
   return getSettings(space.projectId, executor)
 }
 
-/** Personal tasks have no assignees, epics or feedback links. */
-function assertPersonalFields(input: { assigneeIds?: string[]; epicId?: string | null; feedbackId?: string }) {
+/** Personal tasks have no assignees, epics, feedback links or labels. */
+function assertPersonalFields(input: {
+  assigneeIds?: string[]
+  labelIds?: string[]
+  addLabelIds?: string[]
+  removeLabelIds?: string[]
+  epicId?: string | null
+  feedbackId?: string
+}) {
   if (input.assigneeIds?.length || input.epicId || input.feedbackId) {
     badRequest('Personal tasks have no assignees, epics or feedback links')
+  }
+  if (input.labelIds?.length || input.addLabelIds?.length || input.removeLabelIds?.length) {
+    badRequest('Personal tasks have no labels')
   }
 }
 
@@ -235,6 +266,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
         .where(inArray(taskAssignee.taskId, ids))
         .orderBy(asc(taskAssignee.createdAt), asc(user.name))
     : []
+  const labels = await labelsByTask(rows)
   const github = await githubStateOfTasks(rows)
   const epicIds = [...new Set(rows.map((row) => row.epicId).filter((id): id is string => Boolean(id)))]
   const epics = epicIds.length
@@ -263,6 +295,7 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
     assignees: assignees
       .filter((assignee) => assignee.taskId === row.id)
       .map(({ id, name, image }) => ({ id, name, image })),
+    labels: labels.get(row.id) ?? [],
     epicId: row.epicId,
     epic: (() => {
       const found = epics.find((item) => item.id === row.epicId)
@@ -356,6 +389,9 @@ export async function createTaskDetailed(
     // The creator and the assignees follow the task.
     await addTaskFollowers(tx, inserted!.id, [actorUserId, ...(input.assigneeIds ?? [])])
     await recordTaskActivity(tx, inserted!.id, actorUserId, [{ kind: 'created', data: {} }])
+    if (input.labelIds?.length) {
+      await setTaskLabels(tx, { kind: 'project', projectId: project.id }, inserted!.id, input.labelIds, actorUserId)
+    }
     if (input.feedbackId) await linkTaskFeedback(project.id, inserted!.id, input.feedbackId, actorUserId, tx)
     if (inserted!.description) {
       mentionedUserIds = await syncTaskMentions(tx, {
@@ -438,6 +474,8 @@ export async function listTasks(spaceRef: SpaceRef, actorUserId: string, query: 
       )
     )
   }
+  const labelFilter = space.kind === 'project' ? await liveFilterLabelIds(space.projectId, query.labels ?? []) : []
+  if (labelFilter.length) conditions.push(labelsCondition(labelFilter))
   if (query.assignee === 'none') {
     conditions.push(notExists(db.select().from(taskAssignee).where(eq(taskAssignee.taskId, task.id))))
   } else if (query.assignee) {
@@ -492,17 +530,17 @@ export async function updateTask(
   addedAssigneeIds: string[]
   mentionedUserIds: string[]
   /** What this write changed, as seen under the lock (for follower notifications). */
-  changed: { status: boolean; assignees: boolean }
+  changed: { status: boolean; assignees: boolean; labels: boolean }
 }> {
   const space = toSpace(spaceRef)
   const projectId = space.kind === 'project' ? space.projectId : null
   if (projectId) await assertAssignable(projectId, patch.assigneeIds)
   else assertPersonalFields(patch)
 
-  const { assigneeIds, feedbackId: _feedbackId, ...fields } = patch
+  const { assigneeIds, labelIds, addLabelIds, removeLabelIds, feedbackId: _feedbackId, ...fields } = patch
   let addedAssigneeIds: string[] = []
   let mentionedUserIds: string[] = []
-  const changed = { status: false, assignees: false }
+  const changed = { status: false, assignees: false, labels: false }
   let queued = false
   let kickDelay = 0
   const row = await db.transaction(async (tx) => {
@@ -551,6 +589,10 @@ export async function updateTask(
       actorUserId,
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
+    if (labelIds) changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId)
+    else if (addLabelIds?.length || removeLabelIds?.length) {
+      changed.labels = await setTaskLabels(tx, space, taskId, { add: addLabelIds, remove: removeLabelIds }, actorUserId)
+    }
     if (projectId && fields.description !== undefined) {
       mentionedUserIds = await syncTaskMentions(tx, {
         projectId,

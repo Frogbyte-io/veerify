@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-4" data-testid="task-groups">
     <Card v-for="group in groups" :key="group.id" :data-testid="`task-group-${group.id}`">
-      <CardContent class="p-0">
+      <CardContent class="overflow-x-auto p-0">
         <div class="flex items-center justify-between border-b px-4 py-2">
           <h3 class="text-sm font-semibold">{{ group.label }}</h3>
           <Badge variant="secondary" class="font-mono">{{ group.tasks.length }}</Badge>
@@ -19,6 +19,11 @@
                 <NuxtLink :to="link(task)" class="hover:underline" :data-testid="`task-row-link-${task.key}`">{{
                   task.title
                 }}</NuxtLink>
+              </td>
+              <td v-if="showLabels" class="px-4 py-2">
+                <div class="flex flex-wrap gap-1">
+                  <TaskLabelChip v-for="label in task.labels" :key="label.id" :label="label" />
+                </div>
               </td>
               <td v-if="showProject" class="whitespace-nowrap px-4 py-2 text-muted-foreground">
                 {{ projectLabel(task) }}
@@ -50,6 +55,8 @@ export default {
     groups: { type: Array, required: true },
     projects: { type: Array, default: () => [] },
     showProject: { type: Boolean, default: false },
+    // Each row's label chips (the project list grouped by label).
+    showLabels: { type: Boolean, default: false },
   },
   methods: {
     link(task) {
