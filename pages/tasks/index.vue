@@ -526,6 +526,7 @@
       :workspace-id="listOrganizationId"
       :default-epic-id="createDefaultEpicId"
       :default-label-names="createDefaultLabelNames"
+      :defaults-loading="createDefaultsLoading"
       :lists-project-id="''"
       @created="onCreated"
     />
@@ -823,6 +824,13 @@ export default {
       const ids = labels.split(',')
       return [...new Set(this.labels.filter((label) => ids.includes(label.id)).map((label) => label.name))]
     },
+    /** The label filter's names are not known yet (the labels of the projects in view are still loading). */
+    createDefaultsLoading() {
+      const labels = this.state.labels
+      if (!labels || labels === 'none' || this.createOverride) return false
+      // A failed load does not block Create (the labels chip shows the error and Retry).
+      return !this.labelsError && this.labelsFor !== this.labelProjectIds().join(',')
+    },
     /** Where New task puts a task: the project filter's project, No project, else Personal. */
     createProjectId() {
       if (isProjectIdFilter(this.state.project)) return this.state.project
@@ -849,6 +857,8 @@ export default {
   watch: {
     showCreate(open) {
       if (!open) this.createOverride = ''
+      // A label filter's names are needed for the new task's default labels.
+      else if (this.createDefaultsLoading && !this.labelsLoading) this.loadLabels()
     },
     '$route.query'(next, previous) {
       // Another view picked (or navigation to one): a search still being typed for the old one is dropped.
@@ -1124,9 +1134,11 @@ export default {
     apply(data) {
       this.tasks = data?.tasks || []
       this.projects = data?.projects || []
-      if (data?.people) this.boardPeople = data.people
       // The workspace these projects belong to: No project is made there, whatever another tab switched to.
       const organizationId = data?.organizationId || ''
+      // The roster of the workspace read; another workspace's people never stay on the board.
+      if (data?.people) this.boardPeople = data.people
+      else if (organizationId !== this.listOrganizationId) this.boardPeople = []
       if (organizationId !== this.listOrganizationId) {
         // Dialogs opened for the old workspace (its views, its projects) close rather than act on the new one.
         if (this.personalAssign && !this.assigning) this.personalAssign = null
@@ -1373,6 +1385,17 @@ export default {
       // The task as the list has it now (a realtime refresh during the drag may have changed it).
       const task = this.tasks.find((item) => item.id === dropped.id)
       if (!task) return
+      // Moved to another space, or no longer in the column it was dragged from (another tab changed it meanwhile):
+      // the drop would apply to something else than what was dragged.
+      const stillThere =
+        from === 'none'
+          ? !(task.assignees || []).length
+          : !task.projectId || (task.assignees || []).some((person) => person.id === from)
+      if ((task.projectId || null) !== (dropped.projectId || null) || (task.projectId && !stillThere)) {
+        toast.error(`${task.key} changed meanwhile. Check it and try again.`)
+        this.tasks = [...this.tasks]
+        return
+      }
       if (!task.projectId) {
         if (to === this.userId) return
         const person = this.boardPeople.find((item) => item.id === to)

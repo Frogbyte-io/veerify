@@ -293,6 +293,23 @@ describe('rereadTaskPages', () => {
     expect(short.tasks).toHaveLength(40)
   })
 
+  it("keeps the People board's roster from the first page of the workspace read", async () => {
+    let org = 'w1'
+    const fetchPage = async (offset: number, limit: number) => {
+      const page = {
+        tasks: rows.slice(offset, offset + limit),
+        hasMore: true,
+        organizationId: org,
+        people: offset === 0 ? [{ id: `${org}-person` }] : undefined,
+      }
+      org = 'w2'
+      return page
+    }
+    const result = await rereadTaskPages(fetchPage, 700, 100)
+    expect(result.people).toEqual([{ id: 'w2-person' }])
+    expect((await rereadTaskPages(api([]), 100, 100)).people).toBeUndefined()
+  })
+
   it("keeps the list's workspace and starts again when a later page is another workspace's", async () => {
     let org = 'w1'
     const calls: number[] = []
