@@ -4,7 +4,7 @@
  *   put:
  *     tags: [Connected apps]
  *     summary: Change a connected app's permissions and projects
- *     description: "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open. Browser session only, same origin."
+ *     description: "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin."
  *     operationId: updateConnectedApp
  *     security: [{ cookieAuth: [] }]
  *     parameters:
@@ -20,6 +20,7 @@
  *               scopes: { type: array, items: { type: string, enum: [feedback:read, tasks:read, tasks:write, agents:handoff, inbox:read, inbox:draft, inbox:send] }, maxItems: 7 }
  *               projectIds: { type: array, items: { type: string }, maxItems: 200 }
  *               includePersonal: { type: boolean }
+ *               allProjects: { type: boolean, description: "Every project the user can open, now and later (projectIds is then ignored). Access is still checked on each call" }
  *     responses:
  *       200: { description: "The new permissions and projects" }
  *       400: { description: "No permission or no project chosen" }
@@ -39,6 +40,7 @@ const bodySchema = z.object({
   scopes: z.array(z.string().max(40)).max(7),
   projectIds: z.array(z.string().min(1).max(100)).max(200),
   includePersonal: z.boolean().optional(),
+  allProjects: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -56,6 +58,7 @@ export default defineEventHandler(async (event) => {
       scopes: body.scopes,
       projectIds: body.projectIds,
       includePersonal: body.includePersonal ?? false,
+      allProjects: body.allProjects ?? false,
     })
   )
 })

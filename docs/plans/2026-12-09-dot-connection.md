@@ -419,6 +419,18 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - Residual: a reply racing a contact merge or deletion that also touches the conversation can still abort with a
   database deadlock error (nothing is sent; retry).
 
+### All projects
+
+- A grant can cover **All projects** (`oauth_grant.all_projects`, `project_ids` then empty): every project the user can
+  open, including ones they join or create later. The project list is expanded when each access token is used
+  (`server/services/oauth/grant-projects.ts`); row checks under lock use `grantCoversProject`. It is never access by
+  itself: every tool and event still checks the user's current access and the tool switch.
+- Switching a grant to All projects is a widening (earlier access tokens end); switching back to a list narrows.
+- Event subscriptions keep their project snapshot: with All projects it is the projects the user could open at the
+  (re)subscribe, so a new project joins at the next renewal (which starts a new generation, like any widening).
+- UI: the consent and Change screens pick projects in a dropdown with checkboxes; unticking one project under All
+  projects switches to an explicit list of the others.
+
 ## Data model (migration via `yarn db:generate`)
 
 `server/database/schema/oauth.ts`: `oauth_client`, `oauth_authorization_request` (request + code),

@@ -7546,7 +7546,7 @@ export const openapiPaths = {
         "Connected apps"
       ],
       "summary": "Approve an OAuth authorization request",
-      "description": "Creates the connection (grant) with the chosen scopes and projects and returns the URL to send the browser back to the app with a one-time code. Scopes not requested are ignored; tasks:write and agents:handoff need tasks:read. Every project must be one the user can open. Browser session only, same origin. 10 requests per 60 s per user.",
+      "description": "Creates the connection (grant) with the chosen scopes and projects and returns the URL to send the browser back to the app with a one-time code. Scopes not requested are ignored; tasks:write and agents:handoff need tasks:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin. 10 requests per 60 s per user.",
       "operationId": "approveOAuthAuthorizationRequest",
       "security": [
         {
@@ -7600,6 +7600,10 @@ export const openapiPaths = {
                 "includePersonal": {
                   "type": "boolean",
                   "description": "Also allow the caller's personal tasks (needs tasks:read)"
+                },
+                "allProjects": {
+                  "type": "boolean",
+                  "description": "Every project the user can open, now and later (projectIds is then ignored). Access is still checked on each call"
                 }
               }
             }
@@ -22927,7 +22931,7 @@ export const openapiPaths = {
         "Connected apps"
       ],
       "summary": "Change a connected app's permissions and projects",
-      "description": "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open. Browser session only, same origin.",
+      "description": "Replaces the app's permissions and projects; it keeps its connection and sees the change on its next call. tasks:write and agents:handoff need tasks:read; inbox:draft and inbox:send need inbox:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin.",
       "operationId": "updateConnectedApp",
       "security": [
         {
@@ -22980,6 +22984,10 @@ export const openapiPaths = {
                 },
                 "includePersonal": {
                   "type": "boolean"
+                },
+                "allProjects": {
+                  "type": "boolean",
+                  "description": "Every project the user can open, now and later (projectIds is then ignored). Access is still checked on each call"
                 }
               }
             }

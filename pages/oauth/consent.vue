@@ -86,28 +86,57 @@
               />
               <span class="text-sm">My personal tasks</span>
             </label>
-            <p v-if="request.projects.length === 0" class="text-sm text-muted-foreground">
-              You cannot open any project yet.
-            </p>
-            <div v-for="group in projectGroups" :key="group.id" class="grid gap-1.5">
-              <p v-if="projectGroups.length > 1" class="text-xs font-medium text-muted-foreground">{{ group.name }}</p>
-              <label
-                v-for="project in group.projects"
-                :key="project.id"
-                class="flex cursor-pointer items-center justify-between gap-3 rounded-md border px-3 py-2"
-                :data-testid="`oauth-project-${project.id}`"
-              >
-                <span class="flex items-center gap-3">
-                  <Checkbox
-                    :model-value="projectIds.includes(project.id)"
-                    :aria-label="project.name"
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="outline"
+                  class="w-full justify-between font-normal"
+                  data-testid="oauth-projects"
+                  aria-label="Projects this app may use"
+                >
+                  <span class="truncate">{{ projectsSummary }}</span>
+                  <Icon name="lucide:chevrons-up-down" class="h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" class="w-(--reka-dropdown-menu-trigger-width) max-h-80">
+                <DropdownMenuCheckboxItem
+                  :model-value="allProjects"
+                  data-testid="oauth-all-projects"
+                  @update:model-value="allProjects = $event === true"
+                  @select.prevent
+                >
+                  <span class="grid gap-0.5">
+                    <span>All projects</span>
+                    <span class="text-xs text-muted-foreground">Includes projects you get access to later</span>
+                  </span>
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator v-if="request.projects.length" />
+                <template v-for="group in projectGroups" :key="group.id">
+                  <DropdownMenuLabel v-if="projectGroups.length > 1" class="text-xs text-muted-foreground">
+                    {{ group.name }}
+                  </DropdownMenuLabel>
+                  <DropdownMenuCheckboxItem
+                    v-for="project in group.projects"
+                    :key="project.id"
+                    :model-value="allProjects || projectIds.includes(project.id)"
+                    :data-testid="`oauth-project-${project.id}`"
                     @update:model-value="toggleProject(project.id, $event)"
-                  />
-                  <span class="text-sm">{{ project.name }}</span>
-                </span>
-                <span class="text-xs text-muted-foreground">{{ toolsText(project) }}</span>
-              </label>
-            </div>
+                    @select.prevent
+                  >
+                    <span class="flex w-full items-center justify-between gap-3">
+                      <span class="truncate">{{ project.name }}</span>
+                      <span class="shrink-0 text-xs text-muted-foreground">{{ toolsText(project) }}</span>
+                    </span>
+                  </DropdownMenuCheckboxItem>
+                </template>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <p v-if="allProjects" class="text-xs text-muted-foreground" data-testid="oauth-all-projects-note">
+              The app can use every project you can open, including ones you join or create later.
+            </p>
+            <p v-else-if="request.projects.length === 0" class="text-xs text-muted-foreground">
+              You cannot open any project yet. Choose All projects to include the ones you get later.
+            </p>
           </fieldset>
 
           <p v-if="actionError" class="text-sm text-destructive" role="alert" data-testid="oauth-consent-action-error">
@@ -159,6 +188,7 @@ export default {
       request: null,
       chosenScopes: [],
       projectIds: [],
+      allProjects: false,
       includePersonal: false,
       isSubmitting: null,
       actionError: '',
@@ -202,9 +232,15 @@ export default {
       }
       return groups
     },
+    projectsSummary() {
+      if (this.allProjects) return 'All projects'
+      const names = (this.request?.projects ?? []).filter((p) => this.projectIds.includes(p.id)).map((p) => p.name)
+      if (names.length === 0) return 'Choose projects'
+      return names.length <= 2 ? names.join(', ') : `${names.length} projects`
+    },
     canAllow() {
       if (this.effectiveScopes.length === 0) return false
-      return this.projectIds.length > 0 || (this.usesTasks && this.includePersonal)
+      return this.allProjects || this.projectIds.length > 0 || (this.usesTasks && this.includePersonal)
     },
   },
   mounted() {
@@ -236,12 +272,14 @@ export default {
           this.request = { client: app.client, scopes: [...OAUTH_SCOPES], projects: app.projects }
           this.chosenScopes = [...app.scopes]
           this.includePersonal = app.includePersonal
+          this.allProjects = app.allProjects === true
           this.projectIds = app.projectIds.filter((id) => app.projects.some((p) => p.id === id))
         } else {
           const response = await $fetch(`/api/oauth/requests/${encodeURIComponent(this.requestId)}`)
           this.request = response.data
           this.chosenScopes = this.request.scopes.filter((scope) => !OAUTH_SCOPES_OFF_BY_DEFAULT.includes(scope))
           this.includePersonal = false
+          this.allProjects = false
           this.projectIds = []
         }
       } catch (err) {
@@ -268,6 +306,13 @@ export default {
       }
     },
     toggleProject(id, value) {
+      if (this.allProjects) {
+        if (value === true) return
+        // Unticking one project under "All projects" keeps every other project the user can open now.
+        this.allProjects = false
+        this.projectIds = this.request.projects.map((p) => p.id).filter((p) => p !== id)
+        return
+      }
       this.projectIds =
         value === true ? [...new Set([...this.projectIds, id])] : this.projectIds.filter((p) => p !== id)
     },
@@ -285,7 +330,8 @@ export default {
             method: 'PUT',
             body: {
               scopes: this.effectiveScopes,
-              projectIds: this.projectIds,
+              projectIds: this.allProjects ? [] : this.projectIds,
+              allProjects: this.allProjects,
               includePersonal: this.usesTasks && this.includePersonal,
             },
           })
@@ -320,7 +366,8 @@ export default {
           action === 'approve'
             ? {
                 scopes: this.effectiveScopes,
-                projectIds: this.projectIds,
+                projectIds: this.allProjects ? [] : this.projectIds,
+                allProjects: this.allProjects,
                 includePersonal: this.usesTasks && this.includePersonal,
               }
             : undefined

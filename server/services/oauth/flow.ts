@@ -20,6 +20,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { listAccessibleProjectsForUser } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { describeClient, resolveOAuthClient } from './clients'
+import { expandGrantProjects, grantCoversProject } from './grant-projects'
 import { findMcpEvent } from '~/server/services/mcp-events/catalog'
 import {
   ACCESS_TOKEN_PREFIX,
@@ -194,7 +195,19 @@ export async function getConsentRequest(id: string, userId: string) {
   }
 }
 
-export type ApproveInput = { scopes: string[]; projectIds: string[]; includePersonal: boolean }
+export type ApproveInput = { scopes: string[]; projectIds: string[]; includePersonal: boolean; allProjects?: boolean }
+
+/** The projects of an approve or change: an explicit list the user can open now, or "All projects" (no list). */
+async function chosenProjects(userId: string, input: ApproveInput, includePersonal: boolean) {
+  const allProjects = input.allProjects === true
+  const projectIds = allProjects ? [] : [...new Set(input.projectIds)]
+  const accessible = new Set((await consentProjects(userId)).map((p) => p.id))
+  for (const projectId of projectIds) {
+    if (!accessible.has(projectId)) requestError(403, 'You cannot open one of the chosen projects.')
+  }
+  if (!allProjects && projectIds.length === 0 && !includePersonal) requestError(400, 'Pick at least one project.')
+  return { allProjects, projectIds }
+}
 
 /** Approves a pending request as `userId`: creates the grant and a one-time code. Returns the redirect URL. */
 export async function approveAuthorization(id: string, userId: string, input: ApproveInput): Promise<string> {
@@ -202,12 +215,7 @@ export async function approveAuthorization(id: string, userId: string, input: Ap
   if (scopes.length === 0) requestError(400, 'Pick at least one permission, or deny the request.')
   const usesTasks = scopes.includes('tasks:read')
   const includePersonal = usesTasks && input.includePersonal === true
-  const accessible = new Set((await consentProjects(userId)).map((p) => p.id))
-  const projectIds = [...new Set(input.projectIds)]
-  for (const projectId of projectIds) {
-    if (!accessible.has(projectId)) requestError(403, 'You cannot open one of the chosen projects.')
-  }
-  if (projectIds.length === 0 && !includePersonal) requestError(400, 'Pick at least one project.')
+  const { allProjects, projectIds } = await chosenProjects(userId, input, includePersonal)
 
   const code = generateOAuthSecret(AUTH_CODE_PREFIX)
   // Client metadata is (re)fetched before the transaction, never while it holds a connection, and must be current:
@@ -231,6 +239,7 @@ export async function approveAuthorization(id: string, userId: string, input: Ap
       clientId: request.clientId,
       scopes,
       projectIds,
+      allProjects,
       includePersonal,
       resource: request.resource,
     })
@@ -471,7 +480,9 @@ export type OAuthPrincipalGrant = {
   clientId: string
   clientName: string
   scopes: OAuthScope[]
+  /** With `allProjects`, the projects the user could open when the token was resolved. */
   projectIds: string[]
+  allProjects: boolean
   includePersonal: boolean
 }
 
@@ -507,7 +518,8 @@ export async function resolveOAuthAccessToken(token: string) {
     scopes: row.grant.scopes.filter((scope): scope is OAuthScope =>
       (OAUTH_SCOPES as readonly string[]).includes(scope)
     ),
-    projectIds: row.grant.projectIds,
+    projectIds: await expandGrantProjects(row.grant, row.owner.id),
+    allProjects: row.grant.allProjects,
     includePersonal: row.grant.includePersonal,
   }
   return { grant, owner: row.owner, tokenId: row.token.id }
@@ -552,6 +564,7 @@ export async function listConnectedApps(userId: string) {
       client: describeClient(client),
       scopes: grant.scopes,
       includePersonal: grant.includePersonal,
+      allProjects: grant.allProjects,
       projects: grant.projectIds.map((id) => {
         const p = projects.get(id)
         return p
@@ -592,6 +605,7 @@ export async function getConnectedAppForEdit(userId: string, grantId: string) {
     client: describeClient(row.client),
     scopes: row.grant.scopes,
     projectIds: row.grant.projectIds,
+    allProjects: row.grant.allProjects,
     includePersonal: row.grant.includePersonal,
     projects: await consentProjects(userId),
   }
@@ -606,12 +620,7 @@ export async function updateConnectedApp(userId: string, grantId: string, input:
   const scopes = grantedScopes(OAUTH_SCOPES, input.scopes)
   if (scopes.length === 0) requestError(400, 'Pick at least one permission, or disconnect the app.')
   const includePersonal = scopes.includes('tasks:read') && input.includePersonal === true
-  const accessible = new Set((await consentProjects(userId)).map((p) => p.id))
-  const projectIds = [...new Set(input.projectIds)]
-  for (const projectId of projectIds) {
-    if (!accessible.has(projectId)) requestError(403, 'You cannot open one of the chosen projects.')
-  }
-  if (projectIds.length === 0 && !includePersonal) requestError(400, 'Pick at least one project.')
+  const { allProjects, projectIds } = await chosenProjects(userId, input, includePersonal)
   const widened = await db.transaction(async (tx) => {
     const [current] = await tx
       .select()
@@ -622,9 +631,13 @@ export async function updateConnectedApp(userId: string, grantId: string, input:
     if (!current) requestError(404, 'No such connected app')
     const wider =
       scopes.some((scope) => !current.scopes.includes(scope)) ||
-      projectIds.some((id) => !current.projectIds.includes(id)) ||
+      (allProjects && !current.allProjects) ||
+      projectIds.some((id) => !grantCoversProject(current, id)) ||
       (includePersonal && !current.includePersonal)
-    await tx.update(oauthGrant).set({ scopes, projectIds, includePersonal }).where(eq(oauthGrant.id, grantId))
+    await tx
+      .update(oauthGrant)
+      .set({ scopes, projectIds, allProjects, includePersonal })
+      .where(eq(oauthGrant.id, grantId))
     // Event subscriptions only ever shrink with the grant: removed projects (and Personal) leave their snapshot, and
     // a subscription whose event needs a removed scope ends. Restored permissions need a fresh subscribe.
     const subscriptions = await tx
@@ -644,7 +657,7 @@ export async function updateConnectedApp(userId: string, grantId: string, input:
       await tx
         .update(oauthEventSubscription)
         .set({
-          projectIds: subscription.projectIds.filter((id) => projectIds.includes(id)),
+          projectIds: subscription.projectIds.filter((id) => grantCoversProject({ allProjects, projectIds }, id)),
           includePersonal: subscription.includePersonal && includePersonal,
           updatedAt: new Date(),
         })
@@ -658,5 +671,5 @@ export async function updateConnectedApp(userId: string, grantId: string, input:
     }
     return wider
   })
-  return { id: grantId, scopes, projectIds, includePersonal, accessTokensRenewed: widened }
+  return { id: grantId, scopes, projectIds, allProjects, includePersonal, accessTokensRenewed: widened }
 }

@@ -8,6 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { and, asc, count, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { oauthEventSubscription, oauthGrant } from '~/server/database/schema/oauth'
+import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { project } from '~/server/database/schema/feedback'
 import type { ModuleKey } from '~/lib/modules'
 import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
@@ -300,7 +301,7 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
         scope: definition.scope,
       })
     }
-    if (typeof args.project === 'string' && !grant.projectIds.includes(args.project)) {
+    if (typeof args.project === 'string' && !grantCoversProject(grant, args.project)) {
       throw new McpEventError(EVENT_ERRORS.forbidden, 'That project is not available to this connection', {
         reason: 'project_not_allowed',
       })
@@ -320,7 +321,9 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
     })
     const now = new Date()
     // What the connection could see when the client (re)subscribed; a later wider grant needs a new subscribe.
-    const projectIds = grant.projectIds.filter((projectId) => ctx.grant.projectIds.includes(projectId))
+    // With "All projects" that is every project the user could open at this (re)subscribe; projects added later
+    // join at the next renewal, which then starts a new generation like any other widening.
+    const projectIds = ctx.grant.projectIds.filter((projectId) => grantCoversProject(grant, projectId))
     const includePersonal = grant.includePersonal && ctx.grant.includePersonal
     // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
     // deliveries queued for the earlier one, and no signing grace for the earlier secret. So does a renewal that
@@ -426,12 +429,16 @@ async function unsubscribeIds(
     subscriptionId({ userId: ctx.user.id, clientId: ctx.grant.clientId, url, name: definition.name, args: a })
   if (typeof args.project !== 'string') return [key(args)]
   const wanted = args.project
-  const candidates = ctx.grant.projectIds.length
-    ? await db
-        .select({ id: project.id })
-        .from(project)
-        .where(and(inArray(project.id, ctx.grant.projectIds), or(eq(project.id, wanted), eq(project.slug, wanted))))
-    : []
+  const named = or(eq(project.id, wanted), eq(project.slug, wanted))
+  // "All projects" covers projects the user can no longer open too (their subscriptions must still be endable).
+  const candidates = ctx.grant.allProjects
+    ? await db.select({ id: project.id }).from(project).where(named)
+    : ctx.grant.projectIds.length
+      ? await db
+          .select({ id: project.id })
+          .from(project)
+          .where(and(inArray(project.id, ctx.grant.projectIds), named))
+      : []
   return candidates.map((candidate) => key({ ...args, project: candidate.id }))
 }
 

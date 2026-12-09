@@ -30,6 +30,7 @@ import { addDays, todayInZone } from '~/lib/task-timeline'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { reminderSettings } from '~/server/services/tasks/reminders'
 import { oauthIssuer } from '~/server/services/oauth/protocol'
+import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { createLogger } from '~/server/utils/logger'
 import { getProjectById, resolveProjectRole } from '~/server/utils/project-access'
 import { requireInboxAccess } from '~/server/utils/support-access'
@@ -91,7 +92,7 @@ export async function mayReceive(
   if (check.personalOwnerId) {
     return grant.includePersonal && sub.includePersonal && check.personalOwnerId === sub.userId
   }
-  if (!check.projectId || !grant.projectIds.includes(check.projectId) || !sub.projectIds.includes(check.projectId)) {
+  if (!check.projectId || !grantCoversProject(grant, check.projectId) || !sub.projectIds.includes(check.projectId)) {
     return false
   }
   const row = await getProjectById(check.projectId, executor)
@@ -557,7 +558,7 @@ async function produceDueSoon(): Promise<number> {
     const today = todayInZone(reminderSettings((owner?.settings as never) ?? null).timeZone)
     const tomorrow = addDays(today, 1)
     const wanted = (sub.arguments as { project?: string }).project
-    const projectIds = grant.projectIds.filter((id) => sub.projectIds.includes(id) && (!wanted || id === wanted))
+    const projectIds = sub.projectIds.filter((id) => grantCoversProject(grant, id) && (!wanted || id === wanted))
     const spaces: SQL[] = []
     if (projectIds.length) {
       spaces.push(

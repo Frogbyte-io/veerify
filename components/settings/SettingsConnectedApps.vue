@@ -130,7 +130,9 @@ export default {
       return app.scopes.map((scope) => OAUTH_SCOPE_INFO[scope]?.label || scope).join(' · ')
     },
     projectsText(app) {
-      const names = app.projects.map((p) => (p.accessible ? p.name : 'a project you can no longer open'))
+      const names = app.allProjects
+        ? ['All projects']
+        : app.projects.map((p) => (p.accessible ? p.name : 'a project you can no longer open'))
       if (app.includePersonal) names.unshift('Personal tasks')
       return names.length ? names.join(', ') : 'No projects'
     },

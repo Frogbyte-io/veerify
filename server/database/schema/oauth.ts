@@ -41,6 +41,8 @@ export const oauthGrant = pgTable(
       .references(() => oauthClient.id, { onDelete: 'cascade' }),
     scopes: jsonb('scopes').$type<string[]>().notNull().default([]),
     projectIds: jsonb('project_ids').$type<string[]>().notNull().default([]),
+    // Every project the user can open, now or later (projectIds is then empty). Access is still checked per call.
+    allProjects: boolean('all_projects').notNull().default(false),
     includePersonal: boolean('include_personal').notNull().default(false),
     // The resource (audience) tokens of this grant are valid for.
     resource: text('resource').notNull(),

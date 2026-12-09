@@ -12,6 +12,7 @@ import type { OAuthScope } from '~/lib/oauth-scopes'
 import type { OAuthPrincipalGrant } from '~/server/services/oauth/flow'
 import { oauthGrant, oauthToken } from '~/server/database/schema/oauth'
 import { mcpWwwAuthenticate } from '~/server/services/oauth/protocol'
+import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { resolveTaskKey, type ResolvedTaskKey } from '~/server/services/tasks/resolve'
 import { getTask, type TaskDto } from '~/server/services/tasks/tasks'
@@ -105,7 +106,8 @@ export async function requireLiveGrant(
   ctx.grant = {
     ...ctx.grant,
     scopes: row.scopes.filter((scope): scope is OAuthScope => ctx.grant.scopes.includes(scope as OAuthScope)),
-    projectIds: row.projectIds.filter((id) => ctx.grant.projectIds.includes(id)),
+    projectIds: ctx.grant.projectIds.filter((id) => grantCoversProject(row, id)),
+    allProjects: row.allProjects && ctx.grant.allProjects,
     includePersonal: row.includePersonal && ctx.grant.includePersonal,
   }
   for (const scope of scopes) requireScope(ctx, scope)

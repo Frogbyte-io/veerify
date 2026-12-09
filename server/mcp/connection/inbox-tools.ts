@@ -22,6 +22,7 @@ import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createConversationReply } from '~/server/utils/conversation-reply'
 import { listAccessibleInboxes, requireConversationAccess, requireInboxAccess } from '~/server/utils/support-access'
 import { oauthGrant } from '~/server/database/schema/oauth'
+import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import type { OAuthScope } from '~/lib/oauth-scopes'
 import { createTaskSchema } from '~/server/utils/task-input'
 import { notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-realtime'
@@ -297,7 +298,7 @@ async function authorizeLocked(
   if (!grant.scopes.includes(scope)) {
     throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
   }
-  if (!grant.projectIds.includes(conv.projectId)) throw notFound()
+  if (!grantCoversProject(grant, conv.projectId)) throw notFound()
   await lockMembership(tx, ctx.user.id, conv.projectId)
   await lockInboxMembership(tx, ctx.user.id, conv.inboxId)
   const [proj] = await tx.select().from(project).where(eq(project.id, conv.projectId)).limit(1)

@@ -5,6 +5,7 @@
  */
 import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
 import { oauthGrant } from '~/server/database/schema/oauth'
+import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -146,7 +147,7 @@ const listProjects = defineTool({
   name: 'list_projects',
   title: 'List projects',
   description:
-    'The projects this connection may use (chosen when it was connected) that you can still open, which tools are on in each, and whether your personal tasks are shared. Start here.',
+    'The projects this connection may use (chosen when it was connected, or all of them) that you can still open, which tools are on in each, and whether your personal tasks are shared. Start here.',
   scopes: [],
   inputSchema: {},
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
@@ -169,6 +170,8 @@ const listProjects = defineTool({
       user: { name: ctx.user.name },
       scopes: ctx.grant.scopes,
       projects,
+      // True when the user shared every project, including ones they get access to later.
+      allProjects: ctx.grant.allProjects,
       personalTasks: ctx.grant.includePersonal && ctx.grant.scopes.includes('tasks:read'),
     }
   },
@@ -627,7 +630,7 @@ const handOffToAgent = defineTool({
               throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
             }
           }
-          if (!grant.projectIds.includes(proj.id)) {
+          if (!grantCoversProject(grant, proj.id)) {
             throw new ConnectionToolError('PROJECT_NOT_ALLOWED', 'That project is not available to this connection.')
           }
         },

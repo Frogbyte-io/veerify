@@ -4,7 +4,7 @@
  *   post:
  *     tags: [Connected apps]
  *     summary: Approve an OAuth authorization request
- *     description: "Creates the connection (grant) with the chosen scopes and projects and returns the URL to send the browser back to the app with a one-time code. Scopes not requested are ignored; tasks:write and agents:handoff need tasks:read. Every project must be one the user can open. Browser session only, same origin. 10 requests per 60 s per user."
+ *     description: "Creates the connection (grant) with the chosen scopes and projects and returns the URL to send the browser back to the app with a one-time code. Scopes not requested are ignored; tasks:write and agents:handoff need tasks:read. Every project must be one the user can open; allProjects covers every project the user can open, including later ones. Browser session only, same origin. 10 requests per 60 s per user."
  *     operationId: approveOAuthAuthorizationRequest
  *     security: [{ cookieAuth: [] }]
  *     parameters:
@@ -20,6 +20,7 @@
  *               scopes: { type: array, items: { type: string, enum: [feedback:read, tasks:read, tasks:write, agents:handoff, inbox:read, inbox:draft, inbox:send] }, maxItems: 7 }
  *               projectIds: { type: array, items: { type: string }, maxItems: 200 }
  *               includePersonal: { type: boolean, description: "Also allow the caller's personal tasks (needs tasks:read)" }
+ *               allProjects: { type: boolean, description: "Every project the user can open, now and later (projectIds is then ignored). Access is still checked on each call" }
  *     responses:
  *       200: { description: "data.redirectUrl: where to send the browser" }
  *       400: { description: "No scope or no project chosen" }
@@ -41,6 +42,7 @@ const bodySchema = z.object({
   scopes: z.array(z.string().max(40)).max(7),
   projectIds: z.array(z.string().min(1).max(100)).max(200),
   includePersonal: z.boolean().optional(),
+  allProjects: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -57,6 +59,7 @@ export default defineEventHandler(async (event) => {
     scopes: body.scopes,
     projectIds: body.projectIds,
     includePersonal: body.includePersonal ?? false,
+    allProjects: body.allProjects ?? false,
   })
   setResponseHeader(event, 'Cache-Control', 'no-store')
   return createSuccessResponse({ redirectUrl })

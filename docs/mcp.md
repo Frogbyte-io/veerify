@@ -427,15 +427,16 @@ Try it in your dot with the checklist below; if it is not offered, use the email
   uses its stable redirect URI.
 - You sign in to Veerify and see a consent screen: tick the permissions (`feedback:read`, `tasks:read`,
   `tasks:write`, `agents:handoff`, `inbox:read`, `inbox:draft`, `inbox:send`, each separately; `inbox:send` starts
-  unticked) and the projects (plus "My personal tasks").
+  unticked) and the projects (plus "My personal tasks"). Projects are picked in a dropdown with checkboxes; **All
+  projects** covers every project you can open, including ones you join or create later.
 - Access tokens (`vfy_oat_`) last 1 hour; refresh tokens rotate, and reusing an old one disconnects the app. Tokens
   are stored as hashes only. They work only on `/mcp`, never on `/api/`.
 - Settings → Integrations → Connected apps lists each app with its permissions (in plain words) and projects.
   **Change** opens the consent screen for that app to change permissions or projects; **Disconnect** stops it at
   once. Connecting the same app again replaces the earlier connection. Your GitHub sign-in is in the same tab under
   Connected accounts.
-- Every tool checks the permission, that the project is one you picked, and then that you can still open the project
-  with the tool on. Losing access in Veerify cuts the app off too.
+- Every tool checks the permission, that the project is one you picked (or that you chose All projects), and then
+  that you can still open the project with the tool on. Losing access in Veerify cuts the app off too.
 - `OAUTH_REDIRECT_HOSTS` (optional) limits which redirect hosts apps may register, e.g. `chatgpt.com,claude.ai`.
 
 ### Tools on an OAuth connection
@@ -556,7 +557,8 @@ is sent out.
 2. Paste the URL, choose OAuth and create it. ChatGPT should open Veerify's consent screen.
 3. Sign in, allow `Read feedback` and `Read tasks` only, pick one test project. Back in ChatGPT, ask: "Summarize
    recent feedback in <project> with links". Check the links open the items in Veerify.
-4. Ask for feedback from a project you did not pick: it must say the project is not available.
+4. Ask for feedback from a project you did not pick: it must say the project is not available. (Later, try
+   **Change** → All projects, create a new project in Veerify and ask the dot to list projects: it should appear.)
 5. Ask it to create a task: it must fail (no `tasks:write`) and offer to reconnect.
 6. In Veerify, Settings → Integrations → Connected apps → **Change**: tick all task permissions and save (the dot keeps
    its connection). Ask: "What is due soon?", "Create a task 'Research pricing pages' in <project>",

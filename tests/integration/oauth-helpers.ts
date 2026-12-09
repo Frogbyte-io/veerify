@@ -36,7 +36,7 @@ export async function cleanupClients() {
 export async function authorizeAndApprove(
   clientId: string,
   userId: string,
-  choice: { scopes: string[]; projectIds: string[]; includePersonal?: boolean },
+  choice: { scopes: string[]; projectIds: string[]; includePersonal?: boolean; allProjects?: boolean },
   requestScope = `${OAUTH_SCOPES.join(' ')} offline_access`
 ) {
   const { verifier, challenge } = pkcePair()
@@ -62,7 +62,7 @@ export async function authorizeAndApprove(
 /** The full flow: tokens plus the tool context the MCP route would build. */
 export async function connect(
   userId: string,
-  choice: { scopes: string[]; projectIds: string[]; includePersonal?: boolean },
+  choice: { scopes: string[]; projectIds: string[]; includePersonal?: boolean; allProjects?: boolean },
   clientId?: string
 ) {
   const client = clientId ?? (await registerClient())
