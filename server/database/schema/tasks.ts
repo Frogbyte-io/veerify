@@ -165,6 +165,34 @@ export const taskAssignee = pgTable(
 )
 
 /**
+ * An image in a task's description (pasted, dropped or picked in the editor). The bytes live in storage under
+ * `task-images/<taskId>/`; the description links `/api/tasks/images/<id>`, which serves them to whoever can open the
+ * task now (its access follows the task when it moves). Removed with the task.
+ */
+export const taskImage = pgTable(
+  'task_image',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    storageKey: text('storage_key').notNull(),
+    fileName: text('file_name').notNull(),
+    contentType: text('content_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    uploadedByUserId: text('uploaded_by_user_id').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at')
+      .$defaultFn(() => new Date())
+      .notNull(),
+  },
+  (table) => ({
+    taskIdx: index('task_image_task_idx').on(table.taskId),
+  })
+)
+
+/**
  * A project's task labels (Stage 08A): a name, unique in the project ignoring case, and a `#rrggbb` colour. Members
  * create them from the picker; project admins rename, recolour and delete them (`server/services/tasks/labels.ts`).
  * Personal tasks carry no labels.
@@ -517,3 +545,4 @@ export type TaskLabelRow = typeof taskLabel.$inferSelect
 export type TaskViewRow = typeof taskView.$inferSelect
 export type TaskViewBuiltinRow = typeof taskViewBuiltin.$inferSelect
 export type TaskProjectSettingsRow = typeof taskProjectSettings.$inferSelect
+export type TaskImageRow = typeof taskImage.$inferSelect
