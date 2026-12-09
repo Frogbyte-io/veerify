@@ -515,10 +515,10 @@ tests `tests/e2e/tasks-new-task.spec.ts`.
 
 ## Open questions (recommendations)
 
-1. **What does "only admins change the workspace default" cover?** Recommended: admins edit the workspace-wide config of
+1. **What does "only admins change the workspace default" cover?** **Decided (user, 2026-12-09): yes, as recommended.** Admins edit the workspace-wide config of
    the two built-in views (what My tasks and All tasks show for people who have not adjusted them). Which view opens
    first stays My tasks for everyone in Stage 11; a per-workspace "opens first" choice can come later.
-2. **Label filter across projects by name?** Recommended: yes (above). The alternative, ids only, makes a label filter
+2. **Label filter across projects by name?** **Decided (user, 2026-12-09): yes.** The alternative, ids only, makes a label filter
    useless outside one project.
 3. **Old "All projects" views now include my personal tasks** (All tasks = everything I can open). Recommended: accept
    it; the alternative is a sixth project filter value "Any project, not personal" just for migrated views. A user who
