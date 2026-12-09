@@ -167,15 +167,15 @@ export const taskAssignee = pgTable(
 /**
  * An image in a task's description (pasted, dropped or picked in the editor). The bytes live in storage under
  * `task-images/<taskId>/`; the description links `/api/tasks/images/<id>`, which serves them to whoever can open the
- * task now (its access follows the task when it moves). Removed with the task.
+ * task now (its access follows the task when it moves). When the task is deleted for good (trash purge, project
+ * deletion) the row loses its task and the attachment cleanup job deletes the bytes and the row.
  */
 export const taskImage = pgTable(
   'task_image',
   {
     id: text('id').primaryKey(),
-    taskId: text('task_id')
-      .notNull()
-      .references(() => task.id, { onDelete: 'cascade' }),
+    // Null once the task is gone for good: the cleanup job then removes the bytes and the row.
+    taskId: text('task_id').references(() => task.id, { onDelete: 'set null' }),
     storageKey: text('storage_key').notNull(),
     fileName: text('file_name').notNull(),
     contentType: text('content_type').notNull(),

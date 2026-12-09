@@ -569,9 +569,11 @@ export async function updateTask(
   /**
    * Internal (bulk and Undo): `expectUpdatedAt` refuses with 409 unless the task is still exactly as that write left
    * it (any later change, even one that ends in the same status, moves `updatedAt`), so an Undo never overwrites a
-   * later change; `position` (with `patch.status`) puts the task back at that exact slot.
+   * later change; `position` (with `patch.status`) puts the task back at that exact slot. `notAfter` (server clock,
+   * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
+   * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number } = {}
+  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -600,6 +602,13 @@ export async function updateTask(
   let kickDelay = 0
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
+    if (options.notAfter !== undefined && Date.now() > options.notAfter) {
+      throw createError({
+        statusCode: 409,
+        statusMessage: 'Conflict',
+        data: createErrorResponse('SAVE_EXPIRED', 'The save took too long and was not applied. Try again.'),
+      })
+    }
     const existing = await lockedTaskRow(tx, space, taskId)
     if (options.expectUpdatedAt !== undefined) assertUnchangedSince(existing, options.expectUpdatedAt)
     assertDatesInOrder(

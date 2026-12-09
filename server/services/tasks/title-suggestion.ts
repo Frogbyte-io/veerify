@@ -30,6 +30,9 @@ const SCHEMA = {
 /** The model's title cleaned up: one line, no wrapping quotes or trailing period, cut at a word. '' when unusable. */
 export function cleanSuggestedTitle(raw: unknown): string {
   if (typeof raw !== 'string') return ''
+  // Control characters (NUL can never be stored) mean the answer is not a usable title.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(raw)) return ''
   let title = raw
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -76,6 +79,8 @@ export async function suggestTaskTitle(
           schemaName: 'task_title',
           extraUsageMetrics: { 'tasks:title_suggestions': 1 },
           signal: controller.signal,
+          // Plain extraction: never a search model (Perplexity).
+          providers: ['anthropic', 'openai', 'gemini'],
         },
         {
           noKey: 'Add an AI key in Workspace settings to get title suggestions',

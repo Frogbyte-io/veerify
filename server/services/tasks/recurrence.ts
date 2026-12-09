@@ -8,6 +8,7 @@ import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { recordTaskActivity } from './activity'
 import { allocatePersonalTaskNumber, allocateTaskNumber, type Tx } from './counter'
 import { addTaskFollowers } from './followers'
+import { copyTaskImagesForOccurrence } from './images'
 import { copyTaskLabels } from './labels'
 import { restoreTaskMentions } from './mentions'
 import { reminderSettings } from './reminders'
@@ -64,6 +65,12 @@ export async function createNextOccurrence(
     .onConflictDoNothing({ target: task.previousTaskId })
     .returning()
   if (!created) return null
+  // Its description's images get rows of their own, so their access follows this occurrence.
+  const description = await copyTaskImagesForOccurrence(tx, completed.id, created.id, created.description)
+  if (description !== created.description) {
+    await tx.update(task).set({ description }).where(eq(task.id, created.id))
+    created.description = description
+  }
 
   const assignees = await tx
     .select({ userId: taskAssignee.userId })

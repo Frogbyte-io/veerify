@@ -47,3 +47,18 @@ describe('task description images', () => {
     expect(insertOnOwnLine('a\n', 2, 2, 'X')).toEqual({ text: 'a\nX\n', caret: 4 })
   })
 })
+
+describe('upload placeholders', async () => {
+  const { imageUploadPlaceholder, replacePlaceholder } = await import('~/lib/task-images')
+  it('are replaced in place, removed on failure, and never come back once deleted', () => {
+    const placeholder = imageUploadPlaceholder('a.png')
+    expect(hasTaskImages(placeholder)).toBe(false)
+    const text = `typed before\n${placeholder}\ntyped after`
+    expect(replacePlaceholder(text, placeholder, '![a](/api/tasks/images/abcdefgh)')).toBe(
+      'typed before\n![a](/api/tasks/images/abcdefgh)\ntyped after'
+    )
+    expect(replacePlaceholder(text, placeholder, '')).toBe('typed before\ntyped after')
+    expect(replacePlaceholder('all rewritten', placeholder, 'x')).toBe('all rewritten')
+    expect(imageUploadPlaceholder('b.png')).not.toBe(imageUploadPlaceholder('b.png'))
+  })
+})

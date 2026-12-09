@@ -86,6 +86,7 @@
             :epics="epics"
             :api="spaceApi"
             :disabled="loading"
+            :busy="busyFields"
             @save="saveFields"
             @label-created="onLabelCreated"
           />
@@ -127,9 +128,25 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage, apiErrorStatus } from '~/lib/api-error'
-import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 import { watchVisualViewport } from '~/lib/task-page-screen'
 import { PERSONAL_SPACE } from '~/lib/tasks'
+
+/** The chip a PATCH body belongs to. */
+const PATCH_FIELDS = {
+  status: 'status',
+  priority: 'priority',
+  dueDate: 'due',
+  epicId: 'epic',
+  addAssigneeIds: 'assignees',
+  removeAssigneeIds: 'assignees',
+  addLabelIds: 'labels',
+  removeLabelIds: 'labels',
+}
+
+function fieldsOf(patch) {
+  return [...new Set(Object.keys(patch).map((key) => PATCH_FIELDS[key] || key))]
+}
 
 /**
  * A task opened from the Tasks page (Stage 11C): a panel on the right on desktop, full screen on a phone. Shows the
@@ -160,8 +177,8 @@ export default {
       request: 0,
       labels: [],
       epics: [],
-      /** Field saves in flight (each queued, applied in order). */
-      fieldSaves: 0,
+      /** Fields with a save in flight (`status`, `assignees`, ...): each is disabled until its save settles. */
+      busyFields: {},
       /** The visible viewport on phones (the on-screen keyboard shrinks it), so the composer stays above it. */
       viewport: null,
     }
@@ -176,7 +193,12 @@ export default {
     /** The task as the Move dialog needs it (its project from where it was read). */
     moveTask() {
       if (!this.task) return null
-      return { id: this.task.id, key: this.task.key, projectId: this.isPersonal ? null : this.space }
+      return {
+        id: this.task.id,
+        key: this.task.key,
+        projectId: this.isPersonal ? null : this.space,
+        inboxConversationId: this.task.inboxConversationId || null,
+      }
     },
     spaceApi() {
       return this.space ? `/api/tasks/projects/${encodeURIComponent(this.space)}` : ''
@@ -325,12 +347,16 @@ export default {
       const url = this.taskApi
       // In the shared save queue, so a later save from the task page lands after this one.
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: { status }, signal }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body: { status }, signal, headers: TASK_SAVE_HEADERS })
+        )
         if (this.task?.id === task.id) this.task = response.data
         this.$emit('changed', response.data)
         if (status === 'done') toast.success(`${task.key} is done`)
       } catch (err) {
         toast.error(apiErrorMessage(err, 'Could not change the task'))
+        // It may have been applied after all: show what the server has.
+        if (isUnknownSaveOutcome(err) && this.task?.id === task.id) this.load()
       } finally {
         this.saving = false
       }
@@ -343,15 +369,25 @@ export default {
       if (!this.task || this.loading) return
       const task = this.task
       const url = this.taskApi
-      this.fieldSaves++
+      const fields = fieldsOf(patch)
+      // One save per field at a time: a second pick while the first is in flight could be skipped or doubled.
+      if (fields.some((field) => this.busyFields[field])) return
+      this.busyFields = { ...this.busyFields, ...Object.fromEntries(fields.map((field) => [field, true])) }
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body: patch, signal }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body: patch, signal, headers: TASK_SAVE_HEADERS })
+        )
         if (this.task?.id === task.id && this.taskApi === url) this.task = response.data
         this.$emit('changed', response.data)
       } catch (err) {
-        if (this.task?.id === task.id) toast.error(apiErrorMessage(err, 'Could not save the task'))
+        if (this.task?.id === task.id) {
+          toast.error(apiErrorMessage(err, 'Could not save the task'))
+          if (isUnknownSaveOutcome(err)) this.load()
+        }
       } finally {
-        this.fieldSaves--
+        this.busyFields = Object.fromEntries(
+          Object.entries(this.busyFields).filter(([field]) => !fields.includes(field))
+        )
       }
     },
     onLabelCreated(label) {

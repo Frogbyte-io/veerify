@@ -67,3 +67,25 @@ export function insertOnOwnLine(
   const inserted = `${lead}${snippet}${trail}`
   return { text: `${before}${inserted}${after}`, caret: before.length + inserted.length }
 }
+
+/** What the description shows while an image uploads (unique, never rendered as an image). */
+export function imageUploadPlaceholder(name: string): string {
+  const label =
+    (name || 'image')
+      .replace(/[[\]\n\r()]/g, ' ')
+      .trim()
+      .slice(0, 80) || 'image'
+  return `![Uploading ${label}…](uploading:${Math.random().toString(36).slice(2, 10)})`
+}
+
+/**
+ * Puts `markdown` where `placeholder` is (an empty `markdown` removes it with its line break). A placeholder the
+ * person deleted meanwhile is not brought back.
+ */
+export function replacePlaceholder(text: string, placeholder: string, markdown: string): string {
+  const at = text.indexOf(placeholder)
+  if (at === -1) return text
+  if (markdown) return `${text.slice(0, at)}${markdown}${text.slice(at + placeholder.length)}`
+  const after = text.slice(at + placeholder.length)
+  return `${text.slice(0, at)}${after.startsWith('\n') ? after.slice(1) : after}`
+}

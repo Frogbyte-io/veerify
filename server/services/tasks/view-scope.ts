@@ -26,10 +26,17 @@ export async function visibleTaskProjectIds(organizationId: string, userId: stri
 }
 
 /** The ids among `ids` that are labels of these projects. */
-export async function labelsAmong(ids: string[], projectIds: string[]): Promise<Set<string>> {
+/** A query runner: `db`, or the transaction a caller holds locks in (never a second connection then). */
+export type ScopeExecutor = Pick<typeof db, 'select'>
+
+export async function labelsAmong(
+  ids: string[],
+  projectIds: string[],
+  executor: ScopeExecutor = db
+): Promise<Set<string>> {
   const wanted = ids.filter((id) => id !== 'none')
   if (!wanted.length || !projectIds.length) return new Set()
-  const rows = await db
+  const rows = await executor
     .select({ id: taskLabel.id })
     .from(taskLabel)
     .where(and(inArray(taskLabel.id, wanted), inArray(taskLabel.projectId, projectIds)))
@@ -40,10 +47,14 @@ export async function labelsAmong(ids: string[], projectIds: string[]): Promise<
 export type EpicPlace = { projectId: string; workspace: boolean }
 
 /** The epics among `ids` that belong to these projects, with where each lives. */
-export async function epicsAmong(ids: string[], projectIds: string[]): Promise<Map<string, EpicPlace>> {
+export async function epicsAmong(
+  ids: string[],
+  projectIds: string[],
+  executor: ScopeExecutor = db
+): Promise<Map<string, EpicPlace>> {
   const wanted = [...new Set(ids.filter(Boolean))]
   if (!wanted.length || !projectIds.length) return new Map()
-  const rows = await db
+  const rows = await executor
     .select({ id: epic.id, projectId: epic.projectId, kind: project.kind })
     .from(epic)
     .innerJoin(project, eq(project.id, epic.projectId))
@@ -89,10 +100,14 @@ export async function configsForReader(
 }
 
 /** A config about to be stored by `userId`: an epic filter that is not an epic of its one project is dropped. */
-export async function withFittingEpic(config: TaskViewConfig, visible: string[]): Promise<TaskViewConfig> {
+export async function withFittingEpic(
+  config: TaskViewConfig,
+  visible: string[],
+  executor: ScopeExecutor = db
+): Promise<TaskViewConfig> {
   const value = config.filters.epic
   if (!value) return config
-  const epics = value === 'none' ? new Map<string, EpicPlace>() : await epicsAmong([value], visible)
+  const epics = value === 'none' ? new Map<string, EpicPlace>() : await epicsAmong([value], visible, executor)
   if (epicFilterFits(config.filters.project, value, epics)) return config
   return { ...config, filters: { ...config.filters, epic: '' } }
 }

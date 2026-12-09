@@ -70,6 +70,26 @@ describe('loadTaskViews', () => {
     expect(self.taskViews).toEqual([{ id: 'v1' }])
   })
 
+  it('applies the saved views while the built-in ones are still loading, and waits only for them when asked', async () => {
+    let finishBuiltin!: (value: unknown) => void
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn((url: string) =>
+        url.endsWith('/builtin')
+          ? new Promise((resolve) => (finishBuiltin = resolve))
+          : Promise.resolve({ data: [{ id: 'v2' }] })
+      )
+    )
+    const self = host()
+    await methods.loadTaskViews.call(self, { wait: 'saved' })
+    expect(self.taskViews).toEqual([{ id: 'v2' }])
+    expect(self.taskViewsLoading).toBe(true)
+    finishBuiltin({ data: [{ key: 'my' }] })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(self.builtinViews).toEqual([{ key: 'my' }])
+    expect(self.taskViewsLoading).toBe(false)
+  })
+
   it('forgets the old workspace views on a failed reload after a workspace switch', async () => {
     vi.stubGlobal('$fetch', vi.fn().mockRejectedValue(new Error('offline')))
     const self = host()

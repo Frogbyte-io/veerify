@@ -484,8 +484,15 @@ import {
   resolvedTaskLocation,
 } from '~/lib/tasks-view'
 import { parseMentions } from '~/lib/task-mentions'
-import { hasTaskImages, insertOnOwnLine, TASK_IMAGE_ACCEPT, taskImageProblem } from '~/lib/task-images'
-import { queueTaskSave, taskSaveQueue } from '~/lib/task-save-queue'
+import {
+  hasTaskImages,
+  imageUploadPlaceholder,
+  insertOnOwnLine,
+  replacePlaceholder,
+  TASK_IMAGE_ACCEPT,
+  taskImageProblem,
+} from '~/lib/task-images'
+import { isUnknownSaveOutcome, queueTaskSave, taskSaveQueue, TASK_SAVE_HEADERS } from '~/lib/task-save-queue'
 
 const TEXT_FIELDS = ['title', 'description']
 
@@ -951,7 +958,9 @@ export default {
       // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body, signal }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+        )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
@@ -962,6 +971,8 @@ export default {
         toast.error(apiErrorMessage(err, 'Could not save the task'))
         // Selects show the stored value again; typed text stays so nothing is lost (blur again to retry).
         this.task = { ...this.task }
+        // A save that timed out may still have been applied: read the task again once saves settle.
+        if (isUnknownSaveOutcome(err)) this.refreshPending = true
         return false
       } finally {
         if (epoch === this.taskEpoch) {
@@ -1052,15 +1063,27 @@ export default {
       if (!this.task) return
       const epoch = this.taskEpoch
       const url = this.tasksApi(`/${this.task.id}/images`)
-      let at = { start, end }
+      const accepted = files.filter((file) => {
+        const problem = taskImageProblem(file)
+        if (problem) toast.error(`${file.name || 'Image'}: ${problem}`)
+        return !problem
+      })
+      if (!accepted.length) return
+      // A placeholder per image goes in at the caret now, so text typed while uploading is never overwritten: each
+      // upload then replaces its own placeholder (or, when it fails, removes it).
+      const uploads = accepted.map((file) => ({ file, placeholder: imageUploadPlaceholder(file.name) }))
+      const text = this.draft.description || ''
+      const inserted = insertOnOwnLine(
+        text,
+        Math.min(start, text.length),
+        Math.min(end, text.length),
+        uploads.map((upload) => upload.placeholder).join('\n')
+      )
+      this.draft = { ...this.draft, description: inserted.text }
       this.imageUploads++
       try {
-        for (const file of files) {
-          const problem = taskImageProblem(file)
-          if (problem) {
-            toast.error(`${file.name || 'Image'}: ${problem}`)
-            continue
-          }
+        for (const { file, placeholder } of uploads) {
+          let markdown = ''
           try {
             const response = await $fetch(url, {
               method: 'POST',
@@ -1068,25 +1091,19 @@ export default {
               headers: { 'content-type': file.type },
               query: { name: file.name || 'image' },
             })
-            if (epoch !== this.taskEpoch) return
-            const text = this.draft.description || ''
-            const result = insertOnOwnLine(
-              text,
-              Math.min(at.start, text.length),
-              Math.min(at.end, text.length),
-              response.data.markdown
-            )
-            this.draft = { ...this.draft, description: result.text }
-            at = { start: result.caret, end: result.caret }
+            markdown = response.data.markdown
           } catch (err) {
             if (epoch === this.taskEpoch) toast.error(apiErrorMessage(err, 'Could not upload the image'))
           }
+          if (epoch !== this.taskEpoch) return
+          this.draft = {
+            ...this.draft,
+            description: replacePlaceholder(this.draft.description || '', placeholder, markdown),
+          }
         }
       } finally {
-        if (epoch === this.taskEpoch) {
-          this.imageUploads--
-          this.saveDescription()
-        }
+        this.imageUploads--
+        if (epoch === this.taskEpoch) this.saveDescription()
       }
     },
 

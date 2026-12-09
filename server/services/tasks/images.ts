@@ -5,12 +5,22 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull, ne } from 'drizzle-orm'
 import { isModuleEnabled } from '~/lib/modules'
-import { TASK_IMAGE_TYPES, taskImageMarkdown, taskImageUrl } from '~/lib/task-images'
+import {
+  splitTaskImages,
+  TASK_IMAGE_MAX_BYTES,
+  TASK_IMAGE_TYPES,
+  taskImageMarkdown,
+  taskImageUrl,
+} from '~/lib/task-images'
 import { db } from '~/server/database/drizzle'
 import { task, taskImage, type TaskImageRow } from '~/server/database/schema/tasks'
-import { processFeedbackAttachment, sanitizeFeedbackAttachmentFilename } from '~/server/utils/feedback-attachments'
+import {
+  isMissingStorageObject,
+  processFeedbackAttachment,
+  sanitizeFeedbackAttachmentFilename,
+} from '~/server/utils/feedback-attachments'
 import { getProjectById, resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { getStorageProvider } from '~/server/utils/storage'
@@ -83,6 +93,8 @@ export async function storeTaskImage(input: {
   const fileName = withTypeExtension(sanitizeFeedbackAttachmentFilename(input.fileName || 'image'), input.declaredType)
   const processed = await processFeedbackAttachment(input.buffer, fileName, input.declaredType)
   if (processed.kind !== 'image') badImage('Only PNG, JPEG, WebP and GIF images')
+  // Re-encoding can grow an image: what is stored (and served) stays within the upload limit too.
+  if (processed.buffer.byteLength > TASK_IMAGE_MAX_BYTES) badImage('The image is too large once processed (10 MB)')
   const id = randomUUID()
   const storageKey = `${TASK_IMAGE_KEY_PREFIX}/${input.taskId}/${id}${processed.extension}`
   await getStorageProvider().putObject({
@@ -133,4 +145,71 @@ export async function readableTaskImage(imageId: string, userId: string): Promis
   const proj = await getProjectById(found.projectId)
   if (!proj || !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) return null
   return (await resolveProjectRole(proj, userId)) ? found.image : null
+}
+
+/** Rows handled per cleanup pass. */
+export const TASK_IMAGE_CLEANUP_BATCH = 200
+
+/**
+ * Deletes the bytes and rows of images whose task is gone for good (`task_id` set null by the purge or a project
+ * deletion). A storage failure leaves the row, so the next pass tries again.
+ */
+export async function runTaskImageCleanup(): Promise<{ deleted: number; failed: number }> {
+  const rows = await db
+    .select({ id: taskImage.id, storageKey: taskImage.storageKey })
+    .from(taskImage)
+    .where(isNull(taskImage.taskId))
+    .limit(TASK_IMAGE_CLEANUP_BATCH)
+  const storage = getStorageProvider()
+  let deleted = 0
+  let failed = 0
+  for (const row of rows) {
+    // Occurrences of a recurring task share the bytes: they go only with the last row that uses them.
+    const [shared] = await db
+      .select({ id: taskImage.id })
+      .from(taskImage)
+      .where(and(eq(taskImage.storageKey, row.storageKey), ne(taskImage.id, row.id)))
+      .limit(1)
+    try {
+      if (!shared) await storage.deleteObject(row.storageKey)
+    } catch (error) {
+      if (!isMissingStorageObject(error)) {
+        failed++
+        continue
+      }
+    }
+    await db.delete(taskImage).where(eq(taskImage.id, row.id))
+    deleted++
+  }
+  return { deleted, failed }
+}
+
+/**
+ * The next occurrence of a recurring task gets its own image rows for the images its description shows (sharing the
+ * stored bytes), and its description links them, so access to each follows its own occurrence. Runs in the
+ * completing transaction after the new task is inserted. Returns the description to store.
+ */
+export async function copyTaskImagesForOccurrence(
+  tx: Pick<typeof db, 'select' | 'insert'>,
+  fromTaskId: string,
+  toTaskId: string,
+  description: string
+): Promise<string> {
+  const linked = new Set(
+    splitTaskImages(description)
+      .filter((part) => part.type === 'image')
+      .map((part) => (part as { id: string }).id)
+  )
+  if (!linked.size) return description
+  const rows = (await tx.select().from(taskImage).where(eq(taskImage.taskId, fromTaskId))).filter((row) =>
+    linked.has(row.id)
+  )
+  if (!rows.length) return description
+  const ids = new Map(rows.map((row) => [row.id, randomUUID()]))
+  await tx
+    .insert(taskImage)
+    .values(rows.map((row) => ({ ...row, id: ids.get(row.id)!, taskId: toTaskId, createdAt: new Date() })))
+  return description.replace(/\/api\/tasks\/images\/([A-Za-z0-9-]{8,64})\)/g, (whole, id: string) =>
+    ids.has(id) ? `${taskImageUrl(ids.get(id)!)})` : whole
+  )
 }

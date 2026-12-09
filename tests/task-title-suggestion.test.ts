@@ -50,11 +50,30 @@ describe('suggestTaskTitle', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  it('asks only providers without search, and refuses answers with control characters', async () => {
+    const call = vi.fn(async () => ({ data: { title: 'Bad\u0000title' } }))
+    const result = await suggestTaskTitle('o1', DESCRIPTION, { call: call as never })
+    expect(result.source).toBe('description')
+    const [, request] = call.mock.calls[0] as unknown as [string, { providers: string[] }]
+    expect(request.providers).toEqual(['anthropic', 'openai', 'gemini'])
+  })
+
   it('cleanSuggestedTitle keeps one line and cuts long titles at a word', () => {
     expect(cleanSuggestedTitle('Fix\nthe   login')).toBe('Fix the login')
     expect(cleanSuggestedTitle(42)).toBe('')
     const long = cleanSuggestedTitle(`${'word '.repeat(40)}end`)
     expect(long.length).toBeLessThanOrEqual(80)
     expect(long.endsWith('…')).toBe(true)
+  })
+})
+
+describe('anthropicBaseUrl', async () => {
+  const { anthropicBaseUrl } = await import('~/server/services/llm/anthropic')
+  it('honours https hosts and plain http only on this machine', () => {
+    expect(anthropicBaseUrl(undefined)).toBe('https://api.anthropic.com')
+    expect(anthropicBaseUrl('http://127.0.0.1:4838/')).toBe('http://127.0.0.1:4838')
+    expect(anthropicBaseUrl('https://proxy.example/anthropic/')).toBe('https://proxy.example/anthropic')
+    expect(anthropicBaseUrl('http://proxy.example')).toBe('https://api.anthropic.com')
+    expect(anthropicBaseUrl('not a url')).toBe('https://api.anthropic.com')
   })
 })

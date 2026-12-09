@@ -293,7 +293,7 @@ export default {
     },
     selectAllLabel() {
       if (!this.importableCount) return 'Nothing here can be imported'
-      if (this.importableCount > IMPORT_MAX) return `Select the first ${IMPORT_MAX} importable issues`
+      if (this.importableCount > IMPORT_MAX) return `Select up to ${IMPORT_MAX} importable issues`
       const shown = this.query || this.filter !== 'all' ? 'shown' : 'listed'
       return `Select all ${this.importableCount} importable issues ${shown}`
     },

@@ -38,9 +38,18 @@
                 :name="suggestionSource === 'ai' ? 'lucide:sparkles' : 'lucide:text'"
                 class="h-3.5 w-3.5 shrink-0"
               />
-              <template v-if="suggesting">Suggesting a title…</template>
-              <template v-else-if="suggestionSource === 'ai'">Title suggested by AI. Type to change it.</template>
-              <template v-else>Title from the first sentence. Type to change it.</template>
+              <template v-if="suggesting">Writing a title…</template>
+              <template v-else-if="suggestionSource === 'ai'">Title written by AI. Type to change it.</template>
+              <template v-else>Title from your first sentence. Type to change it.</template>
+              <button
+                v-if="!suggesting && suggestionSource !== 'ai'"
+                type="button"
+                class="ml-1 underline underline-offset-2 hover:text-foreground"
+                data-testid="task-create-write-title"
+                @click="requestSuggestion"
+              >
+                Write title
+              </button>
             </p>
           </div>
 
@@ -231,8 +240,7 @@ const SELECT_CLASS =
  * epics, assignable people and labels itself, and drops choices the newly picked project does not have. The GitHub
  * repositories always follow the picked project.
  */
-/** Typing pause before a title is suggested, and the longest the dialog waits for one. */
-const SUGGEST_AFTER_MS = 700
+/** The longest the dialog waits for a title (the server answers within its own 3 s deadline). */
 const SUGGEST_WAIT_MS = 5_000
 
 export default {
@@ -293,7 +301,8 @@ export default {
       // The title suggested for a description (`{ for, title, source }`, POST /api/tasks/title-suggestion).
       aiSuggestion: null,
       suggesting: false,
-      suggestTimer: null,
+      // The request in flight (`{ key, promise }`): Create and Write title share it instead of asking twice.
+      suggestPending: null,
       suggestRequest: 0,
       // Whether the page's default epic and labels were offered for this opening (loaded lists only).
       defaultsApplied: false,
@@ -417,18 +426,12 @@ export default {
         this.error = 'The workspace changed. Choose where the task goes again.'
       }
     },
-    description(value) {
-      clearTimeout(this.suggestTimer)
-      if (!value.trim() || this.title.trim()) return
-      // Asked once typing pauses, not per keystroke.
-      this.suggestTimer = setTimeout(() => this.requestSuggestion(), SUGGEST_AFTER_MS)
-    },
     open(value) {
       if (!value) {
         this.listsRequest++
         this.githubRequest++
         this.suggestRequest++
-        clearTimeout(this.suggestTimer)
+        this.suggestPending = null
         return
       }
       this.aiSuggestion = null
@@ -465,7 +468,6 @@ export default {
     },
   },
   beforeUnmount() {
-    clearTimeout(this.suggestTimer)
     this.suggestRequest++
   },
   methods: {
@@ -593,45 +595,57 @@ export default {
         : [...this.assigneeIds, userId]
     },
     /**
-     * Asks for a title for the description as it is now. Answers for an older text are dropped; a failure leaves the
+     * Asks the AI for a title for the description as it is now: only on the person's action (Write title, or Create
+     * with the title left empty), never while typing. Answers for an older text are dropped; a failure leaves the
      * first sentence (the server falls back to it itself when the AI cannot answer).
      */
-    async requestSuggestion() {
+    requestSuggestion() {
       const text = this.description.trim()
-      if (!text || !this.open) return
-      if (this.aiSuggestion?.for === text) return
+      if (!text || !this.open) return Promise.resolve()
+      if (this.aiSuggestion?.for === text) return Promise.resolve()
+      const key = `${this.destination}|${text}`
+      if (this.suggestPending?.key === key) return this.suggestPending.promise
       const request = ++this.suggestRequest
       this.suggesting = true
-      try {
-        const response = await $fetch('/api/tasks/title-suggestion', {
-          method: 'POST',
-          body: {
-            description: text,
-            ...(this.destination ? { projectId: this.destination } : {}),
-            ...(this.openedWorkspaceId ? { organizationId: this.openedWorkspaceId } : {}),
-          },
-          timeout: SUGGEST_WAIT_MS,
+      const promise = $fetch('/api/tasks/title-suggestion', {
+        method: 'POST',
+        body: {
+          description: text,
+          ...(this.destination ? { projectId: this.destination } : {}),
+          ...(this.openedWorkspaceId ? { organizationId: this.openedWorkspaceId } : {}),
+        },
+        timeout: SUGGEST_WAIT_MS,
+      })
+        .then((response) => {
+          if (request !== this.suggestRequest) return
+          const { title, source } = response.data || {}
+          if (title) this.aiSuggestion = { for: text, title, source }
         })
-        if (request !== this.suggestRequest) return
-        const { title, source } = response.data || {}
-        if (title) this.aiSuggestion = { for: text, title, source }
-      } catch {
-        // The first sentence stays the suggestion.
-      } finally {
-        if (request === this.suggestRequest) this.suggesting = false
-      }
+        .catch(() => {
+          // The first sentence stays the suggestion.
+        })
+        .finally(() => {
+          if (request === this.suggestRequest) {
+            this.suggesting = false
+            this.suggestPending = null
+          }
+        })
+      this.suggestPending = { key, promise }
+      return promise
     },
     async submit() {
       if (this.saving || this.labelCreating || this.defaultsPending) return
-      // No title typed: the suggestion for exactly this description, asked now if it is not here yet.
-      if (!this.title.trim() && this.description.trim() && this.aiSuggestion?.for !== this.description.trim()) {
-        clearTimeout(this.suggestTimer)
+      // No title typed: the suggestion for exactly this description, asked now if it is not here yet. If the text
+      // changes while it is written, nothing is created: the person sees the new suggestion and presses Create again.
+      const asked = this.description.trim()
+      if (!this.title.trim() && asked && this.aiSuggestion?.for !== asked) {
         this.saving = true
         try {
           await this.requestSuggestion()
         } finally {
           this.saving = false
         }
+        if (this.description.trim() !== asked) return
       }
       const title = this.finalTitle
       // What was typed when Create was pressed (the fields stay editable while No project is made).

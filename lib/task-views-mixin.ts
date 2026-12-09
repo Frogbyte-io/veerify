@@ -39,6 +39,8 @@ const taskViewsMixin = {
       builtinViews: [] as BuiltinView[],
       taskViews: [] as Array<Record<string, any>>,
       taskViewsLoaded: false,
+      // A views load is in flight (its answers apply unless a newer load started).
+      taskViewsLoading: false,
       // Bumped by every load: an answer for another workspace (switched meanwhile) is dropped.
       taskViewsRequest: 0,
     }
@@ -117,25 +119,40 @@ const taskViewsMixin = {
      * other's data. `reset` (another workspace) first forgets the old workspace's views, so a failed reload never
      * keeps them marked loaded. `taskViewsLoaded` means the saved views of this workspace are known.
      */
-    async loadTaskViews(this: Host, options: { quiet?: boolean; reset?: boolean } = {}) {
+    async loadTaskViews(
+      this: Host,
+      options: { quiet?: boolean; reset?: boolean; wait?: 'all' | 'saved' } = {}
+    ): Promise<void> {
       const request = ++this.taskViewsRequest
       if (options.reset) {
         this.builtinViews = []
         this.taskViews = []
         this.taskViewsLoaded = false
       }
-      const [builtin, saved]: PromiseSettledResult<any>[] = await Promise.allSettled([
-        $fetch('/api/tasks/views/builtin'),
-        $fetch('/api/tasks/views'),
-      ])
-      if (request !== this.taskViewsRequest) return
-      // The page works with the built-in defaults; a view in the URL stays until the list is known.
-      if (builtin.status === 'fulfilled') this.builtinViews = builtin.value?.data || []
-      if (saved.status === 'fulfilled') {
-        this.taskViews = saved.value?.data || []
-        this.taskViewsLoaded = true
-        this.dropUnknownView(options.quiet)
-      }
+      this.taskViewsLoading = true
+      const current = () => request === this.taskViewsRequest
+      // Each answer is applied as soon as it arrives; a failure leaves the other alone (the page works with the
+      // built-in defaults, and a view in the URL stays until the list is known).
+      const builtin = $fetch('/api/tasks/views/builtin').then(
+        (response: any) => {
+          if (current()) this.builtinViews = response?.data || []
+        },
+        () => {}
+      )
+      const saved = $fetch('/api/tasks/views').then(
+        (response: any) => {
+          if (!current()) return
+          this.taskViews = response?.data || []
+          this.taskViewsLoaded = true
+          this.dropUnknownView(options.quiet)
+        },
+        () => {}
+      )
+      const both = Promise.all([builtin, saved]).then(() => {
+        if (current()) this.taskViewsLoading = false
+      })
+      // A saved view named in the URL only needs the saved views to decide the first load.
+      await (options.wait === 'saved' ? saved : both)
     },
 
     /**

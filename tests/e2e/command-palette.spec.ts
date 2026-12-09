@@ -151,7 +151,7 @@ test('New task opens the Tasks quick-create from any page', async ({ page }) => 
   await expect(page).toHaveURL(/\/tasks(\?|$)/, { timeout: 60_000 })
   const dialog = page.getByTestId('task-create-dialog')
   await expect(dialog).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByTestId('task-create-title')).toBeFocused()
+  await expect(page.getByTestId('task-create-description')).toBeFocused()
   await expect(page).not.toHaveURL(/new=1/)
   await page.getByTestId('task-create-title').fill('Made from the palette')
   await page.getByTestId('task-create-submit').click()
@@ -163,7 +163,7 @@ test('New task opens the Tasks quick-create from any page', async ({ page }) => 
   await expect(item(page, 'tasks.new').locator('kbd')).toHaveText('N')
   await item(page, 'tasks.new').click()
   await expect(dialog).toBeVisible()
-  await expect(page.getByTestId('task-create-title')).toBeFocused()
+  await expect(page.getByTestId('task-create-description')).toBeFocused()
   await page.keyboard.press('Escape')
 })
 
