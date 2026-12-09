@@ -18,6 +18,7 @@ import { task, taskFeedbackLink } from '../../server/database/schema/tasks'
 import { stripAttemptMarker } from '../../server/services/github/attempts'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import {
+  autoFileNewFeedback,
   feedbackGithubSettingsOf,
   fileFeedbackOnGithub,
   githubIssuesOfFeedback,
@@ -359,6 +360,120 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
           .set({ syncDirection: 'both' })
           .where(eq(githubRepoConnection.id, conn.two))
       }
+    })
+  })
+
+  describe('round 1 fixes', () => {
+    it('one issue per post across modes, and filing a stopped one again resumes it', async () => {
+      const row = await post('Both modes')
+      await file(row, 'issue_only')
+      // Another mode while it is pending resumes the same issue: no task, no second issue.
+      await expect(file(row, 'task_and_issue')).resolves.toMatchObject({ kind: 'issue' })
+      expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.feedbackId, row.id))).toHaveLength(0)
+      // Stopped (as after a refusal): the op is gone, the row is pending with a reason.
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.feedbackId, row.id))
+      await db
+        .update(feedbackGithubIssue)
+        .set({ syncError: 'GitHub refused' })
+        .where(eq(feedbackGithubIssue.feedbackId, row.id))
+      await expect(file(row, 'issue_only')).resolves.toMatchObject({ kind: 'issue' })
+      await runWorker()
+      expect([...repo.issues.values()].filter((item) => item.title === 'Both modes')).toHaveLength(1)
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', syncError: null })
+      // Linked: any mode is refused now.
+      await expect(file(row, 'task_and_issue')).rejects.toMatchObject({ statusCode: 409 })
+    })
+
+    it('every route files new posts through one helper: on with auto-create, nothing when off, never failing the post', async () => {
+      await db
+        .insert(feedbackGithubSettings)
+        .values({ projectId: fx.proj.id, mode: 'issue_only', connectionId: conn.two, autoCreate: true })
+        .onConflictDoUpdate({
+          target: feedbackGithubSettings.projectId,
+          set: { mode: 'issue_only', connectionId: conn.two, autoCreate: true },
+        })
+      const anonymous = await post('Anonymous board post')
+      const filed = await db.transaction((tx) =>
+        autoFileNewFeedback(tx, { project: proj(), post: anonymous, actorUserId: null })
+      )
+      expect(filed).toMatchObject({ kind: 'issue' })
+      // A repository that cannot take issues now: the post's transaction carries on.
+      await db
+        .update(githubRepoConnection)
+        .set({ accessLostAt: new Date() })
+        .where(eq(githubRepoConnection.id, conn.two))
+      try {
+        const other = await post('While unreachable')
+        const none = await db.transaction(async (tx) => {
+          const result = await autoFileNewFeedback(tx, { project: proj(), post: other, actorUserId: null })
+          await tx.update(feedback).set({ commentCount: 1 }).where(eq(feedback.id, other.id))
+          return result
+        })
+        expect(none).toBeNull()
+        const [still] = await db.select().from(feedback).where(eq(feedback.id, other.id))
+        expect(still!.commentCount).toBe(1)
+      } finally {
+        await db.update(githubRepoConnection).set({ accessLostAt: null }).where(eq(githubRepoConnection.id, conn.two))
+      }
+      await db
+        .update(feedbackGithubSettings)
+        .set({ mode: 'off' })
+        .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+      const quiet = await post('App off')
+      expect(
+        await db.transaction((tx) => autoFileNewFeedback(tx, { project: proj(), post: quiet, actorUserId: null }))
+      ).toBeNull()
+    })
+
+    it('an issue first seen closed completes the post at once', async () => {
+      const row = await post('Closed before the echo')
+      await file(row, 'issue_only')
+      github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 0, { apply: true })
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Closed before the echo')!
+      issue.state = 'closed'
+      issue.state_reason = 'not_planned'
+      issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+      await deliver('issues', { action: 'closed', issue })
+      expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', issueOpen: false })
+      expect(await statusOf(row.id)).toBe('closed')
+    })
+
+    it('an imported issue links only posts of the task’s own project', async () => {
+      // A post of the other project filed "issue only" into the shared repository.
+      const [foreign] = await db
+        .insert(feedback)
+        .values({
+          id: randomUUID(),
+          projectId: fx.other.id,
+          productId: fx.productIds.other,
+          title: 'Other project post',
+          body: 'secret',
+          status: 'open',
+          voteCount: 1,
+          commentCount: 0,
+        })
+        .returning()
+      const issue = github.addIssue(repo, {
+        title: 'Shared issue',
+        assignees: [{ ...gh.member, avatar_url: null }],
+      })
+      await db.insert(feedbackGithubIssue).values({
+        id: randomUUID(),
+        feedbackId: foreign!.id,
+        connectionId: conn.one,
+        installationRowId: rowId,
+        repoId,
+        repoFullName: 'acme/web',
+        issueNumber: issue.number,
+        issueId: issue.id,
+        issueNodeId: issue.node_id,
+        state: 'linked',
+      })
+      await deliver('issues', { action: 'opened', issue })
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, issue.node_id))
+      expect(link).toBeDefined()
+      expect(await db.select().from(taskFeedbackLink).where(eq(taskFeedbackLink.taskId, link!.taskId))).toHaveLength(0)
     })
   })
 

@@ -7,6 +7,7 @@ import { member } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
+  feedbackGithubIssue,
   githubRepoConnection,
   taskGithubComment,
   taskGithubIssue,
@@ -512,6 +513,12 @@ async function resumeTwoWay(tx: Tx, connection: GithubRepoConnectionRow) {
       taskId: link.taskId,
     })
   }
+  // Feedback issues of this connection that one-way stopped before they were created (07C2) are created now.
+  const feedbackPending = await tx
+    .select({ feedbackId: feedbackGithubIssue.feedbackId })
+    .from(feedbackGithubIssue)
+    .where(and(eq(feedbackGithubIssue.connectionId, connection.id), eq(feedbackGithubIssue.state, 'pending_create')))
+  for (const row of feedbackPending) await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: row.feedbackId })
   // Comments whose post or delete was stopped by one-way (a mirror still `pending` or `deleting`): one op each makes the
   // issue show the comment as it is now (posted when public, deleted when hidden), at the new direction revision.
   const [current] = await tx

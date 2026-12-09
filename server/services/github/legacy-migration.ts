@@ -61,6 +61,23 @@ async function recordAttempt(integrationId: string, record: MigrationRecord, ext
     .where(eq(githubIntegration.id, integrationId))
 }
 
+/** Whether an old link's stored URL is the issue `number` of repository `fullName` (any host). */
+export function linkNamesIssue(url: string, fullName: string, number: number): boolean {
+  const match = /\/([^/]+)\/([^/]+)\/issues\/(\d+)\/?$/.exec(url ?? '')
+  if (!match) return false
+  return `${match[1]}/${match[2]}`.toLowerCase() === fullName.toLowerCase() && Number(match[3]) === number
+}
+
+/** Old links whose post has no App link yet (written after a move, by a request that was in flight). */
+async function hasUnmovedLinks(integrationId: string): Promise<boolean> {
+  const rows = await db
+    .select({ feedbackId: githubIssueLink.feedbackId, moved: feedbackGithubIssue.id })
+    .from(githubIssueLink)
+    .leftJoin(feedbackGithubIssue, eq(feedbackGithubIssue.feedbackId, githubIssueLink.feedbackId))
+    .where(eq(githubIssueLink.githubIntegrationId, integrationId))
+  return rows.some((row) => !row.moved)
+}
+
 /** Migrates one project's old integration; a project without one, or already migrated, changes nothing. */
 export async function migrateLegacyGithubIntegration(
   config: GithubAppConfig,
@@ -81,7 +98,10 @@ export async function migrateLegacyGithubIntegration(
     linked = 0,
     missing = 0
   ) => ({ projectId, repository: fullName, status, reason, linked, missing }) satisfies LegacyMigrationResult
-  if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
+  // Already moved: only old links written after the move (a request that was in flight) still need moving.
+  if (previous?.status === 'migrated' && !(await hasUnmovedLinks(integration.id))) {
+    return result('migrated', null, previous.linked, previous.missing)
+  }
 
   const installations = await db
     .select({ id: githubInstallation.id })
@@ -127,7 +147,11 @@ export async function migrateLegacyGithubIntegration(
 
   // 2. The old links' issues, read with the installation token (one by one; a project has few).
   const links = await db
-    .select({ feedbackId: githubIssueLink.feedbackId, issueNumber: githubIssueLink.issueNumber })
+    .select({
+      feedbackId: githubIssueLink.feedbackId,
+      issueNumber: githubIssueLink.issueNumber,
+      issueUrl: githubIssueLink.issueUrl,
+    })
     .from(githubIssueLink)
     .where(eq(githubIssueLink.githubIntegrationId, integration.id))
   const auth = await installationAuth(config, repo.installation.id, repo.repoId)
@@ -136,6 +160,13 @@ export async function migrateLegacyGithubIntegration(
   let missing = 0
   try {
     for (const link of links) {
+      // The old integration kept its links when its repository was changed: only a link whose stored URL names this
+      // repository and number is the same issue. Others are reported, never bound to an issue that happens to share
+      // the number here.
+      if (!linkNamesIssue(link.issueUrl, repo.fullName, link.issueNumber)) {
+        missing++
+        continue
+      }
       try {
         const issue = await getIssue(read, repo.repoId, link.issueNumber)
         if (issue && !issue.pull_request) issues.push({ feedbackId: link.feedbackId, issue })
@@ -196,6 +227,7 @@ export async function migrateLegacyGithubIntegration(
 
   // 4. One transaction: settings, links, and the old row switched off (no post ever creates two issues).
   let linked = 0
+  let changedMeanwhile = false
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, found.project.organizationId, [repo.repoId])
     const [current] = await tx
@@ -203,12 +235,36 @@ export async function migrateLegacyGithubIntegration(
       .from(githubIntegration)
       .where(eq(githubIntegration.id, integration.id))
       .for('update')
-    if (!current || (current.settings?.appMigration as MigrationRecord | undefined)?.status === 'migrated') return
-    const autoCreate = current.autoCreateIssues && current.syncEnabled
-    await tx
-      .insert(feedbackGithubSettings)
-      .values({ projectId, mode: 'issue_only', connectionId: connection!.id, autoCreate })
-      .onConflictDoNothing()
+    if (!current) return
+    // Links written by a request that was in flight while GitHub was read: not moved now; the next run does it (the
+    // old integration keeps working until then).
+    const now = await tx
+      .select({ feedbackId: githubIssueLink.feedbackId })
+      .from(githubIssueLink)
+      .where(eq(githubIssueLink.githubIntegrationId, integration.id))
+    if (now.some((row) => !links.some((link) => link.feedbackId === row.feedbackId))) {
+      changedMeanwhile = true
+      return
+    }
+    const wasMigrated = (current.settings?.appMigration as MigrationRecord | undefined)?.status === 'migrated'
+    const autoCreate = wasMigrated ? false : current.autoCreateIssues && current.syncEnabled
+    // The App takes over: a settings row an admin left at `off` (or none) files "issue only" now. A project already
+    // filing on the App keeps its choice.
+    const [settings] = await tx
+      .select()
+      .from(feedbackGithubSettings)
+      .where(eq(feedbackGithubSettings.projectId, projectId))
+      .for('update')
+    if (!settings) {
+      await tx
+        .insert(feedbackGithubSettings)
+        .values({ projectId, mode: 'issue_only', connectionId: connection!.id, autoCreate })
+    } else if (settings.mode === 'off') {
+      await tx
+        .update(feedbackGithubSettings)
+        .set({ mode: 'issue_only', connectionId: connection!.id, autoCreate, updatedAt: new Date() })
+        .where(eq(feedbackGithubSettings.projectId, projectId))
+    }
     if (issues.length) {
       const existing = new Set(
         (
@@ -247,7 +303,14 @@ export async function migrateLegacyGithubIntegration(
         linked += inserted.length
       }
     }
-    const record: MigrationRecord = { at: new Date().toISOString(), status: 'migrated', reason: null, linked, missing }
+    // `missing` counts every old link this run could not move (it reads them all again).
+    const record: MigrationRecord = {
+      at: new Date().toISOString(),
+      status: 'migrated',
+      reason: null,
+      linked: linked + (wasMigrated ? (previous?.linked ?? 0) : 0),
+      missing,
+    }
     await tx
       .update(githubIntegration)
       .set({
@@ -260,6 +323,17 @@ export async function migrateLegacyGithubIntegration(
       })
       .where(eq(githubIntegration.id, integration.id))
   })
+  if (changedMeanwhile) {
+    await recordAttempt(integration.id, {
+      at: new Date().toISOString(),
+      status: previous?.status === 'migrated' ? 'migrated' : 'not_migrated',
+      reason: null,
+      linked: previous?.linked ?? 0,
+      missing: previous?.missing ?? 0,
+    })
+    return result('not_migrated', null, 0, missing)
+  }
+  if (previous?.status === 'migrated') linked += previous.linked
   return result('migrated', null, linked, missing)
 }
 

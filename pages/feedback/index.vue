@@ -546,6 +546,7 @@
                         variant="outline"
                         class="h-7 text-xs px-2"
                         :disabled="isCreatingGithubIssue(item.id)"
+                        :title="item.githubPending?.error || undefined"
                         :data-testid="`feedback-table-create-issue-${item.id}`"
                         @click.stop="createGithubIssue(item)"
                       >
@@ -1243,7 +1244,7 @@ export default {
         this.feedbackItems = (response?.data?.items || []).map((item) => ({
           ...item,
           githubIssue: item.githubIssue || null,
-          githubPending: false,
+          githubPending: item.githubPending || null,
         }))
         this.pagination = response?.data?.pagination || this.pagination
         this.buildKanbanData()
@@ -1434,12 +1435,14 @@ export default {
 
     githubActionLabel(item) {
       const app = this.githubAppFor(item)
+      if (item.githubPending?.error) return 'Retry GitHub issue'
       if (!app) return 'Create Issue'
       return app.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
     },
 
     canCreateGithubIssue(item) {
-      if (item.githubIssue || item.githubPending) return false
+      // On its way: nothing to do. Stopped with a reason: filing again resumes it.
+      if (item.githubIssue || (item.githubPending && !item.githubPending.error)) return false
       return Boolean(this.githubAppFor(item)) || this.hasGithubIntegration(item)
     },
 
@@ -1495,7 +1498,7 @@ export default {
       this.creatingGithubIssueFeedbackIds = [...this.creatingGithubIssueFeedbackIds, item.id]
       try {
         const response = await $fetch(`/api/feedback/${item.id}/github-issue`, { method: 'POST' })
-        item.githubPending = true
+        item.githubPending = { error: null }
         toast.success(
           response?.data?.kind === 'task'
             ? `Created ${response.data.key}; its GitHub issue follows`

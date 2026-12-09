@@ -26,6 +26,8 @@ vi.stubGlobal('setResponseHeaders', (_e: unknown, headers: Record<string, string
 })
 vi.stubGlobal('getRequestURL', (e: { path: string }) => new URL(e.path, 'http://localhost'))
 
+vi.mock('~/server/services/github/feedback-issues', () => ({ autoFileNewFeedback: vi.fn(async () => null) }))
+vi.mock('~/server/services/github/sync-kick', () => ({ kickSyncOps: vi.fn() }))
 vi.mock('~/server/utils/rate-limit', () => ({
   requireRateLimit,
   rateLimits: { strict: { maxRequests: 5, windowSeconds: 60 } },

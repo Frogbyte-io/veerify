@@ -134,27 +134,42 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     const a = await post(fx.proj.id, fx.productIds.proj, 'Open one')
     const b = await post(fx.proj.id, fx.productIds.proj, 'Closed one')
     const c = await post(fx.proj.id, fx.productIds.proj, 'Gone one')
+    const d = await post(fx.proj.id, fx.productIds.proj, 'Other repository')
     await db.insert(githubIssueLink).values([
       {
         id: randomUUID(),
         feedbackId: a.id,
         githubIntegrationId: integration.proj,
         issueNumber: open!.number,
-        issueUrl: 'x',
+        issueUrl: `https://github.com/acme/web/issues/${open!.number}`,
       },
       {
         id: randomUUID(),
         feedbackId: b.id,
         githubIntegrationId: integration.proj,
         issueNumber: closed.number,
-        issueUrl: 'x',
+        issueUrl: `https://github.com/acme/web/issues/${closed.number}`,
       },
-      { id: randomUUID(), feedbackId: c.id, githubIntegrationId: integration.proj, issueNumber: 9_999, issueUrl: 'x' },
+      {
+        id: randomUUID(),
+        feedbackId: c.id,
+        githubIntegrationId: integration.proj,
+        issueNumber: 9_999,
+        issueUrl: 'https://github.com/acme/web/issues/9999',
+      },
+      // Linked while the old integration pointed at another repository: the same number here is another issue.
+      {
+        id: randomUUID(),
+        feedbackId: d.id,
+        githubIntegrationId: integration.proj,
+        issueNumber: open!.number,
+        issueUrl: `https://github.com/acme/old-repo/issues/${open!.number}`,
+      },
     ])
     const tasksBefore = await db.select({ id: task.id }).from(task).where(eq(task.projectId, fx.proj.id))
 
     const result = await migrateLegacyGithubIntegration(config, fx.proj.id)
-    expect(result).toMatchObject({ status: 'migrated', linked: 2, missing: 1, repository: 'acme/web' })
+    expect(result).toMatchObject({ status: 'migrated', linked: 2, missing: 2, repository: 'acme/web' })
 
     const [connection] = await db
       .select()
@@ -169,11 +184,12 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     const links = await db
       .select()
       .from(feedbackGithubIssue)
-      .where(inArray(feedbackGithubIssue.feedbackId, [a.id, b.id, c.id]))
+      .where(inArray(feedbackGithubIssue.feedbackId, [a.id, b.id, c.id, d.id]))
     const byPost = new Map(links.map((row) => [row.feedbackId, row]))
     expect(byPost.get(a.id)).toMatchObject({ state: 'linked', issueNumber: open!.number, issueOpen: true })
     expect(byPost.get(b.id)).toMatchObject({ state: 'linked', issueNumber: closed.number, issueOpen: false })
     expect(byPost.has(c.id)).toBe(false)
+    expect(byPost.has(d.id)).toBe(false)
     expect(await integrationRow(integration.proj)).toMatchObject({
       accessToken: null,
       autoCreateIssues: false,
@@ -185,10 +201,16 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
     // Only reads, with the installation token.
     expect(github.writes()).toHaveLength(0)
 
-    // Running again changes nothing.
+    // Running again changes nothing (links that could not move are looked at again, never invented).
     const again = await migrateLegacyGithubIntegration(config, fx.proj.id)
-    expect(again).toMatchObject({ status: 'migrated', linked: 2, missing: 1 })
-    expect(github.apiCalls().filter((call) => call.path.includes('/issues/'))).toHaveLength(3)
+    expect(again).toMatchObject({ status: 'migrated', linked: 2, missing: 2 })
+    expect(
+      await db
+        .select()
+        .from(feedbackGithubIssue)
+        .where(inArray(feedbackGithubIssue.feedbackId, [a.id, b.id, c.id, d.id]))
+    ).toHaveLength(2)
+    expect(github.writes()).toHaveLength(0)
   })
 
   it('an unreachable repository is reported and keeps working on the old integration; a Tasks-off project migrates', async () => {

@@ -209,22 +209,24 @@ export async function linkFeedbackIssue(
     .where(and(eq(feedbackGithubIssue.id, row.id), eq(feedbackGithubIssue.state, 'pending_create')))
     .returning({ id: feedbackGithubIssue.id })
   if (!linked.length) return []
+  // First seen closed (a close delivered before the echo, or a retry finding it closed): the post completes now.
+  if (issue.state === 'closed') return completeForClose(tx, row.feedbackId, issue.state_reason ?? null)
   return markFeedbackInProgress(tx, [row.feedbackId])
 }
 
 /** Feedback posts whose issue-only link points at this issue: an import of the issue links them to the new task. */
 export async function linkFeedbackToImportedTask(
   tx: Tx,
-  input: { taskId: string; organizationId: string; issue: GithubIssuePayload; repoId: number; creatorId: string | null }
+  input: { taskId: string; projectId: string; issue: GithubIssuePayload; repoId: number; creatorId: string | null }
 ): Promise<void> {
   const rows = await tx
     .select({ feedbackId: feedbackGithubIssue.feedbackId, projectId: feedback.projectId })
     .from(feedbackGithubIssue)
     .innerJoin(feedback, eq(feedback.id, feedbackGithubIssue.feedbackId))
-    .innerJoin(project, eq(project.id, feedback.projectId))
     .where(
       and(
-        eq(project.organizationId, input.organizationId),
+        // Only posts of the task's own project: a post never becomes visible in another project through a link.
+        eq(feedback.projectId, input.projectId),
         or(
           eq(feedbackGithubIssue.issueNodeId, input.issue.node_id),
           and(eq(feedbackGithubIssue.repoId, input.repoId), eq(feedbackGithubIssue.issueNumber, input.issue.number))

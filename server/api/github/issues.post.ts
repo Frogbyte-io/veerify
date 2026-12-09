@@ -110,6 +110,7 @@ import { requireFeedbackAccess } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
 import { parseRepoFullName, buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
+import { feedbackHasAppIssue } from '~/server/services/github/feedback-issues'
 
 const createGitHubIssueSchema = z.object({
   feedbackId: z.string().min(1, 'Feedback ID is required'),
@@ -132,6 +133,15 @@ export default defineEventHandler(async (event) => {
     .from(githubIssueLink)
     .where(eq(githubIssueLink.feedbackId, selectedFeedback.id))
     .limit(1)
+
+  // Feedback on the GitHub App (07C2) takes over from this old integration: a post never gets two issues.
+  if (!existingLink && (await feedbackHasAppIssue(selectedFeedback.id, project.id))) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: 'Conflict',
+      data: createErrorResponse(ErrorCode.CONFLICT, 'This project files feedback through the GitHub app'),
+    })
+  }
 
   if (existingLink) {
     throw createError({

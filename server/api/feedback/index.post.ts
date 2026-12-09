@@ -65,8 +65,8 @@ import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachmen
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
 
 import {
+  autoFileNewFeedback,
   feedbackGithubSettingsOf,
-  fileFeedbackOnGithub,
   type FiledFeedback,
 } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
@@ -327,25 +327,12 @@ export default defineEventHandler(async (event) => {
           })
         }
 
-        // Auto-create on the App: written with the post, sent by the worker after commit (never calls GitHub here). A
-        // savepoint keeps a refusal (a repository that cannot take issues now) from failing the post.
-        if (appGithub.mode !== 'off' && appGithub.autoCreate && appGithub.connectionId) {
-          try {
-            await tx.transaction(async (savepoint) => {
-              filedOnGithub = await fileFeedbackOnGithub(savepoint, {
-                project: proj,
-                post: created,
-                actorUserId: session?.user?.id ?? null,
-                settings: appGithub,
-              })
-            })
-          } catch (error) {
-            logger.warn('Feedback was not filed on GitHub', {
-              feedbackId: created.id,
-              errorName: error instanceof Error ? error.name : typeof error,
-            })
-          }
-        }
+        // Auto-create on the App: written with the post, sent by the worker after commit (never calls GitHub here).
+        filedOnGithub = await autoFileNewFeedback(tx, {
+          project: proj,
+          post: created,
+          actorUserId: session?.user?.id ?? null,
+        })
 
         if (createdIssue && integration) {
           await tx.insert(githubIssueLink).values({

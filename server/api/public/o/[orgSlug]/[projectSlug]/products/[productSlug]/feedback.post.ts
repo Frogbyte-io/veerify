@@ -44,6 +44,8 @@ import { createAutomaticFeedbackLink } from '~/server/utils/support-auto-link'
 import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachments'
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
+import { autoFileNewFeedback, type FiledFeedback } from '~/server/services/github/feedback-issues'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 
 const submitFeedbackSchema = z.object({
   title: z.string().min(1, 'Title is required').max(200, 'Title too long'),
@@ -83,6 +85,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const now = new Date()
+  let filed: FiledFeedback | null = null
   const created = await db.transaction(async (tx) => {
     if (body.categoryId) {
       const [cat] = await tx
@@ -150,8 +153,16 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    // Feedback on the GitHub App (07C2): filed with the post, created on GitHub by the worker after commit.
+    filed = await autoFileNewFeedback(tx, {
+      project: proj,
+      post: createdFeedback,
+      actorUserId: session?.user?.id ?? null,
+    })
+
     return createdFeedback
   })
+  if (filed) kickSyncOps()
 
   queueDiscordEvent(proj.id, {
     type: 'new_feedback',

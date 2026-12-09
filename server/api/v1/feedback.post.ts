@@ -27,6 +27,8 @@
  *       401: { description: "Missing, unknown, or revoked app key" }
  *       429: { description: Rate limit exceeded }
  */
+import { autoFileNewFeedback } from '~/server/services/github/feedback-issues'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { z } from 'zod'
 import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -98,6 +100,14 @@ export default defineEventHandler(async (event) => {
     createdAt: now,
     updatedAt: now,
   })
+
+  // Feedback on the GitHub App (07C2): a post of a project that files automatically gets its issue in the background.
+  const filed = await autoFileNewFeedback(db, {
+    project: { id: key.projectId },
+    post: { id, title, body: body.description },
+    actorUserId: null,
+  })
+  if (filed) kickSyncOps()
 
   // Fire-and-forget: a failed bookkeeping write must not fail the submission.
   Promise.resolve(db.update(projectApiKey).set({ lastUsedAt: now }).where(eq(projectApiKey.id, key.id))).catch((err) =>

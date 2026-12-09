@@ -22,6 +22,8 @@
  *       404: { description: Conversation not found }
  *       409: { description: Conversation already has linked feedback }
  */
+import { autoFileNewFeedback, type FiledFeedback } from '~/server/services/github/feedback-issues'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { and, asc, eq } from 'drizzle-orm'
@@ -60,6 +62,7 @@ export default defineEventHandler(async (event) => {
   const accessibleConversation = await requireConversationAccess(conversationId, session.user.id)
   const now = new Date()
 
+  let filed: FiledFeedback | null = null
   const result = await db.transaction(async (tx) => {
     const [lockedConversation] = await tx
       .select()
@@ -180,8 +183,16 @@ export default defineEventHandler(async (event) => {
       createdAt: now,
     })
 
+    // Feedback on the GitHub App (07C2): filed with the post when the project files automatically.
+    filed = await autoFileNewFeedback(tx, {
+      project: { id: projectId },
+      post: createdFeedback,
+      actorUserId: session.user.id,
+    })
+
     return { feedback: createdFeedback, conversation: updatedConversation, link: link ?? null }
   })
+  if (filed) kickSyncOps()
 
   await publishConversationEvent({
     type: 'conversation.updated',

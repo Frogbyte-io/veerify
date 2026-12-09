@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import { member } from '~/server/database/schema/auth'
-import { feedback, project, projectMember } from '~/server/database/schema/feedback'
+import { feedback, githubIssueLink, project, projectMember } from '~/server/database/schema/feedback'
 import {
   feedbackGithubIssue,
   feedbackGithubSettings,
@@ -16,6 +16,7 @@ import { task, taskFeedbackLink } from '~/server/database/schema/tasks'
 import { writesToGithub } from '~/lib/github-repo-settings'
 import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey, positionBetween } from '~/lib/tasks'
+import { createLogger } from '~/server/utils/logger'
 import { resolveProjectRole } from '~/server/utils/project-access'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
@@ -51,6 +52,8 @@ export type FeedbackGithubMode = 'off' | 'task_and_issue' | 'issue_only'
 export const FEEDBACK_GITHUB_MODES = ['off', 'task_and_issue', 'issue_only'] as const
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+const logger = createLogger('github')
 
 function fail(statusCode: number, code: string, message: string): never {
   const statusMessage =
@@ -223,7 +226,7 @@ export async function updateFeedbackGithubSettings(
 /** The link a filed issue carries back to the post. */
 export function feedbackUrl(feedbackId: string): string {
   const base = (process.env.BETTER_AUTH_URL || 'http://localhost:3000').replace(/\/+$/, '')
-  return `${base}/feedback?id=${encodeURIComponent(feedbackId)}`
+  return `${base}/feedback/${encodeURIComponent(feedbackId)}`
 }
 
 /** The issue (or task) body for a post: its text and the link back, as the old integration wrote it. */
@@ -278,12 +281,32 @@ export async function fileFeedbackOnGithub(
   if (problem) fail(409, ErrorCode.CONFLICT, 'The repository for feedback issues cannot take issues right now')
   const connection = found.connection
 
+  // One issue per post, whatever the mode or repository: filings of a post run one at a time (an advisory lock per
+  // post, which nothing else takes, so it adds no lock order), and each looks for every kind of link first.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github:' + post.id}, 0))`)
+  const [direct] = await tx
+    .select({ id: feedbackGithubIssue.id, state: feedbackGithubIssue.state })
+    .from(feedbackGithubIssue)
+    .where(eq(feedbackGithubIssue.feedbackId, post.id))
+  if (direct?.state === 'pending_create') {
+    // Not created yet (stopped by a refusal or one-way): filing again resumes it, in its own repository.
+    await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: post.id })
+    return { kind: 'issue', id: direct.id }
+  }
+  if (direct) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
+  const [viaTask] = await tx
+    .select({ id: taskGithubIssue.id })
+    .from(taskFeedbackLink)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .where(eq(taskFeedbackLink.feedbackId, post.id))
+  if (viaTask) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
+  const [legacy] = await tx
+    .select({ id: githubIssueLink.id })
+    .from(githubIssueLink)
+    .where(eq(githubIssueLink.feedbackId, post.id))
+  if (legacy) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
+
   if (settings.mode === 'issue_only') {
-    const [existing] = await tx
-      .select({ id: feedbackGithubIssue.id })
-      .from(feedbackGithubIssue)
-      .where(eq(feedbackGithubIssue.feedbackId, post.id))
-    if (existing) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
     const id = randomUUID()
     await tx.insert(feedbackGithubIssue).values({
       id,
@@ -295,21 +318,13 @@ export async function fileFeedbackOnGithub(
       state: 'pending_create',
       createdByUserId: input.actorUserId,
     })
-    await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: post.id, actorUserId: input.actorUserId })
+    await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: post.id })
     return { kind: 'issue', id }
   }
 
   if (!isModuleEnabled(input.project.settings as Record<string, unknown> | null, 'tasksEnabled')) {
     fail(409, ErrorCode.CONFLICT, '“Task + GitHub issue” needs the Tasks tool on')
   }
-  // One issue per post: a linked task that has one already (or is getting one).
-  const [linked] = await tx
-    .select({ id: taskGithubIssue.id })
-    .from(taskFeedbackLink)
-    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
-    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
-    .where(and(eq(taskFeedbackLink.feedbackId, post.id), eq(task.projectId, input.project.id)))
-  if (linked) fail(409, ErrorCode.CONFLICT, 'This post has a GitHub issue already')
   const space = projectSpace(input.project.id)
   await lockTaskSpaces(tx, [space])
   const taskSettings = await ensureTaskSettings(input.project, tx)
@@ -341,13 +356,63 @@ export async function fileFeedbackOnGithub(
     snapTitle: title,
     createdByUserId: input.actorUserId,
   })
-  await enqueueSyncOp(tx, { kind: 'issue_create', taskId: row!.id, actorUserId: input.actorUserId })
+  // Feedback issues are created with the installation token (the filer's own token never writes them).
+  await enqueueSyncOp(tx, { kind: 'issue_create', taskId: row!.id })
   await recordTaskActivity(tx, row!.id, input.actorUserId, [
     { kind: 'created', data: {} },
     { kind: 'feedback_linked', data: { feedbackId: post.id, title: post.title } },
     { kind: 'github_issue_requested', data: { repo: connection.repoFullName } },
   ])
   return { kind: 'task', taskId: row!.id, key: formatTaskKey(taskSettings.key, row!.number) }
+}
+
+/**
+ * Whether the old integration's manual action must leave the post alone (07C2): the project files feedback on the
+ * App, or the post has (or is getting) an App issue already.
+ */
+export async function feedbackHasAppIssue(feedbackId: string, projectId: string): Promise<boolean> {
+  if ((await feedbackGithubSettingsOf(projectId)).mode !== 'off') return true
+  const [direct] = await db
+    .select({ id: feedbackGithubIssue.id })
+    .from(feedbackGithubIssue)
+    .where(eq(feedbackGithubIssue.feedbackId, feedbackId))
+  if (direct) return true
+  const [viaTask] = await db
+    .select({ id: taskGithubIssue.id })
+    .from(taskFeedbackLink)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .where(eq(taskFeedbackLink.feedbackId, feedbackId))
+  return Boolean(viaTask)
+}
+
+/**
+ * A new post in a project that files feedback automatically (07C2): filed in the post's transaction behind a savepoint,
+ * so a repository that cannot take issues now never fails the post (logged; the list's action files it later). Every
+ * route that creates posts calls it. Returns what was filed; the caller kicks the worker after commit.
+ */
+export async function autoFileNewFeedback(
+  executor: Tx | typeof db,
+  input: {
+    project: { id: string }
+    post: { id: string; title: string; body: string | null }
+    actorUserId: string | null
+  }
+): Promise<FiledFeedback | null> {
+  const settings = await feedbackGithubSettingsOf(input.project.id, executor)
+  if (settings.mode === 'off' || !settings.autoCreate || !settings.connectionId) return null
+  try {
+    return await executor.transaction(async (savepoint) => {
+      const [owner] = await savepoint.select().from(project).where(eq(project.id, input.project.id))
+      if (!owner) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
+      return fileFeedbackOnGithub(savepoint, { ...input, project: owner, settings })
+    })
+  } catch (error) {
+    logger.warn('Feedback was not filed on GitHub', {
+      feedbackId: input.post.id,
+      errorName: error instanceof Error ? error.name : typeof error,
+    })
+    return null
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -462,7 +527,32 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
       await linkCreated(op, ctx, matches[0]!, found.full_name)
       return DONE
     }
-    if (matches.length > 1 || !complete) {
+    // An issue that may be the earlier attempt's with its marker edited away (same title, by the app, not linked to
+    // anything): posting again could duplicate it, so the create waits and says so (as task creates do).
+    const title = ctx.post.title.slice(0, GITHUB_TITLE_MAX)
+    const lookalikes = issues.filter(
+      (item) => !item.pull_request && item.title === title && writtenByAttempt(item, ctx.row.createAttemptBy)
+    )
+    let unclaimed = false
+    if (lookalikes.length) {
+      const nodes = lookalikes.map((item) => item.node_id)
+      const taken = new Set([
+        ...(
+          await db
+            .select({ nodeId: feedbackGithubIssue.issueNodeId })
+            .from(feedbackGithubIssue)
+            .where(inArray(feedbackGithubIssue.issueNodeId, nodes))
+        ).map((row) => row.nodeId),
+        ...(
+          await db
+            .select({ nodeId: taskGithubIssue.issueNodeId })
+            .from(taskGithubIssue)
+            .where(inArray(taskGithubIssue.issueNodeId, nodes))
+        ).map((row) => row.nodeId),
+      ])
+      unclaimed = lookalikes.some((item) => !taken.has(item.node_id))
+    }
+    if (matches.length > 1 || !complete || unclaimed) {
       await setFeedbackIssueError(ctx.row.id, 'Veerify cannot tell yet whether the issue was created; it checks again.')
       return deferFor(PAUSED_RETRY_MS, 'Checking whether the issue was created')
     }
@@ -509,6 +599,27 @@ export async function markFeedbackIssueStopped(feedbackId: string | null, messag
     .update(feedbackGithubIssue)
     .set({ syncError: message })
     .where(and(eq(feedbackGithubIssue.feedbackId, feedbackId), eq(feedbackGithubIssue.state, 'pending_create')))
+}
+
+/**
+ * Posts whose issue is still being created (07C2), by id: `null` while it is on its way, else why it is not (a
+ * refusal, one-way); the list shows it instead of offering to file the post again.
+ */
+export async function pendingGithubIssuesOfFeedback(feedbackIds: string[]): Promise<Map<string, string | null>> {
+  const pending = new Map<string, string | null>()
+  if (!feedbackIds.length) return pending
+  const direct = await db
+    .select({ feedbackId: feedbackGithubIssue.feedbackId, error: feedbackGithubIssue.syncError })
+    .from(feedbackGithubIssue)
+    .where(and(inArray(feedbackGithubIssue.feedbackId, feedbackIds), eq(feedbackGithubIssue.state, 'pending_create')))
+  for (const row of direct) pending.set(row.feedbackId, row.error)
+  const viaTasks = await db
+    .select({ feedbackId: taskFeedbackLink.feedbackId, error: taskGithubIssue.syncError })
+    .from(taskFeedbackLink)
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .where(and(inArray(taskFeedbackLink.feedbackId, feedbackIds), eq(taskGithubIssue.state, 'pending_create')))
+  for (const row of viaTasks) if (!pending.has(row.feedbackId)) pending.set(row.feedbackId, row.error)
+  return pending
 }
 
 export interface FeedbackGithubIssueRef {
@@ -602,6 +713,16 @@ export async function reconcileFeedbackIssues(
       installation.id,
       batch.map((row) => row.issueNodeId!)
     )
+    // Looked at: these go to the back of the queue, so long-open issues never hide newer links (500 per sweep).
+    await db
+      .update(feedbackGithubIssue)
+      .set({ updatedAt: new Date() })
+      .where(
+        inArray(
+          feedbackGithubIssue.id,
+          batch.map((row) => row.id)
+        )
+      )
     for (const [position, node] of nodes.entries()) {
       const row = batch[position]!
       if (!node || node.state !== 'CLOSED') continue
