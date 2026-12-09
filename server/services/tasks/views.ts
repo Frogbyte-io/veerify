@@ -96,10 +96,21 @@ async function storedConfig(
   }
 }
 
+/**
+ * Whether people other than the owner may see a view: it is shared, and the project its filter names still exists.
+ * A view whose project was deleted keeps its id (the foreign key sets `projectId` to null) but only its owner sees it,
+ * so it never reaches people the project used to keep it from.
+ */
+function sharedWithOthers(row: TaskViewRow): boolean {
+  if (row.visibility !== 'workspace') return false
+  const filters = parseViewConfig(row.config).filters
+  return !(row.projectId === null && isProjectIdFilter(filters.project))
+}
+
 /** Owners and admins of the workspace may change shared views; private ones stay their owner's alone. */
 function canEditView(row: TaskViewRow, userId: string, organizationRole: string | null): boolean {
   if (row.ownerUserId === userId) return true
-  return row.visibility === 'workspace' && isOrganizationAdminRole(organizationRole)
+  return sharedWithOthers(row) && isOrganizationAdminRole(organizationRole)
 }
 
 function toDto(row: TaskViewRow, ownerName: string | null, canEdit: boolean, config: TaskViewConfig): TaskViewDto {
@@ -148,7 +159,7 @@ async function loadVisibleView(userId: string, viewId: string) {
     .limit(1)
   if (!found) return null
   const { row } = found
-  if (row.ownerUserId !== userId && row.visibility !== 'workspace') return null
+  if (row.ownerUserId !== userId && !sharedWithOthers(row)) return null
   const organizationRole = await getOrganizationRole(row.organizationId, userId)
   if (!organizationRole) return null
   if (row.projectId && !(await canOpenTasksIn(row.projectId, userId))) return null
@@ -186,7 +197,10 @@ export async function listTaskViews(userId: string, organizationId: string): Pro
     visibleTaskProjectIds(organizationId, userId),
   ])
   if (!organizationRole) return []
-  const shown = rows.filter(({ row }) => !row.projectId || visible.includes(row.projectId))
+  const shown = rows.filter(
+    ({ row }) =>
+      (row.ownerUserId === userId || sharedWithOthers(row)) && (!row.projectId || visible.includes(row.projectId))
+  )
   const configs = await readableConfigs(
     userId,
     organizationId,

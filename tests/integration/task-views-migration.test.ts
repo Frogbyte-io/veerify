@@ -27,6 +27,7 @@ type Row = {
   scope: LegacyViewScope
   position: number
   config: object
+  visibility?: 'private' | 'workspace'
 }
 
 const legacy = (layout: string, grouping: string, filters: Record<string, string>, lanes = 'project') => ({
@@ -100,6 +101,7 @@ describe('saved views migrate to one kind (real Postgres)', () => {
         projectId: null,
         scope: 'mine',
         position: 2,
+        visibility: 'workspace',
         config: legacy('board', 'project', { assignee: 'anyone', project: f.other.id, status: '' }),
       },
       // The old My tasks spanned workspaces: a view filtered to another workspace's project moves there.
@@ -109,6 +111,8 @@ describe('saved views migrate to one kind (real Postgres)', () => {
         projectId: null,
         scope: 'mine',
         position: 3,
+        // Shared with workspace A; workspace B is another audience, so it becomes private.
+        visibility: 'workspace',
         config: legacy('list', 'project', { assignee: 'me', project: elsewhereProject }),
       },
       {
@@ -119,13 +123,30 @@ describe('saved views migrate to one kind (real Postgres)', () => {
         position: 4,
         config: legacy('list', 'project', { assignee: 'none', project: 'deleted-project' }),
       },
+      // Stored configs of the wrong JSON shape count as missing, never an error.
+      {
+        id: 'all-bad',
+        org: f.orgId,
+        projectId: null,
+        scope: 'all',
+        position: 2,
+        config: { layout: 'board', filters: 'oops', properties: 3, timeline: ['x'] },
+      },
+      {
+        id: 'p-bad',
+        org: f.orgId,
+        projectId: f.proj.id,
+        scope: 'project',
+        position: 3,
+        config: { filters: [1, 2] },
+      },
     ]
     for (const row of rows) {
       await db.execute(
         sql.raw(
           `insert into "${table}" (id, organization_id, project_id, scope, owner_user_id, visibility, name, config, position, created_at, updated_at)
            values ('${row.id}', '${row.org}', ${row.projectId ? `'${row.projectId}'` : 'null'}, '${row.scope}', '${f.ownerId}',
-             'private', '${row.id}', '${JSON.stringify(row.config)}'::jsonb, ${row.position}, now(), now())`
+             '${row.visibility ?? 'private'}', '${row.id}', '${JSON.stringify(row.config)}'::jsonb, ${row.position}, now(), now())`
         )
       )
     }
@@ -149,8 +170,9 @@ describe('saved views migrate to one kind (real Postgres)', () => {
       organization_id: string
       project_id: string | null
       position: number
+      visibility: string
       config: unknown
-    }>(sql.raw(`select id, organization_id, project_id, position, config from "${table}"`))
+    }>(sql.raw(`select id, organization_id, project_id, position, visibility, config from "${table}"`))
     return new Map(result.rows.map((row) => [row.id, row]))
   }
 
@@ -180,6 +202,20 @@ describe('saved views migrate to one kind (real Postgres)', () => {
     expect(parseViewConfig(after.get('mine-gone')!.config).filters).toMatchObject({ project: '', assignee: 'none' })
   })
 
+  it('a shared view that moves to another workspace becomes private; one that stays keeps its sharing', async () => {
+    const after = await migrated()
+    expect(after.get('mine-else')!.visibility).toBe('private')
+    expect(after.get('mine-2')!.visibility).toBe('workspace')
+  })
+
+  it('malformed stored configs migrate as if the bad parts were missing', async () => {
+    const after = await migrated()
+    const bad = after.get('all-bad')!.config as Record<string, unknown>
+    expect(bad).toMatchObject({ layout: 'board', grouping: 'project', properties: [], timeline: {} })
+    expect(parseViewConfig(bad).filters).toMatchObject({ project: '', assignee: '', status: '' })
+    expect(parseViewConfig(after.get('p-bad')!.config).filters).toMatchObject({ project: f.proj.id })
+  })
+
   it('renumbers one list per workspace: My tasks, All projects, then project views by project name', async () => {
     const after = await migrated()
     const order = [...after.values()]
@@ -187,6 +223,16 @@ describe('saved views migrate to one kind (real Postgres)', () => {
       .sort((a, b) => a.position - b.position)
       .map((row) => row.id)
     // `Other` sorts before `Veerify`.
-    expect(order).toEqual(['mine-1', 'mine-2', 'mine-gone', 'all-1', 'p-other', 'p-veer-1', 'p-veer-2'])
+    expect(order).toEqual([
+      'mine-1',
+      'mine-2',
+      'mine-gone',
+      'all-1',
+      'all-bad',
+      'p-other',
+      'p-veer-1',
+      'p-veer-2',
+      'p-bad',
+    ])
   })
 })

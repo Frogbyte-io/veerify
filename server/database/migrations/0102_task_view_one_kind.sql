@@ -3,34 +3,44 @@
 -- becomes "mine" and "anyone" no filter; every old view shows any status (only My tasks had a status filter);
 -- All projects views keep grouping by project; epics and labels stay on project views only.
 -- A My tasks view filtered to one project keeps it as its project filter, moves to that project's workspace (the
--- old My tasks spanned workspaces) and records it in project_id, so it stays visible only to people who can open it.
-UPDATE "task_view" SET "config" = jsonb_build_object(
-  'layout', COALESCE("config"->'layout', '"list"'::jsonb),
-  'grouping', CASE WHEN "scope" = 'all' THEN '"project"'::jsonb ELSE COALESCE("config"->'grouping', '"none"'::jsonb) END,
+-- old My tasks spanned workspaces; then private) and records it in project_id, so it stays visible only to people who can
+-- open it.
+-- Stored configs are not trusted to be well formed: a filters/timeline/properties value of the wrong JSON type is
+-- treated as missing (as parseViewConfig does on read), never an error.
+UPDATE "task_view" AS v SET "config" = jsonb_build_object(
+  'layout', COALESCE(v."config"->'layout', '"list"'::jsonb),
+  'grouping', CASE WHEN v."scope" = 'all' THEN '"project"'::jsonb ELSE COALESCE(v."config"->'grouping', '"none"'::jsonb) END,
   'sort', '"updated"'::jsonb,
   'filters',
-    (CASE WHEN "scope" = 'project'
-      THEN COALESCE("config"->'filters', '{}'::jsonb)
-      ELSE COALESCE("config"->'filters', '{}'::jsonb) - 'epic' - 'labels'
-    END)
+    (CASE WHEN v."scope" = 'project' THEN s."filters" ELSE s."filters" - 'epic' - 'labels' END)
     || jsonb_build_object(
-      'assignee', CASE COALESCE("config"->'filters'->>'assignee', '')
+      'assignee', CASE COALESCE(s."filters"->>'assignee', '')
         WHEN 'me' THEN 'mine'
         WHEN 'anyone' THEN ''
-        ELSE COALESCE("config"->'filters'->>'assignee', '')
+        ELSE COALESCE(s."filters"->>'assignee', '')
       END,
-      'status', CASE WHEN "scope" = 'mine' THEN COALESCE("config"->'filters'->>'status', '') ELSE '' END,
-      'project', CASE "scope"
-        WHEN 'project' THEN COALESCE("project_id", '')
+      'status', CASE WHEN v."scope" = 'mine' THEN COALESCE(s."filters"->>'status', '') ELSE '' END,
+      'project', CASE v."scope"
+        WHEN 'project' THEN COALESCE(v."project_id", '')
         WHEN 'all' THEN ''
-        ELSE COALESCE("config"->'filters'->>'project', '')
+        ELSE COALESCE(s."filters"->>'project', '')
       END
     ),
-  'properties', COALESCE("config"->'properties', '[]'::jsonb),
-  'timeline', COALESCE("config"->'timeline', '{}'::jsonb)
-);
+  'properties', CASE WHEN jsonb_typeof(v."config"->'properties') = 'array' THEN v."config"->'properties' ELSE '[]'::jsonb END,
+  'timeline', CASE WHEN jsonb_typeof(v."config"->'timeline') = 'object' THEN v."config"->'timeline' ELSE '{}'::jsonb END
+)
+FROM (
+  SELECT "id", CASE WHEN jsonb_typeof("config"->'filters') = 'object' THEN "config"->'filters' ELSE '{}'::jsonb END AS "filters"
+  FROM "task_view"
+) AS s
+WHERE s."id" = v."id";
 --> statement-breakpoint
-UPDATE "task_view" AS v SET "project_id" = p."id", "organization_id" = p."organization_id"
+-- One that moves to another workspace becomes private: its old audience (workspace A) is not the new one (B), so only
+-- its owner sees it until they share it again.
+UPDATE "task_view" AS v SET
+  "project_id" = p."id",
+  "organization_id" = p."organization_id",
+  "visibility" = CASE WHEN v."organization_id" <> p."organization_id" THEN 'private' ELSE v."visibility" END
 FROM "project" AS p
 WHERE v."scope" = 'mine' AND p."id" = v."config"->'filters'->>'project';
 --> statement-breakpoint

@@ -139,6 +139,30 @@ describe('saved task views, one kind (real Postgres)', () => {
     expect((await getTaskView(f.memberId, view.id))?.name).toBe('Bugs')
   })
 
+  it('a shared view whose project is deleted stays its owner alone, never everyone', async () => {
+    const doomed = `task_views_doomed_${suffix}`
+    await db.insert(project).values({
+      id: doomed,
+      organizationId: f.orgId,
+      name: 'Doomed',
+      slug: `task-views-d-${suffix}`,
+      settings: { tasksEnabled: true },
+      accessMode: 'restricted',
+    })
+    await db.insert(projectMember).values({ id: randomUUID(), projectId: doomed, userId: f.memberId, role: 'admin' })
+    const view = await createTaskView(f.memberId, f.orgId, inProject(doomed))
+    expect(view.projectId).toBe(doomed)
+    await db.delete(project).where(eq(project.id, doomed))
+    const [row] = await db.select().from(taskView).where(eq(taskView.id, view.id))
+    // The foreign key clears project_id; the filter still names the restricted project.
+    expect(row?.projectId).toBeNull()
+    expect((await getTaskView(f.memberId, view.id))?.canEdit).toBe(true)
+    expect(await getTaskView(member2Id, view.id)).toBeNull()
+    expect(await getTaskView(f.ownerId, view.id)).toBeNull()
+    expect((await listTaskViews(member2Id, f.orgId)).map((v) => v.id)).not.toContain(view.id)
+    expect(await statusOf(updateTaskView(f.ownerId, view.id, { name: 'Taken' }))).toBe(404)
+  })
+
   it('canonicalises the config', async () => {
     const view = await createTaskView(f.memberId, f.orgId, {
       name: 'Odd',

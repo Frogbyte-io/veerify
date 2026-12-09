@@ -729,6 +729,13 @@
       "when": 1796814177473,
       "tag": "0103_task_view_drop_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796819557558,
+      "tag": "0104_task_view_project_set_null",
+      "breakpoints": true
     }
   ]
 }
