@@ -21,7 +21,7 @@ import {
   sendPasswordResetEmail,
 } from './email'
 import { createConsola } from 'consola'
-import { isAuthRateLimitDisabledForE2e } from './e2e-auth-rate-limit'
+import { isAuthRateLimitDisabledForE2e, isDirectLoopbackRequest } from './e2e-auth-rate-limit'
 
 const logger = createConsola().withTag('veerify').withTag('auth')
 
@@ -75,7 +75,7 @@ if (!betterAuthSecret) {
 const authRateLimitDisabledForE2e = isAuthRateLimitDisabledForE2e()
 if (authRateLimitDisabledForE2e) {
   logger.warn(
-    'E2E_DISABLE_AUTH_RATE_LIMIT is active: Better-Auth rate limiting is OFF. This must only happen in an end-to-end test run.'
+    'E2E_DISABLE_AUTH_RATE_LIMIT is active: Better-Auth rate limiting is OFF for requests sent straight to a loopback address. This must only happen in an end-to-end test run.'
   )
 }
 
@@ -120,7 +120,10 @@ export const auth = betterAuth({
         }
         return []
       },
-  ...(authRateLimitDisabledForE2e ? { rateLimit: { enabled: false } } : {}),
+  // Skips the limit only for requests that came straight to a loopback address (the Playwright browser).
+  ...(authRateLimitDisabledForE2e
+    ? { rateLimit: { customRules: { '/**': (request, rule) => (isDirectLoopbackRequest(request) ? false : rule) } } }
+    : {}),
   advanced: {
     useSecureCookies,
     crossSubDomainCookies: {

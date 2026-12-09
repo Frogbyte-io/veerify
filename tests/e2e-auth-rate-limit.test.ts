@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAuthRateLimitDisabledForE2e } from '~/lib/e2e-auth-rate-limit'
+import { isAuthRateLimitDisabledForE2e, isDirectLoopbackRequest } from '~/lib/e2e-auth-rate-limit'
 
 const e2eRun = {
   E2E_DISABLE_AUTH_RATE_LIMIT: '1',
@@ -59,5 +59,35 @@ describe('isAuthRateLimitDisabledForE2e', () => {
     for (const E2E_DISABLE_AUTH_RATE_LIMIT of [undefined, '', '0', 'true', ' 1', 'yes']) {
       expect(isAuthRateLimitDisabledForE2e({ ...e2eRun, E2E_DISABLE_AUTH_RATE_LIMIT })).toBe(false)
     }
+  })
+})
+
+describe('isDirectLoopbackRequest', () => {
+  const request = (url: string, headers: Record<string, string> = {}) =>
+    new Request(url, { headers: new Headers(headers) })
+
+  it('accepts a browser talking straight to the local server', () => {
+    expect(isDirectLoopbackRequest(request('http://localhost:4173/api/auth/sign-in/email'))).toBe(true)
+    expect(
+      isDirectLoopbackRequest(request('http://127.0.0.1:4173/api/auth/sign-in/email', { host: '127.0.0.1:4173' }))
+    ).toBe(true)
+    expect(
+      isDirectLoopbackRequest(request('http://[::1]:4173/x', { host: '[::1]:4173', 'x-forwarded-for': '::1' }))
+    ).toBe(true)
+  })
+
+  it('refuses requests a proxy forwarded for a public host or a remote client', () => {
+    expect(isDirectLoopbackRequest(request('https://app.example.com/api/auth/sign-in/email'))).toBe(false)
+    expect(isDirectLoopbackRequest(request('http://localhost:3000/x', { host: 'app.example.com' }))).toBe(false)
+    expect(isDirectLoopbackRequest(request('http://localhost:3000/x', { 'x-forwarded-host': 'app.example.com' }))).toBe(
+      false
+    )
+    expect(isDirectLoopbackRequest(request('http://localhost:3000/x', { 'x-forwarded-for': '203.0.113.7' }))).toBe(
+      false
+    )
+    expect(
+      isDirectLoopbackRequest(request('http://localhost:3000/x', { 'x-forwarded-for': '127.0.0.1, 203.0.113.7' }))
+    ).toBe(false)
+    expect(isDirectLoopbackRequest(request('http://localhost.evil.com/x'))).toBe(false)
   })
 })
