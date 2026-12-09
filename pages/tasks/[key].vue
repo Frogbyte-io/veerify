@@ -914,7 +914,9 @@ export default {
       // One PATCH at a time (see taskSaveQueue): the server keeps the last choice and its response is shown last.
       const url = this.tasksApi(`/${this.task.id}`)
       try {
-        const response = await queueTaskSave((signal) => $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS }))
+        const response = await queueTaskSave((signal) =>
+          $fetch(url, { method: 'PATCH', body, signal, headers: TASK_SAVE_HEADERS })
+        )
         // The page has moved on to another task: this save still happened, on the task it was for.
         if (epoch !== this.taskEpoch) return false
         this.applyTask(response.data, sent)
