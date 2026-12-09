@@ -23,6 +23,7 @@ import {
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
+import { importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
 import { formatTaskKey, positionBetween, TASK_STATUS_LABELS, type TaskStatus } from '~/lib/tasks'
@@ -59,6 +60,7 @@ import {
   issueToFields,
   labelNames,
   normalizeGithubText,
+  prefixed,
   priorityFromLabels,
   sortedIds,
   typeFromLabels,
@@ -120,14 +122,14 @@ export interface DeliveryContext {
 /** Issue actions that may make an unlinked issue a task (it may have been assigned or labeled only now). */
 const IMPORT_ACTIONS = new Set(['opened', 'assigned', 'labeled', 'edited'])
 
-interface Repository {
+export interface Repository {
   id: number
   fullName: string
   /** What the delivery says; `null` when it does not say. */
   visibility: RepoVisibility | null
 }
 
-interface Sender {
+export interface Sender {
   id: number | null
   login: string
 }
@@ -424,6 +426,8 @@ interface LinkAccess {
   paused: boolean
   /** Paused only because the task was deleted: the link's address may still be kept up to date (broken links). */
   deletedOnly: boolean
+  /** The repository syncs GitHub → Veerify only for this project (07C): GitHub wins, nothing is queued for GitHub. */
+  oneWay: boolean
 }
 
 /**
@@ -450,6 +454,7 @@ async function linkAccess(
       accessLostAt: githubRepoConnection.accessLostAt,
       repoVisibility: githubRepoConnection.repoVisibility,
       contentSharedAt: githubRepoConnection.contentSharedAt,
+      syncDirection: githubRepoConnection.syncDirection,
       suspendedAt: githubInstallation.suspendedAt,
     })
     .from(githubRepoConnection)
@@ -476,6 +481,8 @@ async function linkAccess(
     projectId,
     paused: !reachable || !tasksOn || deleted,
     deletedOnly: deleted && reachable && tasksOn,
+    // One connection per project and repository: its direction is the link's.
+    oneWay: connections.some((item) => !writesToGithub(item)),
   }
 }
 
@@ -999,7 +1006,8 @@ async function applyIssueState(
     local,
     remote,
     baseWithPushInFlight(link, remote),
-    (id) => mapped.has(id) || localSet.has(id)
+    (id) => mapped.has(id) || localSet.has(id),
+    { remoteWins: input.access.oneWay }
   )
 
   const fields: Partial<typeof task.$inferInsert> = {}
@@ -1104,7 +1112,10 @@ async function applyIssueState(
   const pushPending = Object.keys(result.push).some(
     (field) => !(field in result.conflicts) && result.push[field as keyof IssueFields] !== undefined
   )
-  if (pushPending && !ctx.noPushQueue) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: existing.id })
+  // A one-way repository (07C) takes nothing from Veerify: what differs stays on the Veerify side.
+  if (pushPending && !ctx.noPushQueue && !input.access.oneWay) {
+    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: existing.id })
+  }
   const conflictAssignees = newConflictFields.length ? nextAssignees : []
 
   // What the task API shows of the issue changed (GitHub-only assignees, the "Unassigned on GitHub" badge), even
@@ -1207,6 +1218,8 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
       autoImport: githubRepoConnection.autoImport,
       repoVisibility: githubRepoConnection.repoVisibility,
       contentSharedAt: githubRepoConnection.contentSharedAt,
+      defaultType: githubRepoConnection.defaultType,
+      defaultPriority: githubRepoConnection.defaultPriority,
       organizationId: project.organizationId,
       name: project.name,
     })
@@ -1218,10 +1231,44 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
   // A private or internal repository's issues reach the project only after an admin confirmed sharing them (S1).
   if (!deliverySharesContent(connection, repo.visibility)) return
   const projectId = route.connection.projectId
-  const remote = issueToFields(issue)
-  const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
+  const mapped = await projectUsersByGithubId(tx, projectId, issueToFields(issue).assignees)
   if (!mapped.size) return
+  const { userId: creatorId, notifyAs } = await actorFor(tx, projectId, sender)
+  await createTaskFromIssue(tx, ctx, {
+    issue,
+    repo,
+    projectId,
+    connection,
+    creatorId,
+    notifyAs,
+    sender,
+    assigneeIds: [...new Set([...mapped.values()].map((user) => user.id))],
+  })
+}
 
+/**
+ * Creates the task for an unlinked issue and links it (auto-import, and the pick-and-import page, 07C): Backlog, the
+ * issue's title and description, type and priority from its labels (else the connection's defaults, which the snapshot
+ * takes too, so nothing is pushed for them), the given assignees; `comments_read` queued for its comments. Feedback
+ * posts whose "issue only" link points at the issue are linked to the new task (07C2). The caller holds the repository,
+ * connection and issue locks and checked that no task has the issue.
+ */
+export async function createTaskFromIssue(
+  tx: Tx,
+  ctx: DeliveryContext,
+  input: {
+    issue: GithubIssuePayload
+    repo: Pick<Repository, 'id' | 'fullName'>
+    projectId: string
+    connection: { organizationId: string; name: string; defaultType: string | null; defaultPriority: string | null }
+    creatorId: string | null
+    notifyAs: { id: string; name: string }
+    sender: Sender
+    assigneeIds: string[]
+  }
+): Promise<{ id: string; key: string }> {
+  const { issue, repo, projectId, connection, creatorId, notifyAs, sender, assigneeIds } = input
+  const remote = issueToFields(issue)
   // The task space lock before the settings insert (first use of the project), as a move into the project takes them:
   // the other order could deadlock with a move creating the same settings row.
   const space = projectSpace(projectId)
@@ -1230,10 +1277,12 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
     { id: projectId, organizationId: connection.organizationId, name: connection.name },
     tx
   )
-  const { userId: creatorId, notifyAs } = await actorFor(tx, projectId, sender)
-  const assigneeIds = [...new Set([...mapped.values()].map((user) => user.id))]
-  const type = remote.type ?? 'task'
-  const priority = remote.priority ?? 'none'
+  const defaults = importDefaultsOf(connection)
+  const type = remote.type ?? defaults.type
+  // GitHub has no "none" label: an issue without a `priority:*` label reads as none. The default priority is the
+  // task's own (the snapshot keeps GitHub's none), so a two-way sync adds its label to the issue.
+  const hasPriorityLabel = labelNames(issue).some((label) => prefixed(label, 'priority') !== null)
+  const priority = hasPriorityLabel ? (remote.priority ?? defaults.priority) : defaults.priority
   const description = await toVeerifyMarkdown(tx, projectId, remote.description)
   const now = new Date()
   const [row] = await tx
@@ -1251,7 +1300,9 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
       createdByUserId: creatorId,
     })
     .returning()
-  await tx.insert(taskAssignee).values(assigneeIds.map((userId) => ({ taskId: row!.id, userId })))
+  if (assigneeIds.length) {
+    await tx.insert(taskAssignee).values(assigneeIds.map((userId) => ({ taskId: row!.id, userId })))
+  }
   await addTaskFollowers(tx, row!.id, [creatorId, ...assigneeIds])
   const ref = issueRef(repo.fullName, issue.number)
   await recordTaskActivity(tx, row!.id, creatorId, withSource([{ kind: 'created', data: { issue: ref } }], sender))
@@ -1273,9 +1324,10 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
     snapOpen: true,
     snapStateReason: issue.state_reason ?? null,
     snapAssigneeIds: remote.assignees,
-    // No (or several) type / priority labels: the task's value counts as agreed, so nothing is pushed for it.
+    // No (or several) type labels: the task's value counts as agreed, so nothing is pushed for it. Priority: what
+    // GitHub says (none without a label), so a default priority is pushed as its label.
     snapTypeLabel: type,
-    snapPriorityLabel: priority,
+    snapPriorityLabel: hasPriorityLabel ? priority : (remote.priority ?? priority),
     githubAssignees: githubUsers(issue),
     remoteUpdatedAt: new Date(issue.updated_at),
     remoteState: issueStateOf(issue),
@@ -1315,6 +1367,7 @@ async function importIssue(tx: Tx, ctx: DeliveryContext, issue: GithubIssuePaylo
       await notifyTaskMentioned({ task: taskRef, projectId, userIds: mentioned, actor: notifyAs, excerpt: description })
     }
   })
+  return { id: row!.id, key }
 }
 
 interface GithubCommentPayload {

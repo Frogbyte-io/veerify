@@ -26,6 +26,9 @@
     >
       {{ sentence }}
     </p>
+    <p v-if="github.oneWay" class="text-xs text-muted-foreground" data-testid="task-github-one-way">
+      GitHub → Veerify only: changes here are not sent to GitHub.
+    </p>
     <Button
       v-if="github.conflictFields.length && api"
       variant="outline"

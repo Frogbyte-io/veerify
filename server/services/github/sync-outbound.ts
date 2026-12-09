@@ -12,6 +12,7 @@ import {
 } from '~/server/database/schema/github'
 import { task, taskAssignee, taskComment, type TaskRow } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
+import { writesToGithub } from '~/lib/github-repo-settings'
 import { parseMentions } from '~/lib/task-mentions'
 import { TASK_PRIORITIES, TASK_TYPES } from '~/lib/tasks'
 import { installationAuth, writeAuthFor, type WriteAuth } from './actor-token'
@@ -112,6 +113,8 @@ export interface SyncLink {
   link: TaskGithubIssueRow
   task: TaskRow
   organizationId: string
+  /** The link's connection syncs GitHub → Veerify only (07C): nothing is written to GitHub for it. */
+  oneWay: boolean
   /**
    * Why the link may not sync now, checked for this link's own installation and repository (pending creates too):
    * Tasks off, no connection of the repository through that installation in the task's project, access lost, the
@@ -139,6 +142,7 @@ export async function loadSyncLink(taskId: string | null): Promise<SyncLink | nu
     .where(eq(taskGithubIssue.taskId, taskId))
   if (!row || !row.task.projectId) return null
   let paused: PauseReason | null = null
+  let oneWay = false
   if (!isModuleEnabled(row.settings as Record<string, unknown> | null, 'tasksEnabled')) paused = 'tasks_off'
   else if (!row.link.installationRowId || row.installationOrg !== row.organizationId) paused = 'not_connected'
   else if (row.suspendedAt) paused = 'suspended'
@@ -153,11 +157,12 @@ export async function loadSyncLink(taskId: string | null): Promise<SyncLink | nu
           eq(githubRepoConnection.installationRowId, row.link.installationRowId)
         )
       )
+    oneWay = Boolean(connection && !writesToGithub(connection))
     if (!connection) paused = 'not_connected'
     else if (connection.accessLostAt) paused = 'access_lost'
     else if (!connectionSharesContent(connection)) paused = 'not_shared'
   }
-  return { link: row.link, task: row.task, organizationId: row.organizationId, paused }
+  return { link: row.link, task: row.task, organizationId: row.organizationId, paused, oneWay }
 }
 
 export function readContext(config: GithubAppConfig, link: TaskGithubIssueRow): Promise<CallContext> {
@@ -534,6 +539,8 @@ export async function pushIssue(config: GithubAppConfig, op: SyncOpRow): Promise
     return DONE
   }
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  // GitHub → Veerify only (07C): nothing is written; switching back to two-way reads the issue and pushes then.
+  if (sync.oneWay) return DONE
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
@@ -811,6 +818,14 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'pending_create') return DONE
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  if (sync.oneWay) {
+    // Asked for just before the repository was switched to one-way: switching back queues the create again.
+    return {
+      kind: 'refused',
+      message:
+        'Not created: this repository syncs GitHub → Veerify only. Switch it back to two-way to create the issue.',
+    }
+  }
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
@@ -1089,6 +1104,8 @@ export async function syncComment(config: GithubAppConfig, op: SyncOpRow): Promi
   if (!sync || sync.link.state === 'broken') return DONE
   if (sync.link.state === 'pending_create') return deferFor(60_000, 'The issue is being created')
   if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  // GitHub → Veerify only (07C): comments stay in Veerify.
+  if (sync.oneWay) return DONE
   const { link } = sync
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome

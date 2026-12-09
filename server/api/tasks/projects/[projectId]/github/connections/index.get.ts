@@ -19,7 +19,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost })" }
+ *       200: { description: "canManage, connections[] ({ id, repoId, repoFullName, labelFilter, isDefault, defaultElsewhere, accessLost, autoImport, visibility, contentShared, syncDirection, defaultType, defaultPriority })" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to this project, or Tasks is off" }
  *       404: { description: Project not found }

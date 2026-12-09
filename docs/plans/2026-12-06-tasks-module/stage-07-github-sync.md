@@ -400,7 +400,7 @@ decides that the sections above left open:
 - **Sync direction** (`github_repo_connection.sync_direction`, `both` (default) | `from_github`; the plan only named
   it): **GitHub → Veerify only** means Veerify never writes to that repository:
   - deliveries, reads and imports apply as in two-way; a field changed on both sides takes GitHub's value (no
-    conflict), and conflicts already open on its tasks stay until resolved;
+    conflict; a conflict already open is settled to GitHub's value by the next delivery or read);
   - nothing is pushed: field edits, status (Done / reopen), assignees, type / priority, comments, internal toggles,
     deletes (the issue is not closed) and, in 08B, labels. Ops already queued end without writing (the worker checks
     the direction of the link's connection at send time, like the pause checks);
@@ -411,8 +411,9 @@ decides that the sections above left open:
   - The task API shows it (`github.oneWay`) and the task page says "Changes here are not sent to GitHub".
 - **Defaults for imported issues** (`default_type`, `default_priority`, nullable = `task` / `none`): the type and
   priority an imported issue gets (auto-import and picker) when it has no single `type:*` / `priority:*` label. The
-  snapshot takes the same value, so nothing is pushed for it. Read "default type / priority mapping" this way: the
-  label convention itself stays fixed (decision 5).
+  type's snapshot takes the same value, so nothing is pushed for it; GitHub reads "no priority label" as None, so the
+  priority's snapshot stays `none` and a two-way sync adds the default's `priority:*` label to the issue. Read "default
+  type / priority mapping" this way: the label convention itself stays fixed (decision 5).
 - **Picker scope:** one repository at a time (the repository filter is a select of the project's connections, the
   first usable one preselected), so "Load more" is a GitHub page cursor and never merges listings. Search uses
   GitHub's issue search (`repo:… is:issue is:open in:title,body`), the filters use the issues listing

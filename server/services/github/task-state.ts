@@ -10,6 +10,7 @@ import {
 } from '~/server/database/schema/github'
 import type { TaskConflict, TaskSyncField } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
+import { writesToGithub } from '~/lib/github-repo-settings'
 import { filterProjectAccess } from '~/server/utils/project-access'
 import { readGithubAppConfig } from './config'
 import { connectionSharesContent } from './sharing'
@@ -35,6 +36,8 @@ export type TaskGithubDto = {
   syncError: string | null
   /** Assignees on GitHub who are not Veerify users of the project (read-only). */
   githubOnlyAssignees: GithubUserRef[]
+  /** The repository syncs GitHub → Veerify only (07C): changes made in Veerify are not sent to GitHub. */
+  oneWay: boolean
 }
 
 type TaskForState = { id: string; projectId: string | null; conflict: TaskConflict | null }
@@ -69,6 +72,7 @@ export async function githubStateOfTasks(rows: TaskForState[]): Promise<Map<stri
       accessLostAt: githubRepoConnection.accessLostAt,
       repoVisibility: githubRepoConnection.repoVisibility,
       contentSharedAt: githubRepoConnection.contentSharedAt,
+      syncDirection: githubRepoConnection.syncDirection,
       organizationId: githubInstallation.organizationId,
       suspendedAt: githubInstallation.suspendedAt,
     })
@@ -139,6 +143,7 @@ export async function githubStateOfTasks(rows: TaskForState[]): Promise<Map<stri
       // Both kinds when both failed: a push error and a comment error are separate problems.
       syncError: [link.syncError, link.commentSyncError].filter(Boolean).join(' ') || null,
       githubOnlyAssignees: link.githubAssignees.filter((item) => !mapsToMember(item)),
+      oneWay: own.some((item) => !writesToGithub(item)),
     })
   }
   return states

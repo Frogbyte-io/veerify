@@ -6,6 +6,7 @@ import { project } from '~/server/database/schema/feedback'
 import { githubInstallation, githubRepoConnection, taskGithubIssue } from '~/server/database/schema/github'
 import { task } from '~/server/database/schema/tasks'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
+import { writesToGithub } from '~/lib/github-repo-settings'
 import { recordTaskActivity } from '~/server/services/tasks/activity'
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import { enqueueSyncOp } from './outbox'
@@ -57,6 +58,13 @@ export async function requestGithubIssue(input: {
     }
     if (current.connection.accessLostAt || current.installation.suspendedAt) {
       fail(409, ErrorCode.CONFLICT, 'The GitHub app cannot reach this repository right now')
+    }
+    if (!writesToGithub(current.connection)) {
+      fail(
+        409,
+        ErrorCode.CONFLICT,
+        'This repository syncs GitHub → Veerify only, so Veerify does not create issues in it'
+      )
     }
     if (!connectionSharesContent(current.connection)) {
       fail(409, ErrorCode.CONFLICT, 'A project admin must confirm sharing this repository’s issues first')

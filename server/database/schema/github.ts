@@ -147,6 +147,15 @@ export const githubRepoConnection = pgTable(
      * (inclusive), page by page with the newest `updated_at` seen as the next `since`, so nothing slips behind it.
      */
     sinceSweptAt: timestamp('since_swept_at'),
+    /**
+     * `both` (two-way, the default) or `from_github` (GitHub → Veerify only: Veerify never writes to the repository;
+     * Stage 07C, `stage-07-github-sync.md` "Changes before building 07C").
+     */
+    syncDirection: text('sync_direction').notNull().default('both'),
+    /** The type an imported issue gets without a single `type:*` label; `null` = `task` (Stage 07C). */
+    defaultType: text('default_type'),
+    /** The priority an imported issue gets without a single `priority:*` label; `null` = `none` (Stage 07C). */
+    defaultPriority: text('default_priority'),
     contentSharedByUserId: text('content_shared_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdByUserId: text('created_by_user_id').references(() => user.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at')
@@ -163,6 +172,10 @@ export const githubRepoConnection = pgTable(
       .where(sql`${table.isDefault}`),
     repoIdx: index('github_repo_connection_repo_idx').on(table.repoId),
     installationIdx: index('github_repo_connection_installation_idx').on(table.installationRowId),
+    directionCheck: check(
+      'github_repo_connection_direction_check',
+      sql`${table.syncDirection} in ('both','from_github')`
+    ),
   })
 )
 

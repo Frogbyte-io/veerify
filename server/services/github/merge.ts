@@ -63,13 +63,15 @@ export function mergeAssignees(
 
 /**
  * Merges every synced field. A `null` type or priority on the issue means "unknown" (no label or several) and counts
- * as unchanged; a `null` one in the snapshot counts as the task's value.
+ * as unchanged; a `null` one in the snapshot counts as the task's value. `remoteWins` (a repository synced GitHub →
+ * Veerify only) applies GitHub's value where both sides changed instead of recording a conflict.
  */
 export function mergeIssue(
   local: IssueFields,
   remote: IssueFields,
   base: IssueFields,
-  isMappable: (githubUserId: number) => boolean = () => true
+  isMappable: (githubUserId: number) => boolean = () => true,
+  options: { remoteWins?: boolean } = {}
 ): MergeResult {
   const result: MergeResult = { applyLocal: {}, push: {}, snapshot: { ...base }, conflicts: {} }
   // Scalars written by field name; the values come from the same field of the other objects.
@@ -92,6 +94,10 @@ export function mergeIssue(
     } else if (same(remoteValue, baseValue)) {
       push[field] = localValue
       snapshot[field] = baseValue
+    } else if (options.remoteWins) {
+      // GitHub → Veerify only (07C): a field changed on both sides takes GitHub's value, never a conflict.
+      applyLocal[field] = remoteValue
+      snapshot[field] = remoteValue
     } else {
       result.conflicts[field] = { veerify: localValue, github: remoteValue }
       snapshot[field] = baseValue
