@@ -230,11 +230,15 @@ export interface CommitMessageWithAttachmentsInput {
     inReplyTo: string | null
     channelHeaders: Record<string, string> | null
     deliveryStatus: string
+    /** E.g. `sentVia` for a message a connected app wrote on the user's behalf. */
+    metadata?: Record<string, unknown> | null
   }
   existingConversation: typeof conversation.$inferSelect
   outgoing: OutgoingReplyResult | null
   /** Runs in the commit transaction before the message is inserted; if it throws, nothing is committed. */
   beforeMessage?: (tx: Tx) => Promise<void>
+  /** Runs last in the commit transaction, after every write and its lock waits; if it throws, nothing is committed. */
+  beforeCommit?: () => void
 }
 
 /** Insert the canonical message graph and consume the reservation atomically. */
@@ -355,6 +359,7 @@ export async function commitMessageWithAttachments(
           })
           .where(eq(supportAttachmentUpload.id, item.uploadId))
       }
+      input.beforeCommit?.()
       return message
     })
   } catch (error) {

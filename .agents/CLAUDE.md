@@ -212,13 +212,26 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   tells the two apart. Keys cannot change the account email.
 - Active workspace and project are stored per credential on the `user_api_key` row. `X-Veerify-Organization` and
   `X-Veerify-Project` override them per request, are access-checked (403, never a silent fallback) and persist nothing.
-- `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only, key principals only, 4 MiB body limit, 600
-  requests per 60 s per key. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
+- `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only for key principals and OAuth access tokens
+  (connection tools only, below), 4 MiB body limit, 600 requests per 60 s per key or per OAuth grant. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
   and `/api/test`.
 - Device login (RFC 8628, `server/services/device-login.ts`): `/api/device/code` and `/api/device/token` are public; the
   `/device` page and `/api/device/requests/*` need a browser session. An approved request mints a `createdVia: 'device'`
   key (90 days, full access, counts toward the 25-key cap). `/mcp` 401s carry `error.details.hint` pointing at it.
   `call_api` refuses `/api/device/`, `/api/newsletter/confirm/` and `/api/newsletter/u/`.
+- OAuth connection (ChatGPT dots and other OAuth MCP clients; `docs/mcp.md` §8, plan
+  `docs/plans/2026-12-09-dot-connection.md`): our own authorization server in `server/services/oauth/` (`/oauth/*`,
+  `/.well-known/oauth-*` in `server/routes/`, tables in `server/database/schema/oauth.ts`). `vfy_oat_` access tokens are
+  accepted only by `/mcp`, which then serves the small tool set in `server/mcp/connection/` (never `call_api`);
+  `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
+  current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers;
+  task writes pass `options.guard` (`TaskWriteGuard`) so the grant, token and membership are re-checked under the task lock.
+  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
+  (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
+  also behind the messages route) and mark messages with `metadata.sentVia`.
+  MCP Events (`server/services/mcp-events/`, job `mcp:events` every minute): `events/*` on the OAuth connection,
+  webhook delivery from an outbox, signed Standard Webhooks style, access re-checked at queue and send time.
+  Producers read source tables after a watermark; conversation activity rows carry `metadata.change` for them.
 
 ### Crawlers and AI agents
 
@@ -667,7 +680,12 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/newsletter/confirm/[token]`, `/api/newsletter/u/[token]`                               | Token    | Confirm (POST) and unsubscribe (POST, RFC 8058 one-click) pages                                                                                                                                                        |
 | `/api/projects/[slug]/newsletter/lists` (+ `/[listId]`)                                      | Required | Members read; project admins create, edit and delete                                                                                                                                                                   |
 | `/api/projects/[slug]/newsletter/subscribers` (+ `/[subscriberId]`)                          | Required | Members list and add (sends confirmation); export is browser session only; admins delete                                                                                                                               |
-| `POST /mcp`                                                                                  | User key | Personal key principals only (cookie-only gets 401); acts with the key owner's permissions                                                                                                                             |
+| `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`                       | Public   | OAuth for MCP clients (PKCE, public clients); consent at `/oauth/consent`                                                                                                                                              |
+| `/api/oauth/requests/[id]` (+ `/approve`, `/deny`)                                           | Required | Browser session only, same origin: the consent screen                                                                                                                                                                  |
+| `/api/user/connected-apps` (+ `/[grantId]`)                                                  | Required | Browser session only: list and disconnect OAuth connections                                                                                                                                                            |
+| `/api/orgs/[slug]/agent-webhook` (+ `/test`)                                                 | Required | Owners/admins, keys too: the workspace's agent handoff webhook                                                                                                                                                         |
+| `/api/orgs/[slug]/connected-apps-policy`                                                     | Required | Owners/admins, keys too: whether connected apps may send Inbox replies (workspace and per project)                                                                                                                     |
+| `POST /mcp`                                                                                  | User key | Personal key principals (full tools) or OAuth access tokens (connection tools only); cookie-only gets 401                                                                                                              |
 
 ### Newsletter
 
@@ -798,3 +816,22 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
 14. **Always use project access utilities** when implementing new endpoints that interact with projects or feedback. Never rely solely on `projectId` parameter presence.
 15. **Public vs Private projects** — Public projects accept anonymous feedback/votes. Private projects (and private products) require project access for all operations.
 16. **Always read `.agents/CLAUDE.md` first** — it is the authoritative source of project conventions. The root `CLAUDE.md` imports it via `@.agents/CLAUDE.md`.
+17. **Claim an issue before you build it.** Several agent threads often work through the same issue list at once, all as
+    the same GitHub user, so an issue's assignee says nothing. Before you start any issue or plan stage, even one your
+    brief names (two briefs can name the same one):
+    - **Check** for someone else's work on it. Look at three things:
+      - claim comments on the issue: `gh issue view <n> --comments`;
+      - open or merged PRs: `gh pr list --state all --search "<n> in:title,body"`. A closed, unmerged PR doesn't count;
+      - remote branches named for it: `git ls-remote --heads origin`, then look for the issue number or stage as a
+        whole branch-name part, such as `-185-` or `08b`. Don't grep raw digits, which also match SHAs.
+
+      A claim, PR or branch that is your own current branch is yours. Resuming interrupted work is fine.
+
+    - **Stop** if anything belongs to another branch. Pick another issue, or ask the user, and say which PR, branch or
+      comment you found.
+    - **Claim** it if it's free, before writing code. Comment on the issue:
+      `Started by an agent on branch <branch> (<UTC time>). Don't start this in parallel.`
+      Then read the comments again. If an earlier claim from another branch is there, delete your comment and stop.
+    - **Draft PR:** push the branch and open a draft PR that says `Closes #<n>` as soon as the first commit exists.
+    - **Re-check** for PRs and branches other than your own just before you mark the PR ready. If someone else got
+      there first, stop and tell the user. Don't open a second PR for the same issue.

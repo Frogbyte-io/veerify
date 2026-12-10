@@ -178,7 +178,7 @@ test('settings page only shows personal tabs and redirects the old workspace has
   for (const removed of ['organization', 'team', 'tools', 'billing', 'status']) {
     await expect(page.locator(`[data-testid="settings-tab-${removed}"]`)).toHaveCount(0)
   }
-  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(5)
+  await expect(page.locator('[data-testid^="settings-tab-"]')).toHaveCount(6)
 
   await expect(async () => {
     await page.locator(selectors.settingsTabProfile).click()
@@ -190,6 +190,7 @@ test('settings page only shows personal tabs and redirects the old workspace has
   await expect(page).toHaveURL(/tab=security/)
   await expect(page.getByRole('heading', { name: 'Security' })).toBeVisible()
   await expect(page.locator(selectors.securityTwoFactorStatusCard)).toBeVisible()
+  await expect(page.getByTestId('security-connected-accounts-moved')).toBeVisible()
   await expect(page.locator(selectors.securityTwoFactorEnableCallout)).toBeVisible()
 
   const enableCalloutClasses = await page.locator(selectors.securityTwoFactorEnableCallout).getAttribute('class')

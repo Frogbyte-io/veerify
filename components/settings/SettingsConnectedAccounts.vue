@@ -48,10 +48,10 @@
 import { toast } from 'vue-sonner'
 import { authClient } from '~/lib/auth-client'
 
-const RETURN_PATH = '/settings?tab=security'
+const RETURN_PATH = '/settings?tab=integrations'
 
 /**
- * Settings → Security: the user's GitHub account (better-auth account linking, on the Veerify GitHub App's OAuth
+ * Settings → Integrations: the user's GitHub account (better-auth account linking, on the Veerify GitHub App's OAuth
  * client). Connect links it; Disconnect unlinks it (better-auth refuses to remove the last way to sign in).
  */
 export default {
