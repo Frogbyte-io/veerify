@@ -107,8 +107,9 @@ After the schema change, update any server API routes or utilities that query th
 - [ ] `server/database/schema/index.ts` exports any new table
 - [ ] `auth-schema.ts` (root) is updated if auth tables were changed
 - [ ] `yarn db:generate` was run and migration file was reviewed
-- [ ] Right before merge: `git fetch origin main && yarn db:check-migrations` passes; if main gained a migration, rebase,
-      delete yours and run `yarn db:generate` again (rule 18 in `.agents/CLAUDE.md`)
+- [ ] Before marking the PR ready and again before merging: `git fetch origin main && yarn db:check-migrations` passes;
+      if main gained a migration, rebase, delete every migration this branch added, run `yarn db:generate` again and
+      review the new SQL (rule 18 in `.agents/CLAUDE.md`)
 - [ ] `yarn db:migrate` was run successfully
 - [ ] Server code that queries affected tables is updated
 - [ ] `.env.example` updated if any new env var was introduced

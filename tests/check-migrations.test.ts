@@ -80,6 +80,30 @@ describe('migration collision check', () => {
   it('leaves irregularities in main’s own history alone', () => {
     const snapshots = snapshotsFor(main)
     snapshots.delete(1)
-    expect(branch(main, { snapshots, sqlTags: [...main.map((e) => e.tag), '0001_legacy'] })).toEqual([])
+    const sqlTags = [...main.map((e) => e.tag), '0001_legacy']
+    expect(branch(main, { snapshots, sqlTags, baseSqlTags: sqlTags, baseSnapshotIdxs: [0, 2] })).toEqual([])
+  })
+})
+
+describe('migration collision check against main’s files', () => {
+  const baseFiles = { baseSqlTags: main.map((e) => e.tag), baseSnapshotIdxs: [0, 1, 2] }
+
+  it('refuses a deleted or renamed migration file that main has', () => {
+    const sqlTags = ['0000_init', '0001_users_renamed', '0002_notification_email']
+    const problems = branch(main, { ...baseFiles, sqlTags }).join('\n')
+    expect(problems).toContain('0001_users.sql is on main but not on this branch')
+    expect(problems).toContain('0001_users_renamed.sql is not in the journal')
+  })
+
+  it('refuses an orphaned file that takes a number main already uses', () => {
+    const problems = branch(main, { ...baseFiles, sqlTags: [...main.map((e) => e.tag), '0002_snooze'] }).join('\n')
+    expect(problems).toContain('0002_snooze.sql is not in the journal')
+    expect(problems).toContain('Two migration files share number 0002: 0002_notification_email.sql and 0002_snooze.sql')
+  })
+
+  it('refuses a deleted snapshot that main has', () => {
+    const snapshots = snapshotsFor(main)
+    snapshots.delete(1)
+    expect(branch(main, { ...baseFiles, snapshots }).join('\n')).toContain('meta/0001_snapshot.json is on main')
   })
 })

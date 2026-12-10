@@ -853,6 +853,6 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
 
 18. **Rebase and regenerate migrations right before merge.** Other branches take migration numbers too. Just before
     you mark a PR with a migration ready, and again before merging, run `git fetch origin main` and
-    `yarn db:check-migrations`. If main has a new migration, rebase on main, delete your migration's SQL file, snapshot
-    and journal entry, and run `yarn db:generate` again. Never renumber by renaming files or editing the journal: the
+    `yarn db:check-migrations`. If main has a new migration, rebase on main, delete every migration your branch added
+    (SQL files, snapshots and journal entries), run `yarn db:generate` again and review the new SQL. Never renumber by renaming files or editing the journal: the
     `when` and the snapshot's `prevId` would stay old. Update the PR's deploy notes to the new number.

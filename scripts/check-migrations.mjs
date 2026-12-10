@@ -28,10 +28,19 @@ const pad = (idx) => String(idx).padStart(4, '0')
  *   entries: Array<{ idx: number, tag: string, when: number }>,
  *   sqlTags: string[],
  *   snapshots: Map<number, { id: string, prevId: string }>,
+ *   baseSqlTags?: string[] | null,
+ *   baseSnapshotIdxs?: number[] | null,
  * }} input
  * @returns {string[]} problems, empty when the branch is fine
  */
-export function findMigrationProblems({ baseEntries, entries, sqlTags, snapshots }) {
+export function findMigrationProblems({
+  baseEntries,
+  entries,
+  sqlTags,
+  snapshots,
+  baseSqlTags = null,
+  baseSnapshotIdxs = null,
+}) {
   const problems = []
 
   if (baseEntries) {
@@ -67,23 +76,29 @@ export function findMigrationProblems({ baseEntries, entries, sqlTags, snapshots
     }
   }
 
-  // Main's own history has a few old irregularities (a stray 0009 file, no 0005/0006 snapshots), so files and
-  // snapshots are checked only from the first migration that is new on this branch.
+  // Main's own history has a few old irregularities (a stray 0009 file, no 0005/0006 snapshots). Files that exist on
+  // main are only required to still exist; everything else is checked as new.
   const firstNew = baseEntries ? baseEntries.length : 0
   const newEntries = entries.filter((entry) => entry.idx >= firstNew)
   const journalTags = new Set(entries.map((entry) => entry.tag))
-  const numbersOnDisk = new Map()
-  for (const tag of sqlTags) {
-    if (!(Number(tag.slice(0, 4)) >= firstNew)) continue
-    if (!journalTags.has(tag)) problems.push(`${MIGRATIONS_DIR}/${tag}.sql is not in the journal.`)
-    const number = tag.slice(0, 4)
-    if (numbersOnDisk.has(number)) {
-      problems.push(`Two migration files share number ${number}: ${numbersOnDisk.get(number)}.sql and ${tag}.sql.`)
-    } else {
-      numbersOnDisk.set(number, tag)
+  const sqlTagSet = new Set(sqlTags)
+  const baseSqlSet = new Set(baseSqlTags ?? [])
+  for (const tag of baseSqlSet) {
+    if (!sqlTagSet.has(tag)) {
+      problems.push(`${MIGRATIONS_DIR}/${tag}.sql is on main but not on this branch (deleted or renamed).`)
     }
   }
-  const sqlTagSet = new Set(sqlTags)
+  for (const idx of baseSnapshotIdxs ?? []) {
+    if (!snapshots.has(idx)) problems.push(`meta/${pad(idx)}_snapshot.json is on main but not on this branch.`)
+  }
+  const newSqlTags = sqlTags.filter((tag) => !baseSqlSet.has(tag))
+  for (const tag of newSqlTags) {
+    if (!journalTags.has(tag)) problems.push(`${MIGRATIONS_DIR}/${tag}.sql is not in the journal.`)
+    const other = sqlTags.find((candidate) => candidate !== tag && candidate.slice(0, 4) === tag.slice(0, 4))
+    if (other && (baseSqlSet.has(other) || other < tag)) {
+      problems.push(`Two migration files share number ${tag.slice(0, 4)}: ${other}.sql and ${tag}.sql.`)
+    }
+  }
   for (const entry of newEntries) {
     if (!sqlTagSet.has(entry.tag)) problems.push(`Journal entry ${entry.tag} has no ${entry.tag}.sql file.`)
   }
@@ -104,8 +119,9 @@ export function findMigrationProblems({ baseEntries, entries, sqlTags, snapshots
       )
     }
   }
+  const baseSnapshotSet = new Set(baseSnapshotIdxs ?? [])
   for (const idx of snapshots.keys()) {
-    if (idx >= firstNew && !entries.some((entry) => entry.idx === idx)) {
+    if (!baseSnapshotSet.has(idx) && !entries.some((entry) => entry.idx === idx)) {
       problems.push(`meta/${pad(idx)}_snapshot.json has no journal entry.`)
     }
   }
@@ -130,14 +146,20 @@ function readWorkingTree(root) {
   return { entries, sqlTags, snapshots }
 }
 
-function readBaseEntries(root, baseRef) {
+function readBase(root, baseRef) {
+  const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   try {
-    const raw = execFileSync('git', ['show', `${baseRef}:${JOURNAL_PATH}`], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    return JSON.parse(raw).entries
+    const baseEntries = JSON.parse(git(['show', `${baseRef}:${JOURNAL_PATH}`])).entries
+    const files = git(['ls-tree', '-r', '--name-only', baseRef, '--', `${MIGRATIONS_DIR}/`])
+      .split('\n')
+      .filter(Boolean)
+      .map((path) => path.slice(MIGRATIONS_DIR.length + 1))
+    const baseSqlTags = files.filter((name) => /^[^/]+\.sql$/.test(name)).map((name) => name.slice(0, -'.sql'.length))
+    const baseSnapshotIdxs = files
+      .map((name) => /^meta\/(\d{4})_snapshot\.json$/.exec(name))
+      .filter(Boolean)
+      .map((match) => Number(match[1]))
+    return { baseEntries, baseSqlTags, baseSnapshotIdxs }
   } catch (error) {
     throw new Error(
       `Could not read ${JOURNAL_PATH} at ${baseRef} (run \`git fetch origin main\` first): ${error.stderr || error.message}`
@@ -153,8 +175,9 @@ function main() {
     process.exit(1)
   }
   const head = readWorkingTree(root)
-  const baseEntries = readBaseEntries(root, baseRef)
-  const problems = findMigrationProblems({ baseEntries, ...head })
+  const base = readBase(root, baseRef)
+  const { baseEntries } = base
+  const problems = findMigrationProblems({ ...base, ...head })
   if (problems.length) {
     console.error(`Migration check failed against ${baseRef}:`)
     for (const problem of problems) console.error(`  - ${problem}`)
