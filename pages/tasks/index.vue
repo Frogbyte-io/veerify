@@ -531,6 +531,7 @@
       :default-label-names="createDefaultLabelNames"
       :defaults-loading="createDefaultsLoading"
       :lists-project-id="''"
+      :initial-description="createText"
       @created="onCreated"
     />
   </PageContainer>
@@ -613,6 +614,9 @@ export default {
       routeSearch: typeof this.$route.query.q === 'string' ? this.$route.query.q : '',
       searchTimer: null,
       showCreate: this.$route.query.new === '1',
+      // What the new task's description starts with (`?text=`, the command palette's "Create task" from a search).
+      createText:
+        this.$route.query.new === '1' && typeof this.$route.query.text === 'string' ? this.$route.query.text : '',
       listOrganizationId: '',
       // A saved-view link being looked up in another workspace, and workspace switches seen (newest wins).
       resolvingView: '',
@@ -871,12 +875,16 @@ export default {
   },
   watch: {
     showCreate(open) {
-      if (!open) this.createOverride = ''
+      if (!open) {
+        this.createOverride = ''
+        this.createText = ''
+      }
       // `?new=1` (a link or the command palette) opened the dialog: the URL drops it, so Back or a reload does not
       // open it again.
       if (open && this.$route.query.new) {
         const query = { ...this.$route.query }
         delete query.new
+        delete query.text
         this.$router.replace({ query })
       }
       // A label filter's names are needed for the new task's default labels.
@@ -918,7 +926,7 @@ export default {
     document.addEventListener('keydown', this.onKeydown)
     setPageCommands(this, {
       handlers: {
-        'tasks.new': { run: () => this.openCreate(), shortcut: ['N'] },
+        'tasks.new': { run: (text) => this.openCreate('', text), shortcut: ['N'] },
         'tasks.new-personal': { run: () => this.openCreate(PERSONAL_SPACE) },
       },
       actions: this.taskActionCommands(),
@@ -1379,8 +1387,9 @@ export default {
       this.showCreate = true
     },
 
-    openCreate(destination = '') {
+    openCreate(destination = '', text = '') {
       this.createOverride = destination
+      this.createText = typeof text === 'string' ? text : ''
       this.showCreate = true
     },
 
@@ -1388,6 +1397,7 @@ export default {
       if (this.$route.query.new) {
         const query = { ...this.$route.query }
         delete query.new
+        delete query.text
         this.$router.replace({ query })
       }
       this.refresh()
