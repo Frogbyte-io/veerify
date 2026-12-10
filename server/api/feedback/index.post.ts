@@ -47,16 +47,8 @@ import { validateBody, optionalTrimmedEmail, optionalTrimmedString } from '~/ser
 import { requirePublicProject, requireProjectAccess, requireProductInProject } from '~/server/utils/project-access'
 import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { db } from '~/server/database/drizzle'
-import {
-  feedback,
-  project,
-  feedbackCategory,
-  vote,
-  githubIntegration,
-  githubIssueLink,
-} from '~/server/database/schema/feedback'
+import { feedback, project, feedbackCategory, vote } from '~/server/database/schema/feedback'
 import { sendFeedbackConfirmationEmail } from '~/lib/email'
-import { buildIssueLabels } from '~/server/utils/github'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers } from '~/server/utils/notifications'
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
@@ -64,18 +56,8 @@ import { createAutomaticFeedbackLink } from '~/server/utils/support-auto-link'
 import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachments'
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
 
-import {
-  autoFileNewFeedback,
-  recordLegacyIssueOnApp,
-  feedbackGithubSettingsOf,
-  type FiledFeedback,
-} from '~/server/services/github/feedback-issues'
+import { autoFileNewFeedback, lockForAutoFiling, type FiledFeedback } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
-import {
-  legacyAutoCreateIssue,
-  legacyGithubHeaders,
-  type LegacyCreatedIssue,
-} from '~/server/services/github/legacy-auto-create'
 
 const logger = createLogger('feedback')
 
@@ -92,32 +74,6 @@ const createFeedbackSchema = z.object({
   // Ids of finalized, unattached uploads from POST /api/feedback-attachments/presign
   attachmentIds: z.array(z.string().min(1)).max(FEEDBACK_ATTACHMENT_MAX_COUNT).optional(),
 })
-
-async function rollbackCreatedGitHubIssue(params: {
-  owner: string
-  repo: string
-  issueNumber: number
-  accessToken: string
-}) {
-  const response = await fetch(
-    `https://api.github.com/repos/${params.owner}/${params.repo}/issues/${params.issueNumber}`,
-    {
-      method: 'PATCH',
-      headers: legacyGithubHeaders(params.accessToken),
-      body: JSON.stringify({
-        state: 'closed',
-        state_reason: 'not_planned',
-      }),
-    }
-  )
-
-  if (!response.ok) {
-    const rollbackError = (await response.json().catch(() => null)) as { message?: string } | null
-    logger.error('Failed to rollback auto-created GitHub issue', {
-      error: rollbackError?.message || response.statusText,
-    })
-  }
-}
 
 export default defineEventHandler(async (event) => {
   // Optional auth — allows anonymous submissions
@@ -162,7 +118,6 @@ export default defineEventHandler(async (event) => {
   }
 
   // Verify category if provided
-  let categoryName: string | null = null
   if (body.categoryId) {
     const [cat] = await db.select().from(feedbackCategory).where(eq(feedbackCategory.id, body.categoryId)).limit(1)
     if (!cat || cat.projectId !== proj.id) {
@@ -172,7 +127,6 @@ export default defineEventHandler(async (event) => {
         data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Invalid category for this project'),
       })
     }
-    categoryName = cat.name
   }
 
   // For anonymous submissions, require name
@@ -198,162 +152,80 @@ export default defineEventHandler(async (event) => {
   const now = new Date()
   const feedbackId = crypto.randomUUID()
 
-  // Feedback on the GitHub App (Stage 07C2) takes over from the old integration once the project uses it: a post never
-  // creates two issues.
-  const appGithub = await feedbackGithubSettingsOf(proj.id)
-  const [integration] =
-    appGithub.mode === 'off'
-      ? await db.select().from(githubIntegration).where(eq(githubIntegration.projectId, body.projectId)).limit(1)
-      : []
-
-  let createdIssue: LegacyCreatedIssue | null = null
-  // A create sent through the old integration whose outcome is unknown (no answer, or a server error): GitHub may have
-  // made the issue, so this post is not filed on the App as well. It is marked (`legacyGithubAttemptAt`), and filing it
-  // later waits until a person confirms there is no issue.
-  let legacyOutcomeUnknown = false
-  let legacyToken: string | null = null
-
-  if (integration?.autoCreateIssues && integration.syncEnabled && integration.accessToken) {
-    const labels = buildIssueLabels({
-      categoryLabel: categoryName,
-      feedbackStatus: 'open',
-    })
-    const feedbackUrl = `${getRequestURL(event).origin}/feedback/${feedbackId}`
-    // Checked again under the old row's lock right before the POST (a move or a change meanwhile sends nothing).
-    const legacy = await legacyAutoCreateIssue({
-      integration,
-      feedbackId,
-      title: body.title,
-      body: [body.body?.trim() || '*No description provided*', '', `[View feedback on Veerify](${feedbackUrl})`].join(
-        '\n'
-      ),
-      labels,
-    })
-    createdIssue = legacy.issue
-    legacyOutcomeUnknown = legacy.outcomeUnknown
-    legacyToken = legacy.accessToken
-  }
-
   let filedOnGithub: FiledFeedback | null = null
-  const transactionResult = await (async () => {
-    try {
-      return await db.transaction(async (tx) => {
-        const [created] = await tx
-          .insert(feedback)
-          .values({
-            id: feedbackId,
-            projectId: body.projectId,
-            productId: targetProduct.id,
-            categoryId: body.categoryId || null,
-            title: body.title,
-            body: body.body,
-            status: createdIssue ? 'in_progress' : 'open',
-            legacyGithubAttemptAt: legacyOutcomeUnknown ? now : null,
-            authorUserId: session?.user?.id || null,
-            authorSessionId: anonSessionId,
-            authorName: session?.user ? session.user.name : body.authorName || null,
-            authorEmail: session?.user ? session.user.email : body.authorEmail || null,
-            voteCount: 1,
-            commentCount: 0,
-            isPinned: false,
-            isLocked: false,
-            metadata: {
-              editToken,
-              editTokenExpiry,
-              feedbackType: body.feedbackType || null,
-            },
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning()
-
-        // Auto-upvote by the submitter so the item appears ranked without a second click
-        await tx.insert(vote).values({
-          id: crypto.randomUUID(),
-          feedbackId: created.id,
-          voterUserId: session?.user?.id || null,
-          voterSessionId: anonSessionId,
-          createdAt: now,
-        })
-
-        if (session?.user) {
-          await createAutomaticFeedbackLink(tx, {
-            projectId: proj.id,
-            feedbackId: created.id,
-            authorUserId: session.user.id,
-            createdAt: now,
-          })
-        }
-
-        if (body.attachmentIds?.length) {
-          await attachUploadsToFeedback(tx, {
-            attachmentIds: body.attachmentIds,
-            feedbackId: created.id,
-            projectId: body.projectId,
-            actor: { userId: session?.user?.id ?? null, anonSessionId },
-            now,
-          })
-        }
-
-        if (createdIssue && integration) {
-          // The project may have moved to the GitHub App while the issue was created (07C2): then the issue is recorded
-          // there, so its close still completes the post. (The old row is read `for share`: a move waits for this.)
-          const recordedOnApp = await recordLegacyIssueOnApp(tx, {
-            integrationId: integration.id,
-            projectId: proj.id,
-            feedbackId: created.id,
-            issue: createdIssue,
-          })
-          if (!recordedOnApp) {
-            await tx.insert(githubIssueLink).values({
-              id: crypto.randomUUID(),
-              feedbackId: created.id,
-              githubIntegrationId: integration.id,
-              issueNumber: createdIssue.number,
-              issueUrl: createdIssue.html_url,
-              issueState: createdIssue.state,
-              lastSyncAt: now,
-              createdAt: now,
-              updatedAt: now,
-            })
-          }
-        }
-
-        // Auto-create on the App, after any old-integration link (which it then sees: one issue per post), written with the post, sent by the worker after commit (never calls GitHub here).
-        // Not after a successful old-integration create: that is this post's issue (and filing would take the
-        // repository lock while this transaction holds the old row).
-        if (!createdIssue && !legacyOutcomeUnknown)
-          filedOnGithub = await autoFileNewFeedback(tx, {
-            project: proj,
-            post: created,
-            actorUserId: session?.user?.id ?? null,
-          })
-
-        return {
-          createdFeedback: created,
-          responseFeedback: created,
-        }
+  const transactionResult = await db.transaction(async (tx) => {
+    // Filed on the GitHub App automatically: its project lock comes first, before this post's other writes (the
+    // contact link and the uploads lock their own rows).
+    const autoFiling = await lockForAutoFiling(tx, proj.id)
+    const [created] = await tx
+      .insert(feedback)
+      .values({
+        id: feedbackId,
+        projectId: body.projectId,
+        productId: targetProduct.id,
+        categoryId: body.categoryId || null,
+        title: body.title,
+        body: body.body,
+        status: 'open',
+        authorUserId: session?.user?.id || null,
+        authorSessionId: anonSessionId,
+        authorName: session?.user ? session.user.name : body.authorName || null,
+        authorEmail: session?.user ? session.user.email : body.authorEmail || null,
+        voteCount: 1,
+        commentCount: 0,
+        isPinned: false,
+        isLocked: false,
+        metadata: {
+          editToken,
+          editTokenExpiry,
+          feedbackType: body.feedbackType || null,
+        },
+        createdAt: now,
+        updatedAt: now,
       })
-    } catch (error) {
-      if (createdIssue && integration && legacyToken) {
-        try {
-          await rollbackCreatedGitHubIssue({
-            owner: integration.owner,
-            repo: integration.repo,
-            issueNumber: createdIssue.number,
-            accessToken: legacyToken,
-          })
-        } catch (rollbackError) {
-          logger.error('GitHub issue rollback request failed', {
-            feedbackId,
-            error: rollbackError instanceof Error ? rollbackError.message : rollbackError,
-          })
-        }
-      }
+      .returning()
 
-      throw error
+    // Auto-upvote by the submitter so the item appears ranked without a second click
+    await tx.insert(vote).values({
+      id: crypto.randomUUID(),
+      feedbackId: created.id,
+      voterUserId: session?.user?.id || null,
+      voterSessionId: anonSessionId,
+      createdAt: now,
+    })
+
+    if (session?.user) {
+      await createAutomaticFeedbackLink(tx, {
+        projectId: proj.id,
+        feedbackId: created.id,
+        authorUserId: session.user.id,
+        createdAt: now,
+      })
     }
-  })()
+
+    if (body.attachmentIds?.length) {
+      await attachUploadsToFeedback(tx, {
+        attachmentIds: body.attachmentIds,
+        feedbackId: created.id,
+        projectId: body.projectId,
+        actor: { userId: session?.user?.id ?? null, anonSessionId },
+        now,
+      })
+    }
+
+    // Auto-create on the App, written with the post and sent by the worker after commit (never calls GitHub here).
+    if (autoFiling)
+      filedOnGithub = await autoFileNewFeedback(tx, {
+        project: proj,
+        post: created,
+        actorUserId: session?.user?.id ?? null,
+      })
+
+    return {
+      createdFeedback: created,
+      responseFeedback: created,
+    }
+  })
 
   const { createdFeedback, responseFeedback } = transactionResult
   if (filedOnGithub) kickSyncOps()

@@ -21,14 +21,12 @@ import {
   autoFileNewFeedback,
   feedbackConnectionProblem,
   feedbackGithubSettingsOf,
-  GITHUB_ISSUE_MAY_EXIST,
   feedbackGithubView,
   fileFeedbackOnGithub,
   githubIssuesOfFeedback,
   markFeedbackIssueRefused,
   markFeedbackIssueStopped,
   pendingGithubIssuesOfFeedback,
-  recordLegacyIssueOnApp,
   reconcileFeedbackIssues,
   updateFeedbackGithubSettings,
 } from '../../server/services/github/feedback-issues'
@@ -107,11 +105,22 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
   }
 
   /** The project's saved choice (filing reads it under the repository lock). */
-  async function choose(mode: 'off' | 'issue_only' | 'task_and_issue', connectionId: string | null = conn.two) {
+  /**
+   * Saves the project's App settings. `autoCreate` stays as saved unless given (a new row starts on); explicit filing
+   * (`file`) does not depend on it.
+   */
+  async function choose(
+    mode: 'off' | 'issue_only' | 'task_and_issue',
+    connectionId: string | null = conn.two,
+    autoCreate?: boolean
+  ) {
     await db
       .insert(feedbackGithubSettings)
-      .values({ projectId: fx.proj.id, mode, connectionId, autoCreate: true })
-      .onConflictDoUpdate({ target: feedbackGithubSettings.projectId, set: { mode, connectionId } })
+      .values({ projectId: fx.proj.id, mode, connectionId, autoCreate: autoCreate ?? true })
+      .onConflictDoUpdate({
+        target: feedbackGithubSettings.projectId,
+        set: { mode, connectionId, ...(autoCreate === undefined ? {} : { autoCreate }) },
+      })
   }
 
   async function file(
@@ -119,17 +128,16 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
     mode: 'issue_only' | 'task_and_issue',
     connectionId = conn.two,
     extra: {
-      confirmNoIssue?: boolean
+      autoCreate?: boolean
       project?: Omit<ReturnType<typeof proj>, 'settings'> & { settings: unknown }
     } = {}
   ) {
-    await choose(mode, connectionId)
+    await choose(mode, connectionId, extra.autoCreate)
     return db.transaction((tx) =>
       fileFeedbackOnGithub(tx, {
         project: extra.project ?? proj(),
         post: row,
         actorUserId: fx.ownerId,
-        confirmNoIssue: extra.confirmNoIssue,
       })
     )
   }
@@ -616,7 +624,10 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       try {
         await runWorker()
         expect(github.writes()).toHaveLength(0)
-        await expect(file(row, 'task_and_issue', second)).resolves.toMatchObject({ kind: 'task', taskId: filed.taskId })
+        await expect(file(row, 'task_and_issue', second, { autoCreate: false })).resolves.toMatchObject({
+          kind: 'task',
+          taskId: filed.taskId,
+        })
         await runWorker()
         expect([...otherRepo.issues.values()].map((item) => item.title)).toEqual(['One-way before send'])
       } finally {
@@ -652,51 +663,6 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
         expect(link).toMatchObject({ state: 'pending_create', createAttemptAt: null, createAttemptId: null })
       } finally {
         await db.update(githubRepoConnection).set({ repoId }).where(eq(githubRepoConnection.id, conn.two))
-      }
-    })
-
-    it('an old-integration issue is recorded on the App only on the move’s own repository', async () => {
-      const row = await post('Legacy in flight')
-      const legacyId = randomUUID()
-      await db.insert(githubIntegration).values({
-        id: legacyId,
-        projectId: fx.proj.id,
-        owner: 'acme',
-        repo: 'elsewhere',
-        settings: { appMigration: { status: 'migrated', connectionId: conn.two } },
-      })
-      try {
-        const issue = {
-          id: 1,
-          node_id: `I_legacy_${randomUUID()}`,
-          number: 4242,
-          state: 'open',
-          html_url: 'https://github.com/acme/elsewhere/issues/4242',
-        }
-        // The move went to acme/web, the issue was created in acme/elsewhere: not recorded there.
-        const recorded = await db.transaction((tx) =>
-          recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
-        )
-        expect(recorded).toBe(false)
-        // Even with the old row pointed at acme/web now: GitHub's answer decides.
-        await db.update(githubIntegration).set({ repo: 'web' }).where(eq(githubIntegration.id, legacyId))
-        expect(
-          await db.transaction((tx) =>
-            recordLegacyIssueOnApp(tx, { integrationId: legacyId, projectId: fx.proj.id, feedbackId: row.id, issue })
-          )
-        ).toBe(false)
-        const same = await db.transaction((tx) =>
-          recordLegacyIssueOnApp(tx, {
-            integrationId: legacyId,
-            projectId: fx.proj.id,
-            feedbackId: row.id,
-            issue: { ...issue, html_url: 'https://github.com/acme/web/issues/4242' },
-          })
-        )
-        expect(same).toBe(true)
-        expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', issueNumber: 4242, connectionId: conn.two })
-      } finally {
-        await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
       }
     })
   })
@@ -995,31 +961,6 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       )
       expect(settled).toMatchObject({ status: 'fulfilled', value: { connectionId: switched } })
       await choose('issue_only', conn.two)
-    })
-
-    it('a post whose old-integration create may have worked waits for a person to confirm there is no issue', async () => {
-      const row = await post('Maybe created by the old integration')
-      await db.update(feedback).set({ legacyGithubAttemptAt: new Date() }).where(eq(feedback.id, row.id))
-      await expect(file(row, 'issue_only')).rejects.toMatchObject({
-        statusCode: 409,
-        data: { error: { code: GITHUB_ISSUE_MAY_EXIST } },
-      })
-      await db
-        .update(feedbackGithubSettings)
-        .set({ autoCreate: true })
-        .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
-      expect(
-        await db.transaction((tx) => autoFileNewFeedback(tx, { project: proj(), post: row, actorUserId: null }))
-      ).toBeNull()
-      expect(await issueRowOf(row.id)).toBeUndefined()
-      await expect(file(row, 'issue_only', conn.two, { confirmNoIssue: true })).resolves.toMatchObject({
-        kind: 'issue',
-      })
-      const [after] = await db
-        .select({ at: feedback.legacyGithubAttemptAt })
-        .from(feedback)
-        .where(eq(feedback.id, row.id))
-      expect(after!.at).toBeNull()
     })
 
     it('a one-way private repository reports one-way in either mode (not the sharing it would also need)', async () => {

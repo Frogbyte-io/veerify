@@ -13,6 +13,7 @@ const KEY = { id: 'key-1', projectId: 'proj-1', productId: 'prod-1', name: 'Dot 
 const requireRateLimit = vi.hoisted(() => vi.fn(async () => undefined))
 const notifyProjectMembers = vi.hoisted(() => vi.fn())
 const autoFileNewFeedback = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null))
+const lockForAutoFiling = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<boolean> => true))
 const kickSyncOps = vi.hoisted(() => vi.fn())
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
@@ -28,7 +29,7 @@ vi.stubGlobal('setResponseHeaders', (_e: unknown, headers: Record<string, string
 })
 vi.stubGlobal('getRequestURL', (e: { path: string }) => new URL(e.path, 'http://localhost'))
 
-vi.mock('~/server/services/github/feedback-issues', () => ({ autoFileNewFeedback }))
+vi.mock('~/server/services/github/feedback-issues', () => ({ autoFileNewFeedback, lockForAutoFiling }))
 vi.mock('~/server/services/github/sync-kick', () => ({ kickSyncOps }))
 vi.mock('~/server/utils/rate-limit', () => ({
   requireRateLimit,
@@ -99,6 +100,7 @@ describe('POST /api/v1/feedback', () => {
     requireRateLimit.mockClear()
     notifyProjectMembers.mockClear()
     autoFileNewFeedback.mockClear()
+    lockForAutoFiling.mockClear()
     kickSyncOps.mockClear()
   })
 
@@ -112,6 +114,14 @@ describe('POST /api/v1/feedback', () => {
       actorUserId: null,
     })
     expect(kickSyncOps).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not file when the project does not auto-file on the App', async () => {
+    lockForAutoFiling.mockResolvedValueOnce(false)
+    await handler(makeEvent('Bearer vfy_pub_abc'))
+    expect(lockForAutoFiling).toHaveBeenCalledWith(expect.anything(), 'proj-1')
+    expect(autoFileNewFeedback).not.toHaveBeenCalled()
+    expect(kickSyncOps).not.toHaveBeenCalled()
   })
 
   it('does not kick the worker when nothing was filed', async () => {

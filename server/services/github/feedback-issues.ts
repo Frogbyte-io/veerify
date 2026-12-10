@@ -289,9 +289,6 @@ export function feedbackIssueBody(post: { id: string; body: string | null }): st
 
 export type FiledFeedback = { kind: 'task'; taskId: string; key: string } | { kind: 'issue'; id: string }
 
-/** 409 code: an old-integration create for the post may have made an issue; filing waits for a person (07C2). */
-export const GITHUB_ISSUE_MAY_EXIST = 'GITHUB_ISSUE_MAY_EXIST'
-
 /**
  * Files a post on GitHub the project's way, in the caller's transaction (the post's own for auto-create): "Task +
  * GitHub issue" creates a Backlog task linked to the post with a pending issue link and an `issue_create` op; "GitHub
@@ -301,8 +298,7 @@ export const GITHUB_ISSUE_MAY_EXIST = 'GITHUB_ISSUE_MAY_EXIST'
  * settings are read again under the repository lock (`for share`; a settings change takes the same locks first): one
  * changed meanwhile throws `RepositoryLocksChanged`, and the caller runs again (`withRepositoryLockRetry`) or gives
  * up. `auto` files only while automatic filing is on. 409 when the post has an issue already (one per post), the
- * connection cannot take issues now, or an old-integration create may have made one (`GITHUB_ISSUE_MAY_EXIST`,
- * until `confirmNoIssue`).
+ * connection cannot take issues now.
  */
 export async function fileFeedbackOnGithub(
   tx: Tx,
@@ -311,8 +307,6 @@ export async function fileFeedbackOnGithub(
     post: { id: string; title: string; body: string | null }
     actorUserId: string | null
     auto?: boolean
-    /** A person checked GitHub: the earlier old-integration create made no issue. */
-    confirmNoIssue?: boolean
   }
 ): Promise<FiledFeedback> {
   const { post } = input
@@ -364,7 +358,6 @@ export async function fileFeedbackOnGithub(
   // One issue per post, whatever the mode or repository: filings of a post run one at a time (an advisory lock per
   // post, which nothing else takes, so it adds no lock order), and each looks for every kind of link first.
   await claimFeedbackFiling(tx, post.id)
-  await settleLegacyAttempt(tx, post.id, input.confirmNoIssue === true)
   const [direct] = await tx
     .select({ id: feedbackGithubIssue.id, state: feedbackGithubIssue.state })
     .from(feedbackGithubIssue)
@@ -525,128 +518,22 @@ export async function fileFeedbackOnGithub(
   return { kind: 'task', taskId: row!.id, key: formatTaskKey(taskSettings.key, row!.number) }
 }
 
-/**
- * Whether the old integration's manual action must leave the post alone (07C2): the project files feedback on the
- * App, or the post has (or is getting) an App issue already.
- */
-export async function feedbackHasAppIssue(
-  feedbackId: string,
-  projectId: string,
-  executor: Tx | typeof db = db
-): Promise<boolean> {
-  if ((await feedbackGithubSettingsOf(projectId, executor)).mode !== 'off') return true
-  const [direct] = await executor
-    .select({ id: feedbackGithubIssue.id })
-    .from(feedbackGithubIssue)
-    .where(eq(feedbackGithubIssue.feedbackId, feedbackId))
-  if (direct) return true
-  const [viaTask] = await executor
-    .select({ id: taskGithubIssue.id })
-    .from(taskFeedbackLink)
-    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
-    .where(eq(taskFeedbackLink.feedbackId, feedbackId))
-  return Boolean(viaTask)
-}
-
-/**
- * An issue the old integration created for a new post, while the project moved to the App meanwhile (07C2): recorded
- * as the post's "issue only" link on the App's connection. Locks the old row `for share` (a move holds it `for update`)
- * and returns false when the project has not moved (the caller writes the old link as before).
- */
-export async function recordLegacyIssueOnApp(
-  tx: Tx,
-  input: {
-    integrationId: string
-    projectId: string
-    feedbackId: string
-    issue: { id?: number; node_id?: string; number: number; state: string; html_url?: string }
-  }
-): Promise<boolean> {
-  await lockFeedbackGithubProject(tx, input.projectId)
-  const [active] = await tx
-    .select({ settings: githubIntegration.settings, owner: githubIntegration.owner, repo: githubIntegration.repo })
-    .from(githubIntegration)
-    .where(eq(githubIntegration.id, input.integrationId))
-    .for('share')
-  const record = (active?.settings as { appMigration?: { status?: string; connectionId?: string } } | null)
-    ?.appMigration
-  if (record?.status !== 'migrated' || !record.connectionId || !input.issue.node_id || !input.issue.id) return false
-  // The connection the move went to (not today's filing choice), and only when it is the repository the issue was
-  // created in: the old row's.
-  const [connection] = await tx
-    .select()
-    .from(githubRepoConnection)
-    .where(eq(githubRepoConnection.id, record.connectionId))
-  // The repository the issue was really created in (GitHub's answer), not the old row's current one.
-  if (
-    !connection ||
-    connection.projectId !== input.projectId ||
-    !linkNamesIssue(input.issue.html_url ?? '', connection.repoFullName, input.issue.number)
-  ) {
-    return false
-  }
-  const inserted = await tx
-    .insert(feedbackGithubIssue)
-    .values({
-      id: randomUUID(),
-      feedbackId: input.feedbackId,
-      connectionId: connection.id,
-      installationRowId: connection.installationRowId,
-      repoId: connection.repoId,
-      repoFullName: connection.repoFullName,
-      issueNumber: input.issue.number,
-      issueId: input.issue.id,
-      issueNodeId: input.issue.node_id,
-      state: 'linked',
-      issueOpen: input.issue.state !== 'closed',
-    })
-    .onConflictDoNothing()
-    .returning({ id: feedbackGithubIssue.id })
-  return inserted.length > 0
-}
-
-/**
- * An old-integration create for the post whose outcome is unknown (`feedback.legacy_github_attempt_at`, 07C2): GitHub
- * may have made the issue, so filing waits (409 `GITHUB_ISSUE_MAY_EXIST`) until a person confirms there is none, which
- * clears the mark. Call under the post's filing claim.
- */
-export async function settleLegacyAttempt(tx: Tx, feedbackId: string, confirmedNoIssue: boolean): Promise<void> {
-  const [row] = await tx
-    .select({ at: feedback.legacyGithubAttemptAt })
-    .from(feedback)
-    .where(eq(feedback.id, feedbackId))
-  if (!row?.at) return
-  if (!confirmedNoIssue) {
-    fail(
-      409,
-      GITHUB_ISSUE_MAY_EXIST,
-      'An earlier try may have created a GitHub issue for this post. Check GitHub before creating another.'
-    )
-  }
-  await tx.update(feedback).set({ legacyGithubAttemptAt: null }).where(eq(feedback.id, feedbackId))
-}
-
-/**
- * The old integration's manual action (07C2): refuses a marked post unless a person confirmed there is no issue, and
- * changes nothing (the route records its own attempt, committed before its POST). Call under the post's filing claim.
- */
-export async function requireNoLegacyAttempt(tx: Tx, feedbackId: string, confirmedNoIssue: boolean): Promise<void> {
-  const [row] = await tx
-    .select({ at: feedback.legacyGithubAttemptAt })
-    .from(feedback)
-    .where(eq(feedback.id, feedbackId))
-  if (row?.at && !confirmedNoIssue) {
-    fail(
-      409,
-      GITHUB_ISSUE_MAY_EXIST,
-      'An earlier try may have created a GitHub issue for this post. Check GitHub before creating another.'
-    )
-  }
-}
-
-/** The per-post filing claim (an advisory lock nothing else takes): App and old-integration filings of a post run one at a time. */
+/** The per-post filing claim (an advisory lock nothing else takes): filings of a post run one at a time. */
 export async function claimFeedbackFiling(tx: Tx, feedbackId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github:' + feedbackId}, 0))`)
+}
+
+/**
+ * For a transaction that creates a post: takes the project's feedback → GitHub lock (`feedback-lock.ts`) FIRST, before
+ * the post's other writes (its contact link and uploads lock rows of their own), when the post will be filed
+ * automatically. Projects that do not file automatically take no lock, so their posts never wait on a filing or a
+ * settings change. Returns whether automatic filing applies; pass that on to `autoFileNewFeedback`.
+ */
+export async function lockForAutoFiling(tx: Tx, projectId: string): Promise<boolean> {
+  const settings = await feedbackGithubSettingsOf(projectId, tx)
+  if (settings.mode === 'off' || !settings.autoCreate || !settings.connectionId) return false
+  await lockFeedbackGithubProject(tx, projectId)
+  return true
 }
 
 /**

@@ -27,7 +27,7 @@
  *       401: { description: "Missing, unknown, or revoked app key" }
  *       429: { description: Rate limit exceeded }
  */
-import { autoFileNewFeedback } from '~/server/services/github/feedback-issues'
+import { autoFileNewFeedback, lockForAutoFiling } from '~/server/services/github/feedback-issues'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { z } from 'zod'
 import { eq } from 'drizzle-orm'
@@ -79,6 +79,8 @@ export default defineEventHandler(async (event) => {
   // The post and its automatic filing (07C2) commit together: a restart between them never leaves a post of a project
   // that files automatically without its pending issue.
   const filed = await db.transaction(async (tx) => {
+    // Filed on the GitHub App automatically: its project lock first, before the post's writes.
+    const autoFiling = await lockForAutoFiling(tx, key.projectId)
     await tx.insert(feedback).values({
       id,
       projectId: key.projectId,
@@ -104,6 +106,7 @@ export default defineEventHandler(async (event) => {
       updatedAt: now,
     })
     // Feedback on the GitHub App (07C2): a post of a project that files automatically gets its issue in the background.
+    if (!autoFiling) return null
     return autoFileNewFeedback(tx, {
       project: { id: key.projectId },
       post: { id, title, body: body.description },
