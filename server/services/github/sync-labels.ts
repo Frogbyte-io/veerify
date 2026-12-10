@@ -6,7 +6,7 @@ import { changeIssueLabels, labelNodes, LabelNodeNotFoundError, type LabelMutati
 import { GithubApiError } from './http'
 import { lockGithubIssues } from './issue-lock'
 import { getIssue, type CallContext } from './issues-api'
-import { connectionLabelMap, dropMissingMapping, type LabelMap } from './labels'
+import { confirmPushLabels, connectionLabelMap, dropMissingMapping, type LabelMap } from './labels'
 import { sortedIds, type GithubIssuePayload } from './mapping'
 import { assertLeaseIn, enqueueSyncOp, type SyncOpRow } from './outbox'
 import { lockWorkspaceRepositories } from './repo-lock'
@@ -91,7 +91,7 @@ async function writeBack(
   confirmed: ConfirmedChange[],
   connectionId: string,
   /** What this op sent (or started to send), and whether a failure may have reached GitHub without an answer. */
-  sent: { add: number[]; remove: number[]; uncertain: boolean }
+  sent: { add: number[]; remove: number[]; uncertain: boolean; failed: boolean }
 ) {
   const { link } = sync
   await db.transaction(async (tx) => {
@@ -172,7 +172,7 @@ async function writeBack(
       .where(eq(taskGithubIssue.id, link.id))
     // A read settles what the answers did not (a failed push reads the issue itself when it runs again, with its
     // backoff: no read is queued for it here).
-    if (confirmed.length && (!basedOn || remaining)) {
+    if (!sent.failed && confirmed.length && (!basedOn || remaining)) {
       await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
     }
   })
@@ -260,8 +260,25 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     const then = merge.mapping.get(id)
     return Boolean(now && then && now.taskLabelId === then.taskLabelId && now.githubLabelNodeId === then.nodeId)
   }
-  const add = merge.merged.filter((id) => !merge.remote.includes(id))
-  const remove = merge.remote.filter((id) => !merge.merged.includes(id))
+  const wantAdd = merge.merged.filter((id) => !merge.remote.includes(id))
+  const wantRemove = merge.remote.filter((id) => !merge.merged.includes(id))
+  // Asked of GitHub by node id first: a mapped label renamed into a type, priority or routing label (its delivery
+  // missed), or deleted, loses its mapping and is never sent.
+  const safe =
+    wantAdd.length || wantRemove.length
+      ? await confirmPushLabels(
+          config,
+          {
+            organizationId: sync.organizationId,
+            connectionId,
+            installationRowId: link.installationRowId!,
+            repoId: link.repoId,
+          },
+          [...wantAdd, ...wantRemove]
+        )
+      : new Set<number>()
+  const add = wantAdd.filter((id) => safe.has(id))
+  const remove = wantRemove.filter((id) => safe.has(id))
   if (!add.length && !remove.length) {
     await clearInFlight(op, link.id)
     return DONE
@@ -316,6 +333,7 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     await writeBack(op, sync, issue, answered, connectionId, {
       ...attempted,
       uncertain: uncertain && !(error instanceof LabelNodeNotFoundError),
+      failed: true,
     })
     if (issueGone(error)) {
       // The issue went away since the op read it: the read decides what happened to it; this op looks again later.
@@ -328,6 +346,6 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     if (await dropDeletedMappings(config, sync, connectionId, map)) return deferFor(1_000, 'A mapped label is gone')
     return { kind: 'refused', message: 'GitHub could not find a mapped label' }
   }
-  await writeBack(op, sync, issue, answered, connectionId, { ...attempted, uncertain: false })
+  await writeBack(op, sync, issue, answered, connectionId, { ...attempted, uncertain: false, failed: false })
   return DONE
 }

@@ -752,6 +752,53 @@ export async function queueLabelPush(
   return true
 }
 
+/**
+ * Right before a label push (08B): the mapped labels it would add or remove, asked of GitHub by node id. One GitHub no
+ * longer has, or now named as a type, priority or routing label (renamed, its delivery missed), loses its mapping and
+ * is left alone. Returns the ids still safe to send.
+ */
+export async function confirmPushLabels(
+  config: GithubAppConfig,
+  input: { organizationId: string; connectionId: string; installationRowId: string; repoId: number },
+  ids: number[]
+): Promise<Set<number>> {
+  const map = await connectionLabelMap(db, input.connectionId)
+  const rows = ids.map((id) => map.byGithubId.get(id)).filter((row): row is GithubLabelMappingRow => Boolean(row))
+  if (!rows.length) return new Set()
+  const auth = await installationAuth(config, input.installationRowId, input.repoId)
+  const nodes = await labelNodes(
+    config,
+    auth.auth,
+    input.installationRowId,
+    rows.map((row) => row.githubLabelNodeId)
+  )
+  const safe = new Set<number>()
+  await db.transaction(async (tx) => {
+    await lockWorkspaceRepositories(tx, input.organizationId, [input.repoId])
+    const [connection] = await tx
+      .select()
+      .from(githubRepoConnection)
+      .where(eq(githubRepoConnection.id, input.connectionId))
+    if (!connection) return
+    const routing = await routingLabels(tx, connection, input.organizationId)
+    for (const [index, row] of rows.entries()) {
+      const node = nodes[index]
+      if (node && !reservedReason(node.name, routing)) {
+        safe.add(row.githubLabelId)
+        continue
+      }
+      const deleted = await tx
+        .delete(githubLabelMapping)
+        .where(and(eq(githubLabelMapping.id, row.id), eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId)))
+        .returning({ id: githubLabelMapping.id })
+      if (deleted.length) {
+        await afterMappingChange(tx, connection, [row.githubLabelId], { read: false })
+      }
+    }
+  })
+  return safe
+}
+
 /** No mappings (a link without a connection, or a personal task). */
 export const EMPTY_LABEL_MAP: LabelMap = labelMapOf([])
 
@@ -763,6 +810,8 @@ export function mappedIssueLabelIds(issue: Pick<GithubIssuePayload, 'labels'>, m
   if (!map.rows.length) return []
   const byName = new Map(map.rows.map((row) => [row.githubLabelName.toLowerCase(), row.githubLabelId]))
   const ids = issueLabelRefs(issue)
+    // A type or priority label means that, also one a mapped label was renamed into (its delivery missed).
+    .filter((label) => prefixed(label.name, 'type') === null && prefixed(label.name, 'priority') === null)
     .map((label) =>
       label.id !== null
         ? map.byGithubId.has(label.id)

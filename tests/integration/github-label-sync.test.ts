@@ -548,6 +548,44 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(issue.labels.map((label) => label.name).sort()).toEqual(['bug', 'docs'])
     })
 
+    it('a mapped label renamed on GitHub into a type label (delivery missed) is never pushed', async () => {
+      const { taskId, issue } = await linkedTask('Missed rename', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      github.renameLabel(repo, 'frontend', 'type:bug')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.frontend] })
+      await runWorker()
+      expect(issue.labels.map((label) => label.name)).toEqual(['type:bug'])
+      expect(labelMutations().filter((call) => String(call.body.query).includes('removeLabelsFromLabelable'))).toEqual(
+        []
+      )
+      // Added back in Veerify: GitHub is asked first, the stale mapping goes, nothing is sent.
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      expect(labelMutations()).toHaveLength(0)
+      expect(issue.labels.map((label) => label.name)).toEqual(['type:bug'])
+      const mappings = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(eq(githubLabelMapping.connectionId, connectionId))
+      expect(mappings.map((row) => row.taskLabelId)).toEqual([labels.bug])
+    })
+
+    it('a push that fails part way waits for its backoff instead of retrying at once', async () => {
+      const { taskId } = await linkedTask('Half done', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      github.reset()
+      const isRemove = (call: { path: string; body?: any }) =>
+        call.path === '/graphql' && String(call.body?.query).includes('removeLabelsFromLabelable')
+      github.failNext(isRemove, 502)
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug], removeLabelIds: [labels.frontend] })
+      await runWorker()
+      expect(github.calls.filter((call) => isRemove(call))).toHaveLength(1)
+      const ops = await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+      expect(ops.find((op) => op.kind === 'issue_labels')?.lastStatus).toBe(502)
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id
