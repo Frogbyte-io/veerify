@@ -491,16 +491,20 @@ export function parseLabelFilter(value: unknown): string | null {
  */
 async function assertRoutingLabelUnmapped(
   tx: Tx,
-  connection: { installationRowId: string; repoId: number },
+  connection: { repoId: number },
+  organizationId: string,
   labelFilter: string
 ): Promise<void> {
+  // Every connection of the repository in the workspace (any installation): routing labels are reserved there.
   const [mapped] = await tx
     .select({ id: githubLabelMapping.id })
     .from(githubLabelMapping)
     .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
     .where(
       and(
-        sameRepository(connection),
+        eq(githubRepoConnection.repoId, connection.repoId),
+        eq(githubInstallation.organizationId, organizationId),
         sql`lower(${githubLabelMapping.githubLabelName}) = ${labelFilter.trim().toLowerCase()}`
       )
     )
@@ -566,7 +570,9 @@ export async function updateConnection(
   }
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, connection) => {
     const now = new Date()
-    if (changes.labelFilter) await assertRoutingLabelUnmapped(tx, connection, changes.labelFilter)
+    if (changes.labelFilter) {
+      await assertRoutingLabelUnmapped(tx, connection, proj.organizationId, changes.labelFilter)
+    }
     if (changes.isDefault && !connection.isDefault && connection.accessLostAt) {
       // A connection that cannot take issues must not displace a default that can.
       fail(409, ErrorCode.CONFLICT, 'The GitHub app lost access to this repository. Add it back on GitHub first.')

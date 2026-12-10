@@ -2,10 +2,10 @@ import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { githubRepoConnection, taskGithubIssue } from '~/server/database/schema/github'
 import type { GithubAppConfig } from './config'
-import { changeIssueLabels, LabelNodeNotFoundError, type LabelMutationAnswer } from './graphql'
+import { changeIssueLabels, labelNodes, LabelNodeNotFoundError, type LabelMutationAnswer } from './graphql'
 import { GithubApiError } from './http'
 import { lockGithubIssues } from './issue-lock'
-import { getIssue, listRepositoryLabels } from './issues-api'
+import { getIssue } from './issues-api'
 import { connectionLabelMap, dropMissingMapping, type LabelMap } from './labels'
 import { sortedIds, type GithubIssuePayload } from './mapping'
 import { assertLeaseIn, enqueueSyncOp, type SyncOpRow } from './outbox'
@@ -122,11 +122,15 @@ async function dropDeletedMappings(
   connectionId: string,
   map: LabelMap
 ): Promise<boolean> {
+  // Asked by node id, one by one as GitHub resolves them: only labels GitHub cannot resolve are gone.
   const ctx = await readContext(config, sync.link)
-  const listing = await listRepositoryLabels(ctx, sync.link.repoId)
-  if (!listing.complete) return false
-  const present = new Set(listing.labels.map((label) => label.id))
-  const gone = map.rows.filter((row) => !present.has(row.githubLabelId))
+  const nodes = await labelNodes(
+    config,
+    ctx.auth,
+    sync.link.installationRowId!,
+    map.rows.map((row) => row.githubLabelNodeId)
+  )
+  const gone = map.rows.filter((_, index) => !nodes[index])
   if (!gone.length) return false
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [sync.link.repoId])
@@ -223,6 +227,12 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
       return last
     })
   } catch (error) {
+    if (issueGone(error)) {
+      // The issue went away since the op read it: the read decides what happened to it; this op looks again later.
+      await clearInFlight(op, link.id)
+      await enqueueSyncOp(db, { kind: 'issue_read', taskId: sync.task.id })
+      return deferFor(60_000, 'Checking the issue on GitHub')
+    }
     if (!(error instanceof LabelNodeNotFoundError)) throw error
     // A mapped label was deleted on GitHub: its mapping goes, and the op looks again without it.
     await clearInFlight(op, link.id)

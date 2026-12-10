@@ -28,7 +28,7 @@
  *       - in: path
  *         name: githubLabelId
  *         required: true
- *         schema: { type: integer }
+ *         schema: { type: integer, minimum: 1 }
  *     requestBody:
  *       required: true
  *       content:
@@ -43,7 +43,7 @@
  *                   - type: object
  *                     required: [labelId]
  *                     properties:
- *                       labelId: { type: string }
+ *                       labelId: { type: string, minLength: 1, maxLength: 100 }
  *     responses:
  *       200: { description: "{ taskLabelId } (null when unmapped)" }
  *       400: { description: "Invalid body, a reserved label (`LABEL_RESERVED`) or a label of another project (`UNKNOWN_LABEL`)" }

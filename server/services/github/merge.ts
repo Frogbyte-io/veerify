@@ -74,20 +74,8 @@ export function mergeLabels(
   remote: number[],
   base: number[]
 ): { merged: number[]; applyLocal: boolean; push: boolean; snapshot: number[] } {
-  const remoteSet = new Set(remote)
-  const baseSet = new Set(base)
-  const localSet = new Set(local)
-  const merged = sortedIds(
-    [...new Set([...localSet, ...remoteSet, ...baseSet])].filter((id) =>
-      baseSet.has(id) ? localSet.has(id) && remoteSet.has(id) : localSet.has(id) || remoteSet.has(id)
-    )
-  )
-  return {
-    merged,
-    applyLocal: !sameSet(merged, local),
-    push: !sameSet(merged, remote),
-    snapshot: sortedIds([...remoteSet]),
-  }
+  // The assignee set merge with every label comparable (the caller already restricted all three to mapped labels).
+  return mergeAssignees(local, remote, base, () => true)
 }
 
 /**

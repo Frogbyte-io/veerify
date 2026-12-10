@@ -3209,7 +3209,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "GitHub App webhook receiver",
-      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories`, `github_app_authorization`, `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub); other events answer 202 and are not stored. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
+      "description": "Receives the Veerify GitHub App's webhook deliveries. The raw body must carry a valid `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check. Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers `duplicate`. Handles `ping`, `installation`, `installation_repositories`, `github_app_authorization`, `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub) and `label` (renames and deletes of labels mapped to Tasks labels: a rename stores the new name, a delete or a rename into a type, priority or routing label drops the mapping); other events answer 202 and are not stored. Bodies above 25 MiB are refused; 1000 requests a minute per client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.\n",
       "operationId": "githubAppWebhook",
       "parameters": [
         {
@@ -22099,7 +22099,8 @@ export const openapiPaths = {
           "name": "githubLabelId",
           "required": true,
           "schema": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1
           }
         }
       ],
@@ -22129,7 +22130,9 @@ export const openapiPaths = {
                       ],
                       "properties": {
                         "labelId": {
-                          "type": "string"
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
                         }
                       }
                     }

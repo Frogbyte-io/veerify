@@ -34,6 +34,14 @@
       <Skeleton class="h-8 w-full" />
     </div>
 
+    <p
+      v-else-if="error && unreachable"
+      class="rounded-md border p-3 text-sm text-muted-foreground"
+      data-testid="task-github-labels-unavailable"
+    >
+      {{ error }}
+    </p>
+
     <div v-else-if="error" class="rounded-md border p-3" role="alert">
       <p class="text-sm text-destructive">{{ error }}</p>
       <Button type="button" variant="outline" size="sm" class="mt-2" @click="load">Try again</Button>
@@ -52,6 +60,9 @@
         </p>
         <p v-if="plan.skipped.length" class="text-muted-foreground">
           Skipped (their Tasks label is mapped to another GitHub label): {{ plan.skipped.join(', ') }}
+        </p>
+        <p v-if="plan.overCap.length" class="text-muted-foreground">
+          Skipped (the project has {{ labelCap }} labels at most): {{ plan.overCap.join(', ') }}
         </p>
         <div class="flex justify-end gap-2">
           <Button type="button" variant="outline" size="sm" :disabled="busy" @click="confirming = false">
@@ -120,7 +131,7 @@
 <script>
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '~/lib/api-error'
-import { labelNameKey } from '~/lib/task-labels'
+import { labelNameKey, LABELS_PER_PROJECT } from '~/lib/task-labels'
 
 const SELECT_CLASS =
   'flex h-8 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60 sm:w-56'
@@ -150,6 +161,9 @@ export default {
       projectLabels: [],
       isLoading: true,
       error: null,
+      /** The repository cannot be read now (the app lost access, is suspended, or sharing is not confirmed). */
+      unreachable: false,
+      labelCap: LABELS_PER_PROJECT,
       busy: false,
       confirming: false,
       selectClass: SELECT_CLASS,
@@ -165,23 +179,34 @@ export default {
     mappable() {
       return this.labels.filter((label) => !label.reserved)
     },
-    /** What "Map all by name" would do, as the server will (it reads GitHub again). */
+    /** What "Map all by name" would do, as the server will (it reads GitHub again), in its order. */
     plan() {
       const mapped = new Set(this.labels.map((label) => label.taskLabelId).filter(Boolean))
+      let room = Math.max(0, LABELS_PER_PROJECT - this.projectLabels.length)
       const toMap = []
       const toCreate = []
       const skipped = []
-      for (const label of this.mappable.filter((item) => !item.taskLabelId)) {
+      const overCap = []
+      const candidates = this.mappable
+        .filter((item) => !item.taskLabelId)
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+      for (const label of candidates) {
         const same = this.namesake(label)
         if (same && mapped.has(same.id)) {
           skipped.push(label.name)
           continue
         }
+        if (!same && room === 0) {
+          overCap.push(label.name)
+          continue
+        }
         toMap.push(label.name)
-        if (!same) toCreate.push(label.name)
-        else mapped.add(same.id)
+        if (!same) {
+          toCreate.push(label.name)
+          room--
+        } else mapped.add(same.id)
       }
-      return { toMap, toCreate, skipped }
+      return { toMap, toCreate, skipped, overCap }
     },
   },
   watch: {
@@ -212,6 +237,7 @@ export default {
     async load() {
       this.isLoading = true
       this.error = null
+      this.unreachable = false
       try {
         const [mapping, own] = await Promise.all([
           $fetch(`${this.base}/github/connections/${encodeURIComponent(this.connection.id)}/labels`),
@@ -221,6 +247,8 @@ export default {
         this.projectLabels = own.data || []
       } catch (err) {
         this.error = apiErrorMessage(err, 'Could not load the repository’s labels')
+        // 409: the repository cannot be read now; trying again here would not help (a reload shows the cause).
+        this.unreachable = (err?.statusCode ?? err?.response?.status) === 409
       } finally {
         this.isLoading = false
       }
@@ -252,8 +280,9 @@ export default {
         )
         const result = response.data
         const skipped = result.skipped.length ? `, ${result.skipped.length} skipped` : ''
+        const rest = result.complete ? '' : '. GitHub lists more labels than Veerify reads: the rest were not mapped.'
         toast.success(`Mapped ${this.counted(result.mapped, 'label')}`, {
-          description: `${this.counted(result.created, 'label')} created${skipped}`,
+          description: `${this.counted(result.created, 'label')} created${skipped}${rest}`,
         })
         this.confirming = false
       } catch (err) {

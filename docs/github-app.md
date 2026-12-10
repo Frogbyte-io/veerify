@@ -202,11 +202,13 @@ change; `server/services/github/outbox.ts`, `sync-worker.ts`, `sync-outbound.ts`
 
 Repository settings → Labels (Tasks settings → GitHub, `server/services/github/labels.ts`) maps a repository's GitHub
 labels to the project's Tasks labels, one to one per repository; nothing is mapped by default. `type:*`, `priority:*`
-and routing labels are reserved. Mapped labels sync both ways on linked issues, merged as sets (a label changed on one
-side wins, never a conflict); unmapped labels stay on their own side. Pushes add and remove labels by node id through
+and routing labels are reserved. On a two-way repository mapped labels sync both ways on linked issues, merged as sets
+(a label changed on one side wins, never a conflict); unmapped labels stay on their own side. On a GitHub → Veerify
+only repository GitHub's mapped label changes reach tasks and nothing is sent back; Tasks labels never on GitHub stay
+on the task. Pushes add and remove labels by node id through
 GraphQL (`issue_labels` ops, `sync-labels.ts`), never by name, so nothing is created on GitHub. A label renamed on
 GitHub keeps its mapping; a deleted one drops it (the Tasks label stays). Mapping a label ends with the union of both
-sides on existing linked issues.
+sides on existing linked issues of a two-way repository (on a one-way one, only on the task).
 
 ## Reconcile (missed webhooks)
 

@@ -406,6 +406,29 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(await labelNamesOf(taskId)).toEqual([])
     })
 
+    it('an issue gone before the label write is read again, not refused', async () => {
+      const { taskId, issue } = await linkedTask('Vanishing')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      github.beforeAnswer(
+        (call) => call.path === '/graphql' && String(call.body?.query).includes('addLabelsToLabelable'),
+        () => {
+          repo.issues.delete(issue.number)
+        }
+      )
+      await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 2_000 })
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.syncError ?? null).not.toBe('GitHub could not find a mapped label')
+      expect(link!.labelsInFlight).toBeNull()
+      // The read that followed found the issue gone: the link shows it, as for any deleted issue.
+      expect(link!.state).toBe('broken')
+      // The mapping stays.
+      const mappings = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(eq(githubLabelMapping.connectionId, connectionId))
+      expect(mappings).toHaveLength(2)
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id

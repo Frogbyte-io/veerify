@@ -103,6 +103,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     notInstalled: new Set<number>(),
     /** The issue listing's `since` leaves the second asked for out (`>` instead of `>=`). */
     exclusiveSince: false,
+    /** Label names the label listing leaves out (as a deletion between pages shifts a live label out of view). */
+    labelsHiddenFromListing: new Set<string>(),
   }
 
   const tick = () => new Date((clock += 1000)).toISOString()
@@ -298,10 +300,17 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         for (const issue of repo.issues.values()) if (issue.node_id === labelableId) target = { repo, issue }
       }
       const found = labelIds.map((id) => labelByNode(id))
-      if (!target || found.some((item) => !item || item.repo !== target!.repo)) {
+      const missing = !target ? labelableId : labelIds.find((_, index) => found[index]?.repo !== target!.repo)
+      if (missing || !target) {
         return json(200, {
           data: { [field]: null },
-          errors: [{ type: 'NOT_FOUND', path: [field], message: 'Could not resolve to a node' }],
+          errors: [
+            {
+              type: 'NOT_FOUND',
+              path: [field],
+              message: `Could not resolve to a node with the global id of '${missing ?? labelableId}'.`,
+            },
+          ],
         })
       }
       const names = found.map((item) => item!.label.name)
@@ -337,6 +346,9 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       // The reconcile's fingerprint query: `nodes(ids:)` of issues.
       const ids: string[] = call.body?.variables?.ids ?? []
       const nodes = ids.map((id) => {
+        // Labels (Stage 08B): `{ id, name }` while the repository still has the label.
+        const label = labelByNode(id)
+        if (label) return { id, name: label.label.name }
         for (const repo of repos.values()) {
           for (const issue of repo.issues.values()) {
             if (issue.node_id !== id) continue
@@ -494,6 +506,7 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       const page = Number(call.query.get('page') || 1)
       const perPage = Number(call.query.get('per_page') || 30)
       const list = [...repo.labels]
+        .filter((name) => !options2.labelsHiddenFromListing.has(name.toLowerCase()))
         .map((name) => labelOf(repo!, name))
         .sort((a, b) => a.id - b.id)
         .map((label) => ({ ...label }))

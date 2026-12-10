@@ -1,5 +1,5 @@
 import type { GithubAppConfig } from './config'
-import { GithubApiError, githubRequest, type GithubAuth } from './http'
+import { GithubApiError, githubRequest, rateLimitOf, type GithubAuth } from './http'
 import type { CallContext } from './issues-api'
 
 /**
@@ -139,12 +139,12 @@ export async function changeIssueLabels(
 ): Promise<LabelMutationAnswer> {
   await ctx.beforeWrite?.()
   const field = change === 'add' ? 'addLabelsToLabelable' : 'removeLabelsFromLabelable'
-  const { data } = await githubRequest<{
+  const { data, headers } = await githubRequest<{
     data?: Record<
       string,
       { labelable?: { updatedAt?: string; labels?: { nodes?: ({ id: string; name: string } | null)[] } } } | null
     >
-    errors?: { type?: string }[]
+    errors?: { type?: string; message?: string }[]
   }>(ctx.config, {
     method: 'POST',
     path: '/graphql',
@@ -156,12 +156,26 @@ export async function changeIssueLabels(
     },
   })
   const errors = data?.errors ?? []
-  if (errors.some((error) => error?.type === 'NOT_FOUND')) throw new LabelNodeNotFoundError()
+  const notFound = errors.filter((error) => error?.type === 'NOT_FOUND')
+  if (notFound.length) {
+    // The issue itself gone (deleted or transferred since the op read it): a read decides, as for REST. GitHub's
+    // message names the id it could not resolve; it is only compared, never logged or returned.
+    if (notFound.some((error) => typeof error?.message === 'string' && error.message.includes(issueNodeId))) {
+      throw new GithubApiError(404, 'GitHub could not find the issue')
+    }
+    throw new LabelNodeNotFoundError()
+  }
   const result = data?.data?.[field]
   if (errors.length || !result?.labelable) {
     const rateLimited = errors.some((error) => error?.type === 'RATE_LIMITED')
     const forbidden = errors.some((error) => error?.type === 'FORBIDDEN')
-    throw new GithubApiError(rateLimited || forbidden ? 403 : 502, 'GitHub refused the label change', { rateLimited })
+    // GitHub's own retry time (`Retry-After`, `x-ratelimit-reset`) is kept, so the worker waits exactly that long.
+    const limits = rateLimitOf(headers)
+    throw new GithubApiError(rateLimited || forbidden ? 403 : 502, 'GitHub refused the label change', {
+      rateLimited,
+      retryAfterMs: limits.retryAfterMs,
+      rateLimitReset: limits.resetAt,
+    })
   }
   return {
     updatedAt: result.labelable.updatedAt ?? null,
@@ -169,4 +183,33 @@ export async function changeIssueLabels(
       Boolean(node)
     ),
   }
+}
+
+/**
+ * Labels by node id (Stage 08B): `null` for a label GitHub cannot resolve (deleted). Used to confirm that a mapped
+ * label missing from a paged listing is really gone (a deletion between pages can shift a live label out of view), and
+ * to learn its current name.
+ */
+export async function labelNodes(
+  config: GithubAppConfig,
+  auth: GithubAuth,
+  quotaKey: string,
+  ids: string[]
+): Promise<({ id: string; name: string } | null)[]> {
+  const found: ({ id: string; name: string } | null)[] = []
+  for (let start = 0; start < ids.length; start += 100) {
+    const batch = ids.slice(start, start + 100)
+    const data = await githubGraphql<{ nodes: ({ id?: string; name?: string } | null)[] }>(
+      config,
+      auth,
+      quotaKey,
+      `query VeerifyLabelNodes($ids: [ID!]!) { nodes(ids: $ids) { ... on Label { id name } } }`,
+      { ids: batch }
+    )
+    for (const [index] of batch.entries()) {
+      const node = data.nodes?.[index]
+      found.push(node?.id && typeof node.name === 'string' ? { id: node.id, name: node.name } : null)
+    }
+  }
+  return found
 }

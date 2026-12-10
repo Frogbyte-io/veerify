@@ -17,6 +17,7 @@ import { createLabelLocked, setTaskLabels } from '~/server/services/tasks/labels
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import { installationAuth } from './actor-token'
 import type { GithubAppConfig } from './config'
+import { labelNodes } from './graphql'
 import { getRepository, listRepositoryLabels, type CallContext, type GithubLabelPayload } from './issues-api'
 import { issueLabelRefs, prefixed, sortedIds, type GithubIssuePayload } from './mapping'
 import { enqueueSyncOp } from './outbox'
@@ -67,6 +68,8 @@ export interface LabelMappingView {
 export interface MapAllResult {
   mapped: number
   created: number
+  /** False when GitHub has more labels than Veerify lists (1,000): those were not looked at. */
+  complete: boolean
   /** GitHub labels left unmapped, with why. */
   skipped: { name: string; reason: 'label_mapped_elsewhere' | 'label_limit' }[]
 }
@@ -131,9 +134,35 @@ async function readLabels(config: GithubAppConfig, connection: GithubRepoConnect
     }
     await shareable()
     const listing = await listRepositoryLabels(ctx, connection.repoId)
+    // Mapped labels missing from the listing: a deletion between pages can shift a live label out of view, and past
+    // the listing cap labels are not listed at all. GitHub is asked about each by node id: only those it cannot
+    // resolve are gone; the others keep their mapping (with the name GitHub reports now).
+    const listed = new Set(listing.labels.map((label) => label.id))
+    const missing = (await mappingsOfRows(db, connection.id)).filter((row) => !listed.has(row.githubLabelId))
+    const gone = new Set<number>()
+    const renamed = new Map<number, { name: string; nodeId: string }>()
+    if (missing.length) {
+      const nodes = await labelNodes(
+        config,
+        auth.auth,
+        connection.installationRowId,
+        missing.map((row) => row.githubLabelNodeId)
+      )
+      for (const [index, row] of missing.entries()) {
+        const node = nodes[index]
+        if (!node) gone.add(row.githubLabelId)
+        else renamed.set(row.githubLabelId, { name: node.name, nodeId: node.id })
+      }
+    }
     await shareable()
-    return listing
+    return { ...listing, gone, renamed }
   })
+}
+
+type LabelListing = Awaited<ReturnType<typeof readLabels>>
+
+async function mappingsOfRows(executor: Tx | typeof db, connectionId: string) {
+  return executor.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
 }
 
 /** The routing labels of the repository's connections in the workspace: this connection's and the others'. */
@@ -216,23 +245,24 @@ async function mappingsOf(executor: Tx | typeof db, connectionId: string) {
 async function refreshFromListing(
   tx: Tx,
   connection: GithubRepoConnectionRow,
-  listing: { labels: GithubLabelPayload[]; complete: boolean },
+  listing: LabelListing,
   routing: { own: string | null; elsewhere: (string | null)[] }
 ): Promise<boolean> {
-  const byId = new Map(listing.labels.map((label) => [label.id, label]))
+  const byId = new Map(listing.labels.map((label) => [label.id, { name: label.name, nodeId: label.node_id }]))
   const stored = await mappingsOf(tx, connection.id)
   const gone: number[] = []
   for (const mapping of stored.values()) {
-    const label = byId.get(mapping.githubLabelId)
+    const label = byId.get(mapping.githubLabelId) ?? listing.renamed.get(mapping.githubLabelId)
     if (!label) {
-      if (listing.complete) gone.push(mapping.githubLabelId)
+      // Only what GitHub confirmed gone (node id unresolvable); a mapping made after the listing is left alone.
+      if (listing.gone.has(mapping.githubLabelId)) gone.push(mapping.githubLabelId)
     } else if (reservedReason(label.name, routing)) {
       // Renamed on GitHub into a type, priority or routing label: it means that now, so it is no longer mapped.
       gone.push(mapping.githubLabelId)
-    } else if (label.name !== mapping.githubLabelName || label.node_id !== mapping.githubLabelNodeId) {
+    } else if (label.name !== mapping.githubLabelName || label.nodeId !== mapping.githubLabelNodeId) {
       await tx
         .update(githubLabelMapping)
-        .set({ githubLabelName: label.name, githubLabelNodeId: label.node_id, updatedAt: new Date() })
+        .set({ githubLabelName: label.name, githubLabelNodeId: label.nodeId, updatedAt: new Date() })
         .where(eq(githubLabelMapping.id, mapping.id))
     }
   }
@@ -360,11 +390,15 @@ export async function setLabelMapping(
   const listing = await readLabels(config, connection)
   const label = listing.labels.find((item) => item.id === githubLabelId)
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, locked) => {
+    // The stored mappings brought up to date with GitHub first (renames, deleted labels), so a stale mapping of a
+    // deleted label never blocks its Tasks label.
+    const routing = await routingLabels(tx, locked, proj.organizationId)
+    await refreshFromListing(tx, locked, listing, routing)
     if (!label) {
       // Gone from GitHub (or past the listing cap): unmapping still works.
       if (target !== 'none') fail(404, ErrorCode.NOT_FOUND, 'GitHub label not found')
     } else if (target !== 'none') {
-      const reason = reservedReason(label.name, await routingLabels(tx, locked, proj.organizationId))
+      const reason = reservedReason(label.name, routing)
       if (reason) fail(400, LabelMappingErrorCode.LABEL_RESERVED, reservedMessage(reason))
     }
     const before = (await mappingsOf(tx, locked.id)).get(githubLabelId)
@@ -449,11 +483,13 @@ export async function mapAllByName(
   const connection = await readableConnection(proj, connectionId)
   const listing = await readLabels(config, connection)
   return withLockedConnection(proj, userId, connectionId, {}, async (tx, locked) => {
-    await lockTaskSpaces(tx, [projectSpace(locked.projectId)])
     const routing = await routingLabels(tx, locked, proj.organizationId)
+    // Up to date with GitHub first: a stale mapping of a deleted label must not hold its Tasks label.
+    await refreshFromListing(tx, locked, listing, routing)
+    await lockTaskSpaces(tx, [projectSpace(locked.projectId)])
     const stored = await mappingsOf(tx, locked.id)
     const mappedTaskLabels = new Set([...stored.values()].map((mapping) => mapping.taskLabelId))
-    const result: MapAllResult = { mapped: 0, created: 0, skipped: [] }
+    const result: MapAllResult = { mapped: 0, created: 0, complete: listing.complete, skipped: [] }
     const changed: number[] = []
     const candidates = listing.labels
       .filter((label) => !stored.has(label.id) && !reservedReason(label.name, routing))
@@ -517,12 +553,17 @@ export async function queueLabelPush(
 ): Promise<boolean> {
   if (!changedLabelIds.length) return false
   const [row] = await tx
-    .select({ state: taskGithubIssue.state, repoId: taskGithubIssue.repoId, projectId: task.projectId })
+    .select({
+      state: taskGithubIssue.state,
+      repoId: taskGithubIssue.repoId,
+      installationRowId: taskGithubIssue.installationRowId,
+      projectId: task.projectId,
+    })
     .from(taskGithubIssue)
     .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
     .where(eq(taskGithubIssue.taskId, taskId))
   // A pending create sends its labels after it: the push that follows the create reads the issue and queues them.
-  if (!row?.projectId || row.state !== 'linked') return false
+  if (!row?.projectId || !row.installationRowId || row.state !== 'linked') return false
   const [mapped] = await tx
     .select({ id: githubLabelMapping.id })
     .from(githubLabelMapping)
@@ -531,6 +572,9 @@ export async function queueLabelPush(
       and(
         eq(githubRepoConnection.projectId, row.projectId),
         eq(githubRepoConnection.repoId, row.repoId),
+        // The connection the link syncs through (the worker resolves the same one); a repository reconnected through
+        // another installation does not push for links of the old one.
+        eq(githubRepoConnection.installationRowId, row.installationRowId),
         eq(githubRepoConnection.syncDirection, 'both'),
         inArray(githubLabelMapping.taskLabelId, changedLabelIds)
       )

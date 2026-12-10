@@ -185,7 +185,12 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     // `frontend`'s namesake is mapped to `bug` already.
     await setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('bug'), { labelId: taken.id })
     const result = await mapAllByName(config, proj(), fx.ownerId, connectionId)
-    expect(result).toEqual({ mapped: 1, created: 0, skipped: [{ name: 'frontend', reason: 'label_mapped_elsewhere' }] })
+    expect(result).toEqual({
+      mapped: 1,
+      created: 0,
+      complete: true,
+      skipped: [{ name: 'frontend', reason: 'label_mapped_elsewhere' }],
+    })
     const view = await listLabelMappings(config, proj(), connectionId)
     expect(view.labels.find((item) => item.name === 'docs')?.taskLabelId).toBe(docs.id)
     // Reserved labels stay unmapped.
@@ -194,7 +199,7 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     await setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('bug'), 'none')
     const again = await mapAllByName(config, proj(), fx.ownerId, connectionId)
     // `frontend` is free again, and `bug` gets a new label.
-    expect(again).toEqual({ mapped: 2, created: 1, skipped: [] })
+    expect(again).toEqual({ mapped: 2, created: 1, complete: true, skipped: [] })
     const [bug] = await db
       .select()
       .from(taskLabel)
@@ -263,6 +268,30 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     expect(link!.snapLabels).toEqual([idOf('docs')])
     const ops = await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, created.id))
     expect(ops.map((op) => op.kind)).toContain('issue_read')
+  })
+
+  it('a live label missing from the listing keeps its mapping (only GitHub’s own “gone” drops it)', async () => {
+    const bug = await setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('bug'), 'create')
+    github.options.labelsHiddenFromListing.add('bug')
+    clearEtagCache()
+    await listLabelMappings(config, proj(), connectionId)
+    const [row] = await db
+      .select()
+      .from(githubLabelMapping)
+      .where(and(eq(githubLabelMapping.connectionId, connectionId), eq(githubLabelMapping.githubLabelId, idOf('bug'))))
+    expect(row?.taskLabelId).toBe(bug.taskLabelId)
+  })
+
+  it('a stale mapping of a label deleted on GitHub does not hold its Tasks label', async () => {
+    const bug = await setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('bug'), 'create')
+    // Deleted on GitHub (the delivery missed), then made again: a new id.
+    github.deleteLabel(repo, 'bug')
+    github.addLabel(repo, 'bug', 'd73a4a')
+    clearEtagCache()
+    const result = await mapAllByName(config, proj(), fx.ownerId, connectionId)
+    expect(result.skipped).toEqual([])
+    const view = await listLabelMappings(config, proj(), connectionId)
+    expect(view.labels.find((item) => item.name === 'bug')?.taskLabelId).toBe(bug.taskLabelId)
   })
 
   it('listing stores renamed names and drops mappings of labels GitHub deleted', async () => {
