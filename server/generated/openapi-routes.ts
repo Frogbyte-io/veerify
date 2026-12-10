@@ -23099,7 +23099,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Import picked GitHub issues as tasks",
-      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the key when the caller can open it), `routed_elsewhere`, `closed`, `not_found`, `not_syncing` or `no_access` (the caller lost the project meanwhile). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Imports up to 50 open issues of one of the project's connected repositories into Backlog, each linked to its issue and synced from then on, created by the caller, with the issue's assignees who can open the project. Unassigned and unrouted issues are imported too; an issue another project's label filter or default takes is not (`routed_elsewhere`). Per issue: `imported` (with the task), `already_linked` (one task per issue; the task's key and projectId when the caller can open it), `routed_elsewhere`, `closed`, `not_found`, `not_syncing` or `no_access` (the caller lost the project meanwhile). Any project member; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "importTaskGithubIssues",
       "security": [
         {
@@ -23149,7 +23149,7 @@ export const openapiPaths = {
       },
       "responses": {
         "200": {
-          "description": "results[] ({ number, outcome, task? })"
+          "description": "results[] ({ number, outcome, task? }); task is { id, key } for imported and { key, projectId } (or null) for already_linked"
         },
         "400": {
           "description": "Validation failed"

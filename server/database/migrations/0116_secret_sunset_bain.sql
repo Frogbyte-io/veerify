@@ -1,0 +1,2 @@
+ALTER TABLE "github_repo_connection" ADD CONSTRAINT "github_repo_connection_default_type_check" CHECK ("github_repo_connection"."default_type" is null or "github_repo_connection"."default_type" in ('bug','story','task'));--> statement-breakpoint
+ALTER TABLE "github_repo_connection" ADD CONSTRAINT "github_repo_connection_default_priority_check" CHECK ("github_repo_connection"."default_priority" is null or "github_repo_connection"."default_priority" in ('none','low','medium','high','urgent'));
