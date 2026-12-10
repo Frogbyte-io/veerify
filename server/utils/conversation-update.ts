@@ -4,7 +4,7 @@
  * can switch the type before a reply is committed and resolve the conversation
  * after it.
  */
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { contact, conversation, conversationTag } from '~/server/database/schema/support'
 import {
@@ -197,12 +197,17 @@ export async function updateConversation(input: {
     )
   }
 
+  // A new wake time without a status change was worked out from `existing`, read before this transaction. A reply or
+  // the wake job may have reopened the conversation since, so it is written only while the row is still snoozed (#39).
+  const wakeTimeOnly = 'snoozedUntil' in updates && !('status' in updates)
+  const { snoozedUntil: wakeTime, ...rowUpdates } = updates
+
   const updated = await db.transaction(async (tx) => {
     const slaPause = updates.status === 'pending' && existing.status !== 'pending' ? { slaPausedAt: now } : {}
-    const [row] = await tx
+    let [row] = await tx
       .update(conversation)
       .set({
-        ...updates,
+        ...(wakeTimeOnly ? rowUpdates : updates),
         ...slaColumns,
         ...slaPause,
         lastActivityAt: now,
@@ -210,6 +215,13 @@ export async function updateConversation(input: {
       })
       .where(eq(conversation.id, conversationId))
       .returning()
+    if (wakeTimeOnly && row?.status === 'snoozed') {
+      ;[row] = await tx
+        .update(conversation)
+        .set({ snoozedUntil: wakeTime as Date | null })
+        .where(and(eq(conversation.id, conversationId), eq(conversation.status, 'snoozed')))
+        .returning()
+    }
 
     // Same transaction as the update it describes, so the two can never
     // diverge.

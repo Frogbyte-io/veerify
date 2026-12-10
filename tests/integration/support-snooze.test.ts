@@ -103,11 +103,26 @@ describe('inbox snooze (real Postgres)', () => {
     expect(activity.map((row) => row.body)).toContain('Status changed from snoozed to open.')
   })
 
+  it('a new wake time does not land on a conversation reopened since it was read', async () => {
+    const id = await makeConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() + 60_000) })
+    const stale = await rowOf(id)
+    // A customer reply reopens it meanwhile.
+    await db.update(conversation).set({ status: 'open', snoozedUntil: null }).where(eq(conversation.id, id))
+    await updateConversation({
+      existing: stale,
+      patch: { snoozedUntil: new Date(Date.now() + 3_600_000) },
+      actor: { id: ids.user },
+    })
+    expect(await rowOf(id)).toMatchObject({ status: 'open', snoozedUntil: null })
+  })
+
   it('a conversation reopened by hand before its time is left alone, and its wake time is gone', async () => {
-    const id = await makeConversation({ status: 'snoozed', snoozedUntil: new Date(Date.now() - 1000) })
+    const until = new Date(Date.now() + 60_000)
+    const id = await makeConversation({ status: 'snoozed', snoozedUntil: until })
     await updateConversation({ existing: await rowOf(id), patch: { status: 'pending' }, actor: { id: ids.user } })
     expect(await rowOf(id)).toMatchObject({ status: 'pending', snoozedUntil: null })
-    await runSnoozeWake()
+    // Even once the old wake time has passed, the wake leaves it alone.
+    await runSnoozeWake({ now: new Date(until.getTime() + 1000) })
     expect((await rowOf(id)).status).toBe('pending')
   })
 })
