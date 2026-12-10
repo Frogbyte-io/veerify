@@ -96,9 +96,18 @@ describe('feedback source visibility in endpoints', () => {
 
   async function detail(projectMember: boolean) {
     state.projectMember = projectMember
-    // feedback row, (conversation count for members), project, product, vote lookup, subscription lookup
+    // feedback row, (conversation count for members), project, product, vote lookup, subscription lookup, (the old
+    // GitHub integration's issue link for members)
     state.results = projectMember
-      ? [[{ feedback: state.feedbackRow, category: null }], [{ count: 0 }], [{ id: 'p1' }], [{ id: 'prod-1' }], [], []]
+      ? [
+          [{ feedback: state.feedbackRow, category: null }],
+          [{ count: 0 }],
+          [{ id: 'p1' }],
+          [{ id: 'prod-1' }],
+          [],
+          [],
+          [],
+        ]
       : [[{ feedback: state.feedbackRow, category: null }], [{ id: 'p1' }], [{ id: 'prod-1' }], [], []]
     const handler = (await import('../server/api/feedback/[id]/index.get')).default as unknown as Handler
     return (await handler({})).data
