@@ -477,8 +477,6 @@ export default {
 
   data() {
     return {
-      // The reply held for Undo right now (#38): `{ conversationId, messageId }`.
-      heldReply: null,
       activeProjectId: '',
       activeProject: null,
       activeProjectProducts: [],
@@ -2043,27 +2041,22 @@ export default {
     },
 
     offerUndoSend({ conversationId, messageId }) {
-      this.heldReply = { conversationId, messageId }
       toast('Reply sent', {
         duration: UNDO_SEND_MS,
         action: { label: 'Undo', onClick: () => void this.undoSend(conversationId, messageId) },
-        onAutoClose: () => {
-          if (this.heldReply?.messageId === messageId) this.heldReply = null
-        },
       })
     },
 
     async undoSend(conversationId, messageId) {
-      if (this.heldReply?.messageId === messageId) this.heldReply = null
       try {
         const response = await $fetch(
           `/api/support/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/undo`,
           { method: 'POST' }
         )
         const text = response?.data?.body || ''
-        // Stored as the conversation's reply draft: the composer showing it now (or the next one) opens with it.
-        storeUndoneReplyDraft(conversationId, text)
-        this.$refs.composer?.restoreUndoneReply(conversationId, text)
+        // Back in the composer showing that conversation, or stored as its reply draft for the next one to open with.
+        if (!this.$refs.composer?.restoreUndoneReply?.(conversationId, text))
+          storeUndoneReplyDraft(conversationId, text)
         this.setConversationDraftIndicator(conversationId, true)
         toast('Reply not sent. It is back in the editor.')
       } catch (error) {
@@ -2274,7 +2267,7 @@ export default {
       }
     },
 
-    async handleMessagePosted({ resolved = false, behaviour = null } = {}) {
+    async handleMessagePosted({ resolved = false, behaviour = null, heldMessageId = null } = {}) {
       const generation = this.contextGeneration
       const projectId = this.activeProjectId
       const inboxId = this.activeInboxId
@@ -2287,8 +2280,8 @@ export default {
       }
       if (resolved && this.leavesView({ ...before, status: 'resolved' })) {
         const nextId = this.neighbourConversationId(conversationId)
-        // A held reply's Undo (#38) takes back the reply and the resolve together.
-        if (!this.heldReply || this.heldReply.conversationId !== conversationId) {
+        // This reply is held: its Undo (#38) takes back the reply and the resolve together.
+        if (!heldMessageId) {
           this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' })
         }
         await this.advanceFrom(conversationId, nextId, { generation, projectId, inboxId })

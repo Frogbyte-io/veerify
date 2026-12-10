@@ -11,15 +11,21 @@ export const SUPPORT_REPLY_HELD_EVENT = 'veerify:support-reply-held'
 /** The composer's local draft keys (`components/support/SupportComposer.vue`). */
 const DRAFT_STORAGE_PREFIX = 'veerify:support:draft'
 
+/** The undone reply goes first; whatever was typed since (a newer reply draft) stays after it. */
+export function mergeUndoneReply(text: string, existing: string | null | undefined): string {
+  return existing?.trim() ? `${text}\n\n${existing}` : text
+}
+
 /**
  * Puts an undone reply back as the reply draft of its conversation in this browser, the way the composer stores drafts,
  * so whichever composer shows that conversation next opens with it. Best effort: blocked storage just loses it.
  */
 export function storeUndoneReplyDraft(conversationId: string, text: string): void {
   try {
-    window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}:${conversationId}:reply`, text)
+    const key = `${DRAFT_STORAGE_PREFIX}:${conversationId}:reply`
+    window.localStorage.setItem(key, mergeUndoneReply(text, window.localStorage.getItem(key)))
     window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}:${conversationId}:mode`, 'reply')
   } catch {
-    // Storage blocked (private mode): the text is still in the toast's undo result only.
+    // Storage blocked (private mode): the text survives only in the open composer, if it shows this conversation.
   }
 }

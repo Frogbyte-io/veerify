@@ -345,7 +345,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
+import { mergeUndoneReply, SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
 import { insertTextAtCursor, substituteCannedResponse } from '~/lib/support-canned-responses'
 
 const MAX_ATTACHMENT_FILES = 10
@@ -688,21 +688,20 @@ export default {
       this.emitDraftState(conversationId)
     },
 
-    /** An undone reply (#38) comes back as the reply draft of its conversation, open here or not. */
+    /**
+     * An undone reply (#38) comes back as the reply draft when this composer shows its conversation, ahead of any reply
+     * typed since. Returns false for another conversation: the caller stores it as that conversation's draft.
+     */
     restoreUndoneReply(conversationId, body) {
-      const text = body || ''
-      if (conversationId === this.conversationId) {
-        this.isRestoringDraft = true
-        this.mode = 'reply'
-        this.draft = text
-        this.isRestoringDraft = false
-        this.saveCurrentDraft()
-        this.$nextTick(() => this.$refs.input?.focus?.())
-        return
-      }
-      this.storageSet(this.draftKey(conversationId, 'reply'), text)
-      this.storageSet(this.draftModeKey(conversationId), 'reply')
-      this.emitDraftState(conversationId)
+      if (!conversationId || conversationId !== this.conversationId) return false
+      const typed = this.mode === 'reply' ? this.draft : this.readDraft(conversationId, 'reply')
+      this.isRestoringDraft = true
+      this.mode = 'reply'
+      this.draft = mergeUndoneReply(body || '', typed)
+      this.isRestoringDraft = false
+      this.saveCurrentDraft()
+      this.$nextTick(() => this.$refs.input?.focus?.())
+      return true
     },
 
     restoreDraftMode(mode) {
@@ -768,7 +767,11 @@ export default {
         this.clearAttachmentTimers()
         this.draft = ''
         this.attachments = []
-        this.$emit('posted', { resolved: resolve, behaviour: changesType ? this.sendAs : null })
+        this.$emit('posted', {
+          resolved: resolve,
+          behaviour: changesType ? this.sendAs : null,
+          heldMessageId: heldMessageId || null,
+        })
       } catch (err) {
         if (submitGeneration !== this.conversationGeneration || submitConversationId !== this.conversationId) return
         toast.error(err?.data?.error?.message || 'Failed to post message')
