@@ -614,6 +614,10 @@ export async function updateConnection(
     if (changes.syncDirection === 'both' && syncDirectionOf(connection) !== 'both') {
       await resumeTwoWay(tx, connection)
     }
+    // Sharing just confirmed: label mappings waiting for GitHub (08B) are checked by the repository read.
+    if (!connectionSharesContent(connection) && connectionSharesContent(row)) {
+      await enqueueSyncOp(tx, { kind: 'repo_read', connectionId: connection.id })
+    }
     const [repoDefault] = row.isDefault
       ? [row]
       : await tx

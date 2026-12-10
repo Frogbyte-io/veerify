@@ -89,6 +89,7 @@ import {
   applyMappedLabels,
   connectionLabelMap,
   mapForIssue,
+  suspendedLabelIds,
   EMPTY_LABEL_MAP,
   mappedIssueLabelIds,
   mappedSnapshot,
@@ -1215,9 +1216,13 @@ async function applyIssueState(
         ctx.payload.label
       )
     : EMPTY_LABEL_MAP
-  // Snapshot entries of labels not mapped right now (a suspended mapping) stay as they were: confirmed again, the
-  // mapping merges against them instead of starting over.
-  const unmappedSnapshot = link.snapLabels.filter((id) => !labelMap.byGithubId.has(id))
+  // Snapshot entries of this connection's suspended mappings stay as they were: confirmed again, the mapping merges
+  // against them instead of starting over. Every other entry not mapped here goes (an issue transferred from another
+  // repository brings that repository's labels).
+  const suspendedIds = input.access.connectionId
+    ? await suspendedLabelIds(tx, input.access.connectionId)
+    : new Set<number>()
+  const unmappedSnapshot = link.snapLabels.filter((id) => !labelMap.byGithubId.has(id) && suspendedIds.has(id))
   let labelSnapshot: number[] = unmappedSnapshot
   let labelPush = false
   let labelsChanged = false

@@ -294,6 +294,27 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     expect((await connectionLabelMap(db, connectionId)).rows).toHaveLength(1)
   })
 
+  it('confirming a private repository’s sharing has its label mappings checked', async () => {
+    await db
+      .update(githubRepoConnection)
+      .set({ repoVisibility: 'private', contentSharedAt: null })
+      .where(eq(githubRepoConnection.id, connectionId))
+    try {
+      await updateConnection(proj(), fx.ownerId, connectionId, { confirmPrivate: true })
+      const reads = await db
+        .select()
+        .from(githubSyncOp)
+        .where(and(eq(githubSyncOp.kind, 'repo_read'), eq(githubSyncOp.connectionId, connectionId)))
+      expect(reads).toHaveLength(1)
+    } finally {
+      await db
+        .update(githubRepoConnection)
+        .set({ repoVisibility: 'public', contentSharedAt: null })
+        .where(eq(githubRepoConnection.id, connectionId))
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connectionId))
+    }
+  })
+
   it('GitHub down: 502 and nothing changes', async () => {
     github.failNext((call) => call.path.endsWith('/labels'), 502)
     await expect(

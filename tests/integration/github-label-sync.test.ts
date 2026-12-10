@@ -693,6 +693,20 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(issue.labels).toEqual([])
     })
 
+    it('snapshot entries of labels not mapped here go, unless their mapping is suspended', async () => {
+      const { taskId, issue } = await linkedTask('Foreign entries')
+      const foreign = 9_999_999_999
+      await db
+        .update(taskGithubIssue)
+        .set({ snapLabels: [foreign] })
+        .where(eq(taskGithubIssue.taskId, taskId))
+      await changeOnGithub(issue, 'edited', (item) => {
+        item.title = 'Foreign entries, edited'
+      })
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.snapLabels).toEqual([])
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id

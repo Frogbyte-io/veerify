@@ -881,6 +881,15 @@ export async function suspendMappings(
   }
 }
 
+/** GitHub label ids of the connection's suspended mappings. */
+export async function suspendedLabelIds(executor: Tx | typeof db, connectionId: string): Promise<Set<number>> {
+  const rows = await executor
+    .select({ id: githubLabelMapping.githubLabelId })
+    .from(githubLabelMapping)
+    .where(and(eq(githubLabelMapping.connectionId, connectionId), isNotNull(githubLabelMapping.suspendedAt)))
+  return new Set(rows.map((row) => row.id))
+}
+
 /**
  * The connection's verified mappings for a delivered or read issue (08B). A mapped label the issue shows under a type
  * or priority name (renamed on GitHub, perhaps its `label` delivery missed) is suspended for the whole connection
