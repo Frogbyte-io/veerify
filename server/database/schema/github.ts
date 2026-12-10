@@ -562,6 +562,8 @@ export const feedbackGithubIssue = pgTable(
     repoIssueIdx: uniqueIndex('feedback_github_issue_repo_issue_idx').on(table.repoId, table.issueNumber),
     nodeIdx: uniqueIndex('feedback_github_issue_node_idx').on(table.issueNodeId),
     connectionIdx: index('feedback_github_issue_connection_idx').on(table.connectionId),
+    // The reconcile's pass over each installation's open links (07C2).
+    installationIdx: index('feedback_github_issue_installation_idx').on(table.installationRowId),
     stateCheck: check('feedback_github_issue_state_check', sql`${table.state} in ('pending_create','linked','broken')`),
     issueCheck: check(
       'feedback_github_issue_issue_check',

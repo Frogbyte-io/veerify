@@ -183,9 +183,15 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // The App's links first (an "issue only" link, else a linked task's issue), then the old integration's (07C2).
-  const appIssues = await githubIssuesOfFeedback(items.map((item) => item.feedback.id))
-  const appPending = await pendingGithubIssuesOfFeedback(items.map((item) => item.feedback.id))
+  // The App's links first (an "issue only" link, else a linked task's issue), then the old integration's (07C2). Only
+  // project members see them, so only their posts are looked up.
+  const memberFeedbackIds = items
+    .filter((item) => memberProjectIds.has(item.feedback.projectId))
+    .map((item) => item.feedback.id)
+  const [appIssues, appPending] = await Promise.all([
+    githubIssuesOfFeedback(memberFeedbackIds),
+    pendingGithubIssuesOfFeedback(memberFeedbackIds),
+  ])
   const result = items.map((item) => {
     const isMember = memberProjectIds.has(item.feedback.projectId)
     const isOwn = session?.user

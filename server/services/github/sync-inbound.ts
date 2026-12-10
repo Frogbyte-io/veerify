@@ -126,7 +126,10 @@ export interface DeliveryContext {
    * the issue is read again.
    */
   readBasedOn?: { remoteUpdatedAt: Date | null; remoteState: GithubIssueState | null }
-  /** Feedback changes to make once the task's own changes are done (07C2; lock order: task space before posts). */
+  /**
+   * Feedback changes to make once the task's own changes are done; the posts were locked earlier, before the task
+   * space (07C2).
+   */
   feedbackWork?: (() => Promise<void>)[]
 }
 

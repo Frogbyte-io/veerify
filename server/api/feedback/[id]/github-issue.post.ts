@@ -49,8 +49,9 @@ export default defineEventHandler(async (event) => {
     })
   }
   await requireProjectAccess(post.projectId, session.user.id)
-  const settings = await feedbackGithubSettingsOf(post.projectId)
   const filed = await db.transaction(async (tx) => {
+    // Read in the filing's transaction, as automatic filing does: the connection it names is then locked and checked.
+    const settings = await feedbackGithubSettingsOf(post.projectId, tx)
     const [proj] = await tx.select().from(project).where(eq(project.id, post.projectId))
     return fileFeedbackOnGithub(tx, { project: proj!, post, actorUserId: session.user.id, settings })
   })

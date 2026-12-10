@@ -144,7 +144,10 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       if (showsOnTask(op)) {
         await setSyncError(op.taskId, op.kind === 'issue_create' ? ONE_WAY_CREATE_MESSAGE : null, source)
       }
-      if (op.kind === 'feedback_issue') await markFeedbackIssueStopped(op.feedbackId, ONE_WAY_CREATE_MESSAGE)
+      // Under the lease: a worker that took the op over meanwhile decides for itself.
+      if (op.kind === 'feedback_issue' && !(await markFeedbackIssueStopped(op, ONE_WAY_CREATE_MESSAGE))) {
+        return 'failed'
+      }
       await finishOp(op)
       return DONE
     }
@@ -153,8 +156,11 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
       if (showsOnTask(op)) await setSyncError(op.taskId, 'GitHub refused the change it was sent', source)
       // A feedback issue stays pending with the reason; filing the post again resumes it (07C2).
-      if (op.kind === 'feedback_issue') {
-        await markFeedbackIssueRefused(op.feedbackId, 'GitHub refused the issue it was sent')
+      if (
+        op.kind === 'feedback_issue' &&
+        !(await markFeedbackIssueRefused(op, 'GitHub refused the issue it was sent'))
+      ) {
+        return 'failed'
       }
       if (op.kind === 'issue_create') await forgetRefusedTaskCreate(op.taskId)
       await finishOp(op)

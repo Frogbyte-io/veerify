@@ -37,7 +37,8 @@ import { GithubApiError } from './http'
 import { lockGithubIssues } from './issue-lock'
 import { createIssue, getRepository, listIssuesCreatedSince, type CallContext } from './issues-api'
 import type { GithubIssuePayload } from './mapping'
-import { assertLeaseIn, enqueueSyncOp, holdLease, type SyncOpRow } from './outbox'
+import { assertLeaseIn, enqueueSyncOp, holdLease, LeaseLostError, type SyncOpRow } from './outbox'
+import { backgroundReadsPausedUntil } from './quota'
 import { lockWorkspaceRepositories } from './repo-lock'
 import { connectionSharesContent } from './sharing'
 import { DONE, deferFor, GITHUB_TITLE_MAX, OneWayError, PAUSED_RETRY_MS, type OpOutcome } from './sync-outbound'
@@ -117,7 +118,10 @@ export interface FeedbackGithubView extends FeedbackGithubSettings {
   canManage: boolean
 }
 
-async function projectConnections(projectId: string, mode: FeedbackGithubMode): Promise<FeedbackGithubConnectionDto[]> {
+async function projectConnections(
+  projectId: string,
+  mode: Exclude<FeedbackGithubMode, 'off'>
+): Promise<FeedbackGithubConnectionDto[]> {
   const rows = await db
     .select({ connection: githubRepoConnection, suspendedAt: githubInstallation.suspendedAt })
     .from(githubRepoConnection)
@@ -127,7 +131,7 @@ async function projectConnections(projectId: string, mode: FeedbackGithubMode): 
   return rows.map(({ connection, suspendedAt }) => ({
     id: connection.id,
     repoFullName: connection.repoFullName,
-    problem: feedbackConnectionProblem(connection, { suspendedAt }, mode === 'off' ? 'issue_only' : mode),
+    problem: feedbackConnectionProblem(connection, { suspendedAt }, mode),
   }))
 }
 
@@ -137,13 +141,16 @@ export async function feedbackGithubView(
   canManage: boolean
 ): Promise<FeedbackGithubView> {
   const settings = await feedbackGithubSettingsOf(proj.id)
-  const connections = await projectConnections(proj.id, settings.mode)
+  // The chosen connection's problem is for the saved mode. The admin's list is checked for "Task + GitHub issue", the
+  // stricter mode (it adds `not_shared`), so the form can tell either mode apart while it is being changed.
+  const chosen = await projectConnections(proj.id, settings.mode === 'off' ? 'issue_only' : settings.mode)
+  const connections = canManage ? await projectConnections(proj.id, 'task_and_issue') : []
   return {
     ...settings,
     appConfigured: readGithubAppConfig() !== null,
     tasksEnabled: isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled'),
-    connection: connections.find((item) => item.id === settings.connectionId) ?? null,
-    connections: canManage ? connections : [],
+    connection: chosen.find((item) => item.id === settings.connectionId) ?? null,
+    connections,
     canManage,
   }
 }
@@ -181,6 +188,15 @@ export async function updateFeedbackGithubSettings(
     const locked = await lockProjectAdmin(tx, proj.id, userId)
     const current = await feedbackGithubSettingsOf(proj.id, tx)
     const next = { ...current, ...changes }
+    if (next.mode === 'off' && changes.connectionId) {
+      // Kept for later while off, but still only one of this project's connections.
+      const [own] = await tx
+        .select({ id: githubRepoConnection.id })
+        .from(githubRepoConnection)
+        .where(and(eq(githubRepoConnection.id, changes.connectionId), eq(githubRepoConnection.projectId, proj.id)))
+        .for('share')
+      if (!own) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
+    }
     if (next.mode !== 'off') {
       if (!next.connectionId) fail(400, ErrorCode.VALIDATION_ERROR, 'Choose a repository first')
       const [found] = await tx
@@ -761,21 +777,48 @@ export async function createFeedbackIssueForOp(config: GithubAppConfig, op: Sync
 }
 
 /**
- * GitHub refused the create (422): nothing was created, so the attempt is forgotten and filing again may move the post
- * to another repository (07C2). The reason stays on the row.
+ * The row of a stopped or refused `feedback_issue` op, written only while this worker still holds the op (another worker
+ * that took it over may have reserved a new attempt, which must not be forgotten). False when the lease is gone.
  */
-export async function markFeedbackIssueRefused(feedbackId: string | null, message: string) {
-  if (!feedbackId) return
-  await db
-    .update(feedbackGithubIssue)
-    .set({
-      syncError: message,
-      createAttemptAt: null,
-      createAttemptBy: null,
-      createAttemptId: null,
-      createAttemptTitle: null,
+async function updatePendingUnderLease(
+  op: SyncOpRow,
+  changes: Partial<typeof feedbackGithubIssue.$inferInsert>
+): Promise<boolean> {
+  const feedbackId = op.feedbackId
+  if (!feedbackId) return true
+  try {
+    await db.transaction(async (tx) => {
+      // The link row before the op row, as `linkCreated` locks them.
+      await tx
+        .select({ id: feedbackGithubIssue.id })
+        .from(feedbackGithubIssue)
+        .where(eq(feedbackGithubIssue.feedbackId, feedbackId))
+        .for('update')
+      await assertLeaseIn(tx, op)
+      await tx
+        .update(feedbackGithubIssue)
+        .set(changes)
+        .where(and(eq(feedbackGithubIssue.feedbackId, feedbackId), eq(feedbackGithubIssue.state, 'pending_create')))
     })
-    .where(and(eq(feedbackGithubIssue.feedbackId, feedbackId), eq(feedbackGithubIssue.state, 'pending_create')))
+  } catch (error) {
+    if (!(error instanceof LeaseLostError)) throw error
+    return false
+  }
+  return true
+}
+
+/**
+ * GitHub refused the create (422): nothing was created, so the attempt is forgotten and filing again may move the post
+ * to another repository (07C2). The reason stays on the row. False when the op is no longer this worker's.
+ */
+export async function markFeedbackIssueRefused(op: SyncOpRow, message: string): Promise<boolean> {
+  return updatePendingUnderLease(op, {
+    syncError: message,
+    createAttemptAt: null,
+    createAttemptBy: null,
+    createAttemptId: null,
+    createAttemptTitle: null,
+  })
 }
 
 /** A task's create refused by GitHub (422): nothing was created, the attempt is forgotten (07C2). */
@@ -787,13 +830,12 @@ export async function forgetRefusedTaskCreate(taskId: string | null) {
     .where(and(eq(taskGithubIssue.taskId, taskId), eq(taskGithubIssue.state, 'pending_create')))
 }
 
-/** Sets the error a stopped `feedback_issue` shows (the worker calls it when one-way stopped the op). */
-export async function markFeedbackIssueStopped(feedbackId: string | null, message: string) {
-  if (!feedbackId) return
-  await db
-    .update(feedbackGithubIssue)
-    .set({ syncError: message })
-    .where(and(eq(feedbackGithubIssue.feedbackId, feedbackId), eq(feedbackGithubIssue.state, 'pending_create')))
+/**
+ * Sets the error a stopped `feedback_issue` shows (the worker calls it when one-way stopped the op). False when the op
+ * is no longer this worker's.
+ */
+export async function markFeedbackIssueStopped(op: SyncOpRow, message: string): Promise<boolean> {
+  return updatePendingUnderLease(op, { syncError: message })
 }
 
 /**
@@ -802,7 +844,25 @@ export async function markFeedbackIssueStopped(feedbackId: string | null, messag
  */
 export async function pendingGithubIssuesOfFeedback(feedbackIds: string[]): Promise<Map<string, string | null>> {
   const pending = new Map<string, string | null>()
-  if (!feedbackIds.length) return pending
+  for (const chunk of chunksOf(feedbackIds)) await pendingOfChunk(chunk, pending)
+  return pending
+}
+
+/**
+ * Ids per query (the CSV export has no row cap, and Postgres takes at most 65,535 bound parameters per statement).
+ * Every post's rows are read within its own chunk, so the order of precedence per post holds.
+ */
+const FEEDBACK_ID_CHUNK = 5_000
+
+function chunksOf(ids: string[]): string[][] {
+  const chunks: string[][] = []
+  for (let index = 0; index < ids.length; index += FEEDBACK_ID_CHUNK) {
+    chunks.push(ids.slice(index, index + FEEDBACK_ID_CHUNK))
+  }
+  return chunks
+}
+
+async function pendingOfChunk(feedbackIds: string[], pending: Map<string, string | null>) {
   const direct = await db
     .select({ feedbackId: feedbackGithubIssue.feedbackId, error: feedbackGithubIssue.syncError })
     .from(feedbackGithubIssue)
@@ -814,7 +874,6 @@ export async function pendingGithubIssuesOfFeedback(feedbackIds: string[]): Prom
     .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
     .where(and(inArray(taskFeedbackLink.feedbackId, feedbackIds), eq(taskGithubIssue.state, 'pending_create')))
   for (const row of viaTasks) if (!pending.has(row.feedbackId)) pending.set(row.feedbackId, row.error)
-  return pending
 }
 
 export interface FeedbackGithubIssueRef {
@@ -829,7 +888,11 @@ export interface FeedbackGithubIssueRef {
  */
 export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map<string, FeedbackGithubIssueRef>> {
   const found = new Map<string, FeedbackGithubIssueRef>()
-  if (!feedbackIds.length) return found
+  for (const chunk of chunksOf(feedbackIds)) await issuesOfChunk(chunk, found)
+  return found
+}
+
+async function issuesOfChunk(feedbackIds: string[], found: Map<string, FeedbackGithubIssueRef>) {
   const webUrl = readGithubAppConfig()?.webUrl ?? 'https://github.com'
   const url = (repo: string, number: number) => `${webUrl}/${repo}/issues/${number}`
   const direct = await db
@@ -870,7 +933,6 @@ export async function githubIssuesOfFeedback(feedbackIds: string[]): Promise<Map
       issueState: row.open ? 'open' : 'closed',
     })
   }
-  return found
 }
 
 const FEEDBACK_STATE_BATCH = 25
@@ -905,7 +967,11 @@ export async function reconcileFeedbackIssues(
     .orderBy(asc(feedbackGithubIssue.updatedAt))
     .limit(FEEDBACK_STATE_MAX)
   const withNode = rows.map((item) => item.row).filter((row) => row.issueNodeId)
+  let looked = 0
   for (let index = 0; index < withNode.length; index += FEEDBACK_STATE_BATCH) {
+    // Background reads stop when the installation's quota runs low (as the reconcile's other steps); the links not
+    // looked at keep their place for the next sweep.
+    if (backgroundReadsPausedUntil(installation.id)) break
     const batch = withNode.slice(index, index + FEEDBACK_STATE_BATCH)
     // Looked at: these go to the back of the queue, so long-open issues never hide newer links (500 per sweep).
     await db
@@ -917,6 +983,7 @@ export async function reconcileFeedbackIssues(
           batch.map((row) => row.id)
         )
       )
+    looked += batch.length
     // One batch's failure (a repository the token cannot reach) never stops the others; they rotate either way.
     let nodes: Awaited<ReturnType<typeof issueStates>>
     try {
@@ -931,6 +998,8 @@ export async function reconcileFeedbackIssues(
       )
     } catch (error) {
       if (!(error instanceof GithubApiError)) throw error
+      // Rate limited: the rest waits for the next sweep, as the fingerprint sweep does.
+      if (error.rateLimited) break
       continue
     }
     for (const [position, node] of nodes.entries()) {
@@ -962,5 +1031,5 @@ export async function reconcileFeedbackIssues(
       )
     }
   }
-  return withNode.length
+  return looked
 }

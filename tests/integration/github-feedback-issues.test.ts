@@ -20,14 +20,20 @@ import { readGithubAppConfig, type GithubAppConfig } from '../../server/services
 import {
   autoFileNewFeedback,
   feedbackGithubSettingsOf,
+  feedbackGithubView,
   fileFeedbackOnGithub,
   githubIssuesOfFeedback,
+  markFeedbackIssueRefused,
+  markFeedbackIssueStopped,
+  pendingGithubIssuesOfFeedback,
   recordLegacyIssueOnApp,
   reconcileFeedbackIssues,
   updateFeedbackGithubSettings,
 } from '../../server/services/github/feedback-issues'
 import { clearEtagCache } from '../../server/services/github/issues-api'
-import { resetQuotas } from '../../server/services/github/quota'
+import { rateLimitOf } from '../../server/services/github/http'
+import type { SyncOpRow } from '../../server/services/github/outbox'
+import { recordQuota, resetQuotas } from '../../server/services/github/quota'
 import { clearLabelCache } from '../../server/services/github/sync-outbound'
 import { runDueSyncOps } from '../../server/services/github/sync-worker'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
@@ -93,13 +99,17 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
     return row!
   }
 
-  async function file(row: { id: string; title: string; body: string | null }, mode: 'issue_only' | 'task_and_issue') {
+  async function file(
+    row: { id: string; title: string; body: string | null },
+    mode: 'issue_only' | 'task_and_issue',
+    connectionId = conn.two
+  ) {
     return db.transaction((tx) =>
       fileFeedbackOnGithub(tx, {
         project: proj(),
         post: row,
         actorUserId: fx.ownerId,
-        settings: { mode, connectionId: conn.two, autoCreate: true },
+        settings: { mode, connectionId, autoCreate: true },
       })
     )
   }
@@ -775,6 +785,133 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
           })
         )
       ).rejects.toMatchObject({ statusCode: 409 })
+    })
+  })
+  describe('Cubic review fixes', () => {
+    it("a connection saved while off must still be one of the project's", async () => {
+      const before = await feedbackGithubSettingsOf(fx.proj.id)
+      await expect(
+        updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, { mode: 'off', connectionId: conn.one })
+      ).rejects.toMatchObject({ statusCode: 404 })
+      await expect(
+        updateFeedbackGithubSettings({ id: fx.proj.id }, fx.ownerId, {
+          mode: 'off',
+          connectionId: 'no-such-connection',
+        })
+      ).rejects.toMatchObject({ statusCode: 404 })
+      expect(await feedbackGithubSettingsOf(fx.proj.id)).toEqual(before)
+    })
+
+    it('admins see "sharing not confirmed" on private connections whatever the saved mode', async () => {
+      const privateId = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: privateId,
+        projectId: fx.proj.id,
+        installationRowId: rowId,
+        repoId: repoId + 2,
+        repoFullName: 'acme/secret',
+        repoVisibility: 'private',
+        autoImport: false,
+      })
+      try {
+        // Saved as "issue only", which needs no confirmation: the form may still switch to "Task + GitHub issue".
+        await db
+          .update(feedbackGithubSettings)
+          .set({ mode: 'issue_only', connectionId: conn.two })
+          .where(eq(feedbackGithubSettings.projectId, fx.proj.id))
+        const view = await feedbackGithubView({ id: fx.proj.id, settings: { tasksEnabled: true } }, true)
+        expect(view.mode).toBe('issue_only')
+        expect(view.connections.find((item) => item.id === privateId)).toMatchObject({ problem: 'not_shared' })
+        // Members get no list.
+        expect((await feedbackGithubView({ id: fx.proj.id, settings: {} }, false)).connections).toEqual([])
+      } finally {
+        await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, privateId))
+      }
+    })
+
+    it('a refused issue-only filing moves to another repository of the project on retry', async () => {
+      const apiRepoId = repoId + 1
+      const api = github.addRepo({ id: apiRepoId, full_name: 'acme/api' })
+      const connThree = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: connThree,
+        projectId: fx.proj.id,
+        installationRowId: rowId,
+        repoId: apiRepoId,
+        repoFullName: 'acme/api',
+        repoVisibility: 'public',
+        autoImport: false,
+      })
+      try {
+        const row = await post('Moved to api')
+        await file(row, 'issue_only')
+        github.failNext((call) => call.method === 'POST' && call.path.endsWith('/issues'), 422)
+        await runWorker()
+        expect(await issueRowOf(row.id)).toMatchObject({
+          state: 'pending_create',
+          createAttemptAt: null,
+          connectionId: conn.two,
+        })
+        await file(row, 'issue_only', connThree)
+        expect(await issueRowOf(row.id)).toMatchObject({
+          connectionId: connThree,
+          repoId: apiRepoId,
+          repoFullName: 'acme/api',
+          syncError: null,
+        })
+        await runWorker()
+        expect(await issueRowOf(row.id)).toMatchObject({ state: 'linked', repoId: apiRepoId })
+        expect([...api.issues.values()].filter((item) => item.title === 'Moved to api')).toHaveLength(1)
+        expect([...repo.issues.values()].filter((item) => item.title === 'Moved to api')).toHaveLength(0)
+      } finally {
+        await db.delete(githubRepoConnection).where(eq(githubRepoConnection.id, connThree))
+      }
+    })
+
+    it('a refused or stopped filing is written only while the worker holds the op', async () => {
+      const row = await post('Lease lost')
+      await file(row, 'issue_only')
+      const marked = { createAttemptAt: new Date(), createAttemptId: 'another-worker', createAttemptBy: 'app[bot]' }
+      await db.update(feedbackGithubIssue).set(marked).where(eq(feedbackGithubIssue.feedbackId, row.id))
+      const gone = { id: randomUUID(), leaseToken: 'lost', feedbackId: row.id } as SyncOpRow
+      await expect(markFeedbackIssueRefused(gone, 'refused')).resolves.toBe(false)
+      await expect(markFeedbackIssueStopped(gone, 'stopped')).resolves.toBe(false)
+      expect(await issueRowOf(row.id)).toMatchObject({ createAttemptId: 'another-worker', syncError: null })
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.feedbackId, row.id))
+    })
+
+    it('the reconcile pass waits while background reads are paused', async () => {
+      const row = await post('Paused close')
+      await file(row, 'issue_only')
+      await runWorker()
+      const issue = [...repo.issues.values()].find((item) => item.title === 'Paused close')!
+      issue.state = 'closed'
+      issue.updated_at = new Date(Date.parse(issue.updated_at) + 5_000).toISOString()
+      const reset = Math.ceil(Date.now() / 1000) + 600
+      recordQuota(
+        rowId,
+        rateLimitOf(
+          new Headers({
+            'x-ratelimit-limit': '5000',
+            'x-ratelimit-remaining': '10',
+            'x-ratelimit-reset': String(reset),
+          })
+        )
+      )
+      await expect(reconcileFeedbackIssues(config, { id: rowId, organizationId: fx.orgId })).resolves.toBe(0)
+      expect(await statusOf(row.id)).not.toBe('completed')
+      resetQuotas()
+      await reconcileFeedbackIssues(config, { id: rowId, organizationId: fx.orgId })
+      expect(await statusOf(row.id)).toBe('completed')
+    })
+
+    it('the list lookups take more post ids than one statement can bind', async () => {
+      const row = await post('Many ids')
+      await file(row, 'issue_only')
+      await runWorker()
+      const ids = [...Array.from({ length: 70_000 }, () => randomUUID()), row.id]
+      expect((await githubIssuesOfFeedback(ids)).get(row.id)).toMatchObject({ issueState: 'open' })
+      expect((await pendingGithubIssuesOfFeedback(ids)).size).toBe(0)
     })
   })
 })
