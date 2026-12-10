@@ -810,6 +810,7 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
         whole branch-name part, such as `-185-` or `08b`. Don't grep raw digits, which also match SHAs.
 
       A claim, PR or branch that is your own current branch is yours. Resuming interrupted work is fine.
+
     - **Stop** if anything belongs to another branch. Pick another issue, or ask the user, and say which PR, branch or
       comment you found.
     - **Claim** it if it's free, before writing code. Comment on the issue:
