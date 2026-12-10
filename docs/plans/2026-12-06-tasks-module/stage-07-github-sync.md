@@ -528,6 +528,15 @@ decides that the sections above left open:
 - **Settings:** one-way is reported before `not_shared`, so the form disables a private one-way repository in "issue
   only" mode too. A finished Move reloads the App section.
 
+## 07C2 bot review, second round (Cubic, 2026-12-10)
+
+- The direct lookup past the listing cap also asks GitHub for a token narrowed to the repository (minted only for
+  repositories the installation was given), so an unlisted public repository is not reachable.
+- An overlapping move deletes a connection it made only while nothing uses it (feedback settings, feedback issues,
+  sync ops, task links).
+- A moved project reports `hasAccessToken: false`. Connecting reports success even when the refresh after it fails;
+  the move's counts go in its toast; the list's 5 s refresh while an issue is on its way is silent.
+
 ## Open questions for 07C (recommendations)
 
 1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the
