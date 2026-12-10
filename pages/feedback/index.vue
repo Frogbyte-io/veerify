@@ -928,7 +928,6 @@ export default {
       isExporting: false,
 
       showDeleteDialog: false,
-      /** A post whose earlier automatic GitHub create may have worked: asked before sending again. */
       isDeleting: false,
       feedbackToDelete: null,
 

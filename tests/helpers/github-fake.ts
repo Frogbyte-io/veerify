@@ -238,7 +238,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     if (method === 'GET' && path === '/installation/repositories') {
       const page = Number(call.query.get('page') || 1)
       const perPage = Number(call.query.get('per_page') || 30)
-      // `omitRepositoryList` stands for a listing cut short: the count says more exist than the (empty) page shows.
+      // `omitRepositoryList` stands for a listing cut short: a count with no `repositories` array, so the listing
+      // reads as incomplete.
       if (options2.omitRepositoryList) return json(200, { total_count: repos.size })
       const visible = [...repos.values()].filter((repo) => !options2.notInstalled.has(repo.id))
       return json(200, {

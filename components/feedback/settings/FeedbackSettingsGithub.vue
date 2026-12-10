@@ -43,7 +43,11 @@
             {{ migrated ? 'Moved' : 'Move' }}
           </Button>
         </SettingsRow>
-        <p v-else class="p-4 text-sm text-muted-foreground" data-testid="feedback-github-legacy-setup-app">
+        <p
+          v-else-if="appView || appFailed"
+          class="p-4 text-sm text-muted-foreground"
+          data-testid="feedback-github-legacy-setup-app"
+        >
           {{ setupText }}
         </p>
       </div>

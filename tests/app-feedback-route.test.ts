@@ -119,6 +119,8 @@ describe('POST /api/v1/feedback', () => {
   it('does not file when the project does not auto-file on the App', async () => {
     lockForAutoFiling.mockResolvedValueOnce(false)
     await handler(makeEvent('Bearer vfy_pub_abc'))
+    // The post is still created.
+    expect(state.inserted).toHaveLength(1)
     expect(lockForAutoFiling).toHaveBeenCalledWith(expect.anything(), 'proj-1')
     expect(autoFileNewFeedback).not.toHaveBeenCalled()
     expect(kickSyncOps).not.toHaveBeenCalled()

@@ -212,19 +212,6 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
       expect(await db.transaction((tx) => lockForAutoFiling(tx, fx.proj.id))).toBe(true)
     })
 
-    it("the old integration's filing and PUT answer 410 and call nothing", async () => {
-      const row = await post()
-      await expect(fileLegacy(row.id)).rejects.toMatchObject({
-        statusCode: 410,
-        data: { error: { code: 'OLD_GITHUB_INTEGRATION_READ_ONLY' } },
-      })
-      state.body = { repoFullName: 'acme/web', autoCreateIssues: false }
-      await expect(legacyPut({})).rejects.toMatchObject({ statusCode: 410 })
-      expect(legacyPosts).toHaveLength(0)
-      const [old] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, integrationId))
-      expect(old).toMatchObject({ autoCreateIssues: true })
-    })
-
     it('the move: a move finished while a run waited to connect makes no connection at all', async () => {
       const settled = await settleBlockedBehind(
         holdProjectLock,
@@ -245,6 +232,19 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
         await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.projectId, fx.proj.id))
       ).toHaveLength(0)
     })
+  })
+
+  it("the old integration's filing and PUT answer 410 and call nothing", async () => {
+    const row = await post()
+    await expect(fileLegacy(row.id)).rejects.toMatchObject({
+      statusCode: 410,
+      data: { error: { code: 'OLD_GITHUB_INTEGRATION_READ_ONLY' } },
+    })
+    state.body = { repoFullName: 'acme/web', autoCreateIssues: false }
+    await expect(legacyPut({})).rejects.toMatchObject({ statusCode: 410 })
+    expect(legacyPosts).toHaveLength(0)
+    const [old] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, integrationId))
+    expect(old).toMatchObject({ autoCreateIssues: true })
   })
 
   it('an App filing, a settings change and the move run one after the other', async () => {
@@ -288,10 +288,12 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
       release()
       await holding
     }
-    const [, filed] = await Promise.all([settings, app, move])
+    const [, filed, moved] = await Promise.all([settings, app, move])
     // No deadlock was broken, and nothing was refused.
     expect(errors).toEqual([])
     expect(filed).toMatchObject({ kind: 'issue' })
+    // The move ran too, after the others: the old integration (no links of its own) moved to the App.
+    expect(moved).toMatchObject({ status: 'migrated', linked: 0, missing: 0 })
     expect(await db.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, row.id))).toHaveLength(
       1
     )
