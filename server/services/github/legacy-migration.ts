@@ -75,17 +75,17 @@ async function recordAttempt(integrationId: string, record: MigrationRecord, ext
 }
 
 /**
- * Old links whose post has no App link yet (written after a move, by a request that was in flight). Links the move
+ * Posts of old links with no App link yet (written after a move, by a request that was in flight). Links the move
  * found it cannot move (issue gone, another repository, a pull request, an issue linked elsewhere) do not count.
  */
-async function hasUnmovedLinks(integrationId: string, record: MigrationRecord): Promise<boolean> {
+async function unmovedLinkPosts(integrationId: string, record: MigrationRecord): Promise<Set<string>> {
   const unmovable = new Set(record.unmoved ?? [])
   const rows = await db
     .select({ feedbackId: githubIssueLink.feedbackId, moved: feedbackGithubIssue.id })
     .from(githubIssueLink)
     .leftJoin(feedbackGithubIssue, eq(feedbackGithubIssue.feedbackId, githubIssueLink.feedbackId))
     .where(eq(githubIssueLink.githubIntegrationId, integrationId))
-  return rows.some((row) => !row.moved && !unmovable.has(row.feedbackId))
+  return new Set(rows.filter((row) => !row.moved && !unmovable.has(row.feedbackId)).map((row) => row.feedbackId))
 }
 
 /** Migrates one project's old integration; a project without one, or already migrated, changes nothing. */
@@ -108,8 +108,10 @@ export async function migrateLegacyGithubIntegration(
     linked = 0,
     missing = 0
   ) => ({ projectId, repository: fullName, status, reason, linked, missing }) satisfies LegacyMigrationResult
-  // Already moved: only old links written after the move (a request that was in flight) still need moving.
-  if (previous?.status === 'migrated' && !(await hasUnmovedLinks(integration.id, previous))) {
+  // Already moved: only old links written after the move (a request that was in flight) still need moving, and only
+  // those are read from GitHub again.
+  const late = previous?.status === 'migrated' ? await unmovedLinkPosts(integration.id, previous) : null
+  if (previous?.status === 'migrated' && !late?.size) {
     return result('migrated', null, previous.linked, previous.missing)
   }
 
@@ -160,8 +162,9 @@ export async function migrateLegacyGithubIntegration(
     return result('not_migrated', 'repo_not_reachable')
   }
 
-  // 2. The old links' issues, read with the installation token (one by one; a project has few).
-  const links = await db
+  // 2. The old links' issues, read with the installation token (one by one; a project has few). After a move, only the
+  // late ones.
+  const allLinks = await db
     .select({
       feedbackId: githubIssueLink.feedbackId,
       issueNumber: githubIssueLink.issueNumber,
@@ -169,6 +172,7 @@ export async function migrateLegacyGithubIntegration(
     })
     .from(githubIssueLink)
     .where(eq(githubIssueLink.githubIntegrationId, integration.id))
+  const links = late ? allLinks.filter((link) => late.has(link.feedbackId)) : allLinks
   const issues: { feedbackId: string; issue: GithubIssuePayload }[] = []
   let missing = 0
   const unmoved: string[] = []
@@ -259,6 +263,7 @@ export async function migrateLegacyGithubIntegration(
 
   // 4. One transaction: settings, links, and the old row switched off (no post ever creates two issues).
   let linked = 0
+  let finished: MigrationRecord | null = null
   let changedMeanwhile = false
   // Another run finished the cutover while this one read GitHub: what the locked row says counts.
   let movedMeanwhile: MigrationRecord | null = null
@@ -289,13 +294,20 @@ export async function migrateLegacyGithubIntegration(
       blocked = problem === 'one_way' ? 'one_way_repository' : 'repo_not_reachable'
       return
     }
+    // Links are written with the connection as locked. One whose repository or installation is no longer what was
+    // read (moved to another installation meanwhile) is not cut over in this run.
+    const locked = target!.connection
+    if (locked.repoId !== repo.repoId || locked.installationRowId !== connection!.installationRowId) {
+      changedMeanwhile = true
+      return
+    }
     // Links written by a request that was in flight while GitHub was read: not moved now; the next run does it (the
     // old integration keeps working until then).
     const now = await tx
       .select({ feedbackId: githubIssueLink.feedbackId })
       .from(githubIssueLink)
       .where(eq(githubIssueLink.githubIntegrationId, integration.id))
-    if (now.some((row) => !links.some((link) => link.feedbackId === row.feedbackId))) {
+    if (now.some((row) => !allLinks.some((link) => link.feedbackId === row.feedbackId))) {
       changedMeanwhile = true
       return
     }
@@ -304,7 +316,7 @@ export async function migrateLegacyGithubIntegration(
     // This run started before another one's cutover and connected the repository afterwards (an admin may have
     // disconnected it since that cutover): the connection it made goes again, and nothing else changes.
     if (wasMigrated && previous?.status !== 'migrated') {
-      if (madeByThisRun) await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, connection!.id))
+      if (madeByThisRun) await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, locked.id))
       movedMeanwhile = lockedRecord
       return
     }
@@ -324,11 +336,11 @@ export async function migrateLegacyGithubIntegration(
     } else if (!settings) {
       await tx
         .insert(feedbackGithubSettings)
-        .values({ projectId, mode: 'issue_only', connectionId: connection!.id, autoCreate })
+        .values({ projectId, mode: 'issue_only', connectionId: locked.id, autoCreate })
     } else if (settings.mode === 'off') {
       await tx
         .update(feedbackGithubSettings)
-        .set({ mode: 'issue_only', connectionId: connection!.id, autoCreate, updatedAt: new Date() })
+        .set({ mode: 'issue_only', connectionId: locked.id, autoCreate, updatedAt: new Date() })
         .where(eq(feedbackGithubSettings.projectId, projectId))
     }
     if (issues.length) {
@@ -352,10 +364,10 @@ export async function migrateLegacyGithubIntegration(
           .values({
             id: randomUUID(),
             feedbackId,
-            connectionId: connection!.id,
-            installationRowId: connection!.installationRowId,
-            repoId: repo.repoId,
-            repoFullName: repo.fullName,
+            connectionId: locked.id,
+            installationRowId: locked.installationRowId,
+            repoId: locked.repoId,
+            repoFullName: locked.repoFullName,
             issueNumber: issue.number,
             issueId: issue.id,
             issueNodeId: issue.node_id,
@@ -386,16 +398,18 @@ export async function migrateLegacyGithubIntegration(
         }
       }
     }
-    // `missing` counts every old link this run could not move (it reads them all again).
+    // A rerun adds to the record as locked: its links not moved join the earlier ones (each post once).
+    const allUnmoved = [...new Set([...(wasMigrated ? (lockedRecord?.unmoved ?? []) : []), ...unmoved])]
     const record: MigrationRecord = {
       at: new Date().toISOString(),
       status: 'migrated',
       reason: null,
       linked: linked + (wasMigrated ? (lockedRecord?.linked ?? 0) : 0),
-      missing,
-      unmoved,
-      connectionId: connection!.id,
+      missing: allUnmoved.length + (wasMigrated && !lockedRecord?.unmoved ? (lockedRecord?.missing ?? 0) : 0),
+      unmoved: allUnmoved,
+      connectionId: locked.id,
     }
+    finished = record
     await tx
       .update(githubIntegration)
       .set({
@@ -435,8 +449,10 @@ export async function migrateLegacyGithubIntegration(
       ? result('migrated', null, previous.linked, previous.missing)
       : result('not_migrated', null, 0, missing)
   }
-  if (previous?.status === 'migrated') linked += previous.linked
-  return result('migrated', null, linked, missing)
+  const done = finished as MigrationRecord | null
+  if (done) return result('migrated', null, done.linked, done.missing)
+  // The old row went meanwhile: nothing was written.
+  return result('not_migrated', null, 0, missing)
 }
 
 /** Migrates every project of a workspace that still has an old integration (after an installation is linked). */

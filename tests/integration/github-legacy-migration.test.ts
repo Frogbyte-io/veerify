@@ -16,11 +16,12 @@ import { readGithubAppConfig, type GithubAppConfig } from '../../server/services
 import { clearEtagCache } from '../../server/services/github/issues-api'
 import { legacyReport, migrateLegacyGithubIntegration } from '../../server/services/github/legacy-migration'
 import { resetQuotas } from '../../server/services/github/quota'
+import { lockWorkspaceRepositories } from '../../server/services/github/repo-lock'
 import { forgetInstallationTokens } from '../../server/services/github/tokens'
 import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
-import { taskFixture } from './task-fixtures'
+import { settleBlockedBehind, taskFixture } from './task-fixtures'
 
 /**
  * Stage 07C2: moving projects from the old GitHub integration onto the App. The repository becomes a connection,
@@ -511,6 +512,131 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
         expect(row!.settings).toMatchObject({ appMigration: { status: 'migrated' } })
       } finally {
         await db.delete(project).where(eq(project.id, projectId))
+      }
+    })
+  })
+
+  describe('independent review fixes', () => {
+    async function movableProject() {
+      const projectId = `gh_legacy_review_${randomUUID()}`
+      const productId = randomUUID()
+      await db
+        .insert(project)
+        .values({ id: projectId, organizationId: fx.orgId, name: 'Review', slug: `review-${randomUUID()}` })
+      await db.insert(product).values({ id: productId, projectId, name: 'Main', slug: 'main' })
+      const legacyId = randomUUID()
+      await db.insert(githubIntegration).values({
+        id: legacyId,
+        projectId,
+        owner: 'acme',
+        repo: 'web',
+        accessToken: 'review-token',
+        autoCreateIssues: true,
+        syncEnabled: true,
+      })
+      return { projectId, productId, legacyId }
+    }
+
+    async function link(legacyId: string, feedbackId: string, issueNumber: number) {
+      await db.insert(githubIssueLink).values({
+        id: randomUUID(),
+        feedbackId,
+        githubIntegrationId: legacyId,
+        issueNumber,
+        issueUrl: `https://github.com/acme/web/issues/${issueNumber}`,
+      })
+    }
+
+    const issueReads = () =>
+      github
+        .apiCalls()
+        .map((call) => /\/issues\/(\d+)$/.exec(call.path)?.[1])
+        .filter((value): value is string => Boolean(value))
+        .map(Number)
+
+    it('a rerun for a late link reads only that link, and adds to the record', async () => {
+      const proj = await movableProject()
+      // Numbers no earlier test linked (one post per issue).
+      web.nextNumber = 6_000
+      try {
+        const kept = github.addIssue(web, { title: 'Kept' })
+        const first = await post(proj.projectId, proj.productId, 'First')
+        const gone = await post(proj.projectId, proj.productId, 'Gone')
+        await link(proj.legacyId, first.id, kept.number)
+        await link(proj.legacyId, gone.id, 8_801)
+        await expect(migrateLegacyGithubIntegration(config, proj.projectId)).resolves.toMatchObject({
+          status: 'migrated',
+          linked: 1,
+          missing: 1,
+        })
+
+        const fresh = github.addIssue(web, { title: 'Fresh' })
+        const late = await post(proj.projectId, proj.productId, 'Late')
+        const lateGone = await post(proj.projectId, proj.productId, 'Late gone')
+        await link(proj.legacyId, late.id, fresh.number)
+        await link(proj.legacyId, lateGone.id, 8_802)
+        const before = issueReads().length
+        await expect(migrateLegacyGithubIntegration(config, proj.projectId)).resolves.toMatchObject({
+          status: 'migrated',
+          linked: 2,
+          missing: 2,
+        })
+        expect(issueReads().slice(before).sort()).toEqual([fresh.number, 8_802].sort())
+        const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, proj.legacyId))
+        const record = (row!.settings as { appMigration: { unmoved: string[]; missing: number } }).appMigration
+        expect(record.unmoved.sort()).toEqual([gone.id, lateGone.id].sort())
+        expect(record.missing).toBe(2)
+        const [moved] = await db.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, late.id))
+        expect(moved).toMatchObject({ issueNumber: fresh.number, state: 'linked' })
+      } finally {
+        await db.delete(project).where(eq(project.id, proj.projectId))
+      }
+    })
+
+    it('a connection moved to another installation while GitHub was read is not cut over in this run', async () => {
+      const proj = await movableProject()
+      const connectionId = randomUUID()
+      const otherInstallation = randomUUID()
+      await db.insert(githubRepoConnection).values({
+        id: connectionId,
+        projectId: proj.projectId,
+        installationRowId: rowId,
+        repoId: repoIds.web,
+        repoFullName: 'acme/web',
+        repoVisibility: 'private',
+      })
+      web.nextNumber = 7_000
+      try {
+        const issue = github.addIssue(web, { title: 'Before the switch' })
+        const first = await post(proj.projectId, proj.productId, 'Linked before')
+        await link(proj.legacyId, first.id, issue.number)
+        const settled = await settleBlockedBehind(
+          (tx) => lockWorkspaceRepositories(tx, fx.orgId, [repoIds.web]),
+          () => migrateLegacyGithubIntegration(config, proj.projectId),
+          async (tx) => {
+            await tx.insert(githubInstallation).values({
+              id: otherInstallation,
+              organizationId: fx.orgId,
+              installationId: installationId + 77,
+              accountId: installationId + 77,
+              accountLogin: 'acme-two',
+              accountType: 'Organization',
+              repositorySelection: 'all',
+            })
+            await tx
+              .update(githubRepoConnection)
+              .set({ installationRowId: otherInstallation })
+              .where(eq(githubRepoConnection.id, connectionId))
+          }
+        )
+        expect(settled).toMatchObject({ status: 'fulfilled', value: { status: 'not_migrated' } })
+        expect(
+          await db.select().from(feedbackGithubIssue).where(eq(feedbackGithubIssue.feedbackId, first.id))
+        ).toHaveLength(0)
+        expect(await integrationRow(proj.legacyId)).toMatchObject({ accessToken: 'review-token', syncEnabled: true })
+      } finally {
+        await db.delete(project).where(eq(project.id, proj.projectId))
+        await db.delete(githubInstallation).where(eq(githubInstallation.id, otherInstallation))
       }
     })
   })
