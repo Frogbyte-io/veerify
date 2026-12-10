@@ -516,7 +516,10 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         if (!issue.labels.some((label) => label.name.toLowerCase() === name.toLowerCase())) issue.labels.push({ name })
       }
       issue.updated_at = tick()
-      return json(200, issue.labels)
+      return json(
+        200,
+        issue.labels.map((label) => ({ ...labelRef(repo, label.name) }))
+      )
     }
     const removeLabel = /^\/labels\/(.+)$/.exec(sub)
     if (removeLabel && method === 'DELETE') {
@@ -525,7 +528,10 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       issue.labels = issue.labels.filter((label) => label.name !== name)
       if (issue.labels.length === before) return json(404, { message: 'Label does not exist' })
       issue.updated_at = tick()
-      return json(200, issue.labels)
+      return json(
+        200,
+        issue.labels.map((label) => ({ ...labelRef(repo, label.name) }))
+      )
     }
     if (sub === '/assignees' && (method === 'POST' || method === 'DELETE')) {
       const logins: string[] = call.body.assignees ?? []

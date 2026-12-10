@@ -36,6 +36,7 @@ import {
 import { readGithubAppConfig } from './config'
 import { migrateWorkspaceLegacyLater } from './legacy-migration'
 import { queueLinkReads } from './outbox'
+import { dropMappingsForGithubLabelIn, renameGithubLabel, type GithubLabel } from './labels'
 import { kickSyncOps } from './sync-kick'
 import { forgetInstallationTokens } from './tokens'
 
@@ -68,6 +69,8 @@ export const HANDLED_EVENTS = new Set([
   'github_app_authorization',
   'issues',
   'issue_comment',
+  // Renamed and deleted labels keep the label mappings right (Stage 08B).
+  'label',
 ])
 
 export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
@@ -210,6 +213,19 @@ export async function handleWebhookDelivery(input: {
         .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
         .from(githubInstallation)
         .where(eq(githubInstallation.installationId, installationId))
+      if (input.event === 'label') {
+        if (!known) return false
+        const repoId = safeId((input.payload.repository as { id?: unknown } | undefined)?.id)
+        const label = input.payload.label as GithubLabel | undefined
+        if (!repoId || !label || !Number.isSafeInteger(label.id) || typeof label.name !== 'string') return false
+        await lockWorkspaceRepositories(tx, known.organizationId, [repoId])
+        if (action === 'deleted') await dropMappingsForGithubLabelIn(tx, known.organizationId, repoId, label.id)
+        else if (action === 'edited' && typeof label.node_id === 'string') {
+          // The stored GitHub name follows; the Tasks label keeps its own. Colour changes are not synced.
+          await renameGithubLabel(tx, known.organizationId, repoId, label)
+        }
+        return false
+      }
       if (known && (input.event === 'issues' || input.event === 'issue_comment')) {
         const changes = (input.payload.changes ?? {}) as { new_repository?: { id?: unknown } }
         const repoIds = [

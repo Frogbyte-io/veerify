@@ -422,37 +422,54 @@ export async function mapAllByName(
  * The Tasks labels and their task assignments stay.
  */
 export async function dropMappingsForGithubLabel(organizationId: string, repoId: number, githubLabelId: number) {
-  await db.transaction(async (tx) => {
-    const rows = await tx
-      .select({ mapping: githubLabelMapping, connection: githubRepoConnection })
-      .from(githubLabelMapping)
-      .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
-      .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
-      .where(
-        and(
-          eq(githubLabelMapping.repoId, repoId),
-          eq(githubLabelMapping.githubLabelId, githubLabelId),
-          eq(githubInstallation.organizationId, organizationId)
-        )
+  await db.transaction((tx) => dropMappingsForGithubLabelIn(tx, organizationId, repoId, githubLabelId))
+}
+
+export async function dropMappingsForGithubLabelIn(
+  tx: Tx,
+  organizationId: string,
+  repoId: number,
+  githubLabelId: number
+) {
+  const rows = await tx
+    .select({ id: githubLabelMapping.id })
+    .from(githubLabelMapping)
+    .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        eq(githubLabelMapping.repoId, repoId),
+        eq(githubLabelMapping.githubLabelId, githubLabelId),
+        eq(githubInstallation.organizationId, organizationId)
       )
-    for (const row of rows) {
-      await tx.delete(githubLabelMapping).where(eq(githubLabelMapping.id, row.mapping.id))
-      await tx
-        .update(taskGithubIssue)
-        .set({ snapLabels: sql`array_remove(${taskGithubIssue.snapLabels}, ${githubLabelId}::bigint)` })
-        .where(eq(taskGithubIssue.repoId, repoId))
-    }
-  })
+    )
+  if (!rows.length) return
+  await tx.delete(githubLabelMapping).where(
+    inArray(
+      githubLabelMapping.id,
+      rows.map((row) => row.id)
+    )
+  )
+  // Label ids belong to one repository: its links forget it.
+  await tx
+    .update(taskGithubIssue)
+    .set({ snapLabels: sql`array_remove(${taskGithubIssue.snapLabels}, ${githubLabelId}::bigint)` })
+    .where(and(eq(taskGithubIssue.repoId, repoId), sql`${githubLabelId}::bigint = any(${taskGithubIssue.snapLabels})`))
 }
 
 /** GitHub renamed a label: the stored name follows; the Tasks label keeps its own name. */
-export async function renameGithubLabel(organizationId: string, repoId: number, label: GithubLabel) {
-  const ids = db
+export async function renameGithubLabel(
+  executor: Pick<typeof db, 'select' | 'update'>,
+  organizationId: string,
+  repoId: number,
+  label: GithubLabel
+) {
+  const ids = executor
     .select({ id: githubRepoConnection.id })
     .from(githubRepoConnection)
     .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
     .where(and(eq(githubInstallation.organizationId, organizationId), eq(githubRepoConnection.repoId, repoId)))
-  await db
+  await executor
     .update(githubLabelMapping)
     .set({ githubLabelName: label.name, githubLabelNodeId: label.node_id, updatedAt: new Date() })
     .where(and(eq(githubLabelMapping.githubLabelId, label.id), inArray(githubLabelMapping.connectionId, ids)))

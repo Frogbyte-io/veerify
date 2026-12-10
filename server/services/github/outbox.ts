@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, gte, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { githubRepoConnection, githubSyncOp, taskGithubComment, taskGithubIssue } from '~/server/database/schema/github'
-import { task } from '~/server/database/schema/tasks'
+import {
+  githubLabelMapping,
+  githubRepoConnection,
+  githubSyncOp,
+  taskGithubComment,
+  taskGithubIssue,
+} from '~/server/database/schema/github'
+import { task, taskLabelAssignment } from '~/server/database/schema/tasks'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 type Executor = Tx | typeof db
@@ -433,4 +439,33 @@ export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?
         )
       )
   }
+}
+
+/** The task's Tasks label ids now (to tell which labels a write changed). */
+export async function taskLabelIdsOf(tx: Tx, taskId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ id: taskLabelAssignment.labelId })
+    .from(taskLabelAssignment)
+    .where(eq(taskLabelAssignment.taskId, taskId))
+  return rows.map((row) => row.id)
+}
+
+/**
+ * Whether any of `labelIds` is mapped to a GitHub label for the task's linked issue (Stage 08B): only then does a label
+ * change reach GitHub. Unmapped labels never leave Veerify.
+ */
+export async function touchesMappedLabels(tx: Tx, taskId: string, labelIds: string[]): Promise<boolean> {
+  if (!labelIds.length) return false
+  const [row] = await tx
+    .select({ id: githubLabelMapping.id })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .innerJoin(
+      githubRepoConnection,
+      and(eq(githubRepoConnection.projectId, task.projectId), eq(githubRepoConnection.repoId, taskGithubIssue.repoId))
+    )
+    .innerJoin(githubLabelMapping, eq(githubLabelMapping.connectionId, githubRepoConnection.id))
+    .where(and(eq(taskGithubIssue.taskId, taskId), inArray(githubLabelMapping.taskLabelId, labelIds)))
+    .limit(1)
+  return Boolean(row)
 }

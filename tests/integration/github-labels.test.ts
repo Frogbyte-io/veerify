@@ -12,7 +12,7 @@ import {
   githubWebhookDelivery,
   taskGithubIssue,
 } from '../../server/database/schema/github'
-import { taskLabel } from '../../server/database/schema/tasks'
+import { taskActivity, taskLabel, taskLabelAssignment } from '../../server/database/schema/tasks'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
 import { listLabelMappings, mapAllByName, setLabelMapping } from '../../server/services/github/labels'
@@ -20,7 +20,9 @@ import { resetQuotas } from '../../server/services/github/quota'
 import { updateConnection } from '../../server/services/github/repos'
 import { clearLabelCache } from '../../server/services/github/sync-outbound'
 import { createLabel } from '../../server/services/tasks/labels'
-import { createTask } from '../../server/services/tasks/tasks'
+import { createTask, updateTask } from '../../server/services/tasks/tasks'
+import { runDueSyncOps } from '../../server/services/github/sync-worker'
+import { handleWebhookDelivery } from '../../server/services/github/webhooks'
 import { stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
 import { fakeGithub, type FakeRepo } from '../helpers/github-fake'
 import { taskFixture } from './task-fixtures'
@@ -81,6 +83,60 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
       remoteUpdatedAt: new Date(issue.updated_at),
     })
     return { taskId: created.id, issue }
+  }
+
+  const runWorker = () => runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 20_000 })
+
+  function deliver(event: string, payload: Record<string, unknown>) {
+    const deliveryId = randomUUID()
+    deliveries.push(deliveryId)
+    return handleWebhookDelivery({
+      deliveryId,
+      event,
+      payload: {
+        installation: { id: installationId },
+        repository: { id: repoId, full_name: repo.full_name, visibility: 'public' },
+        sender: gh.owner,
+        ...payload,
+      },
+    })
+  }
+
+  /** The fake issue as GitHub delivers it: labels with ids. */
+  const asDelivered = (issue: ReturnType<typeof github.addIssue>) => ({
+    ...issue,
+    labels: issue.labels.map((label) => ({ ...github.labelRef(repo, label.name) })),
+  })
+
+  const taskLabelNames = async (taskId: string) =>
+    (
+      await db
+        .select({ name: taskLabel.name })
+        .from(taskLabelAssignment)
+        .innerJoin(taskLabel, eq(taskLabel.id, taskLabelAssignment.labelId))
+        .where(eq(taskLabelAssignment.taskId, taskId))
+    )
+      .map((row) => row.name)
+      .sort()
+
+  const issueLabelNames = (number: number) =>
+    repo.issues
+      .get(number)!
+      .labels.map((label) => label.name)
+      .sort()
+
+  async function mapLabel(name: string) {
+    const mapping = await setLabelMapping(
+      config,
+      proj(),
+      fx.ownerId,
+      conn.proj,
+      github.labelRef(repo, name).id,
+      'create'
+    )
+    // The reads the mapping queued are not part of these tests' story.
+    await db.delete(githubSyncOp).where(eq(githubSyncOp.kind, 'issue_read'))
+    return mapping!
   }
 
   beforeAll(async () => {
@@ -285,6 +341,120 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
       await listLabelMappings(config, proj(), conn.proj)
       expect(await mappings()).toEqual([])
       expect((await labelsOf(fx.proj.id)).some((label) => label.id === labelId)).toBe(true)
+    })
+  })
+
+  describe('sync', () => {
+    it('a mapped label added or removed on GitHub follows on the task; unmapped labels on either side stay put', async () => {
+      const bug = await mapLabel('bug')
+      const own = await createLabel(fx.proj.id, fx.ownerId, { name: `own-${randomUUID().slice(0, 6)}` })
+      const { taskId, issue } = await linkedTask()
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { labelIds: [own.id] })
+      await db.delete(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))
+      const fake = repo.issues.get(issue.number)!
+      fake.labels.push({ name: 'bug' }, { name: 'frontend' })
+      fake.updated_at = github.tick()
+      await deliver('issues', { action: 'labeled', issue: asDelivered(fake), label: github.labelRef(repo, 'bug') })
+      expect(await taskLabelNames(taskId)).toEqual([bug.labelName, own.name].sort())
+      const activity = await db.select().from(taskActivity).where(eq(taskActivity.taskId, taskId))
+      expect(activity.some((row) => row.kind === 'labels_changed' && (row.data as any).added?.includes('bug'))).toBe(
+        true
+      )
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.snapLabels).toEqual([github.labelRef(repo, 'bug').id])
+
+      fake.labels = fake.labels.filter((label) => label.name !== 'bug')
+      fake.updated_at = github.tick()
+      await deliver('issues', { action: 'unlabeled', issue: asDelivered(fake), label: github.labelRef(repo, 'bug') })
+      expect(await taskLabelNames(taskId)).toEqual([own.name])
+      // Nothing about labels went to GitHub: the unmapped task label never leaves Veerify.
+      await runWorker()
+      expect(issueLabelNames(issue.number)).toEqual(['frontend', 'type:task'])
+    })
+
+    it('a mapped label added or removed on the task goes to GitHub by node id; unmapped ones queue nothing', async () => {
+      const bug = await mapLabel('bug')
+      const own = await createLabel(fx.proj.id, fx.ownerId, { name: `own-${randomUUID().slice(0, 6)}` })
+      const { taskId, issue } = await linkedTask()
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [own.id] })
+      expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).toEqual([])
+
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [bug.labelId] })
+      await runWorker()
+      expect(issueLabelNames(issue.number)).toEqual(['bug', 'type:task'])
+      const graphql = github.writes().filter((call) => call.path === '/graphql')
+      expect(graphql).toHaveLength(1)
+      expect(graphql[0]!.body.variables.labelIds).toEqual([github.labelRef(repo, 'bug').node_id])
+      expect(github.writes().some((call) => call.path.endsWith(`/issues/${issue.number}/labels`))).toBe(false)
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.snapLabels).toEqual([github.labelRef(repo, 'bug').id])
+
+      // The echo changes nothing and records nothing.
+      const before = (await db.select().from(taskActivity).where(eq(taskActivity.taskId, taskId))).length
+      const fake = repo.issues.get(issue.number)!
+      await deliver('issues', { action: 'labeled', issue: asDelivered(fake), label: github.labelRef(repo, 'bug') })
+      expect((await db.select().from(taskActivity).where(eq(taskActivity.taskId, taskId))).length).toBe(before)
+
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [bug.labelId] })
+      await runWorker()
+      expect(issueLabelNames(issue.number)).toEqual(['type:task'])
+      expect(await taskLabelNames(taskId)).toEqual([own.name])
+    })
+
+    it('mapping a label ends in the union on linked issues: nothing is removed on either side', async () => {
+      const bugTaskLabel = await createLabel(fx.proj.id, fx.ownerId, { name: `bugs-${randomUUID().slice(0, 6)}` })
+      const { taskId, issue } = await linkedTask({ labels: ['frontend'] })
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { labelIds: [bugTaskLabel.id] })
+      await setLabelMapping(config, proj(), fx.ownerId, conn.proj, github.labelRef(repo, 'bug').id, {
+        labelId: bugTaskLabel.id,
+      })
+      await setLabelMapping(config, proj(), fx.ownerId, conn.proj, github.labelRef(repo, 'frontend').id, 'create')
+      await runWorker()
+      await runWorker()
+      expect(issueLabelNames(issue.number)).toEqual(['bug', 'frontend', 'type:task'])
+      expect(await taskLabelNames(taskId)).toEqual([bugTaskLabel.name, 'frontend'].sort())
+    })
+
+    it('label.edited renames only the stored GitHub name; label.deleted drops the mapping and keeps the Tasks label', async () => {
+      const bug = await mapLabel('bug')
+      const renamed = github.renameLabel(repo, 'bug', 'defect')
+      await deliver('label', { action: 'edited', label: renamed, changes: { name: { from: 'bug' } } })
+      expect((await mappings())[0]).toMatchObject({ githubLabelName: 'defect', taskLabelId: bug.labelId })
+      expect((await labelsOf(fx.proj.id)).find((label) => label.id === bug.labelId)?.name).toBe('bug')
+      await deliver('label', { action: 'deleted', label: renamed })
+      expect(await mappings()).toEqual([])
+      expect((await labelsOf(fx.proj.id)).some((label) => label.id === bug.labelId)).toBe(true)
+    })
+
+    it('a label GitHub no longer has (missed delete) drops its mapping instead of failing the push', async () => {
+      const bug = await mapLabel('bug')
+      const { taskId, issue } = await linkedTask()
+      github.deleteLabel(repo, 'bug')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [bug.labelId] })
+      await runWorker()
+      expect(await mappings()).toEqual([])
+      expect(await db.select().from(githubSyncOp).where(eq(githubSyncOp.taskId, taskId))).toEqual([])
+      expect(issueLabelNames(issue.number)).toEqual(['type:task'])
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.syncError).toBeNull()
+    })
+
+    it('an imported issue gets its mapped labels', async () => {
+      const bug = await mapLabel('bug')
+      await db.update(githubRepoConnection).set({ autoImport: true }).where(eq(githubRepoConnection.id, conn.proj))
+      try {
+        const fake = github.addIssue(repo, {
+          title: 'Imported with labels',
+          labels: [{ name: 'bug' }, { name: 'frontend' }],
+          assignees: [{ ...gh.owner, avatar_url: null }],
+        })
+        await deliver('issues', { action: 'opened', issue: asDelivered(fake) })
+        const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.issueNodeId, fake.node_id))
+        expect(await taskLabelNames(link!.taskId)).toEqual([bug.labelName])
+        expect(link!.snapLabels).toEqual([github.labelRef(repo, 'bug').id])
+      } finally {
+        await db.update(githubRepoConnection).set({ autoImport: false }).where(eq(githubRepoConnection.id, conn.proj))
+      }
     })
   })
 })

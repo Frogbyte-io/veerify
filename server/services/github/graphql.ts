@@ -98,3 +98,61 @@ export async function issueStates(
     return node && 'id' in node && node.id ? (node as IssueStateNode) : null
   })
 }
+
+/** A label node GitHub no longer resolves (deleted, and the `label` delivery was missed). */
+export class LabelNodeGoneError extends Error {
+  constructor() {
+    super('GitHub no longer has this label')
+    this.name = 'LabelNodeGoneError'
+  }
+}
+
+export interface LabelableAnswer {
+  updatedAt: string
+  labels: { id: number; node_id: string; name: string }[]
+}
+
+const LABELABLE_FIELDS = `labelable { ... on Issue { updatedAt labels(first: 100) { nodes { databaseId id name } } } }`
+
+/**
+ * Adds or removes labels of an issue by node id (Stage 08B): never by name, so a stale name can neither hit another
+ * label nor create one. `NOT_FOUND` (a label or the issue GitHub no longer has) is `LabelNodeGoneError`.
+ */
+export async function changeIssueLabels(
+  ctx: { config: GithubAppConfig; auth: GithubAuth; quotaKey?: string },
+  issueNodeId: string,
+  labelNodeIds: string[],
+  add: boolean
+): Promise<LabelableAnswer> {
+  const field = add ? 'addLabelsToLabelable' : 'removeLabelsFromLabelable'
+  const query = `mutation VeerifyIssueLabels($labelableId: ID!, $labelIds: [ID!]!) {
+  ${field}(input: { labelableId: $labelableId, labelIds: $labelIds }) { ${LABELABLE_FIELDS} }
+}`
+  const { data } = await githubRequest<{
+    data?: Record<string, { labelable?: { updatedAt?: string; labels?: { nodes?: unknown[] } } | null } | null>
+    errors?: { type?: string }[]
+  }>(ctx.config, {
+    method: 'POST',
+    path: '/graphql',
+    auth: ctx.auth,
+    quotaKey: ctx.quotaKey,
+    body: { query, variables: { labelableId: issueNodeId, labelIds: labelNodeIds } },
+  })
+  const errors = data?.errors ?? []
+  if (errors.some((error) => error?.type === 'NOT_FOUND')) throw new LabelNodeGoneError()
+  const labelable = data?.data?.[field]?.labelable
+  if (!labelable || typeof labelable.updatedAt !== 'string') {
+    const rateLimited = errors.some((error) => error?.type === 'RATE_LIMITED')
+    throw new GithubApiError(rateLimited ? 403 : 502, 'GitHub GraphQL answered without data', { rateLimited })
+  }
+  const nodes = (labelable.labels?.nodes ?? []) as { databaseId?: unknown; id?: unknown; name?: unknown }[]
+  return {
+    updatedAt: labelable.updatedAt,
+    labels: nodes
+      .filter(
+        (node) =>
+          Number.isSafeInteger(node?.databaseId) && typeof node?.id === 'string' && typeof node?.name === 'string'
+      )
+      .map((node) => ({ id: node.databaseId as number, node_id: node.id as string, name: node.name as string })),
+  }
+}

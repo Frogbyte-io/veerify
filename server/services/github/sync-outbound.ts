@@ -8,6 +8,7 @@ import {
   githubRepoConnection,
   taskGithubComment,
   taskGithubIssue,
+  type GithubLabelMappingRow,
   type TaskGithubIssueRow,
 } from '~/server/database/schema/github'
 import { task, taskAssignee, taskComment, type TaskRow } from '~/server/database/schema/tasks'
@@ -38,9 +39,12 @@ import {
   type CallContext,
   type GithubCommentPayload,
 } from './issues-api'
+import { changeIssueLabels, LabelNodeGoneError } from './graphql'
 import { lockGithubIssues } from './issue-lock'
+import { dropMappingsForGithubLabel, mappingForLink } from './labels'
 import {
   issueAssignees,
+  issueLabelIds,
   issueToFields,
   labelNames,
   labelsFor,
@@ -485,7 +489,9 @@ async function writeBack(
   answer: GithubIssuePayload,
   pushed: (keyof IssueFields)[],
   error: string | null,
-  expectedAssignees?: number[]
+  expectedAssignees?: number[],
+  /** The GitHub label ids mapped for the link when labels were pushed (08B). */
+  mappedLabels?: Set<number>
 ) {
   const { link } = sync
   await db.transaction(async (tx) => {
@@ -526,7 +532,10 @@ async function writeBack(
       if (pushed.includes('type')) set.snapTypeLabel = typeFromLabels(labels) ?? ''
       if (pushed.includes('priority')) set.snapPriorityLabel = priorityFromLabels(labels) ?? ''
       if (pushed.includes('assignees')) set.snapAssigneeIds = expectedAssignees ?? fields.assignees
-      if (onlyPushedChanged(read, answer, pushed, expectedAssignees)) {
+      if (pushed.includes('labels') && mappedLabels) {
+        set.snapLabels = (issueLabelIds(answer) ?? []).filter((id) => mappedLabels.has(id))
+      }
+      if (onlyPushedChanged(read, answer, pushed, expectedAssignees, mappedLabels)) {
         set.remoteUpdatedAt = new Date(answer.updated_at)
         set.remoteState = issueStateOf(answer)
         set.githubAssignees = issueAssignees(answer).map((item) => ({
@@ -547,7 +556,8 @@ function onlyPushedChanged(
   read: GithubIssuePayload,
   answer: GithubIssuePayload,
   pushed: (keyof IssueFields)[],
-  expectedAssignees?: number[]
+  expectedAssignees?: number[],
+  mappedLabels?: Set<number>
 ) {
   const before = issueToFields(read)
   const after = issueToFields(answer)
@@ -557,9 +567,12 @@ function onlyPushedChanged(
     }
     return pushed.includes(field) || JSON.stringify(before[field]) === JSON.stringify(after[field])
   }
+  // Labels Veerify did not write: not type / priority, and not mapped ones when those were pushed (08B).
   const otherLabels = (issue: GithubIssuePayload) =>
-    labelNames(issue)
-      .filter((label) => prefixed(label, 'type') === null && prefixed(label, 'priority') === null)
+    (issue.labels ?? [])
+      .filter((label) => !(mappedLabels && typeof label !== 'string' && label.id && mappedLabels.has(label.id)))
+      .map((label) => (typeof label === 'string' ? label : (label?.name ?? '')))
+      .filter((label) => label && prefixed(label, 'type') === null && prefixed(label, 'priority') === null)
       .sort()
       .join('\n')
   return (
@@ -726,6 +739,22 @@ async function writeIssueFields(
   }
   for (const name of labelOps.add) await ensureLabel(config, op, link, name)
 
+  // Mapped labels (08B): one add or remove per label, by node id.
+  let labelPlan: { mapping: Map<number, GithubLabelMappingRow>; add: number[]; remove: number[] } | null = null
+  if (push.labels) {
+    const rows = await mappingForLink(db, sync.task.projectId!, link.repoId)
+    const mapping = new Map(rows.map((row) => [row.githubLabelId, row]))
+    const onIssue = (issueLabelIds(issue) ?? []).filter((id) => mapping.has(id))
+    const wanted = push.labels.filter((id) => mapping.has(id))
+    labelPlan = {
+      mapping,
+      add: wanted.filter((id) => !onIssue.includes(id)),
+      remove: onIssue.filter((id) => !wanted.includes(id)),
+    }
+    pushed.push('labels')
+  }
+  const goneLabels: number[] = []
+
   let addLogins: string[] = []
   let removeLogins: string[] = []
   // What the issue's assignees should be after these writes: the ones read, with Veerify's adds and removes. Only that
@@ -759,6 +788,7 @@ async function writeIssueFields(
   if (patch.state !== undefined) inFlight.open = patch.state === 'open'
   if (pushed.includes('type')) inFlight.type = push.type
   if (pushed.includes('priority')) inFlight.priority = push.priority
+  if (labelPlan) inFlight.labels = sortedIds(push.labels!.filter((id) => labelPlan!.mapping.has(id)))
   if (pushed.includes('assignees')) {
     const removedIds = new Set(requestedRemoves)
     inFlight.assignees = sortedIds(
@@ -793,6 +823,25 @@ async function writeIssueFields(
         if (!goneForInstallation(error, as)) throw error
       }
     }
+    if (labelPlan) {
+      const changes = [
+        ...labelPlan.add.map((id) => ({ id, add: true })),
+        ...labelPlan.remove.map((id) => ({ id, add: false })),
+      ]
+      for (const change of changes) {
+        if (goneLabels.includes(change.id)) continue
+        const row = labelPlan.mapping.get(change.id)!
+        await ctx.beforeWrite?.()
+        try {
+          const answered = await changeIssueLabels(ctx, link.issueNodeId!, [row.githubLabelNodeId], change.add)
+          latest = { ...latest, labels: answered.labels, updated_at: answered.updatedAt }
+        } catch (error) {
+          if (!(error instanceof LabelNodeGoneError)) throw error
+          // Deleted on GitHub and the `label` delivery was missed: the mapping goes; the Tasks label stays.
+          goneLabels.push(change.id)
+        }
+      }
+    }
     if (addLogins.length) latest = await addAssignees(ctx, link.repoId, link.issueNumber!, addLogins)
     if (removeLogins.length) latest = await removeAssignees(ctx, link.repoId, link.issueNumber!, removeLogins)
     if (Object.keys(patch).length) latest = await patchIssue(ctx, link.repoId, link.issueNumber!, patch)
@@ -811,7 +860,11 @@ async function writeIssueFields(
       refused = 'GitHub did not accept every assignee change (someone may not be assignable in this repository).'
     }
   }
-  await writeBack(op, sync, issue, answer, pushed, refused, expectedAssignees)
+  for (const id of goneLabels) await dropMappingsForGithubLabel(sync.organizationId, link.repoId, id)
+  const mappedLabels = labelPlan
+    ? new Set([...labelPlan.mapping.keys()].filter((id) => !goneLabels.includes(id)))
+    : undefined
+  await writeBack(op, sync, issue, answer, pushed, refused, expectedAssignees, mappedLabels)
   return refused ? { kind: 'refused', message: refused } : DONE
 }
 

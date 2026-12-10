@@ -63,6 +63,32 @@ export function mergeAssignees(
 }
 
 /**
+ * Mapped labels (Stage 08B), by GitHub label id: a set merge like `mergeAssignees`, never a conflict. All three sides
+ * are already only mapped ids. Each label is merged on its own: whoever changed it from the base wins. The snapshot is
+ * GitHub's side; what is still to push stays visible as `local != base`.
+ */
+export function mergeLabels(
+  local: number[],
+  remote: number[],
+  base: number[]
+): { merged: number[]; applyLocal: boolean; push: boolean; snapshot: number[] } {
+  const localSet = new Set(local)
+  const remoteSet = new Set(remote)
+  const baseSet = new Set(base)
+  const merged = sortedIds(
+    [...new Set([...local, ...remote, ...base])].filter((id) =>
+      baseSet.has(id) ? localSet.has(id) && remoteSet.has(id) : localSet.has(id) || remoteSet.has(id)
+    )
+  )
+  return {
+    merged,
+    applyLocal: !sameSet(merged, local),
+    push: !sameSet(merged, remote),
+    snapshot: sortedIds(remote),
+  }
+}
+
+/**
  * Merges every synced field. A `null` type or priority on the issue means "unknown" (no label or several) and counts
  * as unchanged; a `null` one in the snapshot counts as the task's value. `remoteWins` (a repository synced GitHub →
  * Veerify only) applies GitHub's value where both sides changed instead of recording a conflict.
@@ -111,6 +137,17 @@ export function mergeIssue(
     result.push.assignees = sortedIds([...assignees.merged, ...remote.assignees.filter((id) => !isMappable(id))])
   }
   result.snapshot.assignees = assignees.snapshot
+  if (local.labels && remote.labels && base.labels) {
+    const labels = mergeLabels(local.labels, remote.labels, base.labels)
+    // One-way (07C): GitHub's labels win, nothing is pushed.
+    if (options.remoteWins) {
+      if (!sameSet(labels.snapshot, local.labels)) result.applyLocal.labels = labels.snapshot
+    } else {
+      if (labels.applyLocal) result.applyLocal.labels = labels.merged
+      if (labels.push) result.push.labels = labels.merged
+    }
+    result.snapshot.labels = labels.snapshot
+  }
   return result
 }
 

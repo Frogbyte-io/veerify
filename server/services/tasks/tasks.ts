@@ -33,7 +33,7 @@ import {
   taskProjectSettings,
   type TaskRow,
 } from '~/server/database/schema/tasks'
-import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
+import { DEBOUNCE_MS, enqueueTaskSync, taskLabelIdsOf, touchesMappedLabels } from '~/server/services/github/outbox'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { lockAccessSnapshot, roleIn } from './access-lock'
@@ -709,9 +709,21 @@ export async function updateTask(
       actorUserId,
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
+    const labelsBefore =
+      projectId && (labelIds || addLabelIds?.length || removeLabelIds?.length) ? await taskLabelIdsOf(tx, taskId) : []
     if (labelIds) changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId)
     else if (addLabelIds?.length || removeLabelIds?.length) {
       changed.labels = await setTaskLabels(tx, space, taskId, { add: addLabelIds, remove: removeLabelIds }, actorUserId)
+    }
+    // Mapped labels of a linked issue (08B) are pushed with the other synced fields.
+    let mappedLabelsChanged = false
+    if (projectId && changed.labels) {
+      const labelsAfter = await taskLabelIdsOf(tx, taskId)
+      const touched = [
+        ...labelsBefore.filter((id) => !labelsAfter.includes(id)),
+        ...labelsAfter.filter((id) => !labelsBefore.includes(id)),
+      ]
+      mappedLabelsChanged = await touchesMappedLabels(tx, taskId, touched)
     }
     if (projectId && fields.description !== undefined) {
       mentionedUserIds = await syncTaskMentions(tx, {
@@ -725,7 +737,7 @@ export async function updateTask(
     // Last, so the next occurrence copies the assignees and followers this same write set.
     if (changed.status && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
     // A linked issue gets the synced fields that changed (07B); typing in the title or description waits a moment.
-    if (projectId && syncedFieldsChanged(existing, updated!, changed.assignees)) {
+    if (projectId && (syncedFieldsChanged(existing, updated!, changed.assignees) || mappedLabelsChanged)) {
       const typing = updated!.title !== existing.title || updated!.description !== existing.description
       queued = await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })
       kickDelay = typing ? DEBOUNCE_MS + 250 : 0

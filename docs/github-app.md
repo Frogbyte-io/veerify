@@ -32,10 +32,13 @@ dashboard URL (`BETTER_AUTH_URL`).
    | Repository permissions                                 | Issues: **Read and write**; Metadata: **Read-only**       |
    | Organization permissions                               | Members: **Read-only**                                    |
    | Account permissions                                    | Email addresses: **Read-only**                            |
-   | Subscribe to events                                    | **Issues**, **Issue comment**                             |
+   | Subscribe to events                                    | **Issues**, **Issue comment**, **Label**                  |
    | Where can this GitHub App be installed?                | Any account (or "Only on this account" for a private App) |
 
    Installation, installation repositories and authorization-revoked events reach every App without a checkbox.
+   **Label** needs only the Metadata permission every App has, so existing installations are not asked to approve
+   anything again; tick it in the App's settings. Without it label mappings still work: names are refreshed whenever
+   the mapping dialog lists labels, and pushes go by node id.
 
 3. After saving: note the **App ID** and the **Client ID**, **generate a client secret**, and **generate a private
    key** (a `.pem` file downloads).
@@ -157,6 +160,11 @@ from the App's **Advanced** tab. Handling a delivery never calls GitHub. Deliver
   GitHub, merged against the last synced snapshot: a field changed on both sides is a conflict and neither side is
   overwritten. Comments sync both ways; GitHub comments arrive as public task comments, never internal ones. An issue
   closed on GitHub completes the feedback linked to its task (`closed` for "not planned").
+- **Labels** (Stage 08B). Per repository, Tasks settings → GitHub → Settings → Labels maps GitHub labels to Tasks
+  labels (one to one; `type:*`, `priority:*` and routing labels are reserved). Only mapped labels sync, both ways, one
+  add or remove at a time by node id (GraphQL), never a full replace; unmapped labels on either side are never touched.
+  Mapping a label on existing linked issues ends in the union. A rename on GitHub keeps the mapping (the Tasks label
+  keeps its name); a delete drops it (the Tasks label stays). One-way repositories take GitHub's labels and push none.
 - **Deleted and transferred issues** keep their task with a broken-link badge, unless the issue moved to another
   repository connected to the same project, which the task follows.
 - **Private and internal repositories.** Synced issue titles, bodies and comments are visible to everyone who can open

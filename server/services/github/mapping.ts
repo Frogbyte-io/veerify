@@ -23,6 +23,11 @@ export interface IssueFields {
   priority: TaskPriority | null
   /** GitHub user ids, sorted. */
   assignees: number[]
+  /**
+   * GitHub label ids of labels mapped to Tasks labels (Stage 08B), sorted. Absent when the repository has no mapping
+   * or the payload carried labels without ids: labels then take no part in the merge.
+   */
+  labels?: number[]
 }
 
 /** The parts of a GitHub issue payload the sync reads. */
@@ -34,7 +39,7 @@ export interface GithubIssuePayload {
   body?: string | null
   state: string
   state_reason?: string | null
-  labels?: (string | { name?: string | null })[]
+  labels?: (string | { id?: number; node_id?: string; name?: string | null })[]
   assignees?: { id: number; login: string; avatar_url?: string | null }[] | null
   assignee?: { id: number; login: string; avatar_url?: string | null } | null
   updated_at: string
@@ -42,6 +47,16 @@ export interface GithubIssuePayload {
   user?: { id?: number; login?: string } | null
   created_at?: string
   pull_request?: unknown
+}
+
+/** The issue's GitHub label ids, or null when a label came without one (labels then stay out of the merge). */
+export function issueLabelIds(issue: Pick<GithubIssuePayload, 'labels'>): number[] | null {
+  const ids: number[] = []
+  for (const label of issue.labels ?? []) {
+    if (typeof label === 'string' || !Number.isSafeInteger(label?.id)) return null
+    ids.push(label.id!)
+  }
+  return sortedIds(ids)
 }
 
 export function labelNames(issue: Pick<GithubIssuePayload, 'labels'>): string[] {

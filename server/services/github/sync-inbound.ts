@@ -19,11 +19,14 @@ import {
   task,
   taskAssignee,
   taskComment,
+  taskLabelAssignment,
   taskMention,
   type TaskConflict,
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
+import { LABELS_PER_TASK } from '~/lib/task-labels'
+import { setTaskLabels } from '~/server/services/tasks/labels'
 import { importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
@@ -61,6 +64,7 @@ import {
   issueAssignees,
   issueToFields,
   hasPriorityLabel,
+  issueLabelIds,
   labelNames,
   normalizeGithubText,
   priorityFromLabels,
@@ -82,6 +86,7 @@ import {
   linkFeedbackToImportedTask,
 } from './feedback-issue-sync'
 import { mergeComment, mergeIssue, type MergeResult } from './merge'
+import { mappingForLink } from './labels'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
 import { resolveIssueProject } from './routing'
@@ -710,6 +715,72 @@ export async function breakLinkAfterRead(
   return true
 }
 
+interface LabelSides {
+  /** GitHub label id → Tasks label id, for the link's connection. */
+  taskLabelOf: Map<number, string>
+  /** The task's Tasks label ids now. */
+  current: string[]
+  local: number[]
+  remote: number[]
+  base: number[]
+}
+
+/**
+ * The three sides of the mapped-label merge (08B), or null when the link's connection maps no labels or the payload's
+ * labels carry no ids. Everything is restricted to the labels mapped now.
+ */
+async function labelSides(
+  tx: Tx,
+  projectId: string,
+  link: Pick<TaskGithubIssueRow, 'repoId' | 'snapLabels'>,
+  issue: GithubIssuePayload,
+  taskId: string
+): Promise<LabelSides | null> {
+  const mappings = await mappingForLink(tx, projectId, link.repoId)
+  if (!mappings.length) return null
+  const ids = issueLabelIds(issue)
+  if (!ids) return null
+  const taskLabelOf = new Map(mappings.map((row) => [row.githubLabelId, row.taskLabelId]))
+  const githubLabelOf = new Map(mappings.map((row) => [row.taskLabelId, row.githubLabelId]))
+  const current = (
+    await tx
+      .select({ id: taskLabelAssignment.labelId })
+      .from(taskLabelAssignment)
+      .where(eq(taskLabelAssignment.taskId, taskId))
+  ).map((row) => row.id)
+  return {
+    taskLabelOf,
+    current,
+    local: sortedIds(current.flatMap((id) => (githubLabelOf.has(id) ? [githubLabelOf.get(id)!] : []))),
+    remote: ids.filter((id) => taskLabelOf.has(id)),
+    base: sortedIds(link.snapLabels.filter((id) => taskLabelOf.has(id))),
+  }
+}
+
+/**
+ * Sets the task's mapped labels to `wanted` (GitHub label ids), keeping its unmapped labels. Labels past the per-task
+ * cap are left out and returned, so the delivery never fails on them.
+ */
+async function applyMappedLabels(
+  tx: Tx,
+  space: ReturnType<typeof projectSpace>,
+  taskId: string,
+  sides: LabelSides,
+  wanted: number[],
+  actorUserId: string | null
+): Promise<{ changed: boolean; skipped: number[] }> {
+  const mappedTaskIds = new Set(sides.taskLabelOf.values())
+  const wantedTask = new Map(wanted.map((id) => [sides.taskLabelOf.get(id)!, id]))
+  const remove = sides.current.filter((id) => mappedTaskIds.has(id) && !wantedTask.has(id))
+  const candidates = [...wantedTask.keys()].filter((id) => !sides.current.includes(id))
+  const room = Math.max(0, LABELS_PER_TASK - (sides.current.length - remove.length))
+  const add = candidates.slice(0, room)
+  const skipped = candidates.slice(room).map((id) => wantedTask.get(id)!)
+  if (!add.length && !remove.length) return { changed: false, skipped }
+  const changed = await setTaskLabels(tx, space, taskId, { add, remove }, actorUserId)
+  return { changed, skipped }
+}
+
 export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
   return {
     title: issue.title,
@@ -717,6 +788,7 @@ export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
     state: issue.state,
     stateReason: issue.state_reason ?? null,
     labels: labelNames(issue).sort(),
+    ...(issueLabelIds(issue) ? { labelIds: issueLabelIds(issue)! } : {}),
     assigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
   }
 }
@@ -731,6 +803,7 @@ export function sameIssueState(a: GithubIssueState, b: GithubIssueState): boolea
     a.state === b.state &&
     (a.stateReason ?? null) === (b.stateReason ?? null) &&
     sameList(a.labels, b.labels) &&
+    (!a.labelIds || !b.labelIds || sameList(a.labelIds, b.labelIds)) &&
     sameList(a.assigneeIds, b.assigneeIds)
   )
 }
@@ -1046,14 +1119,18 @@ async function applyIssueState(
   const local = taskToIssueFields(existing, localIds, (id) => loginOf.get(id) ?? null)
   const mapped = await projectUsersByGithubId(tx, projectId, remote.assignees)
   const localSet = new Set(localIds)
-  const result = mergeIssue(
-    local,
-    remote,
-    // One-way (07C): nothing is being pushed, so a marker left by a stopped push must not hide a GitHub edit.
-    input.access.oneWay ? snapshotFields(link) : baseWithPushInFlight(link, remote),
-    (id) => mapped.has(id) || localSet.has(id),
-    { remoteWins: input.access.oneWay }
-  )
+  // Mapped labels (08B): only labels mapped for this project's connection of the repository take part.
+  const labels = await labelSides(tx, projectId, link, issue, existing.id)
+  if (labels) {
+    remote.labels = labels.remote
+    local.labels = labels.local
+  }
+  // One-way (07C): nothing is being pushed, so a marker left by a stopped push must not hide a GitHub edit.
+  const base = input.access.oneWay ? snapshotFields(link) : baseWithPushInFlight(link, remote)
+  if (labels && !base.labels) base.labels = labels.base
+  const result = mergeIssue(local, remote, base, (id) => mapped.has(id) || localSet.has(id), {
+    remoteWins: input.access.oneWay,
+  })
 
   const fields: Partial<typeof task.$inferInsert> = {}
   const apply = result.applyLocal
@@ -1091,8 +1168,17 @@ async function applyIssueState(
 
   const now = new Date()
   const { userId: actorUserId, notifyAs } = await actorFor(tx, projectId, sender)
+  let labelsChanged = false
+  if (labels && apply.labels) {
+    const applied = await applyMappedLabels(tx, space, existing.id, labels, apply.labels, actorUserId)
+    labelsChanged = applied.changed
+    // Labels the task had no room for stay out of the snapshot: the next merge offers them again, never removes them.
+    if (applied.skipped.length && result.snapshot.labels) {
+      result.snapshot.labels = result.snapshot.labels.filter((id) => !applied.skipped.includes(id))
+    }
+  }
   let updated = existing
-  if (Object.keys(fields).length || conflictChanged || added.length || removed.length) {
+  if (Object.keys(fields).length || conflictChanged || added.length || removed.length || labelsChanged) {
     ;[updated] = await tx
       .update(task)
       .set({ ...fields, ...(conflictChanged ? { conflict } : {}), updatedAt: now })
@@ -1138,6 +1224,7 @@ async function applyIssueState(
       snapOpen: result.snapshot.open,
       snapStateReason: issue.state_reason ?? null,
       snapAssigneeIds: result.snapshot.assignees,
+      ...(result.snapshot.labels ? { snapLabels: result.snapshot.labels } : {}),
       snapTypeLabel: result.snapshot.type,
       snapPriorityLabel: result.snapshot.priority,
       githubAssignees: githubUsers(issue),
@@ -1479,6 +1566,13 @@ export async function createTaskFromIssue(
     await tx.insert(taskAssignee).values(assigneeIds.map((userId) => ({ taskId: row!.id, userId })))
   }
   await addTaskFollowers(tx, row!.id, [creatorId, ...assigneeIds])
+  // The issue's mapped labels (08B), agreed in the snapshot.
+  const importedLabels = await labelSides(tx, projectId, { repoId: repo.id, snapLabels: [] }, issue, row!.id)
+  let snapLabels: number[] = []
+  if (importedLabels?.remote.length) {
+    const applied = await applyMappedLabels(tx, space, row!.id, importedLabels, importedLabels.remote, creatorId)
+    snapLabels = importedLabels.remote.filter((id) => !applied.skipped.includes(id))
+  }
   const ref = issueRef(repo.fullName, issue.number)
   await recordTaskActivity(tx, row!.id, creatorId, withSource([{ kind: 'created', data: { issue: ref } }], sender))
   const mentioned = description
@@ -1499,6 +1593,7 @@ export async function createTaskFromIssue(
     snapOpen: true,
     snapStateReason: issue.state_reason ?? null,
     snapAssigneeIds: remote.assignees,
+    snapLabels,
     // No (or several) type labels: the task's value counts as agreed, so nothing is pushed for it. Priority: what
     // GitHub says (none without a label), so a default priority is pushed as its label.
     snapTypeLabel: type,

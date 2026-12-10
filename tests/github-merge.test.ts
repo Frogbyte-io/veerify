@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { IssueFields } from '../server/services/github/mapping'
-import { mergeAssignees, mergeComment, mergeIssue } from '../server/services/github/merge'
+import { mergeAssignees, mergeComment, mergeIssue, mergeLabels } from '../server/services/github/merge'
 
 const base: IssueFields = {
   title: 'Crash',
@@ -141,5 +141,33 @@ describe('mentions compare case-insensitively', () => {
     expect(
       mergeComment({ body: 'cc @alice', updatedAt: at }, { body: 'cc @Alice!', updatedAt: at }, 'cc @ALICE').action
     ).toBe('apply_remote')
+  })
+})
+
+describe('mergeLabels (mapped GitHub label ids, Stage 08B)', () => {
+  it('takes a change from either side, never a conflict', () => {
+    expect(mergeLabels([1, 2], [1], [1])).toMatchObject({ merged: [1, 2], applyLocal: false, push: true })
+    expect(mergeLabels([1], [1, 3], [1])).toMatchObject({ merged: [1, 3], applyLocal: true, push: false })
+    // Removed in Veerify, added on GitHub: both apply.
+    expect(mergeLabels([], [1, 3], [1])).toMatchObject({ merged: [3], applyLocal: true, push: true })
+    expect(mergeLabels([1], [1], [1])).toMatchObject({ applyLocal: false, push: false, snapshot: [1] })
+  })
+
+  it('a label new to the base (just mapped) ends in the union', () => {
+    expect(mergeLabels([1], [2], [])).toMatchObject({ merged: [1, 2], applyLocal: true, push: true, snapshot: [2] })
+  })
+
+  it('one-way takes GitHub’s labels and pushes none', () => {
+    const local = { ...base, labels: [1, 2] }
+    const remote = { ...base, labels: [3] }
+    const result = mergeIssue(local, remote, { ...base, labels: [1] }, () => true, { remoteWins: true })
+    expect(result.applyLocal.labels).toEqual([3])
+    expect(result.push.labels).toBeUndefined()
+  })
+
+  it('without labels on every side, labels take no part', () => {
+    const result = mergeIssue({ ...base, labels: [1] }, base, base)
+    expect(result.applyLocal.labels).toBeUndefined()
+    expect(result.push.labels).toBeUndefined()
   })
 })
