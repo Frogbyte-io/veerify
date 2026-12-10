@@ -15,6 +15,7 @@
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Conversation not found }
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, eq } from 'drizzle-orm'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
@@ -60,7 +61,7 @@ export default defineEventHandler(async (event) => {
       createdAt: conversationParticipant.createdAt,
       contactName: contact.name,
       contactEmail: contact.email,
-      userName: user.name,
+      userName: userDisplayName,
       userEmail: user.email,
     })
     .from(conversationParticipant)

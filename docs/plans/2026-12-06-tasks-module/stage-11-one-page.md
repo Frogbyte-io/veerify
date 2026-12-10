@@ -71,8 +71,8 @@ cross-project board, quick-create project picker); `stage-10-move-projects.md` (
    title" asks AI. Create with an empty title also asks AI and falls back to the first-sentence title if AI has not
    answered within about 3 s. A typed title always wins; AI never renames a task after creation. AI = the workspace's
    own key (Anthropic, OpenAI, Gemini), fastest model, counted against the budget; no key, budget used up or a failure
-   → the first-sentence fallback, silently, with a short hint. The project defaults to the current project filter,
-   else Personal.
+   → the first-sentence fallback, silently, with a short hint. The project defaults to the current project filter;
+   Personal for the Personal filter and My tasks; otherwise No project (so people can be assigned).
 8. **Personal and No project** in every project choice (filter, New task, move). Personal stays private. No project is
    team work that fits no project: everyone in the workspace can see, assign and comment. Built as an automatic,
    lazily created **workspace project** shown as "No project", open to every member, with its own key, hidden where a

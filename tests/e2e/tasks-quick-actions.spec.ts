@@ -225,8 +225,8 @@ test('All tasks: New task asks for the project and creates the task there', asyn
   await page.getByTestId('tasks-new').click()
   const picker = page.getByTestId('task-create-project')
   await expect(picker).toBeVisible()
-  // Without a project filter New task starts in Personal (Stage 11).
-  await expect(picker).toHaveValue('personal')
+  // Without a project filter New task starts in No project, so people can be assigned.
+  await expect(picker.locator('option:checked')).toHaveText('No project')
   await picker.selectOption(projectB)
   await page.getByTestId('task-create-title').fill(`Picked ${RUN}`)
   const saved = page.waitForResponse(

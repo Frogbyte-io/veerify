@@ -28,6 +28,7 @@
  *       404: { description: Project or incident not found }
  *       409: { description: The incident is already resolved }
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -62,7 +63,7 @@ export default defineEventHandler(async (event) => {
   }
   const acknowledgedBy = async (row: typeof incident) => {
     const [by] = row.acknowledgedByUserId
-      ? await db.select({ name: user.name }).from(user).where(eq(user.id, row.acknowledgedByUserId)).limit(1)
+      ? await db.select({ name: userDisplayName }).from(user).where(eq(user.id, row.acknowledgedByUserId)).limit(1)
       : []
     return createSuccessResponse(serializeIncident(row, { acknowledgedByName: by?.name ?? null }))
   }
