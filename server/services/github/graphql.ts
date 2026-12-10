@@ -112,17 +112,19 @@ export class LabelNodeNotFoundError extends Error {
 export interface LabelMutationAnswer {
   updatedAt: string | null
   labels: { id: string; name: string }[]
+  /** Whether `labels` is every label of the issue (GitHub lists at most 100 here). */
+  complete: boolean
 }
 
 const ADD_LABELS = `mutation VeerifyAddLabels($labelableId: ID!, $labelIds: [ID!]!) {
   addLabelsToLabelable(input: { labelableId: $labelableId, labelIds: $labelIds }) {
-    labelable { ... on Issue { updatedAt labels(first: 100) { nodes { id name } } } }
+    labelable { ... on Issue { updatedAt labels(first: 100) { totalCount nodes { id name } } } }
   }
 }`
 
 const REMOVE_LABELS = `mutation VeerifyRemoveLabels($labelableId: ID!, $labelIds: [ID!]!) {
   removeLabelsFromLabelable(input: { labelableId: $labelableId, labelIds: $labelIds }) {
-    labelable { ... on Issue { updatedAt labels(first: 100) { nodes { id name } } } }
+    labelable { ... on Issue { updatedAt labels(first: 100) { totalCount nodes { id name } } } }
   }
 }`
 
@@ -142,7 +144,12 @@ export async function changeIssueLabels(
   const { data, headers } = await githubRequest<{
     data?: Record<
       string,
-      { labelable?: { updatedAt?: string; labels?: { nodes?: ({ id: string; name: string } | null)[] } } } | null
+      {
+        labelable?: {
+          updatedAt?: string
+          labels?: { totalCount?: number; nodes?: ({ id: string; name: string } | null)[] }
+        }
+      } | null
     >
     errors?: { type?: string; message?: string }[]
   }>(ctx.config, {
@@ -177,11 +184,14 @@ export async function changeIssueLabels(
       rateLimitReset: limits.resetAt,
     })
   }
+  const labels = (result.labelable.labels?.nodes ?? []).filter((node): node is { id: string; name: string } =>
+    Boolean(node)
+  )
+  const total = result.labelable.labels?.totalCount
   return {
     updatedAt: result.labelable.updatedAt ?? null,
-    labels: (result.labelable.labels?.nodes ?? []).filter((node): node is { id: string; name: string } =>
-      Boolean(node)
-    ),
+    labels,
+    complete: total === undefined || total <= labels.length,
   }
 }
 

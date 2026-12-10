@@ -110,7 +110,8 @@ async function writeBack(op: SyncOpRow, sync: SyncLink, read: GithubIssuePayload
       )
       for (const id of ids) {
         if (change === 'add' && shown.has(id)) snapshot.add(id)
-        if (change === 'remove' && !shown.has(id)) snapshot.delete(id)
+        // A label missing from a cut-short list may still be there: only a complete list proves a removal.
+        if (change === 'remove' && answer.complete && !shown.has(id)) snapshot.delete(id)
       }
     }
     await tx
