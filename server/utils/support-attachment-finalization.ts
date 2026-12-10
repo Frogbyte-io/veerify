@@ -239,8 +239,11 @@ export interface CommitMessageWithAttachmentsInput {
   beforeMessage?: (tx: Tx) => Promise<void>
   /** Runs last in the commit transaction, after every write and its lock waits; if it throws, nothing is committed. */
   beforeCommit?: () => void
-  /** Hold an outgoing reply this long before it is sent, so its author can undo it (#38). */
-  holdForUndoMs?: number
+  /**
+   * Hold an outgoing reply `ms` before it is sent, so its author can undo it (#38). `resolve`: the reply is sent with
+   * "send and resolve", so Undo also takes back that resolve.
+   */
+  holdForUndo?: { ms: number; resolve: boolean }
 }
 
 /** Insert the canonical message graph and consume the reservation atomically. */
@@ -275,6 +278,13 @@ export async function commitMessageWithAttachments(
       }
 
       await input.beforeMessage?.(tx)
+
+      // A reply reads the conversation under its lock, after `beforeMessage` (a type switch changes the deadline), so
+      // the first reply time and the Undo snapshot (#38) see every reply committed before this one.
+      const [current] = input.outgoing
+        ? await tx.select().from(conversation).where(eq(conversation.id, input.conversationId)).for('update')
+        : [input.existingConversation]
+      const before = current ?? input.existingConversation
 
       const [message] = await tx
         .insert(conversationMessage)
@@ -311,7 +321,7 @@ export async function commitMessageWithAttachments(
       if (input.outgoing) {
         conversationUpdates.lastAgentReplyAt = now
         conversationUpdates.nextResponseDueAt = null
-        if (!input.existingConversation.firstResponseAt) conversationUpdates.firstResponseAt = now
+        if (!before.firstResponseAt) conversationUpdates.firstResponseAt = now
 
         // The claim is conditional at the database boundary, not on the
         // caller's earlier conversation snapshot. Two agents may have the
@@ -347,20 +357,21 @@ export async function commitMessageWithAttachments(
                 }))
               : undefined,
         }
-        const existing = input.existingConversation
-        const hold = input.holdForUndoMs && input.reservation.length === 0 ? input.holdForUndoMs : 0
+        const hold = input.holdForUndo && input.reservation.length === 0 ? input.holdForUndo : null
         await enqueueOutboundDelivery(tx, {
           messageId: message.id,
           payload: deliveryPayload,
           ...(hold
             ? {
-                holdUntil: new Date(now.getTime() + hold),
+                holdUntil: new Date(now.getTime() + hold.ms),
                 // What this reply changes on the conversation, as it was before (Undo puts it back).
                 undoState: {
-                  firstResponseAt: existing.firstResponseAt?.toISOString() ?? null,
-                  nextResponseDueAt: existing.nextResponseDueAt?.toISOString() ?? null,
-                  lastAgentReplyAt: existing.lastAgentReplyAt?.toISOString() ?? null,
-                  status: existing.status,
+                  firstResponseAt: before.firstResponseAt?.toISOString() ?? null,
+                  nextResponseDueAt: before.nextResponseDueAt?.toISOString() ?? null,
+                  lastAgentReplyAt: before.lastAgentReplyAt?.toISOString() ?? null,
+                  status: before.status,
+                  resolvedAt: before.resolvedAt?.toISOString() ?? null,
+                  resolve: hold.resolve,
                 },
               }
             : {}),

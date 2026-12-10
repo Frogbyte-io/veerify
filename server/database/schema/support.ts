@@ -845,6 +845,20 @@ export const supportEmailEvent = pgTable(
   })
 )
 
+/**
+ * What an agent reply changed on its conversation, as it was just before the reply (#38). ISO strings or null.
+ * `resolve` is whether the reply was sent with "send and resolve"; `resolvedAt` keeps the resolution time of a
+ * conversation that was already closed.
+ */
+export interface SupportReplyUndoState {
+  firstResponseAt: string | null
+  nextResponseDueAt: string | null
+  lastAgentReplyAt: string | null
+  status: string
+  resolvedAt: string | null
+  resolve: boolean
+}
+
 // Durable outbound-delivery outbox (Stage 04, delta D-21). Message insertion
 // and outbox enqueue are one transaction; a worker claims and retries
 // delivery, so a request-lifetime background promise is never the only copy
@@ -856,14 +870,6 @@ export const supportEmailEvent = pgTable(
 // `kind` is 'email' for everything Stage 04 sends; the column exists so
 // later stages (CSAT, social) reuse this table rather than building their
 // own outbox, per design.md.
-/** What an agent reply changed on its conversation, as it was before (#38). ISO strings or null. */
-export interface SupportReplyUndoState {
-  firstResponseAt: string | null
-  nextResponseDueAt: string | null
-  lastAgentReplyAt: string | null
-  status: string
-}
-
 export const supportOutboundDelivery = pgTable(
   'support_outbound_delivery',
   {

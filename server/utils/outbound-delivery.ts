@@ -138,6 +138,8 @@ export interface OutboundClaim {
   attemptCount: number
   provider?: string
   providerAccountKey?: string
+  /** First claim of a reply that was held for Undo (#38): from here on it can no longer be undone. */
+  releasedFromHold?: boolean
 }
 
 export interface DeliveryCorrelationInput {
@@ -261,6 +263,7 @@ export async function claimNextOutboundDelivery(options: { now?: Date } = {}): P
     attempt_count: number
     provider: string
     provider_account_key: string
+    released_from_hold: boolean
   }>(sql`
     UPDATE support_outbound_delivery
     SET attempt_count = attempt_count + 1,
@@ -278,7 +281,8 @@ export async function claimNextOutboundDelivery(options: { now?: Date } = {}): P
       FOR UPDATE SKIP LOCKED
       LIMIT 1
     )
-    RETURNING id, message_id, kind, payload, idempotency_key, attempt_count, provider, provider_account_key
+    RETURNING id, message_id, kind, payload, idempotency_key, attempt_count, provider, provider_account_key,
+      (undo_state IS NOT NULL AND attempt_count = 1) AS released_from_hold
   `)
 
   const row = result.rows[0]
@@ -293,6 +297,7 @@ export async function claimNextOutboundDelivery(options: { now?: Date } = {}): P
     attemptCount: row.attempt_count,
     provider: row.provider,
     providerAccountKey: row.provider_account_key,
+    releasedFromHold: row.released_from_hold === true,
   }
 }
 
@@ -906,6 +911,34 @@ export interface RunOutboundDeliveryWorkerDeps {
   maxBatch?: number
   /** Defaults to `reapAbandonedOutboundDeliveries` - injectable so unit tests never touch the db. */
   reap?: () => Promise<number>
+  /** Defaults to `runHeldReplyAutomation` - runs for a claim that ends an Undo hold. */
+  onReleasedFromHold?: (claim: OutboundClaim) => Promise<void>
+}
+
+/**
+ * A reply held for Undo (#38) skipped its `message_created` automation when it was written; it runs here, once the
+ * first claim has made the reply final (Undo needs an unclaimed row). Never throws.
+ */
+export async function runHeldReplyAutomation(claim: OutboundClaim): Promise<void> {
+  try {
+    const [message] = await db
+      .select({ conversationId: conversationMessage.conversationId, senderUserId: conversationMessage.senderUserId })
+      .from(conversationMessage)
+      .where(eq(conversationMessage.id, claim.messageId))
+      .limit(1)
+    if (!message) return
+    // Imported here: the automation engine's actions reach back into the reply code that imports this module.
+    const { triggerAutomationEvent } = await import('~/server/utils/automation-engine')
+    await triggerAutomationEvent({
+      conversationId: message.conversationId,
+      trigger: 'message_created',
+      actorUserId: message.senderUserId,
+    })
+  } catch (error) {
+    logger.error('Automation for a released reply failed', {
+      error: error instanceof Error ? error.message : error,
+    })
+  }
 }
 
 /**
@@ -923,6 +956,7 @@ export async function runOutboundDeliveryWorker(
   const claimNext = deps.claimNext ?? claimNextOutboundDelivery
   const process = deps.process ?? processOutboundDelivery
   const reap = deps.reap ?? reapAbandonedOutboundDeliveries
+  const onReleasedFromHold = deps.onReleasedFromHold ?? runHeldReplyAutomation
   const maxBatch = deps.maxBatch ?? DEFAULT_WORKER_MAX_BATCH
 
   // Before claiming: anything abandoned on its final attempt is invisible to the
@@ -935,6 +969,7 @@ export async function runOutboundDeliveryWorker(
     if (!claim) break
 
     await process(claim)
+    if (claim.releasedFromHold) await onReleasedFromHold(claim)
     processed++
   }
 

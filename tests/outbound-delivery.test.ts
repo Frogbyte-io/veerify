@@ -437,6 +437,18 @@ describe('runOutboundDeliveryWorker', () => {
     }
   }
 
+  it('runs the held-reply hook only for a claim that ends an Undo hold (#38)', async () => {
+    const queue = [{ ...claim('held'), releasedFromHold: true }, claim('plain')]
+    const claimNext = vi.fn().mockImplementation(async () => queue.shift() ?? null)
+    const process = vi.fn().mockResolvedValue({ outcome: 'sent' })
+    const onReleasedFromHold = vi.fn(async () => {})
+
+    await runOutboundDeliveryWorker({ claimNext, process, reap, onReleasedFromHold })
+
+    expect(onReleasedFromHold).toHaveBeenCalledTimes(1)
+    expect(onReleasedFromHold).toHaveBeenCalledWith(expect.objectContaining({ id: 'held' }))
+  })
+
   it('drains the queue by repeatedly claiming until nothing is left', async () => {
     const queue = [claim('a'), claim('b')]
     const claimNext = vi.fn().mockImplementation(async () => queue.shift() ?? null)

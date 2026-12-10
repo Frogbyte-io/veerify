@@ -13,7 +13,7 @@ import {
   supportInbox,
   supportOutboundDelivery,
 } from '../../server/database/schema/support'
-import { enqueueOutboundDelivery } from '../../server/utils/outbound-delivery'
+import { claimNextOutboundDelivery, enqueueOutboundDelivery } from '../../server/utils/outbound-delivery'
 import { undoConversationReply } from '../../server/utils/support-undo-send'
 
 /** Undo send (#38): a held reply can be taken back by its author before a worker claims it. */
@@ -30,7 +30,13 @@ let displayId = 740000 + Math.floor(Math.random() * 1000)
 
 /** A conversation as it was, then a reply held for Undo, written the way a reply commit writes it. */
 async function heldReply(
-  input: { holdMs?: number; resolve?: boolean; before?: Partial<typeof conversation.$inferInsert> } = {}
+  input: {
+    holdMs?: number
+    resolve?: boolean
+    /** Resolved after the reply by something else (not "send and resolve"). */
+    resolvedSeparately?: boolean
+    before?: Partial<typeof conversation.$inferInsert>
+  } = {}
 ) {
   const conversationId = `undo_conversation_${randomUUID()}`
   const before = {
@@ -38,6 +44,7 @@ async function heldReply(
     firstResponseAt: null,
     nextResponseDueAt: new Date(Date.now() + 3600_000),
     lastAgentReplyAt: null,
+    resolvedAt: null,
     ...input.before,
   }
   await db.insert(conversation).values({
@@ -67,7 +74,7 @@ async function heldReply(
         firstResponseAt: before.firstResponseAt ?? sentAt,
         lastAgentReplyAt: sentAt,
         nextResponseDueAt: null,
-        ...(input.resolve ? { status: 'resolved', resolvedAt: sentAt } : {}),
+        ...(input.resolve || input.resolvedSeparately ? { status: 'resolved', resolvedAt: sentAt } : {}),
       })
       .where(eq(conversation.id, conversationId))
     await enqueueOutboundDelivery(tx, {
@@ -79,6 +86,8 @@ async function heldReply(
         nextResponseDueAt: before.nextResponseDueAt?.toISOString() ?? null,
         lastAgentReplyAt: before.lastAgentReplyAt?.toISOString() ?? null,
         status: before.status,
+        resolvedAt: before.resolvedAt?.toISOString() ?? null,
+        resolve: input.resolve === true,
       },
     })
   })
@@ -115,7 +124,7 @@ afterAll(async () => {
 })
 
 describe('undo send (real Postgres)', () => {
-  it('a held reply waits in the outbox until its hold ends (the claim skips rows due later)', async () => {
+  it('a held reply waits in the outbox until its hold ends', async () => {
     const { messageId } = await heldReply()
     const [row] = await db
       .select()
@@ -154,6 +163,40 @@ describe('undo send (real Postgres)', () => {
     expect(events).toHaveLength(1)
   })
 
+  it('a resolve not sent with the reply stays', async () => {
+    const { conversationId, messageId } = await heldReply({ resolvedSeparately: true })
+    await undoConversationReply({ conversationId, messageId, userId: ids.user })
+    expect((await rowOf(conversationId)).status).toBe('resolved')
+  })
+
+  it('undoing send-and-resolve on a closed conversation keeps its resolution time', async () => {
+    const closedAt = new Date(Date.now() - 7200_000)
+    const { conversationId, messageId } = await heldReply({
+      resolve: true,
+      before: { status: 'closed', resolvedAt: closedAt },
+    })
+    await undoConversationReply({ conversationId, messageId, userId: ids.user })
+    expect(await rowOf(conversationId)).toMatchObject({ status: 'closed', resolvedAt: closedAt })
+  })
+
+  it('a reply with a later reply after it cannot be undone', async () => {
+    const { conversationId, messageId } = await heldReply()
+    await db.insert(conversationMessage).values({
+      id: `undo_message_${randomUUID()}`,
+      conversationId,
+      kind: 'outgoing',
+      body: 'Later reply',
+      senderKind: 'agent',
+      senderUserId: ids.user,
+      createdAt: new Date(Date.now() + 1000),
+    })
+    await expect(undoConversationReply({ conversationId, messageId, userId: ids.user })).rejects.toMatchObject({
+      statusCode: 409,
+      data: { error: { code: 'LATER_REPLY' } },
+    })
+    expect(await messagesOf(conversationId)).toHaveLength(2)
+  })
+
   it('a first reply time set by an earlier reply stays', async () => {
     const earlier = new Date(Date.now() - 3600_000)
     const { conversationId, messageId } = await heldReply({ before: { firstResponseAt: earlier } })
@@ -165,12 +208,22 @@ describe('undo send (real Postgres)', () => {
     const mine = await heldReply()
     await expect(
       undoConversationReply({ conversationId: mine.conversationId, messageId: mine.messageId, userId: ids.other })
-    ).rejects.toMatchObject({ statusCode: 409 })
+    ).rejects.toMatchObject({ statusCode: 403, data: { error: { code: 'FORBIDDEN' } } })
     const late = await heldReply({ holdMs: 1 })
     await new Promise((resolve) => setTimeout(resolve, 20))
     await expect(
       undoConversationReply({ conversationId: late.conversationId, messageId: late.messageId, userId: ids.user })
     ).rejects.toMatchObject({ statusCode: 409, data: { error: { code: 'ALREADY_SENT' } } })
     expect(await messagesOf(late.conversationId)).toHaveLength(1)
+  })
+
+  it('the first claim after the hold marks the reply as released (its automation runs then)', async () => {
+    const late = await heldReply({ holdMs: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Older claimable rows (other suites' leftovers) come first; claim until this one.
+    let claim = await claimNextOutboundDelivery()
+    for (let i = 0; claim && claim.messageId !== late.messageId && i < 100; i++)
+      claim = await claimNextOutboundDelivery()
+    expect(claim).toMatchObject({ messageId: late.messageId, attemptCount: 1, releasedFromHold: true })
   })
 })

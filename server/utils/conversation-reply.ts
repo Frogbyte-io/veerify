@@ -317,7 +317,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
       if (sentVia) await recordAppMessageActivity(tx, conversationId, body.kind, sentVia, actor)
     },
     beforeCommit: params.beforeCommit,
-    holdForUndoMs: params.holdForUndo && isOutgoing ? UNDO_SEND_MS : undefined,
+    holdForUndo: params.holdForUndo && isOutgoing ? { ms: UNDO_SEND_MS, resolve: Boolean(body.resolve) } : undefined,
     message: {
       id: newMessageId,
       kind: body.kind,
@@ -344,7 +344,10 @@ export async function createConversationReply(params: CreateConversationReplyPar
     messageId: created.id,
   })
   if (behaviourSwitch && !body.resolve) await announceConversationUpdated(existing, session.user.id)
-  if (!params.skipAutomation) {
+  // A reply held for Undo (#38) runs its `message_created` rules when the outbox releases it
+  // (`runHeldReplyAutomation`), so rules never act on a reply its author takes back.
+  const held = Boolean(params.holdForUndo && isOutgoing && reservation.length === 0)
+  if (!params.skipAutomation && !held) {
     await triggerAutomationEvent({
       conversationId,
       trigger: 'message_created',
@@ -386,7 +389,6 @@ export async function createConversationReply(params: CreateConversationReplyPar
         })
       })
     // A reply held for Undo goes out right after its hold (the per-minute pass is the fallback).
-    const held = params.holdForUndo && reservation.length === 0
     if (held) setTimeout(runWorker, UNDO_SEND_MS + 1000).unref?.()
     else runWorker()
   }
