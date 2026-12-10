@@ -7258,6 +7258,9 @@ export const openapiPaths = {
         "200": {
           "description": "The new state"
         },
+        "400": {
+          "description": "pending is not true or false"
+        },
         "401": {
           "description": "Not authenticated"
         },

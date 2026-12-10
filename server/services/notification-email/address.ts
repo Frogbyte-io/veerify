@@ -3,7 +3,7 @@
  * proved they read by entering the 6-digit code mailed to it (Settings → Notifications).
  */
 import { createHmac, hkdfSync, randomInt, timingSafeEqual } from 'node:crypto'
-import { eq, isNull, lt, or } from 'drizzle-orm'
+import { and, eq, isNull, lt, or } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { userNotificationEmail } from '~/server/database/schema/notifications'
@@ -31,8 +31,10 @@ export function normalizeAddress(address: string): string {
 
 /** Keyed with the server secret, so a copy of the table alone does not give the 6-digit code away. */
 function hashCode(userId: string, address: string, code: string): string {
-  const secret = process.env.BETTER_AUTH_SECRET
-  if (!secret) throw new Error('BETTER_AUTH_SECRET is not set')
+  // Same development fallback as `lib/auth.ts`.
+  const secret =
+    process.env.BETTER_AUTH_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'veerify-dev-auth-secret-v1')
+  if (!secret) throw new Error('BETTER_AUTH_SECRET is required in production')
   const key = Buffer.from(hkdfSync('sha256', secret, 'veerify-notification-email', 'notification-email-code', 32))
   return createHmac('sha256', key).update(`${userId}\n${address}\n${code}`).digest('hex')
 }
@@ -112,7 +114,11 @@ export async function requestNotificationEmail(
   const result = await send({ to: address, name: account!.name, code })
   if (!('accepted' in result) || !result.accepted) {
     // Let them try again right away: nothing was delivered.
-    await db.update(userNotificationEmail).set({ codeSentAt: null }).where(eq(userNotificationEmail.userId, userId))
+    // Only while this request's code is still the stored one: a newer request keeps its own timestamp.
+    await db
+      .update(userNotificationEmail)
+      .set({ codeSentAt: null })
+      .where(and(eq(userNotificationEmail.userId, userId), eq(userNotificationEmail.codeHash, values.codeHash)))
     fail(502, 'The code could not be sent. Try again.')
   }
   return 'code_sent'

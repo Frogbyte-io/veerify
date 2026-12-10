@@ -216,12 +216,14 @@ export async function sendUserDigest(
       logger.error('Notification email send threw', { userId, ...safeErrorFields(error) })
     }
     if (!accepted) {
-      // The rows were tried together, so they share the highest count.
-      const attempts = Math.max(...rows.map((row) => row.attempts)) + 1
-      await tx
-        .update(notificationEmailQueue)
-        .set({ attempts, nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts)) })
-        .where(inArray(notificationEmailQueue.id, ids))
+      // Each row counts its own attempts, so a new row is not given up with an older one.
+      for (const row of rows) {
+        const attempts = row.attempts + 1
+        await tx
+          .update(notificationEmailQueue)
+          .set({ attempts, nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts)) })
+          .where(eq(notificationEmailQueue.id, row.id))
+      }
       return { sent: false, items: 0, dropped: 0, failed: true }
     }
     await markSent()

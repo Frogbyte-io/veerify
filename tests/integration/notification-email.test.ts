@@ -188,6 +188,21 @@ describe('notification emails (real Postgres)', () => {
     expect(row).toMatchObject({ attempts: MAX_SEND_ATTEMPTS, sentAt: null })
   })
 
+  it('counts attempts per row, so a new row is not given up with an old one', async () => {
+    send.mockResolvedValue({ accepted: false, response: 'down' })
+    const a = await createTask(f.proj, f.ownerId, { title: 'Old', assigneeIds: [f.memberId] })
+    await notifyTaskAssigned({ task: a, projectId: f.proj.id, assigneeIds: [f.memberId], actor: actor() })
+    await db
+      .update(notificationEmailQueue)
+      .set({ attempts: MAX_SEND_ATTEMPTS - 1 })
+      .where(eq(notificationEmailQueue.userId, f.memberId))
+    const b = await createTask(f.proj, f.ownerId, { title: 'New', assigneeIds: [f.memberId] })
+    await notifyTaskAssigned({ task: b, projectId: f.proj.id, assigneeIds: [f.memberId], actor: actor() })
+    await age(f.memberId, 11)
+    await runNotificationEmailDigest(new Date(), { send })
+    expect((await queued(f.memberId)).map((row) => row.attempts)).toEqual([MAX_SEND_ATTEMPTS, 1])
+  })
+
   it('two runs side by side send one email', async () => {
     const t = await createTask(f.proj, f.ownerId, { title: 'Race', assigneeIds: [f.memberId] })
     await notifyTaskAssigned({ task: t, projectId: f.proj.id, assigneeIds: [f.memberId], actor: actor() })
