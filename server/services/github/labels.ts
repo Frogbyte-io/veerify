@@ -793,6 +793,14 @@ export async function confirmPushLabels(
       const node = nodes[index]
       if (node && !reservedReason(node.name, routing)) {
         safe.add(row.githubLabelId)
+        if (node.name !== row.githubLabelName) {
+          await tx
+            .update(githubLabelMapping)
+            .set({ githubLabelName: node.name, updatedAt: new Date() })
+            .where(
+              and(eq(githubLabelMapping.id, row.id), eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId))
+            )
+        }
         continue
       }
       const deleted = await tx

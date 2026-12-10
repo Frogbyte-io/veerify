@@ -46,8 +46,9 @@ the 07B / 07C plans.
   op kind.
 - **Its own `issue_labels` op, not part of `issue_push`** (a parallel build, #209, merged labels into the field push
   instead; closed in favour of this one): labels write through GraphQL by node id with their own answer, failures and
-  retries, so a refused or rate-limited label write never holds back or repeats title, body, state or assignee pushes
-  (and the other way round); a burst of label changes coalesces into one op; and the label echo marker
+  retries, so a refused or rate-limited label write never fails, retries or repeats title, body, state or assignee
+  pushes, nor the other way round (the worker still runs one op of a task at a time, so a label push that is running
+  delays a field push by that run, not by its backoff); a burst of label changes coalesces into one op; and the label echo marker
   (`labels_in_flight`) and write-back stay separate from `push_in_flight`, so neither op can clear the other's.
 - **Echo of a label push:** its own column, `labels_in_flight` (`{ add, remove }` label ids), instead of a key in
   `push_in_flight`, so a field push and a label push never clear each other's marker.
