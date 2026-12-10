@@ -6,6 +6,7 @@ import {
   conversationAttachment,
   conversationMessage,
   supportOutboundDelivery,
+  type SupportReplyUndoState,
 } from '~/server/database/schema/support'
 import {
   sendEmail as defaultSendEmail,
@@ -92,7 +93,15 @@ export function computeNextAttemptAt(attemptCount: number, now: Date, random: ()
  */
 export async function enqueueOutboundDelivery(
   tx: Tx,
-  input: { messageId: string; kind?: string; payload: OutboundDeliveryPayload; idempotencyKey?: string }
+  input: {
+    messageId: string
+    kind?: string
+    payload: OutboundDeliveryPayload
+    idempotencyKey?: string
+    /** Held for Undo until then (#38): no worker claims it before. */
+    holdUntil?: Date
+    undoState?: SupportReplyUndoState
+  }
 ): Promise<void> {
   const now = new Date()
   const deliveryId = randomUUID()
@@ -102,6 +111,7 @@ export async function enqueueOutboundDelivery(
     kind: input.kind ?? 'email',
     payload: input.payload,
     idempotencyKey: input.idempotencyKey ?? randomUUID(),
+    ...(input.holdUntil ? { nextAttemptAt: input.holdUntil, undoState: input.undoState ?? null } : {}),
     createdAt: now,
     updatedAt: now,
   })

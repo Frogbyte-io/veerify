@@ -1,0 +1,1 @@
+ALTER TABLE "support_outbound_delivery" ADD COLUMN "undo_state" jsonb;

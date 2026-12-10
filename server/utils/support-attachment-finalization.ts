@@ -239,6 +239,8 @@ export interface CommitMessageWithAttachmentsInput {
   beforeMessage?: (tx: Tx) => Promise<void>
   /** Runs last in the commit transaction, after every write and its lock waits; if it throws, nothing is committed. */
   beforeCommit?: () => void
+  /** Hold an outgoing reply this long before it is sent, so its author can undo it (#38). */
+  holdForUndoMs?: number
 }
 
 /** Insert the canonical message graph and consume the reservation atomically. */
@@ -345,7 +347,24 @@ export async function commitMessageWithAttachments(
                 }))
               : undefined,
         }
-        await enqueueOutboundDelivery(tx, { messageId: message.id, payload: deliveryPayload })
+        const existing = input.existingConversation
+        const hold = input.holdForUndoMs && input.reservation.length === 0 ? input.holdForUndoMs : 0
+        await enqueueOutboundDelivery(tx, {
+          messageId: message.id,
+          payload: deliveryPayload,
+          ...(hold
+            ? {
+                holdUntil: new Date(now.getTime() + hold),
+                // What this reply changes on the conversation, as it was before (Undo puts it back).
+                undoState: {
+                  firstResponseAt: existing.firstResponseAt?.toISOString() ?? null,
+                  nextResponseDueAt: existing.nextResponseDueAt?.toISOString() ?? null,
+                  lastAgentReplyAt: existing.lastAgentReplyAt?.toISOString() ?? null,
+                  status: existing.status,
+                },
+              }
+            : {}),
+        })
       }
       for (const item of input.reservation) {
         await tx

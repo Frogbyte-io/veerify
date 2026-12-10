@@ -856,6 +856,14 @@ export const supportEmailEvent = pgTable(
 // `kind` is 'email' for everything Stage 04 sends; the column exists so
 // later stages (CSAT, social) reuse this table rather than building their
 // own outbox, per design.md.
+/** What an agent reply changed on its conversation, as it was before (#38). ISO strings or null. */
+export interface SupportReplyUndoState {
+  firstResponseAt: string | null
+  nextResponseDueAt: string | null
+  lastAgentReplyAt: string | null
+  status: string
+}
+
 export const supportOutboundDelivery = pgTable(
   'support_outbound_delivery',
   {
@@ -874,6 +882,11 @@ export const supportOutboundDelivery = pgTable(
     attemptCount: integer('attempt_count').default(0).notNull(),
     leaseExpiresAt: timestamp('lease_expires_at'),
     nextAttemptAt: timestamp('next_attempt_at'),
+    /**
+     * An agent reply held for Undo (#38, `next_attempt_at` is the end of the hold): the conversation fields the reply
+     * changed, as they were before it, so Undo can put them back.
+     */
+    undoState: jsonb('undo_state').$type<SupportReplyUndoState | null>(),
     lastError: text('last_error'),
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())

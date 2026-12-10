@@ -275,6 +275,7 @@
                 :addresses="addresses"
                 :inbox-sending-address="inboxSendingAddress"
                 @posted="handleMessagePosted"
+                @reply-held="offerUndoSend"
                 @draft-state-changed="handleDraftStateChanged"
               />
             </template>
@@ -410,6 +411,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
@@ -476,6 +478,8 @@ export default {
 
   data() {
     return {
+      // The reply held for Undo right now (#38): `{ conversationId, messageId }`.
+      heldReply: null,
       activeProjectId: '',
       activeProject: null,
       activeProjectProducts: [],
@@ -2028,6 +2032,52 @@ export default {
       })
     },
 
+    /**
+     * A reply just sent is held for a few seconds (#38): offer to take it back. Undo removes it, puts back what it
+     * changed (a resolve sent with it too) and returns its text to the composer as a draft.
+     */
+    offerUndoSend({ conversationId, messageId }) {
+      this.heldReply = { conversationId, messageId }
+      toast('Reply sent', {
+        duration: UNDO_SEND_MS,
+        action: { label: 'Undo', onClick: () => void this.undoSend(conversationId, messageId) },
+        onAutoClose: () => {
+          if (this.heldReply?.messageId === messageId) this.heldReply = null
+        },
+      })
+    },
+
+    async undoSend(conversationId, messageId) {
+      if (this.heldReply?.messageId === messageId) this.heldReply = null
+      try {
+        const response = await $fetch(
+          `/api/support/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/undo`,
+          { method: 'POST' }
+        )
+        this.$refs.composer?.restoreUndoneReply(conversationId, response?.data?.body || '')
+        toast('Reply not sent. It is back in the editor.')
+      } catch (error) {
+        toast.error(
+          error?.data?.error?.code === 'ALREADY_SENT'
+            ? 'Too late: the reply was already sent.'
+            : error?.data?.error?.message || 'Could not undo the reply'
+        )
+        return
+      }
+      const generation = this.contextGeneration
+      const projectId = this.activeProjectId
+      const inboxId = this.activeInboxId
+      await Promise.all([
+        this.loadConversations(true, { generation, projectId, inboxId }),
+        ...(this.selectedConversationId === conversationId
+          ? [
+              this.loadConversationDetail({ generation, projectId, inboxId, conversationId }),
+              this.loadMessages({ generation, projectId, inboxId, conversationId }),
+            ]
+          : []),
+      ])
+    },
+
     /** PATCH a conversation that may not be the selected one (quick actions, undo). */
     async patchConversationById(conversationId, patch) {
       const generation = this.contextGeneration
@@ -2227,7 +2277,10 @@ export default {
       }
       if (resolved && this.leavesView({ ...before, status: 'resolved' })) {
         const nextId = this.neighbourConversationId(conversationId)
-        this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' })
+        // A held reply's Undo (#38) takes back the reply and the resolve together.
+        if (!this.heldReply || this.heldReply.conversationId !== conversationId) {
+          this.offerUndo({ ...before, behaviour: behaviour || before?.behaviour }, { status: 'resolved' })
+        }
         await this.advanceFrom(conversationId, nextId, { generation, projectId, inboxId })
         return
       }

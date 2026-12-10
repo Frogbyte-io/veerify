@@ -390,7 +390,7 @@ export default {
     addresses: { type: Array, default: () => [] },
     inboxSendingAddress: { type: String, default: null },
   },
-  emits: ['posted', 'draft-state-changed'],
+  emits: ['posted', 'draft-state-changed', 'reply-held'],
 
   data() {
     return {
@@ -687,6 +687,23 @@ export default {
       this.emitDraftState(conversationId)
     },
 
+    /** An undone reply (#38) comes back as the reply draft of its conversation, open here or not. */
+    restoreUndoneReply(conversationId, body) {
+      const text = body || ''
+      if (conversationId === this.conversationId) {
+        this.isRestoringDraft = true
+        this.mode = 'reply'
+        this.draft = text
+        this.isRestoringDraft = false
+        this.saveCurrentDraft()
+        this.$nextTick(() => this.$refs.input?.focus?.())
+        return
+      }
+      this.storageSet(this.draftKey(conversationId, 'reply'), text)
+      this.storageSet(this.draftModeKey(conversationId), 'reply')
+      this.emitDraftState(conversationId)
+    },
+
     restoreDraftMode(mode) {
       this.isRestoringDraft = true
       this.mode = mode
@@ -732,11 +749,14 @@ export default {
         if (resolve) payload.resolve = true
       }
       try {
-        await $fetch(`/api/support/conversations/${submitConversationId}/messages`, {
+        const response = await $fetch(`/api/support/conversations/${submitConversationId}/messages`, {
           method: 'POST',
           body: payload,
         })
+        // A reply without attachments waits a moment before it goes out, so it can be undone (#38).
+        const heldMessageId = kind === 'outgoing' && attachments.length === 0 ? response?.data?.message?.id : null
         this.clearDraft(submitConversationId, submitMode)
+        if (heldMessageId) this.$emit('reply-held', { conversationId: submitConversationId, messageId: heldMessageId })
         if (submitGeneration !== this.conversationGeneration || submitConversationId !== this.conversationId) return
         this.clearAttachmentTimers()
         this.draft = ''

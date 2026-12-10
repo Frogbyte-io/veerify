@@ -34,6 +34,7 @@ import {
 import { emailDomain, parseReferences } from '~/server/services/support-channels/types'
 import { buildOutgoingReply } from '~/server/utils/outbound-reply'
 import { runOutboundDeliveryWorker } from '~/server/utils/outbound-delivery'
+import { UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { isSenderAllowedForProject } from '~/server/utils/sender-enforcement'
 import { triggerAutomationEvent } from '~/server/utils/automation-engine'
 import {
@@ -119,6 +120,8 @@ export interface CreateConversationReplyParams {
   beforeCommit?: () => void
   /** Write no `message_created` automation event (a connected app's suggested reply must not run workspace rules). */
   skipAutomation?: boolean
+  /** Hold the reply for Undo (#38): only a person replying in the Inbox can undo, so only that route sets it. */
+  holdForUndo?: boolean
 }
 
 async function recordAppMessageActivity(
@@ -314,6 +317,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
       if (sentVia) await recordAppMessageActivity(tx, conversationId, body.kind, sentVia, actor)
     },
     beforeCommit: params.beforeCommit,
+    holdForUndoMs: params.holdForUndo && isOutgoing ? UNDO_SEND_MS : undefined,
     message: {
       id: newMessageId,
       kind: body.kind,
@@ -375,11 +379,16 @@ export async function createConversationReply(params: CreateConversationReplyPar
   // finishes, the row is still there, `pending`, for the scheduler's next
   // recurring pass to claim.
   if (isOutgoing) {
-    runOutboundDeliveryWorker().catch((error) => {
-      logger.error('Outbound delivery worker pass failed', {
-        error: error instanceof Error ? error.message : error,
+    const runWorker = () =>
+      runOutboundDeliveryWorker().catch((error) => {
+        logger.error('Outbound delivery worker pass failed', {
+          error: error instanceof Error ? error.message : error,
+        })
       })
-    })
+    // A reply held for Undo goes out right after its hold (the per-minute pass is the fallback).
+    const held = params.holdForUndo && reservation.length === 0
+    if (held) setTimeout(runWorker, UNDO_SEND_MS + 1000).unref?.()
+    else runWorker()
   }
 
   return { message: created, resolved }
