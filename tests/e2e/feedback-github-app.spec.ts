@@ -218,7 +218,9 @@ test('"Task + GitHub issue": the list action makes a Backlog task whose issue th
     .toBe('in_progress')
 })
 
-test('an app section that cannot load hides the move until Try again loads it', async ({ page }) => {
+test('an app section that fails to reload after a move drops its guidance until Try again loads it', async ({
+  page,
+}) => {
   test.slow()
   await setup(page)
   const [owner, name] = repo.full_name.split('/')
@@ -231,29 +233,44 @@ test('an app section that cannot load hides the move until Try again loads it', 
     accessToken: 'e2e-old-token',
     syncEnabled: true,
   })
+  const settingsUrl = `**/api/projects/${SLUG}/feedback-github`
+  const migrateUrl = `**/api/projects/${SLUG}/feedback-github/migrate`
   try {
-    // The App settings answer 500 until released.
-    await page.route(`**/api/projects/${SLUG}/feedback-github`, (route) =>
-      route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
-    )
     await page.goto('/feedback/settings?tab=github', { waitUntil: 'domcontentloaded' })
     const section = page.getByTestId('feedback-github-app')
     const legacy = page.getByTestId('feedback-github-legacy')
-    await expect(section.getByRole('button', { name: 'Try again' })).toBeVisible({ timeout: 90_000 })
+    // Loaded: the move and the App guidance show.
+    await expect(page.getByTestId('feedback-github-migrate')).toBeVisible({ timeout: 90_000 })
+    await expect(legacy).toContainText('GitHub app above')
+
+    // The move answers "moved" (the old row stays, so the section stays), and the App section's reload then fails.
+    await page.route(migrateUrl, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: { status: 'migrated', linked: 0, missing: 0 } }),
+      })
+    )
+    await page.route(settingsUrl, (route) =>
+      route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()
+    )
+    await page.getByTestId('feedback-github-migrate').click()
+    await expect(section.getByRole('button', { name: 'Try again' })).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText(repo.full_name)
-    // No App guidance while it is unknown whether this server has the App.
+    // What the App section said before may be stale: no move and no App guidance until it loads again.
     await expect(page.getByTestId('feedback-github-migrate')).toHaveCount(0)
     await expect(page.getByTestId('feedback-github-legacy-setup-app')).toHaveCount(0)
     await expect(legacy).not.toContainText('GitHub app above')
     await shot(page, '07c2-feedback-app-failed')
 
-    await page.unroute(`**/api/projects/${SLUG}/feedback-github`)
+    await page.unroute(settingsUrl)
     await section.getByRole('button', { name: 'Try again' }).click()
     await expect(section.getByTestId('feedback-github-mode')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('feedback-github-migrate')).toBeVisible()
     await expect(legacy).toContainText('GitHub app above')
   } finally {
-    await page.unroute(`**/api/projects/${SLUG}/feedback-github`).catch(() => {})
+    await page.unroute(settingsUrl).catch(() => {})
+    await page.unroute(migrateUrl).catch(() => {})
     await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
   }
 })
