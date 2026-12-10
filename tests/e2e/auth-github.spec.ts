@@ -88,7 +88,8 @@ test('Settings → Security connects and disconnects GitHub', async ({ page }) =
   await db.delete(account).where(and(eq(account.userId, testUserId), eq(account.providerId, 'github')))
 
   const github = await stubGithubCom(page)
-  await page.goto('/settings?tab=security', { waitUntil: 'domcontentloaded' })
+  // Connected accounts live in Settings → Integrations; Security points there.
+  await page.goto('/settings?tab=integrations', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('settings-connected-accounts')
   await expect(card.getByTestId('settings-github-status')).toHaveText('Not connected', { timeout: 90_000 })
   await card.getByTestId('settings-github-connect').click()
@@ -104,7 +105,9 @@ test('Settings → Security connects and disconnects GitHub', async ({ page }) =
     createdAt: new Date(),
     updatedAt: new Date(),
   })
-  await page.goto('/settings?tab=security', { waitUntil: 'domcontentloaded' })
+  // An older linking flow returns to Security with ?github=…: it lands on the card in Integrations.
+  await page.goto('/settings?tab=security&github=linked', { waitUntil: 'domcontentloaded' })
+  await expect(page).toHaveURL(/tab=integrations/, { timeout: 90_000 })
   await expect(card.getByTestId('settings-github-status')).toHaveText(/Connected/, { timeout: 90_000 })
   await card.getByTestId('settings-github-disconnect').click()
   await expect(card.getByTestId('settings-github-status')).toHaveText('Not connected')
@@ -119,7 +122,7 @@ test('Settings → Security connects and disconnects GitHub', async ({ page }) =
 test('without the GitHub App, Connect GitHub is disabled with a note', async ({ page }) => {
   await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
   await githubUnavailable(page)
-  await page.goto('/settings?tab=security', { waitUntil: 'domcontentloaded' })
+  await page.goto('/settings#connected-accounts', { waitUntil: 'domcontentloaded' })
   const card = page.getByTestId('settings-connected-accounts')
   await expect(card.getByTestId('settings-github-status')).toHaveText(
     "GitHub sign-in isn't available on this server.",

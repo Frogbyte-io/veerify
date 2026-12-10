@@ -14,6 +14,9 @@ export const BLOCKED_API_PREFIXES = [
   '/api/user/api-keys',
   '/api/test',
   '/api/device',
+  // OAuth consent and connected apps are for a human in a browser.
+  '/api/oauth',
+  '/api/user/connected-apps',
   // Token links from newsletter emails act for the recipient, never for the key owner.
   '/api/newsletter/confirm',
   '/api/newsletter/u',
