@@ -450,5 +450,68 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
         await db.delete(project).where(eq(project.id, proj.projectId))
       }
     })
+
+    it("a run that overlapped another one's cutover never reconnects a repository disconnected since", async () => {
+      const proj = await legacyProject('web')
+      try {
+        // Run A reads the old row, then GitHub; meanwhile run B moves the project and an admin disconnects.
+        let ran = false
+        github.beforeAnswer(
+          (call) => call.method === 'GET' && !ran,
+          async () => {
+            ran = true
+            await expect(migrateLegacyGithubIntegration(config, proj.projectId)).resolves.toMatchObject({
+              status: 'migrated',
+            })
+            await db.delete(githubRepoConnection).where(eq(githubRepoConnection.projectId, proj.projectId))
+          }
+        )
+        await expect(migrateLegacyGithubIntegration(config, proj.projectId)).resolves.toMatchObject({
+          status: 'migrated',
+        })
+        expect(ran).toBe(true)
+        expect(
+          await db.select().from(githubRepoConnection).where(eq(githubRepoConnection.projectId, proj.projectId))
+        ).toHaveLength(0)
+      } finally {
+        await db.delete(project).where(eq(project.id, proj.projectId))
+      }
+    })
+
+    it('a finished move stays reported as moved when a rerun cannot reach the workspace any more', async () => {
+      const projectId = `gh_legacy_gone_${randomUUID()}`
+      const productId = randomUUID()
+      await db
+        .insert(project)
+        .values({ id: projectId, organizationId: fx.otherOrgId, name: 'Gone', slug: `gone-${randomUUID()}` })
+      await db.insert(product).values({ id: productId, projectId, name: 'Main', slug: 'main' })
+      const legacyId = randomUUID()
+      await db.insert(githubIntegration).values({
+        id: legacyId,
+        projectId,
+        owner: 'acme',
+        repo: 'web',
+        settings: { appMigration: { status: 'migrated', at: new Date().toISOString(), linked: 3, missing: 1 } },
+      })
+      try {
+        // A late link keeps it looking unfinished; the workspace has no installation (removed since).
+        const late = await post(projectId, productId, 'Late link')
+        await db.insert(githubIssueLink).values({
+          id: randomUUID(),
+          feedbackId: late.id,
+          githubIntegrationId: legacyId,
+          issueNumber: 7,
+          issueUrl: 'https://github.com/acme/web/issues/7',
+        })
+        await expect(migrateLegacyGithubIntegration(config, projectId)).resolves.toMatchObject({
+          status: 'migrated',
+          linked: 3,
+        })
+        const [row] = await db.select().from(githubIntegration).where(eq(githubIntegration.id, legacyId))
+        expect(row!.settings).toMatchObject({ appMigration: { status: 'migrated' } })
+      } finally {
+        await db.delete(project).where(eq(project.id, projectId))
+      }
+    })
   })
 })

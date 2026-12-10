@@ -118,6 +118,8 @@ export async function migrateLegacyGithubIntegration(
     .from(githubInstallation)
     .where(eq(githubInstallation.organizationId, found.project.organizationId))
   if (!installations.length) {
+    // A finished move stays reported as such when a rerun cannot get this far (it only revisits late links).
+    if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
       status: 'not_migrated',
@@ -134,6 +136,8 @@ export async function migrateLegacyGithubIntegration(
     repo = await findWorkspaceRepository(config, found.project.organizationId, { fullName })
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
+    // A finished move stays reported as such when a rerun cannot get this far (it only revisits late links).
+    if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
       status: 'not_migrated',
@@ -144,6 +148,8 @@ export async function migrateLegacyGithubIntegration(
     return result('not_migrated', 'github_unavailable')
   }
   if (!repo) {
+    // A finished move stays reported as such when a rerun cannot get this far (it only revisits late links).
+    if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
       status: 'not_migrated',
@@ -195,6 +201,8 @@ export async function migrateLegacyGithubIntegration(
     }
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
+    // A finished move stays reported as such when a rerun cannot get this far (it only revisits late links).
+    if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
       status: 'not_migrated',
@@ -214,6 +222,7 @@ export async function migrateLegacyGithubIntegration(
   if (!connection && previous?.status === 'migrated') {
     return result('migrated', null, previous.linked, previous.missing)
   }
+  let madeByThisRun = false
   if (!connection) {
     try {
       const made = await connectRepository(config, {
@@ -225,6 +234,7 @@ export async function migrateLegacyGithubIntegration(
         system: true,
       })
       await db.update(githubRepoConnection).set({ autoImport: null }).where(eq(githubRepoConnection.id, made.id))
+      madeByThisRun = true
     } catch (error) {
       // Connected meanwhile (409) is fine: it is read below.
       if (!(error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 409)) throw error
@@ -235,6 +245,8 @@ export async function migrateLegacyGithubIntegration(
       .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.repoId)))
   }
   if (!connection) {
+    // A finished move stays reported as such when a rerun cannot get this far (it only revisits late links).
+    if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
       status: 'not_migrated',
@@ -248,6 +260,8 @@ export async function migrateLegacyGithubIntegration(
   // 4. One transaction: settings, links, and the old row switched off (no post ever creates two issues).
   let linked = 0
   let changedMeanwhile = false
+  // Another run finished the cutover while this one read GitHub: what the locked row says counts.
+  let movedMeanwhile: MigrationRecord | null = null
   let blocked: LegacyMigrationReason | null = null
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, found.project.organizationId, [repo.repoId])
@@ -285,7 +299,15 @@ export async function migrateLegacyGithubIntegration(
       changedMeanwhile = true
       return
     }
-    const wasMigrated = (current.settings?.appMigration as MigrationRecord | undefined)?.status === 'migrated'
+    const lockedRecord = (current.settings?.appMigration as MigrationRecord | undefined) ?? null
+    const wasMigrated = lockedRecord?.status === 'migrated'
+    // This run started before another one's cutover and connected the repository afterwards (an admin may have
+    // disconnected it since that cutover): the connection it made goes again, and nothing else changes.
+    if (wasMigrated && previous?.status !== 'migrated') {
+      if (madeByThisRun) await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, connection!.id))
+      movedMeanwhile = lockedRecord
+      return
+    }
     const autoCreate = wasMigrated ? false : current.autoCreateIssues && current.syncEnabled
     // The App takes over: a settings row an admin left at `off` (or none) files "issue only" now. A project already
     // filing on the App keeps its choice. Only on the first cutover: a rerun (late links) never changes the settings an
@@ -369,7 +391,7 @@ export async function migrateLegacyGithubIntegration(
       at: new Date().toISOString(),
       status: 'migrated',
       reason: null,
-      linked: linked + (wasMigrated ? (previous?.linked ?? 0) : 0),
+      linked: linked + (wasMigrated ? (lockedRecord?.linked ?? 0) : 0),
       missing,
       unmoved,
       connectionId: connection!.id,
@@ -386,7 +408,12 @@ export async function migrateLegacyGithubIntegration(
       })
       .where(eq(githubIntegration.id, integration.id))
   })
+  if (movedMeanwhile) {
+    const done = movedMeanwhile as MigrationRecord
+    return result('migrated', null, done.linked, done.missing)
+  }
   if (blocked) {
+    if (previous?.status === 'migrated') return result('migrated', null, previous.linked, previous.missing)
     await recordAttempt(integration.id, {
       at: new Date().toISOString(),
       status: 'not_migrated',
@@ -404,7 +431,9 @@ export async function migrateLegacyGithubIntegration(
       linked: previous?.linked ?? 0,
       missing: previous?.missing ?? 0,
     })
-    return result('not_migrated', null, 0, missing)
+    return previous?.status === 'migrated'
+      ? result('migrated', null, previous.linked, previous.missing)
+      : result('not_migrated', null, 0, missing)
   }
   if (previous?.status === 'migrated') linked += previous.linked
   return result('migrated', null, linked, missing)
