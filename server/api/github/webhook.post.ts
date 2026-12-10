@@ -74,16 +74,8 @@ import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { and, eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { feedback, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
-import {
-  mergeMissingLabel,
-  resolveStatusFromCloseReason,
-  resolveStatusLabel,
-  verifyGithubWebhookSignature,
-} from '~/server/utils/github-webhook'
+import { resolveStatusFromCloseReason, verifyGithubWebhookSignature } from '~/server/utils/github-webhook'
 import { onFeedbackStatusChanged } from '~/server/services/marketing/reviews/hooks'
-import { createLogger } from '~/server/utils/logger'
-
-const logger = createLogger('github')
 
 interface GithubWebhookPayload {
   action?: string
@@ -261,35 +253,7 @@ export default defineEventHandler(async (event) => {
   // Marketing review requests for shipped statuses. Never throws into this flow.
   if (updatedFeedback) await onFeedbackStatusChanged(updatedFeedback.id)
 
-  const statusLabel = resolveStatusLabel(feedbackStatus, integration.settings)
-  const existingLabels = (payload.issue?.labels || [])
-    .map((label) => label?.name?.trim())
-    .filter((label): label is string => Boolean(label))
-  const targetLabels = mergeMissingLabel(existingLabels, statusLabel)
-
-  let labelPatched = false
-  if (integration.accessToken && targetLabels.length !== existingLabels.length) {
-    const patchResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues/${issueNumber}`, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${integration.accessToken}`,
-        Accept: 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Veerify',
-      },
-      body: JSON.stringify({
-        labels: targetLabels,
-      }),
-    })
-
-    labelPatched = patchResponse.ok
-    if (!patchResponse.ok) {
-      const errorBody = (await patchResponse.json().catch(() => null)) as { message?: string } | null
-      logger.error('Failed to patch GitHub issue labels', { error: errorBody?.message || patchResponse.statusText })
-    }
-  }
-
+  // Read-only since 07C2: the old integration no longer writes to GitHub (no status label on the issue).
   return createSuccessResponse({
     processed: true,
     event: githubEvent,
@@ -300,7 +264,5 @@ export default defineEventHandler(async (event) => {
     stateReason: payload.issue?.state_reason ?? null,
     feedbackId: updatedFeedback?.id || link.feedbackId,
     feedbackStatus: updatedFeedback?.status || feedbackStatus,
-    label: statusLabel,
-    labelPatched,
   })
 })

@@ -42,13 +42,16 @@ function fail(statusCode: 400 | 404, message: string): never {
 
 /** Feedback posts linked to a task, oldest link first; empty unless the task is live in the project. */
 export async function listTaskFeedback(projectId: string, taskId: string): Promise<LinkedFeedbackDto[]> {
-  return db
-    .select(linkedColumns)
-    .from(taskFeedbackLink)
-    .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
-    .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
-    .where(eq(taskFeedbackLink.taskId, taskId))
-    .orderBy(asc(taskFeedbackLink.createdAt), asc(feedback.id))
+  return (
+    db
+      .select(linkedColumns)
+      .from(taskFeedbackLink)
+      .innerJoin(task, liveTaskIn(projectId, taskFeedbackLink.taskId))
+      .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+      // Only posts of the task's own project, whatever links exist.
+      .where(and(eq(taskFeedbackLink.taskId, taskId), eq(feedback.projectId, projectId)))
+      .orderBy(asc(taskFeedbackLink.createdAt), asc(feedback.id))
+  )
 }
 
 /**
@@ -169,7 +172,7 @@ export async function completeFeedbackForGithubClose(
       )
     )
     .orderBy(asc(taskFeedbackLink.createdAt))
-    .for('update', { of: feedback })
+    .for('no key update', { of: feedback })
   const changes: { before: FeedbackRow; updated: FeedbackRow }[] = []
   for (const { post } of pending) {
     const updated = await writeFeedbackStatus(tx, post, status, { onlyFromCurrent: true })

@@ -21,24 +21,6 @@ export function verifyGithubWebhookSignature(rawBody: string, signatureHeader: s
   return timingSafeEqual(providedBuffer, expectedBuffer)
 }
 
-export function mergeMissingLabel(labels: string[], requiredLabel: string) {
-  const merged = new Set<string>()
-
-  for (const label of labels) {
-    const normalized = label?.trim()
-    if (normalized) {
-      merged.add(normalized)
-    }
-  }
-
-  const normalizedRequired = requiredLabel?.trim()
-  if (normalizedRequired) {
-    merged.add(normalizedRequired)
-  }
-
-  return Array.from(merged)
-}
-
 /**
  * Maps a GitHub close reason to a Veerify feedback status.
  * - state_reason "completed"  → "completed"
@@ -46,17 +28,4 @@ export function mergeMissingLabel(labels: string[], requiredLabel: string) {
  */
 export function resolveStatusFromCloseReason(stateReason: string | null | undefined): 'completed' | 'closed' {
   return stateReason === 'completed' ? 'completed' : 'closed'
-}
-
-export function resolveStatusLabel(feedbackStatus: 'completed' | 'closed', settings: unknown): string {
-  if (settings && typeof settings === 'object') {
-    const typed = settings as Record<string, unknown>
-    const key = feedbackStatus === 'completed' ? 'completedLabel' : 'closedLabel'
-    const custom = typed[key]
-    if (typeof custom === 'string' && custom.trim()) {
-      return custom.trim()
-    }
-  }
-
-  return feedbackStatus
 }

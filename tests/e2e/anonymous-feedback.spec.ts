@@ -794,42 +794,25 @@ test.describe('Anonymous feedback sessions', () => {
     }
   })
 
-  test('feedback settings GitHub settings shows connect flow controls', async ({ page }) => {
+  test('feedback settings GitHub shows the GitHub app settings, and the old integration only for projects using it', async ({
+    page,
+  }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
     await page.goto('/feedback/settings?tab=github')
-    await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
-
-    await expect(page.locator('[data-testid="github-connect"]')).toBeVisible()
-    await expect(page.locator('[data-testid="github-repo-select"]')).toBeVisible()
+    await expect(page.getByTestId('feedback-github-app')).toBeVisible()
+    const appReady = page.getByTestId('feedback-github-mode')
+    const appOff = page.getByTestId('feedback-github-app-off')
+    await expect(appReady.or(appOff)).toBeVisible()
+    // The demo project never used the old OAuth integration (07C2: shown, read-only, only while a project still uses it).
+    await expect(page.getByTestId('feedback-github-legacy')).toHaveCount(0)
   })
 
-  test('feedback settings GitHub connect flow uses callback under Better Auth GitHub path', async ({ page }) => {
+  test('the old GitHub integration can no longer be connected (07C2: read-only)', async ({ page }) => {
     await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
     await activateDemoProject(page)
-    await page.goto('/feedback/settings?tab=github')
-    await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
-
     const response = await page.request.get('/api/projects/demo/github/connect')
-    // The old per-project OAuth integration needs its own app (GITHUB_CLIENT_*); servers without it answer 500
-    // "GitHub OAuth not configured". It goes away with Stage 07D (#186).
-    test.skip(
-      response.status() === 500 && (await response.text()).includes('GitHub OAuth not configured'),
-      'The old GitHub OAuth app (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET) is not configured on this server'
-    )
-    expect(response.ok()).toBe(true)
-
-    const payload = await response.json()
-    const authorizationUrl = payload?.data?.authorizationUrl
-
-    expect(typeof authorizationUrl).toBe('string')
-
-    const authUrl = new URL(authorizationUrl)
-    const appOrigin = new URL(page.url()).origin
-
-    expect(authUrl.origin).toBe('https://github.com')
-    expect(authUrl.pathname).toBe('/login/oauth/authorize')
-    expect(authUrl.searchParams.get('redirect_uri')).toBe(`${appOrigin}/api/auth/callback/github/integration`)
-    expect(authUrl.searchParams.get('state')).toBeTruthy()
+    expect(response.status()).toBe(410)
+    expect((await response.json()).data.error.code).toBe('OLD_GITHUB_INTEGRATION_READ_ONLY')
   })
 })

@@ -7,6 +7,7 @@ import { member } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
+  feedbackGithubIssue,
   githubRepoConnection,
   taskGithubComment,
   taskGithubIssue,
@@ -23,6 +24,7 @@ import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
 import { connectionSharesContent, stricterVisibility, visibilityOf, type RepoVisibility } from './sharing'
 import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
+import { lockFeedbackGithubProject } from './feedback-lock'
 import { installationToken } from './tokens'
 import { enqueueSyncOp } from './outbox'
 
@@ -83,14 +85,19 @@ interface ListedRepository {
   installation: GithubInstallationRow
 }
 
-/** Every repository the workspace's active installations can access, read from GitHub with each one's token. */
-async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
+/**
+ * Every repository the workspace's active installations can access, read from GitHub with each one's token. The
+ * listing stops after 1,000 repositories per installation; `incomplete` names the installations whose listing was cut
+ * short (or came without its list).
+ */
+async function listWorkspaceRepositoriesOf(config: GithubAppConfig, organizationId: string) {
   const installations = await db
     .select()
     .from(githubInstallation)
     .where(eq(githubInstallation.organizationId, organizationId))
     .orderBy(asc(githubInstallation.createdAt), asc(githubInstallation.id))
   const listed: ListedRepository[] = []
+  const incomplete: GithubInstallationRow[] = []
   for (const installation of installations) {
     if (installation.suspendedAt) continue
     const token = await installationToken(config, installation.id)
@@ -102,7 +109,11 @@ async function listWorkspaceRepositories(config: GithubAppConfig, organizationId
         auth: { kind: 'installation', token },
         query: { per_page: PER_PAGE, page },
       })
-      const repositories = data?.repositories ?? []
+      if (!Array.isArray(data?.repositories)) {
+        incomplete.push(installation)
+        break
+      }
+      const repositories = data.repositories
       for (const repo of repositories) {
         if (!Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string') continue
         listed.push({
@@ -115,9 +126,77 @@ async function listWorkspaceRepositories(config: GithubAppConfig, organizationId
         })
       }
       if (repositories.length < PER_PAGE) break
+      if (page === MAX_PAGES) incomplete.push(installation)
     }
   }
-  return listed
+  return { listed, incomplete }
+}
+
+/** Every repository the workspace's active installations can access (at most 1,000 per installation). */
+async function listWorkspaceRepositories(config: GithubAppConfig, organizationId: string) {
+  return (await listWorkspaceRepositoriesOf(config, organizationId)).listed
+}
+
+/**
+ * One repository (by id, or by `owner/repo`) among those the workspace's installations reach. When an installation's
+ * listing was cut short, that installation is asked for the repository directly (and for a token narrowed to it, which
+ * GitHub mints only for a repository the installation was given), so a repository past the listing cap is not taken
+ * for unreachable and a public one the installation does not list is not taken for reachable.
+ */
+export async function findWorkspaceRepository(
+  config: GithubAppConfig,
+  organizationId: string,
+  target: { repoId: number } | { fullName: string }
+): Promise<ListedRepository | null> {
+  const matches = (repo: { id?: number; repoId?: number; full_name?: string; fullName?: string }) =>
+    'repoId' in target
+      ? (repo.repoId ?? repo.id) === target.repoId
+      : (repo.fullName ?? repo.full_name ?? '').toLowerCase() === target.fullName.toLowerCase()
+  const { listed, incomplete } = await listWorkspaceRepositoriesOf(config, organizationId)
+  const found = listed.find((item) => matches(item))
+  if (found || !incomplete.length) return found ?? null
+  let path: string
+  if ('repoId' in target) path = `/repositories/${target.repoId}`
+  else {
+    const [owner, name] = target.fullName.split('/')
+    if (!owner || !name) return null
+    path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+  }
+  for (const installation of incomplete) {
+    const token = await installationToken(config, installation.id)
+    let repo: { id: number; full_name: string; private?: boolean; visibility?: string } | null
+    try {
+      const { data } = await githubRequest<{ id: number; full_name: string; private?: boolean; visibility?: string }>(
+        config,
+        { path, auth: { kind: 'installation', token } }
+      )
+      repo = data ?? null
+    } catch (error) {
+      // Not one this installation can reach (or renamed: the old row names the repository as it was).
+      if (error instanceof GithubApiError && !error.rateLimited && [301, 403, 404].includes(error.status)) {
+        continue
+      }
+      throw error
+    }
+    if (!repo || !Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string' || !matches(repo)) continue
+    // Any public repository answers the lookup: only one the installation was given is listed by it. GitHub mints a
+    // token narrowed to the repository only for those (422 otherwise), so that is the check.
+    try {
+      // Minted now, never from the cache: a token from before the installation lost the repository proves nothing.
+      await installationToken(config, installation.id, { repositoryIds: [repo.id], fresh: true })
+    } catch (error) {
+      if (error instanceof GithubApiError && !error.rateLimited && [403, 404, 422].includes(error.status)) continue
+      throw error
+    }
+    return {
+      repoId: repo.id,
+      fullName: repo.full_name,
+      private: Boolean(repo.private),
+      visibility: visibilityOf(repo) ?? 'private',
+      installation,
+    }
+  }
+  return null
 }
 
 /** No project (the workspace's hidden project, Stage 11) has no repositories: its tasks move to a project first. */
@@ -182,7 +261,7 @@ async function lockInstallation(
  * Re-checks, inside the write's transaction, that `userId` administers the project and Tasks is on, with the rows
  * that decide it locked (`for share`) so a concurrent demotion waits for this write or is seen by it.
  */
-async function lockProjectAdmin(tx: Tx, projectId: string, userId: string) {
+async function lockProjectAdmin(tx: Tx, projectId: string, userId: string, options: { allowTasksOff?: boolean } = {}) {
   const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
   if (!proj) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
   await tx
@@ -198,7 +277,7 @@ async function lockProjectAdmin(tx: Tx, projectId: string, userId: string) {
   if ((await resolveProjectRole(proj, userId, tx)) !== 'admin') {
     fail(403, ErrorCode.FORBIDDEN, 'Only project admins can change GitHub repositories')
   }
-  if (!isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
+  if (!options.allowTasksOff && !isModuleEnabled(proj.settings as Record<string, unknown> | null, 'tasksEnabled')) {
     fail(403, ErrorCode.FORBIDDEN, 'Tasks is not enabled for this project')
   }
   return proj
@@ -300,11 +379,26 @@ interface ConnectInput {
    * everyone who can open the project. Without it such a repository connects, but nothing of it syncs.
    */
   confirmPrivate?: boolean
+  /**
+   * Feedback settings (07C2) connect a repository for "GitHub issue only", which works with Tasks off; routing still
+   * skips Tasks-off projects, so no task is imported there.
+   */
+  allowTasksOff?: boolean
+  /**
+   * The legacy migration (07C2): no person connects it, so no admin check (the project row is still locked); nobody is
+   * recorded as its creator.
+   */
+  system?: boolean
+  /**
+   * Runs first in the connecting transaction, before any lock (the legacy move takes the project's feedback → GitHub
+   * lock here and refuses when the move finished meanwhile: then nothing is inserted).
+   */
+  first?: (tx: Tx) => Promise<void>
 }
 
 export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
   // GitHub's answer is only as current as the installation's repository access revision read before it (the rows
-  // listWorkspaceRepositories loads first). A webhook changing access since then (a removal committing between the
+  // findWorkspaceRepository loads first). A webhook changing access since then (a removal committing between the
   // listing and the lock) bumps it: list again once, then give up with a retryable 409.
   for (let attempt = 1; ; attempt++) {
     try {
@@ -320,16 +414,20 @@ export async function connectRepository(config: GithubAppConfig, input: ConnectI
 
 async function connectListedRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
   requireGithubConnectableProject(input.project)
-  const listed = await fromGithub(() => listWorkspaceRepositories(config, input.project.organizationId))
-  const repo = listed.find((item) => item.repoId === input.repoId)
+  const repo = await fromGithub(() =>
+    findWorkspaceRepository(config, input.project.organizationId, { repoId: input.repoId })
+  )
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
+    await input.first?.(tx)
     // The workspace repository's lock first (`repo-lock.ts`), then the installation row, as every sync path.
     await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)
     if (locked.repositoryAccessRevision !== repo.installation.repositoryAccessRevision) throw new AccessChanged()
-    await lockProjectAdmin(tx, input.project.id, input.userId)
+    if (input.system)
+      await tx.select({ id: project.id }).from(project).where(eq(project.id, input.project.id)).for('share')
+    else await lockProjectAdmin(tx, input.project.id, input.userId, { allowTasksOff: input.allowTasksOff })
     const [existing] = await tx
       .select({ id: githubRepoConnection.id })
       .from(githubRepoConnection)
@@ -364,7 +462,7 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
         ...(visibility !== 'public' && input.confirmPrivate
           ? { contentSharedAt: new Date(), contentSharedByUserId: input.userId }
           : {}),
-        createdByUserId: input.userId,
+        createdByUserId: input.system ? null : input.userId,
       })
       .returning()
     return toDto(row, true)
@@ -397,9 +495,11 @@ async function withLockedConnection<T>(
     .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
   if (!found) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
   return db.transaction(async (tx) => {
-    // The workspace repository's lock first (a connection's repository never changes), then the installation row,
-    // with the workspace and suspension checked under it. (A removed installation took its connections with it: 409,
-    // and a reload shows them gone.)
+    // The project's feedback lock first: a disconnect clears the feedback destination when it was this connection
+    // (`feedback-lock.ts`). Then the workspace repository's lock (a connection's repository never changes), then the
+    // installation row, with the workspace and suspension checked under it. (A removed installation took its
+    // connections with it: 409, and a reload shows them gone.)
+    await lockFeedbackGithubProject(tx, proj.id)
     await lockWorkspaceRepositories(tx, proj.organizationId, [found.repoId])
     await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
     await lockProjectAdmin(tx, proj.id, userId)
@@ -509,6 +609,12 @@ async function resumeTwoWay(tx: Tx, connection: GithubRepoConnectionRow) {
       taskId: link.taskId,
     })
   }
+  // Feedback issues of this connection that one-way stopped before they were created (07C2) are created now.
+  const feedbackPending = await tx
+    .select({ feedbackId: feedbackGithubIssue.feedbackId })
+    .from(feedbackGithubIssue)
+    .where(and(eq(feedbackGithubIssue.connectionId, connection.id), eq(feedbackGithubIssue.state, 'pending_create')))
+  for (const row of feedbackPending) await enqueueSyncOp(tx, { kind: 'feedback_issue', feedbackId: row.feedbackId })
   // Comments whose post or delete was stopped by one-way (a mirror still `pending` or `deleting`): one op each makes the
   // issue show the comment as it is now (posted when public, deleted when hidden), at the new direction revision.
   const [current] = await tx

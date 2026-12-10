@@ -357,20 +357,22 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
      `null`, which counts as off), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
      2026-12-08), `feedback_issue_connection_id`, `feedback_auto_create = auto_create_issues`. `auto_sync_status` is
      not carried over: closing always completes linked feedback now;
-  3. for every old `github_issue_link`: resolve the issue (GraphQL by repository + number, batches of 25) and write a
-     `feedback_github_issue` row (`linked`, with its state); no tasks are created. An issue that is gone is reported,
-     not invented;
+  3. for every old `github_issue_link`: resolve the issue (REST `GET /repositories/{id}/issues/{n}` with the
+     installation token, one by one; see "Decisions made while building 07C2") and write a `feedback_github_issue` row
+     (`linked`, with its state); no tasks are created. An issue that is gone is reported, not invented;
   4. turn the old row's `auto_create_issues` / `sync_enabled` off and **clear its stored `access_token`** (an anti-goal
      says no plaintext GitHub tokens; the old integration stores them unencrypted).
   - Works with Tasks off ("issue only" does not need it); nothing switches Tasks on.
+- **Until the move** (decided 2026-12-10, see "07C2 decision"): the old integration is read-only; it syncs what it
+  linked and creates nothing.
 - **Runs:** automatically after an installation is linked or its repositories change (for that workspace's projects
   with an old row), from a "Move to the GitHub App" button in Feedback settings → GitHub (project admins), and from
   `yarn github:legacy-migrate` (all projects; prints the report). Nothing runs at deploy without an installation,
   because the App can only reach repositories a workspace admin installed it on.
 - **Report** (`GET /api/workspace/github/legacy` for workspace admins, shown in Workspace settings → GitHub; the CLI
   reports every workspace): projects not migrated with the reason
-  (`no_installation`, `repo_not_reachable`, `issue_missing` counts). Projects the App cannot reach are
-  reported, never dropped (stage 06 inheritance).
+  (`no_installation`, `repo_not_reachable`, `github_unavailable`, `one_way_repository`; links not moved are counted).
+  Projects the App cannot reach are reported, never dropped (stage 06 inheritance).
 - **07D removes** `github_integration`, the old `github_issue_link` (one migration), `/api/github/issues*`,
   `/api/github/webhook`, `/api/projects/[slug]/github*`, `/api/auth/callback/github/integration`,
   `server/utils/github-integration.ts`, `server/utils/github-webhook.ts` helpers no longer used, the old-integration
@@ -435,7 +437,7 @@ decides that the sections above left open:
 - **Comment ops carry the connection's `direction_revision`** (bumped by every direction change; coalescing keeps a
   stamped value; ops from before `0105` get 0 in `0106`) and end unsent when it changed. One direction decision marks a
   mirror `deleting` and queues its delete; in one-way nothing is marked.
-- **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0101`): set by a real change of text or
+- **Changes made in one-way** (`task_github_comment.one_way_changed_at`, `0107`): set by a real change of text or
   visibility in one-way, cleared by one in two-way. Switching back queues a sync for mirrors left `pending` or
   `deleting`; for a comment changed in one-way it only settles the earlier attempt (adopt a landed post, read an
   uncertain delete) and sends nothing newer until a two-way change.
@@ -449,6 +451,128 @@ decides that the sections above left open:
   priority GitHub does not show queues the push of its label.
 - **Dialog:** saves only what changed since it opened; Make default is part of the same save. The internal-comment
   confirmation says the GitHub copy stays in one-way.
+
+## Decisions made while building 07C2 (2026-12-09)
+
+- **Settings table:** `feedback_github_settings` (own table in `schema/github.ts`) instead of columns on
+  `task_project_settings`, which needs a task key and would make the two schema files import each other.
+- **"Issue only" needs no sharing confirmation:** it shows nothing of the repository in the project (only the open /
+  closed state of issues filed from feedback), so a private repository can take feedback issues without the admin's
+  confirmation; "Task + GitHub issue" needs it like any task link. One-way repositories take no feedback issues.
+- **Auto-create** is written in the post's own transaction behind a savepoint: a repository that cannot take issues now
+  never fails the post (it is logged and the post stays without an issue; the list action files it later).
+- **Manual action** is on the feedback list's GitHub column ("Create task + issue" / "Create GitHub issue") and
+  `POST /api/feedback/[id]/github-issue`; anyone who can open the project (Tasks on for a task).
+- **In progress:** a "task + issue" post moves to in progress when its task's issue is created or adopted (only while
+  the project files feedback that way); an "issue only" post when its issue is linked.
+- **Reconcile** reads open "issue only" links' state by node id (`issueStates`, batches of 25, at most 500 per
+  installation per sweep) and applies missed closes.
+- **Legacy migration:** issues of old links are read by REST (`GET /repositories/{id}/issues/{n}`), not GraphQL batches
+  (projects have few, and the fake / ETag cache already cover it); outcomes are kept on the old row's
+  `settings.appMigration` (no new table). The connection is made without a person (`system`), automatic import left
+  unanswered (`null`). Feedback settings shows the old integration only while a project still has one (or the App is
+  not set up), with a "Move" row.
+- **07D notes stay as planned;** in addition it removes `components/feedback/settings/FeedbackSettingsGithub.vue`'s old
+  section and `WorkspaceGithubLegacy.vue`, and `yarn github:legacy-migrate`.
+
+## 07C2 review rounds (Sol, 2026-12-09; five rounds, fixed after the last)
+
+- **One issue per post:** App filings and the old integration's manual action take one per-post claim (an advisory
+  lock) and check every kind of link; the old manual action holds it (and the old row) while it creates the issue.
+  A new post's old-integration create skips App auto-filing; one created while the project moved is recorded on the
+  move's own connection, only when GitHub's answer names that repository.
+- **Every route that creates posts** files through one helper (board, public board, app keys), behind a savepoint;
+  posts made from Inbox conversations are not filed automatically (support text).
+- **Privacy:** imported issues link only posts of the task's project; GitHub details in the feedback list only for
+  project members.
+- **Retry:** a refused create (422) or one stopped before its POST forgets its attempt; retry may move either kind of
+  unsent filing to the chosen repository (conditional updates; workers reserve only where they read). Refusals,
+  one-way stops and a lost repository show a reason, and the list offers Retry.
+- **Closes:** first-seen-closed issues complete their posts (issue-only, task-backed through the normal close, and the
+  move); the reconcile rotates and isolates failing batches.
+- **Lock order:** a delivery locks every post it can change (`no key update`, sorted) right after the issue lock and
+  before the task space; posts before their issue-only links everywhere.
+- **The move:** links verified by their stored URL; App left `off` becomes issue only; target re-checked under the
+  cutover lock (one-way / unreachable reported); links written meanwhile retried; the old token can never come back
+  (guarded PUT, OAuth write and attempt reports); feedback issues are created as the app (`create_as_app`).
+
+## 07C2 bot review (Cubic, 2026-12-10)
+
+- **The move** finds the repository past the 1,000-per-installation listing cap by asking each cut-short installation
+  for it directly; links it cannot move (issue gone, another repository, a pull request, an issue linked to another
+  post) are counted and remembered on the record (`unmoved`), so later runs only move links written after the move.
+- **Repositories added** to an installation queue the workspace's move as an after-commit effect of the delivery.
+- **Reconcile:** the "issue only" pass respects the background quota share and stops on a rate limit.
+- **Worker:** a stopped or refused `feedback_issue` writes its row only under the op's lease.
+- **Settings:** a `connectionId` saved while `off` must still be one of the project's; the admin's connection list is
+  checked for "Task + GitHub issue" (so the form disables unconfirmed private repositories for that mode), and
+  connecting a private repository there asks for the sharing confirmation.
+- **Not changed:** a Tasks-off disconnect of a repository connected for feedback (product decision; Tasks settings
+  disconnects it), hiding the repository name from members (the feedback list's issue links name it already, as the
+  old integration did), and chunking the background move (it runs per project after the delivery commits).
+
+## 07C2 independent review (2026-12-10)
+
+- **Destination changes:** App filing (manual and automatic) reads the settings again under the repository lock
+  (`for share`); the settings PUT takes the repository locks of the connection it replaces and of the one chosen
+  before the settings row (`for update`), so the two serialize. A filing that finds them changed throws
+  `RepositoryLocksChanged`: the manual route runs again (`withRepositoryLockRetry`, 409 when it keeps changing),
+  automatic filing gives up (logged; a second repository lock could not be taken in order) and the list files it.
+- **Old automatic create** (`legacy-auto-create.ts`): checked again under the old row's lock (`for share`) right before
+  its POST: same project and repository, auto-create and sync on, a token, not moved, the App off.
+- **Unknown old create:** a post whose old-integration create got no answer (or a 5xx) is marked
+  (`feedback.legacy_github_attempt_at`, migration 0112). Every filing (App manual and automatic, old manual) refuses it
+  with 409 `GITHUB_ISSUE_MAY_EXIST` until a person sends `confirmNoIssue: true` (the list asks "Check GitHub first"),
+  which clears the mark.
+- **The move:** links are written with the connection as locked; one moved to another installation or repository
+  since the GitHub reads is not cut over in that run. A rerun reads only late links (not moved and not recorded as
+  unmovable) and adds to the record read under the lock.
+- **Settings:** one-way is reported before `not_shared`, so the form disables a private one-way repository in "issue
+  only" mode too. A finished Move reloads the App section.
+
+## 07C2 bot review, second round (Cubic, 2026-12-10)
+
+- The direct lookup past the listing cap also asks GitHub for a token narrowed to the repository (minted only for
+  repositories the installation was given), so an unlisted public repository is not reachable.
+- An overlapping move deletes a connection it made only while nothing uses it (feedback settings, feedback issues,
+  sync ops, task links).
+- A moved project reports `hasAccessToken: false`. Connecting reports success even when the refresh after it fails;
+  the move's counts go in its toast; the list's 5 s refresh while an issue is on its way is silent.
+
+## 07C2 independent review, second round (2026-12-10)
+
+- **One lock per project** for where its feedback goes on GitHub (`lockFeedbackGithubProject`,
+  `server/services/github/feedback-lock.ts`), taken first by every transaction that files a post or changes the
+  destination: App manual and automatic filing, the App settings PUT, the old integration's manual filing, automatic
+  create and PUT, and the move (connection step and cutover). Lock order: this lock → workspace repository locks → the
+  old `github_integration` row → settings and connection rows → the per-post claim → task space locks. The destination
+  check and the claim (or the old POST) run under it, so a filing never uses a destination changed meanwhile, and the
+  old manual filing, an App filing of the same post and the move can no longer deadlock.
+- **The move** checks its record under that lock before connecting: once another run finished, it makes no connection
+  (the cleanup delete is gone).
+- **Old manual action:** records `legacy_github_attempt_at` in its own committed write right before the POST; a lost
+  answer or a 5xx keeps it, a refusal or the committed link clears it.
+- **Access past the listing cap** is proven by a newly minted narrowed token (`installationToken(..., { fresh: true })`).
+- **Feedback list:** a background refresh is skipped while a foreground load runs and its answer is dropped when one
+  started since.
+
+## 07C2 decision: the old integration is read-only (user decision, 2026-12-10)
+
+The review rounds above kept finding races between the old integration creating issues and the App filing the same
+posts. Decided instead: from 07C2 the old per-project integration **creates nothing and cannot be changed**; it only
+keeps syncing the issues it already linked until the project moves (or 07D removes it). This supersedes the "old
+automatic create", "unknown old create" and "old manual action" bullets of the two independent reviews above.
+
+- `POST /api/github/issues`, `PUT /api/projects/[slug]/github` and `GET /api/projects/[slug]/github/connect` answer
+  410 `OLD_GITHUB_INTEGRATION_READ_ONLY` (deprecated in the OpenAPI); the OAuth return saves nothing and goes back to
+  Feedback settings → GitHub. A new post is filed only by the App (`lockForAutoFiling` takes the project lock only
+  when App auto-create is on).
+- Removed: `legacy-auto-create.ts`, `feedback.legacy_github_attempt_at` (migration 0112 was never released, so it was
+  deleted rather than reverted), `GITHUB_ISSUE_MAY_EXIST` / `confirmNoIssue` and the list's "Check GitHub first".
+- Feedback settings → GitHub shows the old integration as a read-only row (its repository) with the Move button (or
+  how to set up the App); the list's action is App-only.
+- The project lock now covers App filing, its settings PUT and the move. `GITHUB_CLIENT_*` is unused; 07D (#186)
+  removes the old tables, routes, sync and variables once the legacy report is empty.
 
 ## Open questions for 07C (recommendations)
 

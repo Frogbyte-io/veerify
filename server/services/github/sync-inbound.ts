@@ -74,6 +74,13 @@ import {
   type IssueFields,
 } from './mapping'
 import { attemptMarkerOf, createdAfterAttempt, stripAttemptMarker, writtenByAttempt } from './attempts'
+import {
+  announceAfter,
+  applyFeedbackIssueDelivery,
+  lockDeliveryPosts,
+  feedbackInProgressForTask,
+  linkFeedbackToImportedTask,
+} from './feedback-issue-sync'
 import { mergeComment, mergeIssue, type MergeResult } from './merge'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
@@ -119,6 +126,11 @@ export interface DeliveryContext {
    * the issue is read again.
    */
   readBasedOn?: { remoteUpdatedAt: Date | null; remoteState: GithubIssueState | null }
+  /**
+   * Feedback changes to make once the task's own changes are done; the posts were locked earlier, before the task
+   * space (07C2).
+   */
+  feedbackWork?: (() => Promise<void>)[]
 }
 
 /** Issue actions that may make an unlinked issue a task (it may have been assigned or labeled only now). */
@@ -488,8 +500,24 @@ async function linkAccess(
   }
 }
 
-/** An `issues` delivery. */
+/**
+ * An `issues` delivery. Every post it can change is locked first, in one order, right after the issue lock and before
+ * the task space (`lockDeliveryPosts`, 07C2); feedback work then runs last, after the task's own changes.
+ */
 export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
+  ctx.feedbackWork = []
+  await applyTaskIssueEvent(tx, ctx)
+  const issue = parseIssue(ctx.payload.issue)
+  const repo = parseRepository(ctx.payload.repository)
+  if (!issue || !repo || issue.pull_request || ctx.installation.suspendedAt) return
+  // "GitHub issue only" feedback links of this issue: their echo and their open / closed state (the repository and
+  // issue locks are held from the task part).
+  await applyFeedbackIssueDelivery(tx, ctx, issue, repo)
+  for (const work of ctx.feedbackWork) await work()
+  ctx.feedbackWork = []
+}
+
+async function applyTaskIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<void> {
   ctx.merged = null
   const issue = parseIssue(ctx.payload.issue)
   const repo = parseRepository(ctx.payload.repository)
@@ -533,6 +561,8 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
     { repoId: repo.id, number: issue.number },
     ...(moved?.issue && moved.repo ? [{ repoId: moved.repo.id, number: moved.issue.number }] : []),
   ])
+  // Every post this delivery can change, in one order, before the task space (07C2).
+  await lockDeliveryPosts(tx, issue, repo)
 
   const sender = parseSender(ctx.payload.sender)
   const found = await findLink(tx, ctx.installation.organizationId, issue.node_id, repo.id, issue.number)
@@ -540,7 +570,10 @@ export async function applyIssueEvent(tx: Tx, ctx: DeliveryContext): Promise<voi
   let link: TaskGithubIssueRow | null = found
   // The echo of an issue Veerify is creating (07B): its `pending_create` link adopts it instead of an import.
   if (!link && ctx.action !== 'deleted' && ctx.action !== 'transferred') {
-    const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, ctx.action)
+    const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, ctx.action, {
+      after: ctx.after,
+      feedbackWork: ctx.feedbackWork ?? [],
+    })
     if (adopted === 'held') return
     link = adopted
   }
@@ -584,7 +617,8 @@ export async function adoptPendingCreate(
   installation: Pick<GithubInstallationRow, 'organizationId'>,
   issue: GithubIssuePayload,
   repo: Pick<Repository, 'id' | 'fullName'>,
-  action?: string | null
+  action?: string | null,
+  deferred?: { after: AfterCommit[]; feedbackWork: (() => Promise<void>)[] }
 ): Promise<TaskGithubIssueRow | 'held' | null> {
   const candidates = await tx
     .select({ link: taskGithubIssue })
@@ -620,7 +654,9 @@ export async function adoptPendingCreate(
       repoFullName: repo.fullName,
       // The issue as GitHub made it for what Veerify sent: labels, assignees or a state GitHub dropped or changed
       // differ from the task, so the push that follows sends them again instead of the task taking GitHub's.
-      snapOpen: issue.state !== 'closed',
+      // Created open: a close seen at adoption is then a change on GitHub the delivery applies (task Done, posts
+      // completed) instead of a state the task would push back (07C2).
+      snapOpen: true,
       snapTypeLabel: typeFromLabels(labels) ?? '',
       snapPriorityLabel: priorityFromLabels(labels) ?? '',
       snapAssigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
@@ -632,6 +668,12 @@ export async function adoptPendingCreate(
     .returning()
   // With the adoption: what GitHub dropped or changed, and the marker in the body, are pushed next.
   if (adopted) await enqueueSyncOp(tx, { kind: 'issue_push', taskId: adopted.taskId })
+  // Feedback filed as "Task + GitHub issue" moves to in progress now that its issue exists (07C2).
+  if (adopted && deferred) {
+    deferred.feedbackWork.push(async () => {
+      announceAfter(deferred.after, await feedbackInProgressForTask(tx, adopted.taskId))
+    })
+  }
   return adopted ?? null
 }
 
@@ -1344,7 +1386,12 @@ export async function importPickedIssue(
   if (found === 'foreign') return { outcome: 'already_linked', taskId: null }
   if (found) return { outcome: 'already_linked', taskId: found.taskId }
   // An issue Veerify is creating right now (07B) is its task's already.
-  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read')
+  const feedbackWork: (() => Promise<void>)[] = []
+  const adopted = await adoptPendingCreate(tx, ctx.installation, issue, repo, 'read', {
+    after: ctx.after,
+    feedbackWork,
+  })
+  for (const work of feedbackWork) await work()
   if (adopted === 'held') return { outcome: 'already_linked', taskId: null }
   if (adopted) return { outcome: 'already_linked', taskId: adopted.taskId }
   if (issue.state === 'closed') return { outcome: 'closed' }
@@ -1460,6 +1507,14 @@ export async function createTaskFromIssue(
     remoteUpdatedAt: new Date(issue.updated_at),
     remoteState: issueStateOf(issue),
     syncedAt: now,
+  })
+  // Posts filed "GitHub issue only" with this issue (07C2) are linked to its task too.
+  await linkFeedbackToImportedTask(tx, {
+    taskId: row!.id,
+    projectId,
+    issue,
+    repoId: repo.id,
+    creatorId,
   })
   // Its existing comments are read by 07B's worker (no GitHub calls while handling a delivery).
   await tx

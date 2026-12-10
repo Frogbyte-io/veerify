@@ -27,6 +27,8 @@
  *       401: { description: "Missing, unknown, or revoked app key" }
  *       429: { description: Rate limit exceeded }
  */
+import { autoFileNewFeedback, lockForAutoFiling } from '~/server/services/github/feedback-issues'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { z } from 'zod'
 import { eq } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
@@ -74,30 +76,44 @@ export default defineEventHandler(async (event) => {
   const authorName = `${key.name} user`
   const now = new Date()
 
-  await db.insert(feedback).values({
-    id,
-    projectId: key.projectId,
-    productId: key.productId,
-    title,
-    body: body.description,
-    status: 'open',
-    authorUserId: null,
-    authorSessionId: null,
-    authorName,
-    authorEmail: null,
-    voteCount: 0,
-    commentCount: 0,
-    isPinned: false,
-    isLocked: false,
-    apiKeyId: key.id,
-    sourceLabel: key.name,
-    metadata: {
-      feedbackType: toFeedbackType(body.type),
-      ...(Object.keys(client).length > 0 ? { client } : {}),
-    },
-    createdAt: now,
-    updatedAt: now,
+  // The post and its automatic filing (07C2) commit together: a restart between them never leaves a post of a project
+  // that files automatically without its pending issue.
+  const filed = await db.transaction(async (tx) => {
+    // Filed on the GitHub App automatically: its project lock first, before the post's writes.
+    const autoFiling = await lockForAutoFiling(tx, key.projectId)
+    await tx.insert(feedback).values({
+      id,
+      projectId: key.projectId,
+      productId: key.productId,
+      title,
+      body: body.description,
+      status: 'open',
+      authorUserId: null,
+      authorSessionId: null,
+      authorName,
+      authorEmail: null,
+      voteCount: 0,
+      commentCount: 0,
+      isPinned: false,
+      isLocked: false,
+      apiKeyId: key.id,
+      sourceLabel: key.name,
+      metadata: {
+        feedbackType: toFeedbackType(body.type),
+        ...(Object.keys(client).length > 0 ? { client } : {}),
+      },
+      createdAt: now,
+      updatedAt: now,
+    })
+    // Feedback on the GitHub App (07C2): a post of a project that files automatically gets its issue in the background.
+    if (!autoFiling) return null
+    return autoFileNewFeedback(tx, {
+      project: { id: key.projectId },
+      post: { id, title, body: body.description },
+      actorUserId: null,
+    })
   })
+  if (filed) kickSyncOps()
 
   // Fire-and-forget: a failed bookkeeping write must not fail the submission.
   Promise.resolve(db.update(projectApiKey).set({ lastUsedAt: now }).where(eq(projectApiKey.id, key.id))).catch((err) =>

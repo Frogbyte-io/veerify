@@ -69,3 +69,32 @@ export async function issueFingerprints(
     return node && 'id' in node && node.id ? (node as IssueFingerprintNode) : null
   })
 }
+
+/** The open / closed state of issues by node id (Stage 07C2: "issue only" feedback links). */
+export interface IssueStateNode {
+  id: string
+  state: string
+  stateReason: string | null
+  updatedAt: string
+}
+
+export async function issueStates(
+  config: GithubAppConfig,
+  auth: GithubAuth,
+  quotaKey: string,
+  ids: string[]
+): Promise<(IssueStateNode | null)[]> {
+  const data = await githubGraphql<{ nodes: (IssueStateNode | Record<string, never> | null)[] }>(
+    config,
+    auth,
+    quotaKey,
+    `query VeerifyIssueStates($ids: [ID!]!) {
+      nodes(ids: $ids) { ... on Issue { id state stateReason updatedAt } }
+    }`,
+    { ids }
+  )
+  return ids.map((_, index) => {
+    const node = data.nodes?.[index]
+    return node && 'id' in node && node.id ? (node as IssueStateNode) : null
+  })
+}
