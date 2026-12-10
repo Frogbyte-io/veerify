@@ -224,8 +224,9 @@ export default defineEventHandler(async (event) => {
     canDelete: isOwn || isTeamMember,
     canManage: isTeamMember,
     linkedConversationCount,
-    // The description as sanitised HTML (`renderMarkdown`: allowlisted tags, safe links, https images).
-    bodyHtml: renderMarkdown(publicSafeFeedback.body ?? ''),
+    // The description as sanitised HTML (`renderMarkdown`: allowlisted tags, safe links, https images); single
+    // line breaks stay, since most posts are written as plain text.
+    bodyHtml: renderMarkdown(publicSafeFeedback.body ?? '', { breaks: true }),
     githubIssue,
     githubPending,
   })
