@@ -948,7 +948,14 @@ async function housekeeping(): Promise<void> {
   }
 }
 
+/** Tests only: runs at the start of each pass (e.g. to make it fail), or null. */
+let beforePassForTests: (() => Promise<void>) | null = null
+export function setBeforeMcpEventsPassForTests(next: (() => Promise<void>) | null): void {
+  beforePassForTests = next
+}
+
 async function produceAndDeliver() {
+  await beforePassForTests?.()
   await retireSubscriptions()
   const producers = {
     inboxMessages: produceInboxMessages,

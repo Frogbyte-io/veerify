@@ -13,7 +13,11 @@ import {
 import { runConnectionTool } from '../../server/mcp/connection/server'
 import { connectionTools } from '../../server/mcp/connection/tools'
 import type { ConnectionContext } from '../../server/mcp/connection/context'
-import { purgeFinishedDeliveries } from '../../server/services/mcp-events/dispatch'
+import {
+  purgeFinishedDeliveries,
+  runMcpEvents,
+  setBeforeMcpEventsPassForTests,
+} from '../../server/services/mcp-events/dispatch'
 import * as events from '../../server/services/mcp-events/subscriptions'
 import { purgeUnusedDynamicClients } from '../../server/services/oauth/flow'
 import { resolveOAuthClient, setCimdFetcherForTests } from '../../server/services/oauth/clients'
@@ -84,7 +88,15 @@ describe('OAuth connection housekeeping and Inbox-only projects (real Postgres)'
       recentDelivered: row('delivered', 1),
     }
     await db.insert(oauthEventDelivery).values(Object.values(rows))
-    await purgeFinishedDeliveries()
+    // Through the job, in a pass that fails: housekeeping still runs (finally).
+    setBeforeMcpEventsPassForTests(async () => {
+      throw new Error('pass failed')
+    })
+    try {
+      await expect(runMcpEvents()).rejects.toThrow('pass failed')
+    } finally {
+      setBeforeMcpEventsPassForTests(null)
+    }
     const left = (
       await db
         .select({ id: oauthEventDelivery.id })
