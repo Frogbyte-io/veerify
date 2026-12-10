@@ -47,6 +47,20 @@ describe('Feedback settings → GitHub (07C2)', () => {
     expect(text.call({ migration: { status: 'not_migrated' } })).toBe('Not moved yet. Try again.')
   })
 
+  it('the old integration offers the app only when this server has it', () => {
+    const computed = FeedbackSettingsGithub.computed as unknown as Record<string, () => string>
+    const appOff = { appView: { appConfigured: false } }
+    expect(computed.legacyDescription!.call(appOff)).not.toContain('GitHub app')
+    expect(computed.setupText!.call(appOff)).toBe(
+      'Moving needs the GitHub app, which is not set up on this server yet.'
+    )
+    const appOn = { appView: { appConfigured: true } }
+    expect(computed.legacyDescription!.call(appOn)).toContain('move this project to it')
+    expect(computed.setupText!.call(appOn)).toContain('Workspace settings → GitHub')
+    // Not known yet (loading, or the app section failed): no pointer either way.
+    expect(computed.legacyDescription!.call({ appView: null })).not.toContain('GitHub app')
+  })
+
   it('a move that did not finish leaves the app section alone', async () => {
     vi.stubGlobal(
       '$fetch',

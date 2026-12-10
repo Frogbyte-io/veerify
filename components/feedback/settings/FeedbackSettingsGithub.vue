@@ -4,7 +4,7 @@
     <SettingsSection
       v-if="showLegacy"
       title="Old GitHub integration"
-      description="Read-only: it keeps syncing the issues it already linked, but no longer creates issues. File new issues through the GitHub app above, and move this project to it."
+      :description="legacyDescription"
       data-testid="feedback-github-legacy"
     >
       <div v-if="isLoading" class="space-y-3 p-4">
@@ -43,11 +43,7 @@
             {{ migrated ? 'Moved' : 'Move' }}
           </Button>
         </SettingsRow>
-        <p
-          v-else-if="appView || appFailed"
-          class="p-4 text-sm text-muted-foreground"
-          data-testid="feedback-github-legacy-setup-app"
-        >
+        <p v-else-if="appView" class="p-4 text-sm text-muted-foreground" data-testid="feedback-github-legacy-setup-app">
           {{ setupText }}
         </p>
       </div>
@@ -104,6 +100,12 @@ export default {
     },
     showLegacy() {
       return this.hasLegacy
+    },
+    legacyDescription() {
+      const base = 'Read-only: it keeps syncing the issues it already linked, but no longer creates issues.'
+      if (this.appView?.appConfigured)
+        return `${base} File new issues through the GitHub app above, and move this project to it.`
+      return base
     },
     /** Why the move is not offered: the App is not set up on this server, or the workspace has not connected it. */
     setupText() {
