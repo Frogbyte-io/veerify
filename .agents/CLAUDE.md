@@ -280,6 +280,22 @@ project is a filter (`lib/task-view-config.ts`).
   `![name](/api/tasks/images/<id>)` (the only image links that render) and served only to people who can open the task
   now.
 
+### Notification channels and emails
+
+Each row in Settings → Notifications has a "Send to" menu (`SettingsNotificationChannels`); the channels each row
+offers and their defaults are in `lib/notification-channels.ts`, stored as flat keys (`taskAssignedEmail`,
+`newFeedbackPush`). `prefersNotificationChannel` (`server/utils/notifications.ts`) combines the row switch, the master
+switch (`pushNotifications` / `emailNotifications`) and that choice; push checks it per type.
+
+- Email is offered on `taskAssigned` and `taskDueReminders` (`EMAIL_NOTIFICATION_TYPES`). Never send these one by one:
+  `queueNotificationEmail` adds a `notification_email_queue` row in the transaction that stores the notification, and
+  `notifications:email-digest` (every minute, `server/services/notification-email/digest.ts`) sends one email per
+  person 10 minutes after their oldest waiting row, re-checking each item (done, unassigned, moved, access, choice).
+- The address is the verified account email, or another one confirmed with a mailed 6-digit code
+  (`user_notification_email`, `/api/notifications/email`, browser session only).
+- New emailed kind: add it to `PREFERENCE_CHANNELS`, `EMAIL_NOTIFICATION_TYPES`, a `liveItem` case and the template.
+  New channel (Discord, Dot): an entry in `NOTIFICATION_CHANNELS` and its delivery.
+
 ### GitHub App
 
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:

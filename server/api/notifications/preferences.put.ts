@@ -17,7 +17,7 @@
  *           schema:
  *             type: object
  *             properties:
- *               emailNotifications: { type: boolean }
+ *               emailNotifications: { type: boolean, description: "Master switch for notification emails" }
  *               inAppNotifications: { type: boolean }
  *               pushNotifications: { type: boolean, description: "Send in-app notifications to subscribed devices as push notifications" }
  *               newFeedback: { type: boolean }
@@ -33,6 +33,9 @@
  *               taskReminderHour: { type: integer, minimum: 0, maximum: 23, description: "Local hour due-date reminders are sent at (default 9)" }
  *               taskReminderTimeZone: { type: string, description: "IANA timezone of due-date reminders, e.g. Europe/Oslo" }
  *               marketingDigest: { type: boolean, description: "Daily Marketing mentions digest email (team admins only receive it)" }
+ *             additionalProperties:
+ *               type: boolean
+ *               description: "Delivery channel of a row: <preference>Push or <preference>Email, e.g. taskAssignedEmail. Push is offered on every row with a switch; Email on taskAssigned and taskDueReminders. Emails are collected for 10 minutes and sent as one message."
  *     responses:
  *       200: { description: "The full stored preferences object after the merge" }
  *       400: { description: "Validation failed" }
@@ -44,6 +47,7 @@ import { requireAuth } from '~/server/utils/auth-middleware'
 import { validateBody } from '~/server/utils/validation'
 import { mergeNotificationPreferences } from '~/server/utils/notifications'
 import { isValidReportingTimezone } from '~/server/utils/support-reporting-calendar'
+import { channelPreferenceDefaults } from '~/lib/notification-channels'
 
 // Keys must stay in step with `DEFAULT_PREFERENCES` in `preferences.get.ts`
 // and `PREFERENCE_KEY_BY_TYPE` in `server/utils/notifications.ts`: a key
@@ -66,6 +70,8 @@ const preferencesSchema = z.object({
   taskReminderHour: z.number().int().min(0).max(23).optional(),
   taskReminderTimeZone: z.string().max(100).refine(isValidReportingTimezone, 'Unknown timezone').optional(),
   marketingDigest: z.boolean().optional(),
+  // `taskAssignedEmail`, `newFeedbackPush`, ...: only the channels each row offers.
+  ...Object.fromEntries(Object.keys(channelPreferenceDefaults()).map((key) => [key, z.boolean().optional()])),
 })
 
 export default defineEventHandler(async (event) => {

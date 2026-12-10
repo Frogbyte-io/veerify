@@ -18,6 +18,9 @@ import {
   getMailForwardingPausedTemplate,
   getMailForwardingResumedTemplate,
   newsletterConfirmationTemplate,
+  notificationEmailCodeTemplate,
+  notificationDigestTemplate,
+  type NotificationDigestItem,
 } from './email-templates'
 import type { Readable } from 'node:stream'
 import { createConsola } from 'consola'
@@ -556,4 +559,29 @@ export async function sendNewsletterConfirmationEmail(options: NewsletterConfirm
     text: template.text,
     ...(systemFrom ? { from: { address: systemFrom, name: fromName } } : {}),
   })
+}
+
+interface NotificationEmailCodeEmailOptions {
+  to: string
+  name: string
+  code: string
+}
+
+/** The code that confirms a different address for notification emails (Settings → Notifications). */
+export async function sendNotificationEmailCode(options: NotificationEmailCodeEmailOptions) {
+  const template = notificationEmailCodeTemplate(options)
+  return sendEmail({ to: options.to, subject: template.subject, html: template.html, text: template.text })
+}
+
+interface NotificationDigestEmailOptions {
+  to: string
+  name: string
+  items: NotificationDigestItem[]
+  settingsUrl: string
+}
+
+/** One email with every notification collected for a person over 10 minutes (`server/services/notification-email/`). */
+export async function sendNotificationDigestEmail(options: NotificationDigestEmailOptions) {
+  const template = notificationDigestTemplate(options)
+  return sendEmail({ to: options.to, subject: template.subject, html: template.html, text: template.text })
 }
