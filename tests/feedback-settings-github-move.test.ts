@@ -61,6 +61,15 @@ describe('Feedback settings → GitHub (07C2)', () => {
     expect(computed.legacyDescription!.call({ appView: null })).not.toContain('GitHub app')
   })
 
+  it('an app section that fails to reload drops its earlier guidance', () => {
+    const onAppFailed = FeedbackSettingsGithub.methods?.onAppFailed as () => void
+    const instance = { appView: { appConfigured: true } as unknown, appFailed: false }
+    onAppFailed.call(instance)
+    expect(instance).toEqual({ appView: null, appFailed: true })
+    const computed = FeedbackSettingsGithub.computed as unknown as Record<string, () => string>
+    expect(computed.legacyDescription!.call(instance)).not.toContain('GitHub app')
+  })
+
   it('a move that did not finish leaves the app section alone', async () => {
     vi.stubGlobal(
       '$fetch',

@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-6">
-    <FeedbackSettingsGithubApp ref="app" :project="project" @loaded="onAppLoaded" @failed="appFailed = true" />
+    <FeedbackSettingsGithubApp ref="app" :project="project" @loaded="onAppLoaded" @failed="onAppFailed" />
     <SettingsSection
       v-if="showLegacy"
       title="Old GitHub integration"
@@ -147,6 +147,11 @@ export default {
     },
   },
   methods: {
+    /** The App section could not load (again): what it said before may be stale, so no App guidance shows. */
+    onAppFailed() {
+      this.appView = null
+      this.appFailed = true
+    },
     onAppLoaded(view) {
       this.appView = view
       this.appFailed = false
