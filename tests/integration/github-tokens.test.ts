@@ -75,6 +75,27 @@ describe('installation tokens (real Postgres, fake GitHub)', () => {
     expect(calls).toHaveLength(3)
   })
 
+  it('a fresh mint GitHub refuses drops the cached token of that selection; a rate limit keeps it', async () => {
+    const expires = new Date(Date.now() + 3_600_000).toISOString()
+    let answer: { status: number; body: unknown } = { status: 201, body: { token: 'ghs_narrow', expires_at: expires } }
+    const { calls } = mockGithubFetch({ [mintPath]: () => answer })
+    expect(await installationToken(config, rowId, { repositoryIds: [7] })).toBe('ghs_narrow')
+
+    answer = { status: 429, body: { message: 'rate limited' } }
+    await expect(installationToken(config, rowId, { repositoryIds: [7], fresh: true })).rejects.toMatchObject({
+      status: 429,
+    })
+    expect(await installationToken(config, rowId, { repositoryIds: [7] })).toBe('ghs_narrow')
+
+    // The installation lost the repository: GitHub refuses the narrowed token, and the cached one goes too.
+    answer = { status: 422, body: { message: 'There is at least one repository that does not exist' } }
+    await expect(installationToken(config, rowId, { repositoryIds: [7], fresh: true })).rejects.toMatchObject({
+      status: 422,
+    })
+    await expect(installationToken(config, rowId, { repositoryIds: [7] })).rejects.toMatchObject({ status: 422 })
+    expect(calls).toHaveLength(4)
+  })
+
   it('refuses an empty repository list instead of minting an installation-wide token', async () => {
     const { calls } = mockGithubFetch({
       [mintPath]: {

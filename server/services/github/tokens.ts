@@ -37,7 +37,7 @@ async function activeRow(rowId: string): Promise<GithubInstallationRow> {
 
 /**
  * A token for the installation of row `rowId`, narrowed to `repositoryIds` when given. Cached until 5 minutes
- * before it expires. Refused (and never cached) when the row is gone or suspended, also when that happened while
+ * before it expires; a mint GitHub refuses (403, 404, 422; not a rate limit) drops the cached token of that selection. Refused (and never cached) when the row is gone or suspended, also when that happened while
  * GitHub was minting the token: the row is read again after minting.
  */
 export async function installationToken(
@@ -70,6 +70,13 @@ export async function installationToken(
       path: `/app/installations/${row.installationId}/access_tokens`,
       auth: { kind: 'app', jwt: createAppJwt(config, now) },
       body: options.repositoryIds?.length ? { repository_ids: [...new Set(options.repositoryIds)] } : undefined,
+    }).catch((error: unknown) => {
+      // GitHub refused this token (the installation no longer reaches the repositories, or is gone): the cached one
+      // for the same selection proves nothing any more. A rate limit or an outage refuses nothing.
+      if (error instanceof GithubApiError && [403, 404, 422].includes(error.status) && !error.rateLimited) {
+        tokenCache.delete(key)
+      }
+      throw error
     })
     const expiresAt = Date.parse(data?.expires_at ?? '')
     if (!data?.token || !Number.isFinite(expiresAt)) throw new GithubApiError(502, 'GitHub sent no installation token')

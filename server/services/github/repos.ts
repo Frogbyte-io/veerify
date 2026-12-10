@@ -24,6 +24,7 @@ import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest } from './http'
 import { connectionSharesContent, stricterVisibility, visibilityOf, type RepoVisibility } from './sharing'
 import { lockWorkspaceRepositories, recordedRestrictedVisibility } from './repo-lock'
+import { lockFeedbackGithubProject } from './feedback-lock'
 import { installationToken } from './tokens'
 import { enqueueSyncOp } from './outbox'
 
@@ -494,9 +495,11 @@ async function withLockedConnection<T>(
     .where(and(eq(githubRepoConnection.id, connectionId), eq(githubRepoConnection.projectId, proj.id)))
   if (!found) fail(404, ErrorCode.NOT_FOUND, 'Connection not found')
   return db.transaction(async (tx) => {
-    // The workspace repository's lock first (a connection's repository never changes), then the installation row,
-    // with the workspace and suspension checked under it. (A removed installation took its connections with it: 409,
-    // and a reload shows them gone.)
+    // The project's feedback lock first: a disconnect clears the feedback destination when it was this connection
+    // (`feedback-lock.ts`). Then the workspace repository's lock (a connection's repository never changes), then the
+    // installation row, with the workspace and suspension checked under it. (A removed installation took its
+    // connections with it: 409, and a reload shows them gone.)
+    await lockFeedbackGithubProject(tx, proj.id)
     await lockWorkspaceRepositories(tx, proj.organizationId, [found.repoId])
     await lockInstallation(tx, found.installationRowId, proj.organizationId, options)
     await lockProjectAdmin(tx, proj.id, userId)
