@@ -111,17 +111,17 @@ From this version, `BETTER_AUTH_SECRET` keys carry explicit versions (`BETTER_AU
 
 ### Moving sign-in off the old GitHub OAuth app
 
-Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`). That app also
-runs the feedback GitHub integration (Feedback settings → GitHub, issues created from feedback), which stays on it
-until Stage 07 moves it onto the App. To switch sign-in:
+Veerify used to sign in with a separate GitHub OAuth app (`GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`). Tokens of that app
+also keep the old feedback GitHub integration syncing; that integration is read-only since Stage 07C2 (feedback is
+filed through the App) and goes in Stage 07D. To switch sign-in:
 
 1. Register the App and set the six `GITHUB_APP_*` variables (above), with `/api/auth/callback/github` among its
    Callback URLs. Do this before or together with deploying the version where sign-in uses the App.
 2. Deploy. GitHub users sign in through the App; GitHub asks each of them once to authorize it. Their account rows are
    found by GitHub user id, so nobody gets a second Veerify user.
-3. **Keep** `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, and **do not delete the old OAuth app**: the feedback
-   integration still uses them (its callback is `/api/auth/callback/github/integration`). Only Stage 07, once issue
-   creation from feedback runs on the App and the old settings are migrated, retires the old app.
+3. **Do not delete the old OAuth app** yet: the old feedback integration, read-only since Stage 07C2, keeps syncing
+   the issues it linked with the tokens it stored (it can no longer connect, so `GITHUB_CLIENT_ID` /
+   `GITHUB_CLIENT_SECRET` are unused). Stage 07D retires it once every project moved to the App.
 
 If the deploy happens without the App variables, GitHub sign-in is disabled until they are set; GitHub users can sign
 in with a magic link or "Forgot password" on the same email in the meantime.

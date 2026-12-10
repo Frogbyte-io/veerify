@@ -363,6 +363,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   4. turn the old row's `auto_create_issues` / `sync_enabled` off and **clear its stored `access_token`** (an anti-goal
      says no plaintext GitHub tokens; the old integration stores them unencrypted).
   - Works with Tasks off ("issue only" does not need it); nothing switches Tasks on.
+- **Until the move** (decided 2026-12-10, see "07C2 decision"): the old integration is read-only; it syncs what it
+  linked and creates nothing.
 - **Runs:** automatically after an installation is linked or its repositories change (for that workspace's projects
   with an old row), from a "Move to the GitHub App" button in Feedback settings → GitHub (project admins), and from
   `yarn github:legacy-migrate` (all projects; prints the report). Nothing runs at deploy without an installation,
@@ -553,6 +555,24 @@ decides that the sections above left open:
 - **Access past the listing cap** is proven by a newly minted narrowed token (`installationToken(..., { fresh: true })`).
 - **Feedback list:** a background refresh is skipped while a foreground load runs and its answer is dropped when one
   started since.
+
+## 07C2 decision: the old integration is read-only (user decision, 2026-12-10)
+
+The review rounds above kept finding races between the old integration creating issues and the App filing the same
+posts. Decided instead: from 07C2 the old per-project integration **creates nothing and cannot be changed**; it only
+keeps syncing the issues it already linked until the project moves (or 07D removes it). This supersedes the "old
+automatic create", "unknown old create" and "old manual action" bullets of the two independent reviews above.
+
+- `POST /api/github/issues`, `PUT /api/projects/[slug]/github` and `GET /api/projects/[slug]/github/connect` answer
+  410 `OLD_GITHUB_INTEGRATION_READ_ONLY` (deprecated in the OpenAPI); the OAuth return saves nothing and goes back to
+  Feedback settings → GitHub. A new post is filed only by the App (`lockForAutoFiling` takes the project lock only
+  when App auto-create is on).
+- Removed: `legacy-auto-create.ts`, `feedback.legacy_github_attempt_at` (migration 0112 was never released, so it was
+  deleted rather than reverted), `GITHUB_ISSUE_MAY_EXIST` / `confirmNoIssue` and the list's "Check GitHub first".
+- Feedback settings → GitHub shows the old integration as a read-only row (its repository) with the Move button (or
+  how to set up the App); the list's action is App-only.
+- The project lock now covers App filing, its settings PUT and the move. `GITHUB_CLIENT_*` is unused; 07D (#186)
+  removes the old tables, routes, sync and variables once the legacy report is empty.
 
 ## Open questions for 07C (recommendations)
 
