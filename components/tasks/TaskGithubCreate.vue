@@ -1,7 +1,12 @@
 <template>
-  <section v-if="usable.length" class="space-y-1.5 border-t pt-4" data-testid="task-github-create">
-    <span class="text-xs text-muted-foreground">GitHub issue</span>
+  <section
+    v-if="usable.length"
+    :class="trigger ? 'space-y-1.5 border-t pt-4' : 'contents'"
+    data-testid="task-github-create"
+  >
+    <span v-if="trigger" class="text-xs text-muted-foreground">GitHub issue</span>
     <Button
+      v-if="trigger"
       variant="outline"
       size="sm"
       class="w-full justify-start"
@@ -52,7 +57,8 @@ import { loadGithubConnections, rememberGithubConnection, usableGithubConnection
 /**
  * "Create GitHub issue" on a project task without one (Stage 07B): picks one of the project's connected repositories
  * that can sync (the last one picked in this project first) and asks the server to create and link the issue. Shows
- * nothing when the project has no such repository or GitHub is not set up.
+ * nothing when the project has no such repository or GitHub is not set up. Without `trigger` it renders only the dialog,
+ * which the parent opens with `openDialog()` (the task panel's ⋯ menu); `available` tells it whether to offer it.
  */
 export default {
   name: 'TaskGithubCreate',
@@ -61,8 +67,10 @@ export default {
     /** The task's API base (`/api/tasks/projects/<id>/<taskId>`). */
     api: { type: String, required: true },
     disabled: { type: Boolean, default: false },
+    /** Shows the "Create GitHub issue" button; off when the parent opens the dialog itself. */
+    trigger: { type: Boolean, default: true },
   },
-  emits: ['created'],
+  emits: ['created', 'available'],
   data() {
     return { connections: [], connectionId: '', showDialog: false, creating: false }
   },
@@ -72,6 +80,12 @@ export default {
     },
   },
   watch: {
+    usable: {
+      immediate: true,
+      handler(value) {
+        this.$emit('available', value.length > 0)
+      },
+    },
     projectId: {
       immediate: true,
       handler() {
@@ -82,10 +96,12 @@ export default {
   methods: {
     async load() {
       const projectId = this.projectId
+      this.connections = []
       const connections = await loadGithubConnections(projectId)
       if (projectId === this.projectId) this.connections = connections
     },
     openDialog() {
+      if (!this.usable.length) return
       this.connectionId = rememberGithubConnection(this.projectId, this.usable)
       this.showDialog = true
     },

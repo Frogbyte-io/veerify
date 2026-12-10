@@ -84,7 +84,8 @@ staging.
 2. Access policy:
    - Everything under `support/` (support attachments and raw inbound mail) and
      `feedback-attachments/` must be private, even if someone knows the object key.
-   - Branding images (logos, banners) live under `projects/`. The app can also serve them itself
+   - Branding images (logos, banners) and personal avatars (`projects/user-avatars/`) live under
+     `projects/`. The app can also serve them itself
      through `/api/uploads/object/projects/...`, so the bucket may not need public read at all.
      The Coolify setup step confirms which way `NUXT_STORAGE_PUBLIC_BASE_URL` should point before
      the policy is final.

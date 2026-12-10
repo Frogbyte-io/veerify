@@ -125,6 +125,11 @@ export const githubRepoConnection = pgTable(
      */
     autoImport: boolean('auto_import'),
     /**
+     * Which routed open issues auto-import takes: `assigned` (at least one assignee is someone who can open the
+     * project) or `all` (also unassigned issues and issues assigned only to people outside the project).
+     */
+    autoImportScope: text('auto_import_scope').notNull().default('assigned'),
+    /**
      * `public`, `private` or `internal`, as GitHub last said (the repository picker, then every delivery); `null` for
      * connections made before Stage 07, until a delivery tells.
      */

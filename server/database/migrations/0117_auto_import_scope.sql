@@ -1,0 +1,1 @@
+ALTER TABLE "github_repo_connection" ADD COLUMN "auto_import_scope" text DEFAULT 'assigned' NOT NULL;

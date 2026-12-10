@@ -336,7 +336,7 @@ integration (`github_integration`, Feedback settings → GitHub) is read-only si
   (`task_github_issue` unique constraints). Per issue, `lockGithubIssues` (`issue-lock.ts`) before the task space
   lock; changes merge against the link's snapshot (`merge.ts`, mapping in `mapping.ts`); notifications and realtime
   run after commit. A task's GitHub state on the task DTO: `task-state.ts`.
-- Per repository (07C, Tasks settings → GitHub → Settings dialog, `TaskGithubRepoSettings.vue`): auto-import, the
+- Per repository (07C, Tasks settings → GitHub → Settings dialog, `TaskGithubRepoSettings.vue`): auto-import (`auto_import_scope`: `assigned` to project members, or `all` open issues), the
   type / priority imported issues get without labels (`default_type`, `default_priority`) and `sync_direction`
   (`both` | `from_github`). GitHub → Veerify only never writes to the repository: the worker ends push, comment,
   close and create ops of such links without a call (`SyncLink.oneWay`), and the merge takes GitHub's value where

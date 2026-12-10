@@ -335,6 +335,16 @@ describe('GitHub repo connections (real Postgres, fake GitHub)', () => {
     await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: false })
   })
 
+  it('stores which issues auto-import takes, assigned by default', async () => {
+    const [mine] = await listConnections(fx.proj.id)
+    expect(mine.autoImportScope).toBe('assigned')
+    await expect(
+      updateConnection(proj(), fx.ownerId, mine.id, { autoImport: true, autoImportScope: 'all' })
+    ).resolves.toMatchObject({ autoImport: true, autoImportScope: 'all' })
+    expect((await listConnections(fx.proj.id))[0].autoImportScope).toBe('all')
+    await updateConnection(proj(), fx.ownerId, mine.id, { autoImport: false, autoImportScope: 'assigned' })
+  })
+
   it('connects a repository GitHub listed as public as private when a webhook recorded it private meanwhile', async () => {
     const pub = base + 30
     repos[inst.mine].push({ id: pub, full_name: 'acme/pub', private: false })

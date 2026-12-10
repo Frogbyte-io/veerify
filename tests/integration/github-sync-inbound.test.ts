@@ -306,6 +306,32 @@ describe('GitHub inbound sync (real Postgres)', () => {
       expect((await taskOf(labeled))?.projectId).toBe(fx.proj.id)
     })
 
+    it('with scope all, imports unassigned issues and issues assigned only to outsiders, without them', async () => {
+      const web = and(eq(githubRepoConnection.projectId, fx.proj.id), eq(githubRepoConnection.repoId, repo.web.id))
+      await db.update(githubRepoConnection).set({ autoImportScope: 'all' }).where(web)
+      try {
+        const unassigned = newIssue()
+        const outsider = newIssue({ assignees: [stranger] })
+        const mixed = newIssue({ assignees: [stranger, member] })
+        const closed = newIssue({ state: 'closed' })
+        await issuesEvent('opened', unassigned)
+        await issuesEvent('opened', outsider)
+        await issuesEvent('opened', mixed)
+        await issuesEvent('opened', closed)
+        await issuesEvent('opened', newIssue(), repo.manual)
+        expect(await taskOf(unassigned)).toMatchObject({ projectId: fx.proj.id, status: 'backlog', assigneeIds: [] })
+        expect((await taskOf(outsider))?.assigneeIds).toEqual([])
+        expect((await taskOf(mixed))?.assigneeIds).toEqual([fx.memberId])
+        expect(await linkOf(closed)).toBeNull()
+      } finally {
+        await db.update(githubRepoConnection).set({ autoImportScope: 'assigned' }).where(web)
+      }
+      // Back on assigned: unassigned issues wait again.
+      const later = newIssue()
+      await issuesEvent('opened', later)
+      expect(await linkOf(later)).toBeNull()
+    })
+
     it('makes one task when the same issue arrives twice at once', async () => {
       const issue = newIssue({ assignees: [member] })
       const results = await Promise.all([
