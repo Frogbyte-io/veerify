@@ -634,8 +634,16 @@ export const conversationMessage = pgTable(
     createdAt: timestamp('created_at')
       .$defaultFn(() => new Date())
       .notNull(),
+    // When Veerify stored the row (database clock, never a sender's Date header): the position for change feeds
+    // and MCP event producers (docs/plans/2026-12-09-dot-connection.md).
+    // Millisecond precision, like the cursors and watermarks that page by it.
+    ingestedAt: timestamp('ingested_at', { precision: 3 }).defaultNow().notNull(),
+    // True only on rows stored before `ingested_at` existed (their `ingested_at` is the migration's time, not when
+    // they arrived): added with default true, then the default became false for every row stored after.
+    ingestedBackfill: boolean('ingested_backfill').default(false).notNull(),
   },
   (table) => ({
+    ingestedIdx: index('conversation_message_ingested_idx').on(table.ingestedAt, table.id),
     conversationCreatedAtIdx: index('conversation_message_conversation_created_at_idx').on(
       table.conversationId,
       table.createdAt

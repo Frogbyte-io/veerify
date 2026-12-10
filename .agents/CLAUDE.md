@@ -212,13 +212,26 @@ Personal API keys (`vfy_usr_...`, Settings → API keys) let an agent act as a u
   tells the two apart. Keys cannot change the account email.
 - Active workspace and project are stored per credential on the `user_api_key` row. `X-Veerify-Organization` and
   `X-Veerify-Project` override them per request, are access-checked (403, never a silent fallback) and persist nothing.
-- `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only, key principals only, 4 MiB body limit, 600
-  requests per 60 s per key. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
+- `/mcp` (`server/routes/mcp.ts`, tools in `server/mcp/`) is POST-only for key principals and OAuth access tokens
+  (connection tools only, below), 4 MiB body limit, 600 requests per 60 s per key or per OAuth grant. `call_api` refuses `/api/auth/`, `/api/cron/`, `/api/public/auth/`, `/api/user/api-keys`
   and `/api/test`.
 - Device login (RFC 8628, `server/services/device-login.ts`): `/api/device/code` and `/api/device/token` are public; the
   `/device` page and `/api/device/requests/*` need a browser session. An approved request mints a `createdVia: 'device'`
   key (90 days, full access, counts toward the 25-key cap). `/mcp` 401s carry `error.details.hint` pointing at it.
   `call_api` refuses `/api/device/`, `/api/newsletter/confirm/` and `/api/newsletter/u/`.
+- OAuth connection (ChatGPT dots and other OAuth MCP clients; `docs/mcp.md` §8, plan
+  `docs/plans/2026-12-09-dot-connection.md`): our own authorization server in `server/services/oauth/` (`/oauth/*`,
+  `/.well-known/oauth-*` in `server/routes/`, tables in `server/database/schema/oauth.ts`). `vfy_oat_` access tokens are
+  accepted only by `/mcp`, which then serves the small tool set in `server/mcp/connection/` (never `call_api`);
+  `requireAuth` never resolves them. Every connection tool checks scope, then the grant's projects, then the user's
+  current project access and tool switch. Writes reuse the task services and the routes' notify/publish helpers;
+  task writes pass `options.guard` (`TaskWriteGuard`) so the grant, token and membership are re-checked under the task lock.
+  Agent handoff webhooks (one per workspace, `server/services/agent-handoff/`) are HMAC-signed. Inbox tools
+  (`inbox-tools.ts`, opt-in scopes) send only through `createConversationReply` (`server/utils/conversation-reply.ts`,
+  also behind the messages route) and mark messages with `metadata.sentVia`.
+  MCP Events (`server/services/mcp-events/`, job `mcp:events` every minute): `events/*` on the OAuth connection,
+  webhook delivery from an outbox, signed Standard Webhooks style, access re-checked at queue and send time.
+  Producers read source tables after a watermark; conversation activity rows carry `metadata.change` for them.
 
 ### Crawlers and AI agents
 
@@ -660,7 +673,12 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/newsletter/confirm/[token]`, `/api/newsletter/u/[token]`                                         | Token    | Confirm (POST) and unsubscribe (POST, RFC 8058 one-click) pages                                                                                                                                                        |
 | `/api/projects/[slug]/newsletter/lists` (+ `/[listId]`)                                                | Required | Members read; project admins create, edit and delete                                                                                                                                                                   |
 | `/api/projects/[slug]/newsletter/subscribers` (+ `/[subscriberId]`)                                    | Required | Members list and add (sends confirmation); export is browser session only; admins delete                                                                                                                               |
-| `POST /mcp`                                                                                            | User key | Personal key principals only (cookie-only gets 401); acts with the key owner's permissions                                                                                                                             |
+| `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`                                 | Public   | OAuth for MCP clients (PKCE, public clients); consent at `/oauth/consent`                                                                                                                                              |
+| `/api/oauth/requests/[id]` (+ `/approve`, `/deny`)                                                     | Required | Browser session only, same origin: the consent screen                                                                                                                                                                  |
+| `/api/user/connected-apps` (+ `/[grantId]`)                                                            | Required | Browser session only: list and disconnect OAuth connections                                                                                                                                                            |
+| `/api/orgs/[slug]/agent-webhook` (+ `/test`)                                                           | Required | Owners/admins, keys too: the workspace's agent handoff webhook                                                                                                                                                         |
+| `/api/orgs/[slug]/connected-apps-policy`                                                               | Required | Owners/admins, keys too: whether connected apps may send Inbox replies (workspace and per project)                                                                                                                     |
+| `POST /mcp`                                                                                            | User key | Personal key principals (full tools) or OAuth access tokens (connection tools only); cookie-only gets 401                                                                                                              |
 
 ### Newsletter
 

@@ -27,6 +27,10 @@
  *       filed by a website form carries `formSubmission`: `{ submissionId,
  *       formId, formName, source, fields: [{ key, label, type, display }],
  *       metadata }` (null otherwise), for laying the values out as plain text.
+ *       `sentByApp` is the name of the connected app (e.g. a ChatGPT dot) that
+ *       wrote the message on the user's behalf (null otherwise), and
+ *       `suggestedReply` is true for an internal note that is a suggested
+ *       reply from such an app (false otherwise).
  *     operationId: listSupportConversationMessages
  *     parameters:
  *       - in: path
@@ -168,6 +172,9 @@ export default defineEventHandler(async (event) => {
       ...(metadata?.attachmentsRemoved === true ? { attachmentsRemoved: true } : {}),
     },
     formSubmission: item.kind === 'incoming' ? formSubmissionOf(metadata) : null,
+    // A connected app (OAuth) wrote it on the sender's behalf: only the app's name is exposed.
+    sentByApp: typeof metadata?.sentVia?.appName === 'string' ? metadata.sentVia.appName : null,
+    suggestedReply: item.kind === 'note' && metadata?.suggestedReply === true,
     senderBlocked: item.deliveryStatus === 'failed' && item.deliveryError === SENDER_DOMAIN_NOT_AUTHORIZED,
     failureReason:
       item.kind === 'outgoing' && ['failed', 'bounced', 'delayed'].includes(item.deliveryStatus)

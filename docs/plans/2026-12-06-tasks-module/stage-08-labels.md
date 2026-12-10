@@ -41,7 +41,7 @@ the 07B / 07C plans.
 
 ## Decisions made while building 08B (2026-12-10)
 
-- **Base:** 07C2 merged, so 08B is cut from `main` (`agent/TASKS-08B-label-mapping`); one migration (`0112`) adds
+- **Base:** 07C2 merged, so 08B is cut from `main` (`agent/TASKS-08B-label-mapping`); one migration (`0114`) adds
   `github_label_mapping`, `task_github_issue.snap_labels`, `task_github_issue.labels_in_flight` and the `issue_labels`
   op kind.
 - **Echo of a label push:** its own column, `labels_in_flight` (`{ add, remove }` label ids), instead of a key in

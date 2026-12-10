@@ -1,0 +1,1 @@
+ALTER TABLE "conversation_message" ALTER COLUMN "ingested_backfill" SET DEFAULT false;

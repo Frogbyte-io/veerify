@@ -1,12 +1,17 @@
 import { resolvePublicHost } from '~/server/utils/public-host'
 import { maybeSendPublicPageMarkdown } from '~/server/services/public-site/negotiation'
 
+// The OAuth endpoints (server/routes/oauth/*), exact paths: a public project slugged `oauth` keeps its pages.
+const OAUTH_ENDPOINTS = new Set(['/oauth/authorize', '/oauth/token', '/oauth/register', '/oauth/revoke'])
+
 function isPageRequest(pathname: string) {
   return (
     !pathname.startsWith('/api/') &&
     !pathname.startsWith('/_nuxt/') &&
     pathname !== '/favicon.ico' &&
-    pathname !== '/mcp'
+    pathname !== '/mcp' &&
+    !OAUTH_ENDPOINTS.has(pathname) &&
+    !pathname.startsWith('/.well-known/oauth-')
   )
 }
 

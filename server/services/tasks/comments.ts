@@ -8,7 +8,7 @@ import { task, taskComment, taskMention, type TaskCommentRow } from '~/server/da
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import type { Tx } from './counter'
+import type { TaskWriteChecks, Tx } from './counter'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { liveTaskIn, lockLiveTask, toSpace, type SpaceRef } from './space'
 import {
@@ -96,12 +96,14 @@ export async function createTaskComment(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  input: CreateTaskCommentInput
+  input: CreateTaskCommentInput,
+  options: TaskWriteChecks = {}
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
   const space = toSpace(spaceRef)
   if (space.kind === 'personal') assertNoNewMentions('', input.body)
   const { row, mentionedUserIds, queued } = await db.transaction(async (tx) => {
     await lockLiveTask(tx, space, taskId)
+    await options.guard?.(tx)
     const [inserted] = await tx
       .insert(taskComment)
       .values({
@@ -126,6 +128,7 @@ export async function createTaskComment(
       space.kind === 'project' && !inserted!.internal
         ? await enqueueCommentSync(tx, { taskId, taskCommentId: inserted!.id, actorUserId })
         : false
+    options.beforeCommit?.()
     return { row: inserted!, mentionedUserIds: mentioned, queued }
   })
   if (queued) kickSyncOps()

@@ -106,6 +106,7 @@ export default defineNuxtConfig({
         'imports:advance',
         'status:checks',
         'tasks:github-sync',
+        'mcp:events',
       ],
       '*/5 * * * *': [
         'marketing:mentions-poll',
@@ -256,6 +257,15 @@ export default defineNuxtConfig({
     // The approval page must never be framed (clickjacking the Allow button).
     '/device': {
       headers: { 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'" },
+    },
+    // Same for the OAuth consent screen (Allow grants a connected app access).
+    '/oauth/consent': {
+      headers: {
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      },
     },
   },
   scalar: {
