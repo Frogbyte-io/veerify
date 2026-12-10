@@ -13,8 +13,9 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  * project run one at a time and can never wait for each other in a circle.
  *
  * Lock order: this lock → workspace repository locks → the old `github_integration` row → the settings and connection
- * rows → the per-post filing claim → task space locks. Nothing takes this lock while holding any of those. Every new post's
- * transaction takes it first too (`lockForAutoFiling`), so turning automatic filing on never misses a post in flight.
+ * rows → the per-post filing claim → task space locks. Nothing takes this lock while holding any of those. A new post's
+ * transaction in a project on the App takes it first too (`lockForAutoFiling`), so switching automatic filing on
+ * there never misses a post in flight.
  */
 export async function lockFeedbackGithubProject(tx: Tx, projectId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github-project:' + projectId}, 0))`)

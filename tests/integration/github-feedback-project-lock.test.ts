@@ -194,6 +194,12 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
       expect(changed).toMatchObject({ status: 'fulfilled', value: { mode: 'off' } })
     })
 
+    it('a new post in a project not on the App takes no lock', async () => {
+      await expect(
+        settleBlockedBehind(holdProjectLock, () => db.transaction((tx) => lockForAutoFiling(tx, fx.proj.id)))
+      ).rejects.toThrow('the contender finished without waiting for the open transaction')
+    })
+
     it('turning automatic filing on waits for a new post in flight, even one that read it off', async () => {
       await connect()
       await db

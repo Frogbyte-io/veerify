@@ -523,13 +523,18 @@ export async function claimFeedbackFiling(tx: Tx, feedbackId: string): Promise<v
 }
 
 /**
- * For a transaction that creates a post: takes the project's feedback → GitHub lock (`feedback-lock.ts`) FIRST, before
- * the post's other writes (its contact link and uploads lock rows of their own), then reads the settings under it. Every
- * post takes it, so a settings save that turns automatic filing on either commits before the post reads the settings
- * or waits for the post's commit; it cannot land in between and leave the post unfiled. Returns whether automatic
- * filing applies; pass that on to `autoFileNewFeedback`.
+ * For a transaction that creates a post in a project that sends feedback to the GitHub App (a mode and a repository):
+ * takes the project's feedback → GitHub lock (`feedback-lock.ts`) FIRST, before the post's other writes (its contact
+ * link and uploads lock rows of their own), and reads the settings again under it. Returns whether automatic filing
+ * applies; pass that on to `autoFileNewFeedback`.
+ *
+ * Projects that do not use the App take no lock, so their posts never queue behind GitHub work (or hold a pool
+ * connection while they wait). In those projects, a save that switches the App on while a post is being written
+ * applies from the next post; that post stays in the list, where its action files it.
  */
 export async function lockForAutoFiling(tx: Tx, projectId: string): Promise<boolean> {
+  const before = await feedbackGithubSettingsOf(projectId, tx)
+  if (before.mode === 'off' || !before.connectionId) return false
   await lockFeedbackGithubProject(tx, projectId)
   const settings = await feedbackGithubSettingsOf(projectId, tx)
   return settings.mode !== 'off' && settings.autoCreate && Boolean(settings.connectionId)
