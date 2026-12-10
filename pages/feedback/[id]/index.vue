@@ -123,13 +123,14 @@
 
                 <div class="min-w-0 flex-1 space-y-4">
                   <!-- Safe: html is produced and sanitised by the server (renderMarkdown allowlist) -->
-                  <!-- eslint-disable-next-line vue/no-v-html -->
+                  <!-- eslint-disable vue/no-v-html -->
                   <div
                     v-if="item.bodyHtml"
                     class="feedback-detail-prose text-sm leading-6 text-foreground/85"
                     data-testid="feedback-detail-body"
                     v-html="item.bodyHtml"
                   />
+                  <!-- eslint-enable vue/no-v-html -->
                   <p
                     v-else-if="item.body"
                     class="whitespace-pre-line text-sm leading-6 text-foreground/85"
@@ -642,7 +643,9 @@ export default {
       githubApp: null,
       isFilingGithub: false,
       githubPendingTimer: null,
-      githubPendingChecks: 0,
+      // Bumped to stop a running watch (unmount, or a new watch); a poll in flight then schedules nothing
+      githubPendingRun: 0,
+      githubPendingWatching: false,
       item: null,
       comments: [],
       categories: [],
@@ -759,6 +762,7 @@ export default {
 
   beforeUnmount() {
     if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
+    this.githubPendingRun++
   },
 
   methods: {
@@ -794,20 +798,36 @@ export default {
       }
     },
 
-    /** Reloads every 5 s, for up to a minute, while the post's GitHub issue is on its way. */
+    /** Checks every 5 s, for up to a minute, while the post's GitHub issue is on its way. */
     watchGithubPending() {
       if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
-      this.githubPendingChecks = 0
+      this.githubPendingTimer = null
+      const run = ++this.githubPendingRun
+      let checks = 0
       const check = () => {
-        if (this.githubPendingChecks >= 12) return
+        if (checks >= 12) {
+          this.githubPendingWatching = false
+          return
+        }
         this.githubPendingTimer = setTimeout(async () => {
           this.githubPendingTimer = null
-          this.githubPendingChecks++
-          await this.loadFeedback().catch(() => {})
+          checks++
+          await this.refreshGithubState()
+          if (run !== this.githubPendingRun) return
           if (this.item?.githubPending && !this.item.githubPending.error) check()
+          else this.githubPendingWatching = false
         }, 5_000)
       }
+      this.githubPendingWatching = true
       check()
+    },
+
+    /** Updates only the post's GitHub issue state; a failed check leaves the page as it is. */
+    async refreshGithubState() {
+      const response = await $fetch(`/api/feedback/${this.feedbackId}`).catch(() => null)
+      const fresh = response?.data
+      if (!fresh || !this.item || fresh.id !== this.item.id) return
+      this.item = { ...this.item, githubIssue: fresh.githubIssue ?? null, githubPending: fresh.githubPending ?? null }
     },
 
     async loadFeedback() {
@@ -822,6 +842,10 @@ export default {
           return
         }
         await Promise.all([this.loadComments(), this.loadProjectControls(), this.loadGithubApp()])
+        // Opened (or reloaded) while its GitHub issue is still being created: follow it until it lands
+        if (this.item.githubPending && !this.item.githubPending.error && !this.githubPendingWatching) {
+          this.watchGithubPending()
+        }
       } catch (err) {
         console.error('Error loading feedback:', err)
         if (err?.statusCode === 404) this.error = 'Feedback not found'
