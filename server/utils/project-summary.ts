@@ -1,6 +1,7 @@
 /**
  * Response shapes for the project/product context (see docs/plans/2026-10-23-projects-products/design.md).
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { member, organization, user } from '~/server/database/schema/auth'
@@ -183,11 +184,17 @@ export type ProjectMemberEntry = {
 export async function listProjectMembers(proj: ProjectRow): Promise<ProjectMemberEntry[]> {
   const [orgMembers, explicit] = await Promise.all([
     db
-      .select({ userId: member.userId, orgRole: member.role, name: user.name, email: user.email, image: user.image })
+      .select({
+        userId: member.userId,
+        orgRole: member.role,
+        name: userDisplayName,
+        email: user.email,
+        image: user.image,
+      })
       .from(member)
       .innerJoin(user, eq(member.userId, user.id))
       .where(eq(member.organizationId, proj.organizationId))
-      .orderBy(asc(user.name), asc(user.id)),
+      .orderBy(asc(userDisplayName), asc(user.id)),
     db
       .select({ userId: projectMember.userId, role: projectMember.role })
       .from(projectMember)

@@ -23,6 +23,7 @@
  *       200: { description: CSAT score summary }
  *       403: { description: Not a support agent on this project }
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, eq, gte, inArray, isNotNull, lt } from 'drizzle-orm'
 import { z } from 'zod'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
@@ -120,7 +121,7 @@ export default defineEventHandler(async (event) => {
       inboxId: conversation.inboxId,
       inboxName: supportInbox.name,
       agentUserId: csatResponse.agentUserId,
-      agentName: user.name,
+      agentName: userDisplayName,
       respondedAt: csatResponse.respondedAt,
     })
     .from(csatResponse)

@@ -15,6 +15,7 @@
  *       403: { description: Not a member of this inbox or a project admin }
  *       404: { description: Inbox not found }
  */
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { eq } from 'drizzle-orm'
 import { createSuccessResponse } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
@@ -35,7 +36,7 @@ export default defineEventHandler(async (event) => {
       userId: supportInboxMember.userId,
       role: supportInboxMember.role,
       createdAt: supportInboxMember.createdAt,
-      userName: user.name,
+      userName: userDisplayName,
       userEmail: user.email,
       userImage: user.image,
     })
