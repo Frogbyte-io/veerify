@@ -19,7 +19,7 @@
  *         description: Feedback id
  *         schema: { type: string }
  *     responses:
- *       200: { description: "Feedback item" }
+ *       200: { description: "Feedback item. `bodyHtml` is the description as sanitised HTML (markdown rendered); `githubIssue` ({ issueNumber, issueUrl, issueState }) and `githubPending` ({ error }) are set for project members only" }
  *       401: { description: "Invalid personal API key" }
  *       403: { description: "Project is not public and caller has no access" }
  *       404: { description: "Feedback not found or not public" }
@@ -37,11 +37,18 @@ import {
   project,
   product,
   feedbackSubscription,
+  githubIssueLink,
 } from '~/server/database/schema/feedback'
 import { user } from '~/server/database/schema/auth'
 import { conversation } from '~/server/database/schema/support'
 import { requirePublicFeedback } from '~/server/utils/feedback-access'
 import { redactClientMetadata, stripApiKeyId } from '~/server/utils/feedback-source'
+import { renderMarkdown } from '~/server/utils/markdown'
+import {
+  githubIssuesOfFeedback,
+  pendingGithubIssuesOfFeedback,
+  type FeedbackGithubIssueRef,
+} from '~/server/services/github/feedback-issues'
 
 export default defineEventHandler(async (event) => {
   const session = await optionalAuth(event)
@@ -185,6 +192,36 @@ export default defineEventHandler(async (event) => {
         }
   const publicSafeAuthor = !isTeamMember && item.feedback.metadata?.source === 'support_conversation' ? null : author
 
+  // GitHub details only for project members: the repository may be private (07C2). The App's link first, then the old
+  // integration's (as on the list).
+  let githubIssue:
+    | FeedbackGithubIssueRef
+    | { issueNumber: number; issueUrl: string; issueState: string | null }
+    | null = null
+  let githubPending: { error: string | null } | null = null
+  if (isTeamMember) {
+    const [appIssues, appPending] = await Promise.all([
+      githubIssuesOfFeedback([item.feedback.id]),
+      pendingGithubIssuesOfFeedback([item.feedback.id]),
+    ])
+    githubIssue = appIssues.get(item.feedback.id) ?? null
+    if (!githubIssue) {
+      const [legacy] = await db
+        .select({
+          issueNumber: githubIssueLink.issueNumber,
+          issueUrl: githubIssueLink.issueUrl,
+          issueState: githubIssueLink.issueState,
+        })
+        .from(githubIssueLink)
+        .where(eq(githubIssueLink.feedbackId, item.feedback.id))
+        .limit(1)
+      if (legacy?.issueNumber && legacy.issueUrl) {
+        githubIssue = { issueNumber: legacy.issueNumber, issueUrl: legacy.issueUrl, issueState: legacy.issueState }
+      }
+    }
+    if (appPending.has(item.feedback.id)) githubPending = { error: appPending.get(item.feedback.id) ?? null }
+  }
+
   return createSuccessResponse({
     ...publicSafeFeedback,
     category: item.category,
@@ -202,5 +239,9 @@ export default defineEventHandler(async (event) => {
     canDelete: isOwn || isTeamMember,
     canManage: isTeamMember,
     linkedConversationCount,
+    // The description as sanitised HTML (`renderMarkdown`: allowlisted tags, safe links, https images).
+    bodyHtml: renderMarkdown(publicSafeFeedback.body ?? ''),
+    githubIssue,
+    githubPending,
   })
 })
