@@ -67,6 +67,7 @@ import {
   withAttemptMarker,
   writtenByAttempt,
 } from './attempts'
+import { announceAfter, feedbackInProgressForTask, type FeedbackChange } from './feedback-issue-sync'
 import { applyAsInstallation } from './sync-apply'
 import {
   applyCommentEvent,
@@ -881,10 +882,18 @@ async function recoverEarlierCreate(
 export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome> {
   const sync = await loadSyncLink(op.taskId)
   if (!sync || sync.link.state !== 'pending_create') return DONE
-  if (sync.paused) return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  if (sync.paused) {
+    // Its repository is gone or unreachable: say so, so the post's list offers Retry (which can move it, 07C2).
+    if (sync.paused === 'not_connected' || sync.paused === 'access_lost') {
+      await setSyncError(sync.task.id, 'The repository is no longer connected, so the issue was not created.')
+    }
+    return deferFor(PAUSED_RETRY_MS, 'Not syncing')
+  }
   // Asked for just before the repository was switched to one-way: switching back queues the create again.
   if (sync.oneWay) throw new OneWayError()
   const { link } = sync
+  // Filed from feedback (07C2): created as the app, whoever edited the task meanwhile.
+  const actorUserId = link.createAsApp ? null : op.actorUserId
   const verified = await verifyRepository(config, sync)
   if ('outcome' in verified) return verified.outcome
   if (link.createAttemptAt && link.createAttemptId) {
@@ -915,11 +924,11 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
   const labels = labelsFor(local.type!, local.priority!)
   for (const name of labels) await ensureLabel(config, op, link, name)
   const logins = await loginsOfGithubIds(local.assignees)
-  const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
+  const answer = await withWriteAuth(config, op, link, actorUserId, async (ctx, as) => {
     // The attempt, written before the POST: only an issue carrying its marker is ever adopted (its echo, or after a
     // lost answer).
     const attemptId = randomUUID()
-    const writer = await writerOf(config, as, op.actorUserId)
+    const writer = await writerOf(config, as, actorUserId)
     const marked = await db.transaction(async (tx) => {
       const rows = await tx
         .update(taskGithubIssue)
@@ -935,7 +944,14 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
           createAttemptId: attemptId,
           updatedAt: new Date(),
         })
-        .where(and(eq(taskGithubIssue.id, link.id), eq(taskGithubIssue.state, 'pending_create')))
+        .where(
+          and(
+            eq(taskGithubIssue.id, link.id),
+            eq(taskGithubIssue.state, 'pending_create'),
+            // Still where this worker read it: a feedback retry may have moved it meanwhile (07C2).
+            eq(taskGithubIssue.repoId, link.repoId)
+          )
+        )
         .returning({ id: taskGithubIssue.id })
       // Recorded only while this worker still holds the op (a worker whose lease ran out changes nothing).
       await assertLeaseIn(tx, op)
@@ -943,14 +959,28 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
     })
     // Adopted or removed meanwhile: post nothing.
     if (!marked.length) return null
-    return createIssue(ctx, link.repoId, {
-      title: local.title,
-      body: withAttemptMarker(local.description, attemptId),
-      labels,
-      assignees: [...logins.values()],
-    })
+    try {
+      return await createIssue(ctx, link.repoId, {
+        title: local.title,
+        body: withAttemptMarker(local.description, attemptId),
+        labels,
+        assignees: [...logins.values()],
+      })
+    } catch (error) {
+      // Stopped before the POST (one-way, or the repository disconnected meanwhile): this attempt sent nothing, so it
+      // is forgotten and may move (a retry against another repository is not mistaken for an ambiguous send).
+      if (error instanceof OneWayError || error instanceof PausedError) {
+        await db
+          .update(taskGithubIssue)
+          .set({ createAttemptAt: null, createAttemptBy: null, createAttemptId: null })
+          .where(and(eq(taskGithubIssue.id, link.id), eq(taskGithubIssue.createAttemptId, attemptId)))
+      }
+      throw error
+    }
   })
   if (!answer) return DONE
+  let feedbackChanges: FeedbackChange[] = []
+  const announcements: (() => Promise<void>)[] = []
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
     await lockGithubIssues(tx, [{ repoId: link.repoId, number: answer.number }])
@@ -990,8 +1020,12 @@ export async function createIssueForOp(config: GithubAppConfig, op: SyncOpRow): 
       .where(eq(taskGithubIssue.id, link.id))
     // In the same transaction: whatever differs now (a Done task, labels or assignees GitHub dropped, edits made
     // meanwhile, the marker in the body) is pushed next, even if this worker stops right after.
-    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: sync.task.id, actorUserId: op.actorUserId })
+    await enqueueSyncOp(tx, { kind: 'issue_push', taskId: sync.task.id, actorUserId })
+    // Feedback filed as "Task + GitHub issue" moves to in progress now that its issue exists (07C2).
+    feedbackChanges = await feedbackInProgressForTask(tx, sync.task.id)
   })
+  announceAfter(announcements, feedbackChanges)
+  for (const announce of announcements) await announce()
   return DONE
 }
 

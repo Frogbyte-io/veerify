@@ -3,10 +3,14 @@
  * /api/projects/{slug}/github/connect:
  *   get:
  *     tags: [Projects]
- *     summary: Start GitHub OAuth
+ *     summary: Start GitHub OAuth (retired)
  *     description: >
- *       Returns the GitHub OAuth authorization URL for connecting a repository. The flow completes in a browser (state and token cookies), so it is only useful interactively; API key callers should send `accessToken` to PUT /api/projects/{slug}/github instead. Project admins only (organization owners and admins count as project admins). The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Retired in Stage 07C2: the old per-project GitHub integration is read-only and can no longer be connected.
+ *       Connect a repository through the GitHub App instead (Feedback settings → GitHub). Project admins only
+ *       (organization owners and admins count as project admins); always 410 for them. Requires authentication: a
+ *       session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: startProjectGithubOAuth
+ *     deprecated: true
  *     security:
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
@@ -17,56 +21,22 @@
  *         description: "Project slug"
  *         schema: { type: string }
  *     responses:
- *       200: { description: "{ authorizationUrl }" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "Caller is not a project admin" }
  *       404: { description: "Project not found in the active workspace" }
- *       500: { description: "GitHub OAuth is not configured" }
+ *       410: { description: "Retired: use the GitHub App (`OLD_GITHUB_INTEGRATION_READ_ONLY`)" }
  */
-import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/utils/response'
+import { createErrorResponse } from '~/server/utils/response'
 import { requireProjectCategoryAccess } from '~/server/utils/project-categories'
-import { resolveGithubIntegrationCallbackUrl } from '~/server/utils/github-oauth'
 
 export default defineEventHandler(async (event) => {
-  const { project } = await requireProjectCategoryAccess(event, { admin: true })
-
-  const clientId = process.env.GITHUB_CLIENT_ID
-  if (!clientId) {
-    throw createError({
-      statusCode: 500,
-      statusMessage: 'GitHub OAuth not configured',
-      data: createErrorResponse(ErrorCode.INTERNAL_ERROR, 'Missing GITHUB_CLIENT_ID configuration'),
-    })
-  }
-
-  const state = crypto.randomUUID()
-  const callbackUrl = resolveGithubIntegrationCallbackUrl(event)
-
-  setCookie(
-    event,
-    'veerify_github_oauth_state',
-    JSON.stringify({
-      state,
-      projectSlug: project.slug,
-      createdAt: Date.now(),
-    }),
-    {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 60 * 10,
-    }
-  )
-
-  const params = new URLSearchParams({
-    client_id: clientId,
-    redirect_uri: callbackUrl,
-    scope: 'repo read:user',
-    state,
-  })
-
-  return createSuccessResponse({
-    authorizationUrl: `https://github.com/login/oauth/authorize?${params.toString()}`,
+  await requireProjectCategoryAccess(event, { admin: true })
+  throw createError({
+    statusCode: 410,
+    statusMessage: 'Gone',
+    data: createErrorResponse(
+      'OLD_GITHUB_INTEGRATION_READ_ONLY',
+      'The old GitHub integration can no longer be connected. Connect a repository through the GitHub App in Feedback settings → GitHub.'
+    ),
   })
 })

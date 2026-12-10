@@ -35,7 +35,7 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
     })
     expect(createFeedbackResponse.status()).toBe(201)
 
-    const requestCounts = { categories: 0, statuses: 0, feedback: 0, github: 0, githubRepos: 0 }
+    const requestCounts = { categories: 0, statuses: 0, feedback: 0, github: 0 }
 
     page.on('request', (request) => {
       if (request.method() !== 'GET') return
@@ -43,26 +43,6 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
       if (url.includes(`/api/projects/${projectSlug}/categories`)) requestCounts.categories += 1
       if (url.includes(`/api/projects/${projectSlug}/statuses`)) requestCounts.statuses += 1
       if (url.includes('/api/feedback?') && url.includes(`projectIds=${projectId}`)) requestCounts.feedback += 1
-    })
-
-    await page.route(`**/api/projects/${projectSlug}/github/repos`, async (route) => {
-      requestCounts.githubRepos += 1
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          success: true,
-          data: [
-            {
-              id: 1,
-              fullName: 'octo/example',
-              name: 'example',
-              htmlUrl: 'https://github.com/octo/example',
-              private: false,
-            },
-          ],
-        }),
-      })
     })
 
     await page.route(`**/api/projects/${projectSlug}/github`, async (route) => {
@@ -103,7 +83,6 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
     await expect.poll(() => requestCounts.statuses, { timeout: 10_000 }).toBe(1)
     expect(requestCounts.categories).toBeLessThanOrEqual(1)
     await expect.poll(() => requestCounts.feedback, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
-    expect(requestCounts.githubRepos).toBe(0)
 
     const manageTab = page.locator('[data-testid="feedback-settings-tab-defaults"]')
     const categoriesTab = page.locator('[data-testid="feedback-settings-tab-categories"]')
@@ -146,18 +125,16 @@ test('feedback settings sections warm shared data and avoid repeated fetches on 
       .allTextContents()
     expect(categoryFilterOptions).toContain('Shared Cache Category')
 
+    // The old integration shows read-only (07C2) under the GitHub app section.
     await githubTab.click()
-    await expect(page.getByRole('heading', { name: 'GitHub Integration' })).toBeVisible()
-    await expect(page.locator('[data-testid="github-connect"]')).toHaveText(/Connected/)
-    await expect.poll(() => requestCounts.githubRepos, { timeout: 10_000 }).toBe(1)
+    await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText('octo/example')
 
-    // Revisiting the GitHub section reuses the cached integration and repo list.
+    // Revisiting the GitHub section reuses the cached integration.
     const githubRequestsAfterOpen = requestCounts.github
     await manageTab.click()
     await githubTab.click()
-    await expect(page.locator('[data-testid="github-connect"]')).toHaveText(/Connected/)
+    await expect(page.getByTestId('feedback-github-legacy-repo')).toHaveText('octo/example')
     expect(requestCounts.github).toBe(githubRequestsAfterOpen)
-    expect(requestCounts.githubRepos).toBe(1)
 
     // The section lives in the URL and survives a reload.
     await categoriesTab.click()

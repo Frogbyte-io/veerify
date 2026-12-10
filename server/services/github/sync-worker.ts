@@ -21,6 +21,12 @@ import {
   type SyncOpRow,
 } from './outbox'
 import './quota'
+import {
+  createFeedbackIssueForOp,
+  forgetRefusedTaskCreate,
+  markFeedbackIssueRefused,
+  markFeedbackIssueStopped,
+} from './feedback-issues'
 import { readCommentsOp, readIssueOp, readRepositoryOp } from './sync-reads'
 import {
   createIssueForOp,
@@ -60,6 +66,7 @@ const HANDLERS: Partial<Record<SyncOpKind, Handler>> = {
   issue_read: readIssueOp,
   comments_read: readCommentsOp,
   repo_read: readRepositoryOp,
+  feedback_issue: createFeedbackIssueForOp,
 }
 
 /** Veerify's words for a failure; never GitHub's body. */
@@ -105,7 +112,7 @@ export async function runSyncOp(config: GithubAppConfig, op: SyncOpRow): Promise
 async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOutcome | 'failed'> {
   const handler = HANDLERS[op.kind as SyncOpKind]
   if (!handler) {
-    // `feedback_issue` arrives with 07C: kept, never dropped.
+    // A kind this build does not know: kept, never dropped.
     await deferOp(op, new Date(Date.now() + 60 * 60_000), 'Not handled yet')
     return { kind: 'defer', at: new Date(), reason: 'Not handled yet' }
   }
@@ -137,6 +144,10 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
       if (showsOnTask(op)) {
         await setSyncError(op.taskId, op.kind === 'issue_create' ? ONE_WAY_CREATE_MESSAGE : null, source)
       }
+      // Under the lease: a worker that took the op over meanwhile decides for itself.
+      if (op.kind === 'feedback_issue' && !(await markFeedbackIssueStopped(op, ONE_WAY_CREATE_MESSAGE))) {
+        return 'failed'
+      }
       await finishOp(op)
       return DONE
     }
@@ -144,6 +155,14 @@ async function runHandler(config: GithubAppConfig, op: SyncOpRow): Promise<OpOut
     if (error instanceof GithubApiError && error.status === 422) {
       // Refused for its content: retrying sends the same. The task shows it until the field changes (a new op).
       if (showsOnTask(op)) await setSyncError(op.taskId, 'GitHub refused the change it was sent', source)
+      // A feedback issue stays pending with the reason; filing the post again resumes it (07C2).
+      if (
+        op.kind === 'feedback_issue' &&
+        !(await markFeedbackIssueRefused(op, 'GitHub refused the issue it was sent'))
+      ) {
+        return 'failed'
+      }
+      if (op.kind === 'issue_create') await forgetRefusedTaskCreate(op.taskId)
       await finishOp(op)
       return 'failed'
     }

@@ -33,6 +33,8 @@ import {
   RepositoryLocksChanged,
   withRepositoryLockRetry,
 } from './repo-lock'
+import { readGithubAppConfig } from './config'
+import { migrateWorkspaceLegacyLater } from './legacy-migration'
 import { queueLinkReads } from './outbox'
 import { kickSyncOps } from './sync-kick'
 import { forgetInstallationTokens } from './tokens'
@@ -313,6 +315,12 @@ export async function handleWebhookDelivery(input: {
       // are read again right away.
       if (input.event === 'installation_repositories' && action === 'added') {
         await queueLinkReads(tx, row.id, repositoryIds(input.payload.repositories_added))
+        // Projects of the workspace still on the old integration may move to the App now (07C2), once this commits.
+        const organizationId = row.organizationId
+        after.push(async () => {
+          const config = readGithubAppConfig()
+          if (config) migrateWorkspaceLegacyLater(config, organizationId)
+        })
       } else if (input.event === 'installation' && action === 'unsuspend') {
         await queueLinkReads(tx, row.id)
       }

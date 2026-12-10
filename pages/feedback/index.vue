@@ -546,8 +546,9 @@
                         variant="outline"
                         class="h-7 text-xs px-2"
                         :disabled="isCreatingGithubIssue(item.id)"
+                        :title="item.githubPending?.error || undefined"
                         :data-testid="`feedback-table-create-issue-${item.id}`"
-                        @click="createGithubIssue(item)"
+                        @click.stop="createGithubIssue(item)"
                       >
                         <Icon
                           v-if="isCreatingGithubIssue(item.id)"
@@ -555,8 +556,15 @@
                           class="w-3 h-3 mr-1.5 animate-spin"
                         />
                         <Icon v-else name="lucide:plus" class="w-3 h-3 mr-1.5" />
-                        Create Issue
+                        {{ githubActionLabel(item) }}
                       </Button>
+                      <span
+                        v-else-if="item.githubPending"
+                        :class="['text-xs', item.githubPending.error ? 'text-destructive' : 'text-muted-foreground']"
+                        :title="item.githubPending.error || undefined"
+                        :data-testid="`feedback-table-issue-pending-${item.id}`"
+                        >{{ item.githubPending.error ? 'GitHub issue failed' : 'Creating on GitHub…' }}</span
+                      >
                       <span v-else class="text-muted-foreground text-xs">-</span>
                     </td>
                     <td class="px-3 py-2.5 align-top text-muted-foreground text-xs whitespace-nowrap">
@@ -812,6 +820,7 @@
 
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
+import { toast } from 'vue-sonner'
 import { cn } from '~/lib/utils'
 import { cachedActiveProject, loadActiveProject } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
@@ -856,6 +865,11 @@ export default {
       scopeReady: false,
       selectedProjectIds: [],
       githubIntegrations: {},
+      // Feedback on the GitHub App per project (07C2): `{ mode, connection, appConfigured }`.
+      githubApps: {},
+      githubApp: null,
+      githubPendingTimer: null,
+      githubPendingChecks: 0,
       feedbackRequestId: 0,
       kanbanNotice: '',
 
@@ -868,6 +882,8 @@ export default {
 
       isLoading: !(import.meta.client && cachedActiveProject()?.project),
       isFeedbackLoading: false,
+      /** Background refreshes (they never change `feedbackRequestId`, which belongs to foreground loads). */
+      silentFeedbackRequestId: 0,
       error: null,
       feedbackError: null,
 
@@ -995,8 +1011,9 @@ export default {
       return Boolean(this.project) && this.products.length > 0
     },
     showGithubIssueColumn() {
-      if (this.isAll) return this.viewProjectIds.some((id) => this.hasGithubIntegration({ project: { id } }))
-      return this.hasGithubIntegration()
+      const has = (item) => this.hasGithubIntegration(item) || Boolean(this.githubAppFor(item))
+      if (this.isAll) return this.viewProjectIds.some((id) => has({ project: { id } }))
+      return has()
     },
     selectedFeedbackType() {
       return this.feedbackTypeOptions.find((type) => type.value === this.createForm.feedbackType) || null
@@ -1068,6 +1085,7 @@ export default {
       window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.initProjectContext)
     }
     if (this.searchTimer) clearTimeout(this.searchTimer)
+    if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
   },
 
   methods: {
@@ -1196,7 +1214,9 @@ export default {
       await Promise.all([this.loadFeedback(), this.loadCategories(), this.loadGithubIntegration()])
     },
 
-    async loadFeedback() {
+    /** `silent` (background refresh): no skeleton and no error state; the list stays as it is until the answer. */
+    async loadFeedback(options = {}) {
+      const silent = options?.silent === true
       if (!this.project || (this.isAll && this.viewProjectIds.length === 0)) {
         this.feedbackItems = []
         this.pagination = { ...this.pagination, page: 1, total: 0, totalPages: 0 }
@@ -1205,10 +1225,18 @@ export default {
         return
       }
 
-      this.isFeedbackLoading = true
-      this.feedbackError = null
-      this.kanbanNotice = ''
-      const requestId = ++this.feedbackRequestId
+      // A silent refresh never takes over from a foreground load: it is skipped while one runs, and its answer is
+      // dropped when one started since (or a newer refresh did).
+      if (silent && this.isFeedbackLoading) return
+      if (!silent) {
+        this.isFeedbackLoading = true
+        this.feedbackError = null
+        this.kanbanNotice = ''
+      }
+      const requestId = silent ? this.feedbackRequestId : ++this.feedbackRequestId
+      const silentId = silent ? ++this.silentFeedbackRequestId : null
+      const current = () =>
+        requestId === this.feedbackRequestId && (!silent || silentId === this.silentFeedbackRequestId)
 
       try {
         const params = new URLSearchParams({
@@ -1228,20 +1256,21 @@ export default {
         }
 
         const response = await $fetch(`/api/feedback?${params}`)
-        if (requestId !== this.feedbackRequestId) return
+        if (!current()) return
         this.feedbackItems = (response?.data?.items || []).map((item) => ({
           ...item,
           githubIssue: item.githubIssue || null,
+          githubPending: item.githubPending || null,
         }))
         this.pagination = response?.data?.pagination || this.pagination
         this.buildKanbanData()
         this.updateStatusCounts()
       } catch (err) {
-        if (requestId !== this.feedbackRequestId) return
+        if (!current() || silent) return
         console.error('Error loading feedback:', err)
         this.feedbackError = 'Failed to load feedback. Please try again.'
       } finally {
-        if (requestId === this.feedbackRequestId) this.isFeedbackLoading = false
+        if (!silent && requestId === this.feedbackRequestId) this.isFeedbackLoading = false
       }
     },
 
@@ -1260,7 +1289,26 @@ export default {
       }
     },
 
+    async loadGithubApp() {
+      const load = async (slug) => {
+        try {
+          const response = await $fetch(`/api/projects/${slug}/feedback-github`)
+          return response?.data || null
+        } catch {
+          return null
+        }
+      }
+      if (this.isAll) {
+        this.githubApp = null
+        const entries = await Promise.all(this.scopeProjectList.map(async (p) => [p.id, await load(p.slug)]))
+        this.githubApps = Object.fromEntries(entries)
+        return
+      }
+      this.githubApp = this.project?.slug ? await load(this.project.slug) : null
+    },
+
     async loadGithubIntegration() {
+      void this.loadGithubApp()
       if (this.isAll) {
         // One integration per project; "Create Issue" uses the item's own project's repository
         this.githubIntegration = null
@@ -1395,8 +1443,24 @@ export default {
       return Boolean(integration?.repoFullName && integration?.hasAccessToken)
     },
 
+    /** The project's feedback → GitHub on the App when it files posts (07C2); it takes over from the old integration. */
+    githubAppFor(item) {
+      const app = this.isAll ? this.githubApps[item?.project?.id] : this.githubApp
+      // A repository that cannot take issues now (the server would refuse with 409) does not count.
+      return app && app.appConfigured && app.mode !== 'off' && app.connection && !app.connection.problem ? app : null
+    },
+
+    githubActionLabel(item) {
+      const app = this.githubAppFor(item)
+      if (item.githubPending?.error) return 'Retry GitHub issue'
+      return app?.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
+    },
+
+    /** Only through the GitHub App (07C2): the old integration is read-only and no longer creates issues. */
     canCreateGithubIssue(item) {
-      return !item.githubIssue && this.hasGithubIntegration(item)
+      // On its way: nothing to do. Stopped with a reason: filing again resumes it.
+      if (item.githubIssue || (item.githubPending && !item.githubPending.error)) return false
+      return Boolean(this.githubAppFor(item))
     },
 
     isCreatingGithubIssue(feedbackId) {
@@ -1405,44 +1469,49 @@ export default {
 
     async createGithubIssue(item) {
       if (!this.canCreateGithubIssue(item) || this.isCreatingGithubIssue(item.id)) return
+      return this.fileOnGithubApp(item)
+    },
 
-      const repo = this.githubIntegrationFor(item)?.repoFullName
-      if (!repo) return
-
+    /** Files the post on the App (07C2): the issue is created in the background; the list shows it once it exists. */
+    async fileOnGithubApp(item) {
       this.creatingGithubIssueFeedbackIds = [...this.creatingGithubIssueFeedbackIds, item.id]
       try {
-        const response = await $fetch('/api/github/issues', {
+        const response = await $fetch(`/api/feedback/${item.id}/github-issue`, {
           method: 'POST',
-          body: {
-            feedbackId: item.id,
-            repo,
-          },
+          body: {},
         })
-
-        const issue = response?.data?.issue
-        if (issue) {
-          item.githubIssue = {
-            issueNumber: issue.number,
-            issueUrl: issue.html_url,
-            issueState: issue.state,
-          }
-        }
-
-        const updatedFeedback = response?.data?.feedback
-        if (updatedFeedback) {
-          item.status = updatedFeedback.status
-          item.updatedAt = updatedFeedback.updatedAt
-        }
-
-        this.updateStatusCounts()
-      } catch (err) {
-        console.error('Error creating GitHub issue:', err)
-        alert(err?.data?.error?.message || 'Failed to create GitHub issue')
-      } finally {
-        this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter(
-          (feedbackId) => feedbackId !== item.id
+        item.githubPending = { error: null }
+        // The issue shows once the worker created it.
+        this.watchGithubPending()
+        toast.success(
+          response?.data?.kind === 'task'
+            ? `Created ${response.data.key}; its GitHub issue follows`
+            : 'Creating the GitHub issue'
         )
+      } catch (err) {
+        toast.error(err?.data?.error?.message || 'Could not send the post to GitHub')
+      } finally {
+        this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter((id) => id !== item.id)
       }
+    },
+
+    /** Reloads the list every 5 s, for up to a minute, while a post's GitHub issue is still on its way. */
+    watchGithubPending() {
+      if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
+      this.githubPendingChecks = 0
+      this.checkGithubPendingLater()
+    },
+
+    checkGithubPendingLater() {
+      if (this.githubPendingChecks >= 12) return
+      this.githubPendingTimer = setTimeout(async () => {
+        this.githubPendingTimer = null
+        this.githubPendingChecks++
+        await this.loadFeedback({ silent: true }).catch(() => {})
+        if (this.feedbackItems.some((item) => item.githubPending && !item.githubPending.error)) {
+          this.checkGithubPendingLater()
+        }
+      }, 5_000)
     },
 
     updateStatusCounts() {

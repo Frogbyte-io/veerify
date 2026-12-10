@@ -51,6 +51,7 @@ import { requireAuth } from '~/server/utils/auth-middleware'
 import { validateQuery } from '~/server/utils/validation'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIssueLink, product, project } from '~/server/database/schema/feedback'
+import { githubIssuesOfFeedback } from '~/server/services/github/feedback-issues'
 import { resolveFeedbackListScope } from '~/server/utils/feedback-access'
 
 const exportQuerySchema = z
@@ -160,6 +161,8 @@ export default defineEventHandler(async (event) => {
     'Created',
     'Updated',
   ]
+  // The App's links first (an "issue only" link, else a linked task's issue), then the old integration's (07C2).
+  const appIssues = await githubIssuesOfFeedback(items.map((item) => item.feedback.id))
   const rows = items.map((item) => [
     escapeCsvField(item.feedback.title),
     escapeCsvField(item.feedback.status),
@@ -171,7 +174,7 @@ export default defineEventHandler(async (event) => {
     escapeCsvField(item.feedback.authorName),
     escapeCsvField(item.feedback.authorEmail),
     item.feedback.isPinned ? 'Yes' : 'No',
-    escapeCsvField(item.githubIssue?.issueUrl),
+    escapeCsvField(appIssues.get(item.feedback.id)?.issueUrl ?? item.githubIssue?.issueUrl),
     item.feedback.createdAt ? new Date(item.feedback.createdAt).toISOString() : '',
     item.feedback.updatedAt ? new Date(item.feedback.updatedAt).toISOString() : '',
   ])

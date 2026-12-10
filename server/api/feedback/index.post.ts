@@ -47,22 +47,17 @@ import { validateBody, optionalTrimmedEmail, optionalTrimmedString } from '~/ser
 import { requirePublicProject, requireProjectAccess, requireProductInProject } from '~/server/utils/project-access'
 import { requireRateLimit, rateLimits } from '~/server/utils/rate-limit'
 import { db } from '~/server/database/drizzle'
-import {
-  feedback,
-  project,
-  feedbackCategory,
-  vote,
-  githubIntegration,
-  githubIssueLink,
-} from '~/server/database/schema/feedback'
+import { feedback, project, feedbackCategory, vote } from '~/server/database/schema/feedback'
 import { sendFeedbackConfirmationEmail } from '~/lib/email'
-import { buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
 import { createLogger } from '~/server/utils/logger'
 import { notifyProjectMembers } from '~/server/utils/notifications'
 import { queueDiscordEvent } from '~/server/services/discord/dispatch'
 import { createAutomaticFeedbackLink } from '~/server/utils/support-auto-link'
 import { FEEDBACK_ATTACHMENT_MAX_COUNT } from '~/server/utils/feedback-attachments'
 import { attachUploadsToFeedback } from '~/server/utils/feedback-attachment-access'
+
+import { autoFileNewFeedback, lockForAutoFiling, type FiledFeedback } from '~/server/services/github/feedback-issues'
+import { kickSyncOps } from '~/server/services/github/sync-kick'
 
 const logger = createLogger('feedback')
 
@@ -79,42 +74,6 @@ const createFeedbackSchema = z.object({
   // Ids of finalized, unattached uploads from POST /api/feedback-attachments/presign
   attachmentIds: z.array(z.string().min(1)).max(FEEDBACK_ATTACHMENT_MAX_COUNT).optional(),
 })
-
-function createGitHubHeaders(accessToken: string) {
-  return {
-    Authorization: `Bearer ${accessToken}`,
-    Accept: 'application/vnd.github+json',
-    'Content-Type': 'application/json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'Veerify',
-  }
-}
-
-async function rollbackCreatedGitHubIssue(params: {
-  owner: string
-  repo: string
-  issueNumber: number
-  accessToken: string
-}) {
-  const response = await fetch(
-    `https://api.github.com/repos/${params.owner}/${params.repo}/issues/${params.issueNumber}`,
-    {
-      method: 'PATCH',
-      headers: createGitHubHeaders(params.accessToken),
-      body: JSON.stringify({
-        state: 'closed',
-        state_reason: 'not_planned',
-      }),
-    }
-  )
-
-  if (!response.ok) {
-    const rollbackError = (await response.json().catch(() => null)) as { message?: string } | null
-    logger.error('Failed to rollback auto-created GitHub issue', {
-      error: rollbackError?.message || response.statusText,
-    })
-  }
-}
 
 export default defineEventHandler(async (event) => {
   // Optional auth — allows anonymous submissions
@@ -159,7 +118,6 @@ export default defineEventHandler(async (event) => {
   }
 
   // Verify category if provided
-  let categoryName: string | null = null
   if (body.categoryId) {
     const [cat] = await db.select().from(feedbackCategory).where(eq(feedbackCategory.id, body.categoryId)).limit(1)
     if (!cat || cat.projectId !== proj.id) {
@@ -169,7 +127,6 @@ export default defineEventHandler(async (event) => {
         data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Invalid category for this project'),
       })
     }
-    categoryName = cat.name
   }
 
   // For anonymous submissions, require name
@@ -195,169 +152,83 @@ export default defineEventHandler(async (event) => {
   const now = new Date()
   const feedbackId = crypto.randomUUID()
 
-  const [integration] = await db
-    .select()
-    .from(githubIntegration)
-    .where(eq(githubIntegration.projectId, body.projectId))
-    .limit(1)
+  let filedOnGithub: FiledFeedback | null = null
+  const transactionResult = await db.transaction(async (tx) => {
+    // Filed on the GitHub App automatically: its project lock comes first, before this post's other writes (the
+    // contact link and the uploads lock their own rows).
+    const autoFiling = await lockForAutoFiling(tx, proj.id)
+    const [created] = await tx
+      .insert(feedback)
+      .values({
+        id: feedbackId,
+        projectId: body.projectId,
+        productId: targetProduct.id,
+        categoryId: body.categoryId || null,
+        title: body.title,
+        body: body.body,
+        status: 'open',
+        authorUserId: session?.user?.id || null,
+        authorSessionId: anonSessionId,
+        authorName: session?.user ? session.user.name : body.authorName || null,
+        authorEmail: session?.user ? session.user.email : body.authorEmail || null,
+        voteCount: 1,
+        commentCount: 0,
+        isPinned: false,
+        isLocked: false,
+        metadata: {
+          editToken,
+          editTokenExpiry,
+          feedbackType: body.feedbackType || null,
+        },
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
 
-  let createdIssue: {
-    number: number
-    html_url: string
-    state: string
-  } | null = null
-
-  if (integration?.autoCreateIssues && integration.syncEnabled && integration.accessToken) {
-    const labels = buildIssueLabels({
-      categoryLabel: categoryName,
-      feedbackStatus: 'open',
+    // Auto-upvote by the submitter so the item appears ranked without a second click
+    await tx.insert(vote).values({
+      id: crypto.randomUUID(),
+      feedbackId: created.id,
+      voterUserId: session?.user?.id || null,
+      voterSessionId: anonSessionId,
+      createdAt: now,
     })
 
-    const feedbackUrl = `${getRequestURL(event).origin}/feedback/${feedbackId}`
+    if (session?.user) {
+      await createAutomaticFeedbackLink(tx, {
+        projectId: proj.id,
+        feedbackId: created.id,
+        authorUserId: session.user.id,
+        createdAt: now,
+      })
+    }
 
-    try {
-      await ensureGitHubLabels(integration.owner, integration.repo, labels, integration.accessToken)
-
-      const issueResponse = await fetch(
-        `https://api.github.com/repos/${integration.owner}/${integration.repo}/issues`,
-        {
-          method: 'POST',
-          headers: createGitHubHeaders(integration.accessToken),
-          body: JSON.stringify({
-            title: body.title,
-            body: [
-              body.body?.trim() || '*No description provided*',
-              '',
-              `[View feedback on Veerify](${feedbackUrl})`,
-            ].join('\n'),
-            labels,
-          }),
-        }
-      )
-
-      if (!issueResponse.ok) {
-        const issueError = (await issueResponse.json().catch(() => null)) as { message?: string } | null
-        logger.error('Failed to auto-create GitHub issue', {
-          feedbackId,
-          projectId: body.projectId,
-          error: issueError?.message || issueResponse.statusText,
-        })
-      } else {
-        createdIssue = (await issueResponse.json()) as {
-          number: number
-          html_url: string
-          state: string
-        }
-      }
-    } catch (error) {
-      logger.error('Auto-create GitHub issue failed', {
-        feedbackId,
+    if (body.attachmentIds?.length) {
+      await attachUploadsToFeedback(tx, {
+        attachmentIds: body.attachmentIds,
+        feedbackId: created.id,
         projectId: body.projectId,
-        error: error instanceof Error ? error.message : error,
+        actor: { userId: session?.user?.id ?? null, anonSessionId },
+        now,
       })
     }
-  }
 
-  const transactionResult = await (async () => {
-    try {
-      return await db.transaction(async (tx) => {
-        const [created] = await tx
-          .insert(feedback)
-          .values({
-            id: feedbackId,
-            projectId: body.projectId,
-            productId: targetProduct.id,
-            categoryId: body.categoryId || null,
-            title: body.title,
-            body: body.body,
-            status: createdIssue ? 'in_progress' : 'open',
-            authorUserId: session?.user?.id || null,
-            authorSessionId: anonSessionId,
-            authorName: session?.user ? session.user.name : body.authorName || null,
-            authorEmail: session?.user ? session.user.email : body.authorEmail || null,
-            voteCount: 1,
-            commentCount: 0,
-            isPinned: false,
-            isLocked: false,
-            metadata: {
-              editToken,
-              editTokenExpiry,
-              feedbackType: body.feedbackType || null,
-            },
-            createdAt: now,
-            updatedAt: now,
-          })
-          .returning()
-
-        // Auto-upvote by the submitter so the item appears ranked without a second click
-        await tx.insert(vote).values({
-          id: crypto.randomUUID(),
-          feedbackId: created.id,
-          voterUserId: session?.user?.id || null,
-          voterSessionId: anonSessionId,
-          createdAt: now,
-        })
-
-        if (session?.user) {
-          await createAutomaticFeedbackLink(tx, {
-            projectId: proj.id,
-            feedbackId: created.id,
-            authorUserId: session.user.id,
-            createdAt: now,
-          })
-        }
-
-        if (body.attachmentIds?.length) {
-          await attachUploadsToFeedback(tx, {
-            attachmentIds: body.attachmentIds,
-            feedbackId: created.id,
-            projectId: body.projectId,
-            actor: { userId: session?.user?.id ?? null, anonSessionId },
-            now,
-          })
-        }
-
-        if (createdIssue && integration) {
-          await tx.insert(githubIssueLink).values({
-            id: crypto.randomUUID(),
-            feedbackId: created.id,
-            githubIntegrationId: integration.id,
-            issueNumber: createdIssue.number,
-            issueUrl: createdIssue.html_url,
-            issueState: createdIssue.state,
-            lastSyncAt: now,
-            createdAt: now,
-            updatedAt: now,
-          })
-        }
-
-        return {
-          createdFeedback: created,
-          responseFeedback: created,
-        }
+    // Auto-create on the App, written with the post and sent by the worker after commit (never calls GitHub here).
+    if (autoFiling)
+      filedOnGithub = await autoFileNewFeedback(tx, {
+        project: proj,
+        post: created,
+        actorUserId: session?.user?.id ?? null,
       })
-    } catch (error) {
-      if (createdIssue && integration?.accessToken) {
-        try {
-          await rollbackCreatedGitHubIssue({
-            owner: integration.owner,
-            repo: integration.repo,
-            issueNumber: createdIssue.number,
-            accessToken: integration.accessToken,
-          })
-        } catch (rollbackError) {
-          logger.error('GitHub issue rollback request failed', {
-            feedbackId,
-            error: rollbackError instanceof Error ? rollbackError.message : rollbackError,
-          })
-        }
-      }
 
-      throw error
+    return {
+      createdFeedback: created,
+      responseFeedback: created,
     }
-  })()
+  })
 
   const { createdFeedback, responseFeedback } = transactionResult
+  if (filedOnGithub) kickSyncOps()
 
   // Send confirmation email if the submitter provided an email address
   const recipientEmail = session?.user ? session.user.email : body.authorEmail

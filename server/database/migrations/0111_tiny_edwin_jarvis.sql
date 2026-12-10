@@ -1,0 +1,1 @@
+CREATE INDEX "feedback_github_issue_installation_idx" ON "feedback_github_issue" USING btree ("installation_row_id");

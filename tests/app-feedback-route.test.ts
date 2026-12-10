@@ -12,6 +12,9 @@ const KEY = { id: 'key-1', projectId: 'proj-1', productId: 'prod-1', name: 'Dot 
 
 const requireRateLimit = vi.hoisted(() => vi.fn(async () => undefined))
 const notifyProjectMembers = vi.hoisted(() => vi.fn())
+const autoFileNewFeedback = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => null))
+const lockForAutoFiling = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<boolean> => true))
+const kickSyncOps = vi.hoisted(() => vi.fn())
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
 vi.stubGlobal('createError', (input: { statusCode: number; statusMessage: string; data?: unknown }) =>
@@ -26,6 +29,8 @@ vi.stubGlobal('setResponseHeaders', (_e: unknown, headers: Record<string, string
 })
 vi.stubGlobal('getRequestURL', (e: { path: string }) => new URL(e.path, 'http://localhost'))
 
+vi.mock('~/server/services/github/feedback-issues', () => ({ autoFileNewFeedback, lockForAutoFiling }))
+vi.mock('~/server/services/github/sync-kick', () => ({ kickSyncOps }))
 vi.mock('~/server/utils/rate-limit', () => ({
   requireRateLimit,
   rateLimits: { strict: { maxRequests: 5, windowSeconds: 60 } },
@@ -57,6 +62,11 @@ vi.mock('~/server/database/drizzle', () => ({
       },
     })),
     update: vi.fn(() => ({ set: () => ({ where: () => Promise.resolve() }) })),
+    // The post and its automatic filing run in one transaction (07C2); here the transaction is the same mock.
+    transaction: vi.fn(async (run: (tx: unknown) => unknown) => {
+      const { db } = await import('~/server/database/drizzle')
+      return run(db)
+    }),
   },
 }))
 
@@ -89,6 +99,37 @@ describe('POST /api/v1/feedback', () => {
     state.headers = {}
     requireRateLimit.mockClear()
     notifyProjectMembers.mockClear()
+    autoFileNewFeedback.mockClear()
+    lockForAutoFiling.mockClear()
+    kickSyncOps.mockClear()
+  })
+
+  it('files the new post on GitHub in its transaction and kicks the worker when it was filed (07C2)', async () => {
+    const { db } = await import('~/server/database/drizzle')
+    autoFileNewFeedback.mockResolvedValueOnce({ kind: 'issue', id: 'gh-1' })
+    const result = await handler(makeEvent('Bearer vfy_pub_abc'))
+    expect(autoFileNewFeedback).toHaveBeenCalledWith(db, {
+      project: { id: 'proj-1' },
+      post: { id: result.data.id, title: 'Slider jumps', body: 'Slider jumps\nwhen I drag it' },
+      actorUserId: null,
+    })
+    expect(kickSyncOps).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not file when the project does not auto-file on the App', async () => {
+    lockForAutoFiling.mockResolvedValueOnce(false)
+    await handler(makeEvent('Bearer vfy_pub_abc'))
+    // The post is still created.
+    expect(state.inserted).toHaveLength(1)
+    expect(lockForAutoFiling).toHaveBeenCalledWith(expect.anything(), 'proj-1')
+    expect(autoFileNewFeedback).not.toHaveBeenCalled()
+    expect(kickSyncOps).not.toHaveBeenCalled()
+  })
+
+  it('does not kick the worker when nothing was filed', async () => {
+    await handler(makeEvent('Bearer vfy_pub_abc'))
+    expect(autoFileNewFeedback).toHaveBeenCalledTimes(1)
+    expect(kickSyncOps).not.toHaveBeenCalled()
   })
 
   it('rejects requests without an app key', async () => {

@@ -298,8 +298,7 @@ project is a filter (`lib/task-view-config.ts`).
 Tasks reaches GitHub through one GitHub App (setup: `docs/github-app.md`; plan:
 `docs/plans/2026-12-06-tasks-module/stage-06-github-app.md`). Code in `server/services/github/`, tables in
 `server/database/schema/github.ts`. GitHub sign-in uses the same App (`lib/auth.ts`). The older feedback GitHub
-integration (`github_integration`, `GITHUB_CLIENT_*`, Feedback settings → GitHub) stays until Stage 07 moves issue
-creation from feedback onto the App.
+integration (`github_integration`, Feedback settings → GitHub) is read-only since 07C2 and goes in 07D (#186).
 
 - Env `GITHUB_APP_*` (six variables): all set and valid, or GitHub is off (`requireGithubApp()` answers 503).
 - An installation is linked to a workspace only by the verified install flow (`installations.ts`): never from an id
@@ -323,8 +322,15 @@ creation from feedback onto the App.
   both sides changed. Helpers in `lib/github-repo-settings.ts`.
 - Pick-and-import (07C, `/tasks/github/import`, `picker.ts`): one repository per listing; imports run
   `importPickedIssue` / `createTaskFromIssue` in `sync-inbound.ts` under a delivery's locks, like auto-import.
+- Feedback on the App (07C2, `feedback-issues.ts`, `feedback-issue-sync.ts`): `feedback_github_settings` per project,
+  `feedback_github_issue` for "issue only" posts (created by the `feedback_issue` op), closes completing posts in the
+  delivery's transaction. The old integration (`github_integration`) is read-only: it keeps syncing the issues it
+  linked, but its filing, PUT, connect and OAuth return answer 410 / save nothing and nothing creates issues through
+  it. Moving off it: `legacy-migration.ts` (report on the old row's `settings.appMigration`).
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
+- Feedback on GitHub (App filing, its settings, the move to the App) takes
+  `lockFeedbackGithubProject` (`feedback-lock.ts`) first, before `lockWorkspaceRepositories`.
 
 ### Status monitors
 
@@ -628,6 +634,9 @@ A `project_member` row with role `admin` makes them a project admin.
 | `/api/workspace/github` (+ `/install`, `/installations/[installationId]`)                    | Required | Workspace owners/admins; connecting and disconnecting need a browser session. Members: 403                                                                                                                             |
 | `/api/tasks/projects/[projectId]/github/connections` (+ `/[id]`), `…/github/repositories`    | Required | Members read connections; project admins list repositories (picker), connect, edit and disconnect                                                                                                                      |
 | `/api/tasks/projects/[projectId]/github/issues` (+ `/import`)                                | Required | Project members with Tasks on: list open issues of a connected repository and import picked ones (pick-and-import)                                                                                                     |
+| `/api/projects/[slug]/feedback-github` (+ `/repositories`, `/connect`, `/migrate`)           | Required | Members read the mode and repository; project admins change them, connect a repository (Tasks off allowed) and move off the old integration                                                                            |
+| `POST /api/feedback/[id]/github-issue`                                                       | Required | Project access: file the post on the App (task + issue needs Tasks on); one issue per post                                                                                                                             |
+| `GET /api/workspace/github/legacy`                                                           | Required | Workspace owners/admins: projects still on the old GitHub integration and why                                                                                                                                          |
 | `GET /api/tasks/projects/[projectId]/github`                                                 | Required | Project members: connected GitHub accounts of the workspace (Tasks settings status line)                                                                                                                               |
 | `/api/github/app/*` (`setup`, `authorize`, `pending`, `confirm`, `webhook`)                  | Mixed    | `setup`/`authorize`: signed install cookie and OAuth check; `pending`/`confirm`: browser session (`confirm` same-origin); `webhook`: public, HMAC-signed (`docs/github-app.md`)                                        |
 | `POST /api/tasks/bulk`                                                                       | Required | Update, delete or restore up to 100 tasks; each item checked like its single-task route (project access with Tasks on, or own personal task); per-item results                                                         |

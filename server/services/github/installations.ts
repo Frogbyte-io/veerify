@@ -21,6 +21,7 @@ import {
 } from './app'
 import type { GithubAppConfig } from './config'
 import { GithubApiError } from './http'
+import { migrateWorkspaceLegacyLater } from './legacy-migration'
 import { flowIdMatches, newInstallState, nonceMatches, randomToken, type InstallState } from './install-state'
 import { applyRepositorySelection } from './repo-access'
 import {
@@ -177,6 +178,22 @@ export function confirmPendingInstall(
 }
 
 /**
+ * Links the installation; once it is linked, projects of the workspace still on the old GitHub integration move to the
+ * App in the background (07C2, `legacy-migration.ts`).
+ */
+async function linkAndMigrate(
+  config: GithubAppConfig,
+  organizationId: string,
+  userId: string,
+  installation: Parameters<typeof linkInstallation>[2],
+  checked: Parameters<typeof linkInstallation>[3]
+): Promise<InstallOutcome> {
+  const outcome = await linkInstallation(organizationId, userId, installation, checked)
+  if (outcome === 'connected') migrateWorkspaceLegacyLater(config, organizationId)
+  return outcome
+}
+
+/**
  * The final confirmation of a verified candidate: links it, re-reading the installation with the App JWT (it must
  * still be the verified account) and re-checking the workspace admin under a lock.
  */
@@ -192,7 +209,7 @@ export async function finishVerifiedInstall(
     const checked = await checkpoint(state.installationId)
     const installation = await getAppInstallation(config, state.installationId)
     if (!installation || installation.accountId !== state.account.id) return 'denied'
-    return await linkInstallation(state.organizationId, userId, installation, checked)
+    return await linkAndMigrate(config, state.organizationId, userId, installation, checked)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     logger.warn('GitHub install failed', {
@@ -290,7 +307,7 @@ export async function completeInstall(
       const account = { id: installation.accountId, login: installation.accountLogin, type: installation.accountType }
       return { verified: { ...state, stage: 'verified', account, flowId: randomToken() } }
     }
-    return await linkInstallation(state.organizationId, userId, installation, checked)
+    return await linkAndMigrate(config, state.organizationId, userId, installation, checked)
   } catch (error) {
     if (!(error instanceof GithubApiError)) throw error
     logger.warn('GitHub install failed', {

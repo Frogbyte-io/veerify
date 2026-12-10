@@ -23,6 +23,7 @@ import {
   listOpenIssuesPage,
   type CallContext,
 } from './issues-api'
+import { reconcileFeedbackIssues } from './feedback-issues'
 import { enqueueSyncOp, queueLinkReads } from './outbox'
 import { backgroundReadsPausedUntil } from './quota'
 import { adoptMovedRepositories, bumpRepositoryAccess, lockInstallationsForMove } from './repo-access'
@@ -737,6 +738,9 @@ export async function reconcileSweep(options: { now?: Date } = {}): Promise<Reco
       summary.fingerprinted += looked
       summary.reads += reads
       summary.sinceIssues += await sinceSweep(config, installation, now)
+      // "Issue only" feedback links whose close was missed (07C2), while the background share of the quota lasts (the
+      // steps above may have used it).
+      if (!backgroundReadsPausedUntil(installation.id)) await reconcileFeedbackIssues(config, installation)
     } catch (error) {
       // One installation's failure never stops the others; the next sweep tries again.
       logger.warn('GitHub reconcile failed for an installation', {

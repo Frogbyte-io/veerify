@@ -2392,6 +2392,51 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/feedback/{id}/github-issue": {
+    "post": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "File a feedback post on GitHub",
+      "description": "Files the post the project's way on the GitHub App (Stage 07C2): \"Create task + issue\" (`task_and_issue`: a Backlog task linked to the post, with a GitHub issue created for it) or \"Create GitHub issue\" (`issue_only`). The issue is created in the background with the app's installation token; the post moves from open to in progress once it exists. 409 when the project does not file feedback on the App, the post has an issue already, the repository cannot take issues now, or the GitHub settings changed while it was filed (try again). Anyone who can open the project (Tasks on for `task_and_issue`). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "fileFeedbackOnGithub",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "201": {
+          "description": "{ kind: 'task', taskId, key } or { kind: 'issue', id }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to the post's project"
+        },
+        "404": {
+          "description": "Feedback not found"
+        },
+        "409": {
+          "description": "Not filed on the App, an issue exists already, the repository cannot take issues, or the GitHub settings changed meanwhile (try again)\n"
+        }
+      }
+    }
+  },
   "/api/feedback/{id}/lock": {
     "patch": {
       "tags": [
@@ -3391,149 +3436,24 @@ export const openapiPaths = {
       "tags": [
         "GitHub"
       ],
-      "summary": "Create GitHub issue from feedback",
-      "description": "Creates a new GitHub issue and links it to a feedback item",
+      "summary": "Create GitHub issue from feedback (retired)",
+      "description": "Retired: the old per-project GitHub integration no longer creates issues. File feedback on GitHub through the GitHub App instead (Feedback settings → GitHub, then `POST /api/feedback/{id}/github-issue`). Always answers 410 for a signed-in caller. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "createGitHubIssue",
+      "deprecated": true,
       "security": [
         {
           "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
         }
       ],
-      "requestBody": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "type": "object",
-              "required": [
-                "feedbackId",
-                "repo"
-              ],
-              "properties": {
-                "feedbackId": {
-                  "type": "string",
-                  "description": "ID of the feedback item to create issue from"
-                },
-                "repo": {
-                  "type": "string",
-                  "description": "GitHub repository in format \"owner/repo\"",
-                  "example": "facebook/react"
-                },
-                "title": {
-                  "type": "string",
-                  "description": "Issue title (defaults to feedback title)",
-                  "nullable": true
-                },
-                "body": {
-                  "type": "string",
-                  "description": "Issue body (defaults to feedback description with link)",
-                  "nullable": true
-                },
-                "labels": {
-                  "type": "array",
-                  "description": "Issue labels",
-                  "items": {
-                    "type": "string"
-                  },
-                  "example": [
-                    "feature",
-                    "user-feedback"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
       "responses": {
-        "201": {
-          "description": "GitHub issue created successfully",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "success": {
-                    "type": "boolean",
-                    "example": true
-                  },
-                  "data": {
-                    "type": "object",
-                    "properties": {
-                      "issue": {
-                        "type": "object",
-                        "properties": {
-                          "number": {
-                            "type": "integer"
-                          },
-                          "title": {
-                            "type": "string"
-                          },
-                          "html_url": {
-                            "type": "string",
-                            "format": "uri"
-                          }
-                        }
-                      },
-                      "feedback": {
-                        "$ref": "#/components/schemas/Feedback"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "400": {
-          "description": "Validation error",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Error"
-              }
-            }
-          }
-        },
         "401": {
-          "description": "Unauthorized",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Error"
-              }
-            }
-          }
+          "description": "Not authenticated"
         },
-        "403": {
-          "description": "Insufficient permissions",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Error"
-              }
-            }
-          }
-        },
-        "404": {
-          "description": "Feedback not found",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Error"
-              }
-            }
-          }
-        },
-        "501": {
-          "description": "Not implemented",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Error"
-              }
-            }
-          }
+        "410": {
+          "description": "Retired: file issues through the GitHub App (`OLD_GITHUB_INTEGRATION_READ_ONLY`)"
         }
       }
     }
@@ -10619,13 +10539,299 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/projects/{slug}/feedback-github": {
+    "get": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "How the project's feedback reaches GitHub",
+      "description": "The project's feedback → GitHub settings on the GitHub App (Stage 07C2): `mode` (`off`, `task_and_issue` or `issue_only`), the chosen repository connection (with a `problem` when it cannot take issues now: `access_lost`, `suspended`, `not_shared`, `one_way`), `autoCreate`, and whether Tasks is on. Project admins also get every connection of the project to choose from (`canManage`), each with its `problem` for \"Task + GitHub issue\" (`not_shared` does not matter for \"GitHub issue only\"). Any project member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getFeedbackGithubSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "mode, connectionId, autoCreate, appConfigured, tasksEnabled, connection, connections[], canManage"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "No access to this project"
+        },
+        "404": {
+          "description": "Project not found"
+        }
+      }
+    },
+    "put": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Change how the project's feedback reaches GitHub",
+      "description": "Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on; `issue_only`: a GitHub issue without a task), the repository connection issues go to and `autoCreate` (every new post is filed). The connection must be one of this project's. While `off` that is all (it is kept for later, and `autoCreate` is off); in the other modes it must also be two-way and reachable, and for `task_and_issue` its sharing confirmed. An issue closed on GitHub always completes its linked posts. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "updateFeedbackGithubSettings",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "task_and_issue",
+                    "issue_only"
+                  ]
+                },
+                "connectionId": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "autoCreate": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "description": "The settings"
+        },
+        "400": {
+          "description": "Validation failed, no repository chosen, or Tasks off for task_and_issue"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project or connection not found"
+        },
+        "409": {
+          "description": "The repository cannot take issues (one-way, sharing not confirmed, unreachable)"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/feedback-github/connect": {
+    "post": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Connect a repository for feedback issues",
+      "description": "Connects a repository the workspace's GitHub accounts reach to the project, as Tasks settings does, but also for a project with Tasks off (\"GitHub issue only\" works without Tasks; routing skips Tasks-off projects, so no task is imported there). Automatic import starts off. A private or internal repository needs `confirmPrivate: true`. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "connectFeedbackGithubRepository",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "repoId"
+              ],
+              "properties": {
+                "repoId": {
+                  "type": "integer"
+                },
+                "confirmPrivate": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "description": "The connection"
+        },
+        "400": {
+          "description": "Validation failed"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project not found, or the repository is not available to the workspace"
+        },
+        "409": {
+          "description": "Already connected, or the app's access changed"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/feedback-github/migrate": {
+    "post": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Move the project from the old GitHub integration to the GitHub App",
+      "description": "Moves the project's old GitHub integration onto the GitHub App (Stage 07C2): its repository is connected (when one of the workspace's GitHub accounts reaches it), feedback is filed \"GitHub issue only\" with the old auto-create choice, the old feedback ↔ issue links move over, and the old integration stops creating issues and forgets its stored token. Safe to repeat. Answers what happened, with the reason when it could not move. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "migrateFeedbackGithubLegacy",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "{ projectId, repository, status, reason, linked, missing }"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project not found, or it has no old GitHub integration"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/projects/{slug}/feedback-github/repositories": {
+    "get": {
+      "tags": [
+        "Feedback"
+      ],
+      "summary": "Repositories feedback issues could go to",
+      "description": "The repositories the workspace's GitHub accounts give the Veerify app access to, with whether each is connected to this project already (Stage 07C2, Feedback settings → GitHub). The listing is capped at 1,000 repositories per installation: repositories past that are not listed. Works with Tasks off. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "listFeedbackGithubRepositories",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "repositories[] ({ repoId, fullName, private, visibility, accountLogin, connected })"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not a project admin"
+        },
+        "404": {
+          "description": "Project not found"
+        },
+        "502": {
+          "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
+        },
+        "503": {
+          "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
   "/api/projects/{slug}/github": {
     "get": {
       "tags": [
         "Projects"
       ],
       "summary": "Get GitHub integration",
-      "description": "Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes and `hasAccessToken` is false. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getProjectGithubIntegration",
       "security": [
         {
@@ -10665,9 +10871,10 @@ export const openapiPaths = {
       "tags": [
         "Projects"
       ],
-      "summary": "Connect or update GitHub integration",
-      "description": "Connects the project to a GitHub repository (registering the webhook) or updates the existing connection. Project admins only (organization owners and admins count as project admins). The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`). A first connection needs a GitHub token: either `accessToken` in the body, or the temporary OAuth cookie set by the browser connect flow. API key callers have no OAuth cookie, so they must send `accessToken`.\n",
+      "summary": "Connect or update GitHub integration (retired)",
+      "description": "Retired in Stage 07C2: the old per-project GitHub integration is read-only until it is removed. It keeps syncing the issues it already linked, but it can no longer be connected, pointed at another repository or set to create issues. Connect a repository through the GitHub App instead (Feedback settings → GitHub). Project admins only (organization owners and admins count as project admins); always 410 for them. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateProjectGithubIntegration",
+      "deprecated": true,
       "security": [
         {
           "cookieAuth": []
@@ -10687,53 +10894,7 @@ export const openapiPaths = {
           }
         }
       ],
-      "requestBody": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "schema": {
-              "type": "object",
-              "required": [
-                "repoFullName"
-              ],
-              "properties": {
-                "repoFullName": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 201,
-                  "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
-                  "description": "owner/repo"
-                },
-                "accessToken": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 500,
-                  "description": "GitHub token with repo access; required for a first connection unless the OAuth cookie is present"
-                },
-                "syncEnabled": {
-                  "type": "boolean",
-                  "description": "Default true on first connection"
-                },
-                "autoCreateIssues": {
-                  "type": "boolean",
-                  "description": "Default false on first connection"
-                },
-                "autoSyncStatus": {
-                  "type": "boolean",
-                  "description": "Default true on first connection"
-                }
-              }
-            }
-          }
-        }
-      },
       "responses": {
-        "200": {
-          "description": "Integration summary including webhookRegistered"
-        },
-        "400": {
-          "description": "Validation failed, or no GitHub token available"
-        },
         "401": {
           "description": "Not authenticated"
         },
@@ -10743,8 +10904,8 @@ export const openapiPaths = {
         "404": {
           "description": "Project not found in the active workspace"
         },
-        "409": {
-          "description": "Repository already connected to another project"
+        "410": {
+          "description": "Retired: use the GitHub App (`OLD_GITHUB_INTEGRATION_READ_ONLY`)"
         }
       }
     }
@@ -10754,9 +10915,10 @@ export const openapiPaths = {
       "tags": [
         "Projects"
       ],
-      "summary": "Start GitHub OAuth",
-      "description": "Returns the GitHub OAuth authorization URL for connecting a repository. The flow completes in a browser (state and token cookies), so it is only useful interactively; API key callers should send `accessToken` to PUT /api/projects/{slug}/github instead. Project admins only (organization owners and admins count as project admins). The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "summary": "Start GitHub OAuth (retired)",
+      "description": "Retired in Stage 07C2: the old per-project GitHub integration is read-only and can no longer be connected. Connect a repository through the GitHub App instead (Feedback settings → GitHub). Project admins only (organization owners and admins count as project admins); always 410 for them. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "startProjectGithubOAuth",
+      "deprecated": true,
       "security": [
         {
           "cookieAuth": []
@@ -10777,9 +10939,6 @@ export const openapiPaths = {
         }
       ],
       "responses": {
-        "200": {
-          "description": "{ authorizationUrl }"
-        },
         "401": {
           "description": "Not authenticated"
         },
@@ -10789,8 +10948,8 @@ export const openapiPaths = {
         "404": {
           "description": "Project not found in the active workspace"
         },
-        "500": {
-          "description": "GitHub OAuth is not configured"
+        "410": {
+          "description": "Retired: use the GitHub App (`OLD_GITHUB_INTEGRATION_READ_ONLY`)"
         }
       }
     }
@@ -25097,6 +25256,48 @@ export const openapiPaths = {
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
+        }
+      }
+    }
+  },
+  "/api/workspace/github/legacy": {
+    "get": {
+      "tags": [
+        "GitHub"
+      ],
+      "summary": "Projects still on the old GitHub integration",
+      "description": "The workspace's projects with the old per-project GitHub integration and where their move to the GitHub App stands (Stage 07C2): `migrated` (with how many feedback ↔ issue links moved and how many did not: the issue is gone, was in another repository, is a pull request or is linked to another post), `not_migrated` with the reason (`no_installation`, `repo_not_reachable`, `github_unavailable`, `one_way_repository`; null when the old integration changed during the move), or `not_tried`. Workspace owners and admins of `organizationId`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "operationId": "getWorkspaceGithubLegacyReport",
+      "security": [
+        {
+          "cookieAuth": []
+        },
+        {
+          "userApiKeyAuth": []
+        }
+      ],
+      "parameters": [
+        {
+          "in": "query",
+          "name": "organizationId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "projects[] ({ projectId, projectName, repository, status, reason, linked, missing, at })"
+        },
+        "400": {
+          "description": "Missing organizationId"
+        },
+        "401": {
+          "description": "Not authenticated"
+        },
+        "403": {
+          "description": "Not an owner or admin of that workspace"
         }
       }
     }

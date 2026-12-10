@@ -9,6 +9,10 @@ const state = vi.hoisted(() => ({
 }))
 
 // Every query resolves to the next queued result, whatever chain methods were used.
+vi.mock('~/server/services/github/feedback-issues', () => ({
+  githubIssuesOfFeedback: vi.fn(async () => new Map()),
+  pendingGithubIssuesOfFeedback: vi.fn(async () => new Map()),
+}))
 vi.mock('~/server/database/drizzle', () => {
   const chain: Record<string, unknown> = {}
   for (const m of ['select', 'from', 'leftJoin', 'where', 'orderBy', 'limit', 'offset']) chain[m] = () => chain

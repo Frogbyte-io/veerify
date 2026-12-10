@@ -97,6 +97,7 @@
           </li>
         </ul>
       </div>
+      <WorkspaceGithubLegacy v-if="!isLoading && !notConfigured" :organization-id="organizationId" class="mt-6" />
     </CardContent>
 
     <Dialog :open="!!disconnecting" @update:open="disconnecting = $event ? disconnecting : null">
