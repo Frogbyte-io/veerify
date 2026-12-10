@@ -275,7 +275,6 @@
                 :addresses="addresses"
                 :inbox-sending-address="inboxSendingAddress"
                 @posted="handleMessagePosted"
-                @reply-held="offerUndoSend"
                 @draft-state-changed="handleDraftStateChanged"
               />
             </template>
@@ -411,7 +410,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
-import { UNDO_SEND_MS } from '~/lib/support-undo-send'
+import { storeUndoneReplyDraft, SUPPORT_REPLY_HELD_EVENT, UNDO_SEND_MS } from '~/lib/support-undo-send'
 import { loadActiveProject } from '~/lib/active-project'
 import { clearMobileHeader, mobileShell, setMobileHeader } from '~/lib/mobile-shell'
 import { clearDashboardBootstrapCache } from '~/lib/dashboard-bootstrap-client'
@@ -826,6 +825,7 @@ export default {
       }
       window.addEventListener('keydown', this.handleKeyboardShortcut)
       window.addEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
+      window.addEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
     }
     await this.initProjectContext()
 
@@ -843,6 +843,7 @@ export default {
       window.removeEventListener('keydown', this.handleKeyboardShortcut)
       window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, this.handleActiveProjectChanged)
       window.removeEventListener(SUPPORT_DRAFT_STATE_CHANGED_EVENT, this.handleDraftStateWindowEvent)
+      window.removeEventListener(SUPPORT_REPLY_HELD_EVENT, this.handleReplyHeldEvent)
     }
     if (this.unregisterReconnectHook) this.unregisterReconnectHook()
     if (this.unsubscribeInboxChannel) this.unsubscribeInboxChannel()
@@ -2036,6 +2037,11 @@ export default {
      * A reply just sent is held for a few seconds (#38): offer to take it back. Undo removes it, puts back what it
      * changed (a resolve sent with it too) and returns its text to the composer as a draft.
      */
+    handleReplyHeldEvent(event) {
+      const { conversationId, messageId } = event?.detail || {}
+      if (conversationId && messageId) this.offerUndoSend({ conversationId, messageId })
+    },
+
     offerUndoSend({ conversationId, messageId }) {
       this.heldReply = { conversationId, messageId }
       toast('Reply sent', {
@@ -2054,7 +2060,11 @@ export default {
           `/api/support/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/undo`,
           { method: 'POST' }
         )
-        this.$refs.composer?.restoreUndoneReply(conversationId, response?.data?.body || '')
+        const text = response?.data?.body || ''
+        // Stored as the conversation's reply draft: the composer showing it now (or the next one) opens with it.
+        storeUndoneReplyDraft(conversationId, text)
+        this.$refs.composer?.restoreUndoneReply(conversationId, text)
+        this.setConversationDraftIndicator(conversationId, true)
         toast('Reply not sent. It is back in the editor.')
       } catch (error) {
         toast.error(

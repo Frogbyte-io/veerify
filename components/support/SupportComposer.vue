@@ -345,6 +345,7 @@
 
 <script>
 import { toast } from 'vue-sonner'
+import { SUPPORT_REPLY_HELD_EVENT } from '~/lib/support-undo-send'
 import { insertTextAtCursor, substituteCannedResponse } from '~/lib/support-canned-responses'
 
 const MAX_ATTACHMENT_FILES = 10
@@ -390,7 +391,7 @@ export default {
     addresses: { type: Array, default: () => [] },
     inboxSendingAddress: { type: String, default: null },
   },
-  emits: ['posted', 'draft-state-changed', 'reply-held'],
+  emits: ['posted', 'draft-state-changed'],
 
   data() {
     return {
@@ -755,8 +756,14 @@ export default {
         })
         // A reply without attachments waits a moment before it goes out, so it can be undone (#38).
         const heldMessageId = kind === 'outgoing' && attachments.length === 0 ? response?.data?.message?.id : null
+        if (heldMessageId && import.meta.client) {
+          window.dispatchEvent(
+            new CustomEvent(SUPPORT_REPLY_HELD_EVENT, {
+              detail: { conversationId: submitConversationId, messageId: heldMessageId },
+            })
+          )
+        }
         this.clearDraft(submitConversationId, submitMode)
-        if (heldMessageId) this.$emit('reply-held', { conversationId: submitConversationId, messageId: heldMessageId })
         if (submitGeneration !== this.conversationGeneration || submitConversationId !== this.conversationId) return
         this.clearAttachmentTimers()
         this.draft = ''
