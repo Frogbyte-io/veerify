@@ -44,7 +44,7 @@
           </Button>
         </SettingsRow>
         <p v-else class="p-4 text-sm text-muted-foreground" data-testid="feedback-github-legacy-setup-app">
-          Connect a GitHub account in Workspace settings → GitHub, then move this project to the GitHub app.
+          {{ setupText }}
         </p>
       </div>
     </SettingsSection>
@@ -100,6 +100,13 @@ export default {
     },
     showLegacy() {
       return this.hasLegacy
+    },
+    /** Why the move is not offered: the App is not set up on this server, or the workspace has not connected it. */
+    setupText() {
+      if (this.appView && !this.appView.appConfigured) {
+        return 'Moving needs the GitHub app, which is not set up on this server yet.'
+      }
+      return 'Connect a GitHub account in Workspace settings → GitHub, then move this project to the GitHub app.'
     },
     migrated() {
       return this.migration?.status === 'migrated'

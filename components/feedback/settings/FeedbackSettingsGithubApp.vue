@@ -16,7 +16,8 @@
     </div>
 
     <p v-else-if="!view.appConfigured" class="p-4 text-sm text-muted-foreground" data-testid="feedback-github-app-off">
-      The GitHub app is not set up on this server. Use the GitHub integration below.
+      The GitHub app is not set up on this server, so feedback cannot be sent to GitHub. Whoever runs this server sets
+      it up (see the GitHub app setup guide).
     </p>
 
     <div v-else class="divide-y">
