@@ -483,6 +483,8 @@ export async function setLabelMapping(
     ? await verifyMappings(config, proj, connection, [githubLabelId])
     : { dropped: new Set<number>(), deleted: new Set<number>(), checked: true }
   if (!check.checked) {
+    // The worker asks again (the connection's repository read), with its backoff, until GitHub answers.
+    await enqueueSyncOp(db, { kind: 'repo_read', connectionId: connection.id })
     throw createError({
       statusCode: 502,
       statusMessage: 'Bad Gateway',
@@ -682,6 +684,7 @@ export async function mapAllByName(
   })
   const { dropped: reserved, deleted, checked } = await verifyMappings(config, proj, connection, mappedIds)
   if (!checked) {
+    await enqueueSyncOp(db, { kind: 'repo_read', connectionId: connection.id })
     throw createError({
       statusCode: 502,
       statusMessage: 'Bad Gateway',
@@ -858,8 +861,22 @@ export async function suspendMappings(
       )
     )
     .returning({ connectionId: githubLabelMapping.connectionId })
+  // Mappings of the label that were pending already (never confirmed) get their check queued as well.
+  const pending = await tx
+    .select({ connectionId: githubLabelMapping.connectionId })
+    .from(githubLabelMapping)
+    .where(
+      and(
+        inArray(
+          githubLabelMapping.connectionId,
+          connections.map((row) => row.id)
+        ),
+        inArray(githubLabelMapping.githubLabelId, githubLabelIds),
+        isNull(githubLabelMapping.verifiedAt)
+      )
+    )
   // A new revision even for a read already running, so it checks again after the run.
-  for (const connectionId of new Set(suspended.map((row) => row.connectionId))) {
+  for (const connectionId of new Set([...suspended, ...pending].map((row) => row.connectionId))) {
     await enqueueSyncOp(tx, { kind: 'repo_read', connectionId })
   }
 }

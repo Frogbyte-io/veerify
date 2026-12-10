@@ -271,6 +271,13 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
       .where(eq(githubLabelMapping.connectionId, connectionId))
     expect(pending).toMatchObject({ githubLabelId: idOf('docs'), verifiedAt: null })
     expect((await connectionLabelMap(db, connectionId)).rows).toEqual([])
+    // The worker is asked to check again (the connection's repository read).
+    const reads = await db
+      .select()
+      .from(githubSyncOp)
+      .where(and(eq(githubSyncOp.kind, 'repo_read'), eq(githubSyncOp.connectionId, connectionId)))
+    expect(reads).toHaveLength(1)
+    await db.delete(githubSyncOp).where(eq(githubSyncOp.connectionId, connectionId))
     // Listing again (GitHub answers now) confirms it.
     clearEtagCache()
     const view = await listLabelMappings(config, proj(), connectionId)
