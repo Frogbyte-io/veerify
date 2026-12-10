@@ -12,11 +12,13 @@ describe('snooze times (#39)', () => {
     expect(snoozeNextMonday(new Date(2026, 11, 14, 8, 0))).toEqual(new Date(2026, 11, 21, 9, 0))
   })
 
-  it('takes a custom time only in the future', () => {
+  it('takes a custom time only in the future and within 365 days', () => {
     const now = new Date(2026, 11, 9, 15, 30)
     expect(snoozeFromLocalInput(toLocalInput(new Date(2026, 11, 9, 16, 0)), now)).toEqual(new Date(2026, 11, 9, 16, 0))
     expect(snoozeFromLocalInput(toLocalInput(new Date(2026, 11, 9, 15, 0)), now)).toBeNull()
     expect(snoozeFromLocalInput('', now)).toBeNull()
+    expect(snoozeFromLocalInput(toLocalInput(new Date(2027, 11, 8, 15, 0)), now)).toEqual(new Date(2027, 11, 8, 15, 0))
+    expect(snoozeFromLocalInput(toLocalInput(new Date(2027, 11, 10, 15, 0)), now)).toBeNull()
   })
 })
 

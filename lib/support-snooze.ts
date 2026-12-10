@@ -4,6 +4,9 @@
  */
 export const SNOOZE_HOUR = 9
 
+/** How far ahead a snooze may run; the API refuses anything later. */
+export const SNOOZE_MAX_MS = 365 * 24 * 3600_000
+
 /** Tomorrow at 9:00 local time. */
 export function snoozeTomorrow(now: Date = new Date()): Date {
   const at = new Date(now)
@@ -21,11 +24,12 @@ export function snoozeNextMonday(now: Date = new Date()): Date {
   return at
 }
 
-/** A `datetime-local` value as a Date, or null when empty or not in the future. */
+/** A `datetime-local` value as a Date, or null when empty, not in the future or past the 365-day limit. */
 export function snoozeFromLocalInput(value: string, now: Date = new Date()): Date | null {
   if (!value) return null
   const at = new Date(value)
-  return Number.isNaN(at.getTime()) || at.getTime() <= now.getTime() ? null : at
+  const ms = at.getTime()
+  return Number.isNaN(ms) || ms <= now.getTime() || ms > now.getTime() + SNOOZE_MAX_MS ? null : at
 }
 
 /** `YYYY-MM-DDTHH:mm` for a `datetime-local` field's `min` / default value, in local time. */

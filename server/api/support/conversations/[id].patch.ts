@@ -58,10 +58,8 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '~/server/
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { requireConversationAccess } from '~/server/utils/support-access'
 import { updateConversation } from '~/server/utils/conversation-update'
+import { SNOOZE_MAX_MS } from '~/lib/support-snooze'
 import { validateBody } from '~/server/utils/validation'
-
-/** How far ahead a snooze may run. */
-const SNOOZE_MAX_MS = 365 * 24 * 3600_000
 
 const bodySchema = z.object({
   status: z.enum(['open', 'pending', 'resolved', 'snoozed', 'closed']).optional(),

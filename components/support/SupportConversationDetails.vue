@@ -68,13 +68,14 @@
                   class="underline-offset-2 hover:underline"
                   :disabled="isUpdating"
                   data-testid="support-thread-snooze-change"
-                  @click="snoozePicking = true"
+                  @click="openSnoozePicker"
                 >
                   Change
                 </button>
               </p>
               <div
                 v-if="snoozePicking"
+                ref="snoozePicker"
                 class="mt-1.5 space-y-1.5 rounded-md border p-2"
                 data-testid="support-thread-snooze-picker"
               >
@@ -100,6 +101,7 @@
                     v-model="snoozeCustom"
                     type="datetime-local"
                     :min="snoozeMin"
+                    :max="snoozeMax"
                     class="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-1.5 text-xs"
                     aria-label="Custom snooze time"
                     data-testid="support-thread-snooze-custom"
@@ -263,6 +265,7 @@
 import { supportTagColor } from '~/lib/support-tags'
 import {
   formatSnoozeTime,
+  SNOOZE_MAX_MS,
   snoozeFromLocalInput,
   snoozeNextMonday,
   snoozeTomorrow,
@@ -301,6 +304,9 @@ export default {
     },
     snoozeMin() {
       return toLocalInput(new Date(this.nowMs + 60_000))
+    },
+    snoozeMax() {
+      return toLocalInput(new Date(this.nowMs + SNOOZE_MAX_MS - 60_000))
     },
     customSnooze() {
       return snoozeFromLocalInput(this.snoozeCustom, new Date(this.nowMs))
@@ -373,8 +379,14 @@ export default {
         return
       }
       // Snoozed asks until when first; the select shows the current status until one is picked.
-      this.snoozePicking = true
       this.statusSelectKey++
+      this.openSnoozePicker()
+    },
+
+    openSnoozePicker() {
+      this.snoozePicking = true
+      // Re-keying the select drops its focus; hand it to the picker's first option.
+      this.$nextTick(() => this.$refs.snoozePicker?.querySelector('button')?.focus())
     },
 
     snooze(until) {
