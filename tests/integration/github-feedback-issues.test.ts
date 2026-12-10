@@ -864,6 +864,15 @@ describe('Feedback on the GitHub App (real Postgres, fake GitHub)', () => {
       expect((await githubIssuesOfFeedback(ids)).get(row.id)).toMatchObject({ issueState: 'open' })
       expect((await pendingGithubIssuesOfFeedback(ids)).size).toBe(0)
     })
+
+    it('the view says a project has issues while it no longer files new ones; a project without posts says no', async () => {
+      const row = await post('Filed before off')
+      await file(row, 'issue_only')
+      await choose('off', null)
+      const view = await feedbackGithubView({ id: fx.proj.id, settings: { tasksEnabled: true } }, false)
+      expect(view).toMatchObject({ mode: 'off', hasIssues: true })
+      expect((await feedbackGithubView({ id: randomUUID(), settings: {} }, false)).hasIssues).toBe(false)
+    })
   })
 
   describe('independent review fixes', () => {

@@ -1009,11 +1009,13 @@ export default {
       return Boolean(this.project) && this.products.length > 0
     },
     showGithubIssueColumn() {
-      // Posts that already have (or are getting) an issue show it even while the project no longer files new ones.
+      // Projects whose posts already have (or are getting) an issue keep the column on every page, even while they no
+      // longer file new ones; the current page's posts cover an issue filed since the settings loaded.
       if (this.feedbackItems.some((item) => item.githubIssue || item.githubPending)) return true
-      const has = (item) => Boolean(this.githubAppFor(item))
-      if (this.isAll) return this.viewProjectIds.some((id) => has({ project: { id } }))
-      return has()
+      const app = (id) => (this.isAll ? this.githubApps[id] : this.githubApp)
+      const has = (id) => Boolean(this.githubAppFor({ project: { id } }) || app(id)?.hasIssues)
+      if (this.isAll) return this.viewProjectIds.some(has)
+      return has(this.project?.id)
     },
     selectedFeedbackType() {
       return this.feedbackTypeOptions.find((type) => type.value === this.createForm.feedbackType) || null

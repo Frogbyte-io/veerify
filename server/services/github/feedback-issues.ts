@@ -118,6 +118,31 @@ export interface FeedbackGithubView extends FeedbackGithubSettings {
   /** The project's connections (for project admins). */
   connections: FeedbackGithubConnectionDto[]
   canManage: boolean
+  /**
+   * Some post of the project has (or is getting) a GitHub issue, so the feedback list keeps its GitHub column on every
+   * page even while the project no longer files new ones.
+   */
+  hasIssues: boolean
+}
+
+/** Whether any post of the project has a GitHub issue on the App: its own ("issue only") or a linked task's. */
+async function projectHasGithubIssues(projectId: string): Promise<boolean> {
+  const [direct] = await db
+    .select({ id: feedbackGithubIssue.id })
+    .from(feedbackGithubIssue)
+    .innerJoin(feedback, eq(feedback.id, feedbackGithubIssue.feedbackId))
+    .where(eq(feedback.projectId, projectId))
+    .limit(1)
+  if (direct) return true
+  const [viaTask] = await db
+    .select({ id: taskGithubIssue.id })
+    .from(taskFeedbackLink)
+    .innerJoin(feedback, eq(feedback.id, taskFeedbackLink.feedbackId))
+    .innerJoin(taskGithubIssue, eq(taskGithubIssue.taskId, taskFeedbackLink.taskId))
+    .innerJoin(task, eq(task.id, taskFeedbackLink.taskId))
+    .where(and(eq(feedback.projectId, projectId), isNull(task.deletedAt)))
+    .limit(1)
+  return Boolean(viaTask)
 }
 
 async function projectConnections(
@@ -154,6 +179,7 @@ export async function feedbackGithubView(
     connection: chosen.find((item) => item.id === settings.connectionId) ?? null,
     connections,
     canManage,
+    hasIssues: await projectHasGithubIssues(proj.id),
   }
 }
 
