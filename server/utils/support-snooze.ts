@@ -2,7 +2,10 @@ import { and, asc, eq, isNotNull, lte } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { conversation } from '~/server/database/schema/support'
 import { applyConversationStatusTransition } from '~/server/utils/conversation-activity'
+import { createLogger } from '~/server/utils/logger'
 import { publishConversationEvent } from '~/server/utils/support-realtime'
+
+const logger = createLogger('support-snooze')
 
 /** Conversations woken per pass; the rest wait for the next minute. */
 export const SNOOZE_WAKE_BATCH = 200
@@ -51,7 +54,7 @@ export async function runSnoozeWake(input: { now?: Date; maxBatch?: number } = {
         actorUserId: null,
         occurredAt: now,
       })
-      await tx.update(conversation).set({ snoozedUntil: null }).where(eq(conversation.id, row.id))
+      // The transition clears the wake time with the status (`diffConversationPatch`).
       return row
     })
     if (!reopened) continue
@@ -61,7 +64,12 @@ export async function runSnoozeWake(input: { now?: Date; maxBatch?: number } = {
       projectId: reopened.projectId,
       inboxId: reopened.inboxId,
       conversationId: reopened.id,
-    }).catch(() => {})
+    }).catch((error) => {
+      logger.warn('Snooze wake: realtime update failed', {
+        conversationId: reopened.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
   }
   return { due: due.length, woken }
 }
