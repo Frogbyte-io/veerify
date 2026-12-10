@@ -90,6 +90,8 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
   const options2 = {
     dropForUsers: false,
     omitRepositoryList: false,
+    /** Repositories GitHub answers for (public) that the installation does not list or give tokens for. */
+    notInstalled: new Set<number>(),
     /** The issue listing's `since` leaves the second asked for out (`>` instead of `>=`). */
     exclusiveSince: false,
   }
@@ -193,6 +195,13 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
     const { method, path } = call
     const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path)
     if (method === 'POST' && mint) {
+      const asked: number[] = call.body?.repository_ids ?? []
+      if (asked.some((id) => options2.notInstalled.has(id))) {
+        return json(422, {
+          message:
+            'There is at least one repository that does not exist or is not accessible to the parent installation.',
+        })
+      }
       return json(201, {
         token: `ghs_inst_${mint[1]}_${minted++}`,
         expires_at: new Date(Date.now() + 3_600_000).toISOString(),
@@ -233,6 +242,7 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
       return json(200, {
         total_count: repos.size,
         repositories: [...repos.values()]
+          .filter((repo) => !options2.notInstalled.has(repo.id))
           .map((repo) => ({
             id: repo.id,
             full_name: repo.full_name,

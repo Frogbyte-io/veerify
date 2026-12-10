@@ -138,8 +138,9 @@ async function listWorkspaceRepositories(config: GithubAppConfig, organizationId
 
 /**
  * One repository (by id, or by `owner/repo`) among those the workspace's installations reach. When an installation's
- * listing was cut short, that installation is asked for the repository directly, so a repository past the listing cap
- * is not taken for unreachable.
+ * listing was cut short, that installation is asked for the repository directly (and for a token narrowed to it, which
+ * GitHub mints only for a repository the installation was given), so a repository past the listing cap is not taken
+ * for unreachable and a public one the installation does not list is not taken for reachable.
  */
 export async function findWorkspaceRepository(
   config: GithubAppConfig,
@@ -177,6 +178,14 @@ export async function findWorkspaceRepository(
       throw error
     }
     if (!repo || !Number.isSafeInteger(repo.id) || typeof repo.full_name !== 'string' || !matches(repo)) continue
+    // Any public repository answers the lookup: only one the installation was given is listed by it. GitHub mints a
+    // token narrowed to the repository only for those (422 otherwise), so that is the check.
+    try {
+      await installationToken(config, installation.id, { repositoryIds: [repo.id] })
+    } catch (error) {
+      if (error instanceof GithubApiError && !error.rateLimited && [403, 404, 422].includes(error.status)) continue
+      throw error
+    }
     return {
       repoId: repo.id,
       fullName: repo.full_name,
