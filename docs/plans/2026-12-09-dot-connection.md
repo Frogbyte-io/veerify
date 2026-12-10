@@ -451,6 +451,22 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   `ingested_at` and `ingested_backfill` (default true) together; 0111 makes the default false for new rows. A message
   stored between the two (seconds during the deploy) counts as backfilled.
 
+### Security review, round 8 (behaviour that changed)
+
+- Task services also take `beforeCommit` (`TaskWriteChecks`), run last in their transaction; the connection checks
+  its token's expiry there, after every lock wait that follows the guard (task row, counter, settings).
+- Final checks lock the workspace row `for key share` before the project and its rows (`lockProjectParents` in
+  `server/services/oauth/membership-lock.ts`), the order a workspace or project deletion takes them.
+- Subscription renewals take their candidate projects from the locked grant row (All projects re-expanded inside the
+  transaction), so a workspace joined during the callback challenge is included.
+- Event delivery checks the subscription's expiry once more right before the POST.
+- Not changed here (main's own task code, reported to its owners): the dashboard/API task creation route locks a
+  linked conversation before the project (deadlock risk with a project deletion), and appending to a description can
+  exceed the 50,000-character limit.
+- Migrations: 0110/0111 are written for databases at main's 0109. A database that ran this branch's earlier,
+  pre-merge migrations (agent and local test databases only; never released) must be recreated, since Drizzle would
+  skip main's 0108/0109 there and 0110 would fail on existing tables.
+
 ### All projects
 
 - A grant can cover **All projects** (`oauth_grant.all_projects`, `project_ids` then empty): every project the user can
