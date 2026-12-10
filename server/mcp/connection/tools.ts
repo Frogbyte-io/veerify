@@ -7,6 +7,8 @@
 import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
+import { resolveProjectRole } from '~/server/utils/project-access'
+import { listAccessibleInboxes } from '~/server/utils/support-access'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -157,10 +159,19 @@ const listProjects = defineTool({
   async handler(ctx) {
     const feedbackOn = new Set((await allowedProjects(ctx, 'feedbackEnabled')).map((p) => p.id))
     const tasksOn = new Set((await allowedProjects(ctx, 'tasksEnabled')).map((p) => p.id))
-    // The Inbox counts only for connections with an Inbox scope (an Inbox-only project is usable by them).
-    const inboxOn = ctx.grant.scopes.includes('inbox:read')
-      ? new Set((await allowedProjects(ctx, 'supportEnabled')).map((p) => p.id))
-      : new Set<string>()
+    // The Inbox counts only for connections with an Inbox scope, and only where the user can work an inbox (what the
+    // Inbox tools return): such a project is usable by them even with Feedback and Tasks off.
+    const inboxOn = new Set<string>()
+    if (ctx.grant.scopes.includes('inbox:read')) {
+      const withRoles = []
+      for (const p of await allowedProjects(ctx, 'supportEnabled')) {
+        const role = await resolveProjectRole(p, ctx.user.id)
+        if (role) withRoles.push({ id: p.id, role })
+      }
+      for (const inbox of await listAccessibleInboxes(ctx.user.id, withRoles)) {
+        if (inbox.capabilities.canWorkConversations) inboxOn.add(inbox.projectId)
+      }
+    }
     const refs = await listTaskProjectRefs(ctx.grant.projectIds)
     const visible = [...feedbackOn, ...tasksOn, ...inboxOn]
     const projects = refs

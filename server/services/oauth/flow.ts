@@ -128,8 +128,9 @@ export async function startAuthorization(params: Record<string, unknown>): Promi
 const UNUSED_DYNAMIC_CLIENT_DAYS = 30
 
 /**
- * Deletes dynamic clients that were never used: older than 30 days, no grant and never used (`lastUsedAt` unset).
- * Their pending authorization requests go with them (cascade). Run by the `mcp:events` job.
+ * Deletes dynamic clients nobody connected: older than 30 days, never used (`lastUsedAt` unset) and no grant that
+ * was ever issued a token (an approved but never redeemed consent does not count, as in Connected apps). Their
+ * requests and abandoned grants go with them (cascade). Run by the `mcp:events` job.
  */
 export async function purgeUnusedDynamicClients(): Promise<number> {
   const deleted = await db
@@ -139,7 +140,7 @@ export async function purgeUnusedDynamicClients(): Promise<number> {
         eq(oauthClient.kind, 'dynamic'),
         isNull(oauthClient.lastUsedAt),
         lt(oauthClient.createdAt, new Date(Date.now() - UNUSED_DYNAMIC_CLIENT_DAYS * 24 * 3600_000)),
-        sql`not exists (select 1 from ${oauthGrant} where ${oauthGrant.clientId} = ${oauthClient.id})`
+        sql`not exists (select 1 from ${oauthToken} inner join ${oauthGrant} on ${oauthGrant.id} = ${oauthToken.grantId} where ${oauthGrant.clientId} = ${oauthClient.id})`
       )
     )
     .returning({ id: oauthClient.id })

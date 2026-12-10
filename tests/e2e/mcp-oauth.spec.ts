@@ -260,9 +260,22 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   // Disconnecting cuts the client off.
   const again = page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' }).first()
   await expect(again.getByTestId('connected-app-scopes')).not.toContainText('Change tasks')
+  // While the disconnect request runs, the dialog can be neither cancelled nor dismissed.
+  let releaseDelete!: () => void
+  const deleteHeld = new Promise<void>((resolve) => (releaseDelete = resolve))
+  await page.route('**/api/user/connected-apps/*', async (route) => {
+    if (route.request().method() === 'DELETE') await deleteHeld
+    await route.continue()
+  })
   await again.getByTestId('connected-app-disconnect').click()
   await page.getByTestId('connected-app-disconnect-confirm').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  releaseDelete()
   await expect(page.getByTestId('connected-app-row').filter({ hasText: 'Veerify e2e dot' })).toHaveCount(0)
+  await page.unroute('**/api/user/connected-apps/*')
 
   await expect(client.callTool({ name: 'list_projects', arguments: {} })).rejects.toThrow()
 
@@ -271,6 +284,18 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   await expect(page.getByTestId('connected-apps-policy-send')).toBeVisible()
   await expect(page.getByTestId('agent-handoff-form')).toBeVisible()
   await page.screenshot({ path: `${SCREENSHOTS}/workspace-integrations.png`, fullPage: true })
+  // Saving a webhook shows its signing secret once: Escape does not dismiss it, Done does. Then remove it again.
+  await page.getByTestId('agent-handoff-url').fill('https://agent.example.test/e2e-hook')
+  await page.getByTestId('agent-handoff-save').click()
+  const secret = page.getByTestId('agent-handoff-secret')
+  await expect(secret).not.toBeEmpty()
+  await expect(page.getByTestId('agent-handoff-secret-copy')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(secret).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click()
+  await expect(secret).toBeHidden()
+  await page.getByTestId('agent-handoff-remove').click()
+  await expect(page.getByTestId('agent-handoff-current')).toBeHidden()
   await client.close().catch(() => {})
 })
 

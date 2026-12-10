@@ -29,8 +29,13 @@ export function handleOAuthPreflight(event: H3Event): boolean {
 
 export function oauthErrorBody(event: H3Event, error: unknown) {
   if (!(error instanceof OAuthError)) {
-    // Unexpected (database, transaction): logged, so a generic server_error stays diagnosable.
-    logger.error('OAuth endpoint failed', { path: getRequestURL(event).pathname, error: String(error) })
+    // Unexpected (database, transaction): logged, so a generic server_error stays diagnosable. Never the message: a
+    // query error's text embeds its bound parameters (token and code hashes, client metadata).
+    logger.error('OAuth endpoint failed', {
+      path: getRequestURL(event).pathname,
+      errorName: error instanceof Error ? error.name : typeof error,
+      code: (error as { code?: unknown })?.code ?? (error as { cause?: { code?: unknown } })?.cause?.code,
+    })
   }
   const failure =
     error instanceof OAuthError ? error : new OAuthError('server_error', 'The request could not be completed', 500)

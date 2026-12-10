@@ -230,8 +230,12 @@ export default {
         const response = await $fetch(`${this.endpoint}/test`, { method: 'POST' })
         this.testResult = response.data
         // Refresh the delivery status only: the form (and any unsaved edits) stays as it is.
-        const fresh = await $fetch(this.endpoint).catch(() => null)
-        if (fresh) this.webhook = fresh.data
+        try {
+          const fresh = await $fetch(this.endpoint)
+          this.webhook = fresh.data
+        } catch (err) {
+          this.formError = apiErrorMessage(err, 'The test ran, but the status could not be refreshed')
+        }
       } catch (err) {
         this.testResult = { ok: false, error: apiErrorMessage(err, 'The test failed') }
       } finally {

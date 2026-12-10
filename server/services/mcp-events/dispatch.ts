@@ -908,7 +908,6 @@ export async function deliverMcpEvents(): Promise<{
   return result
 }
 
-/** One pass: retire, produce, deliver. Producers are independent: one failing does not stop the others. */
 /** Finished deliveries (delivered, dropped, failed) are kept this long, then deleted with their payload. */
 const FINISHED_DELIVERY_RETENTION_DAYS = 7
 
@@ -925,17 +924,12 @@ export async function purgeFinishedDeliveries(): Promise<number> {
   return deleted.length
 }
 
+/**
+ * One pass: retire, produce, deliver, then housekeeping. Producers are independent: one failing does not stop the
+ * others. Housekeeping runs after delivery, so a slow purge never delays an event.
+ */
 export async function runMcpEvents() {
   await retireSubscriptions()
-  // Housekeeping: never blocks event delivery.
-  for (const [name, purge] of [
-    ['finished deliveries', purgeFinishedDeliveries],
-    ['unused dynamic clients', purgeUnusedDynamicClients],
-  ] as const) {
-    await purge().catch((error) =>
-      log.error('MCP events purge failed', { purge: name, error: error instanceof Error ? error.message : error })
-    )
-  }
   const producers = {
     inboxMessages: produceInboxMessages,
     assignments: produceConversationAssignments,
@@ -954,5 +948,13 @@ export async function runMcpEvents() {
     }
   }
   const delivery = await deliverMcpEvents()
+  for (const [name, purge] of [
+    ['finished deliveries', purgeFinishedDeliveries],
+    ['unused dynamic clients', purgeUnusedDynamicClients],
+  ] as const) {
+    await purge().catch((error) =>
+      log.error('MCP events purge failed', { purge: name, error: error instanceof Error ? error.message : error })
+    )
+  }
   return { produced, ...delivery }
 }

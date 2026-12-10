@@ -46,13 +46,16 @@ export default {
     // The role in the active workspace: from the active project, else (no project the user can open) from the
     // workspace membership itself.
     const admin = (role) => ['owner', 'admin'].includes(role || '')
+    let context = null
     try {
-      const context = await loadActiveProject()
-      this.isWorkspaceAdmin = admin(context?.organization?.role)
+      context = await loadActiveProject()
     } catch {
-      this.isWorkspaceAdmin = false
+      context = null
     }
-    if (this.isWorkspaceAdmin) return
+    if (context) {
+      this.isWorkspaceAdmin = admin(context.organization?.role)
+      return
+    }
     try {
       const member = await $fetch('/api/auth/organization/get-active-member')
       this.isWorkspaceAdmin = admin(member?.role)

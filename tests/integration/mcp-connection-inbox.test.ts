@@ -326,6 +326,9 @@ describe('OAuth connection Inbox tools (real Postgres)', () => {
     expect(fresh.body.changes).toEqual([
       expect.objectContaining({ type: 'customer_message', untrustedExcerpt: 'Any news?', conversationId: ids.open }),
     ])
+    // Customer-written text only in untrusted* fields; a customer's name is never a plain field.
+    expect(fresh.body.changes[0]).toMatchObject({ untrustedSubject: 'Refund?', author: 'Customer' })
+    expect(fresh.body.changes[0].subject).toBeUndefined()
     await expectError(readOnly, 'inbox_changes', { cursor: 'not-a-cursor' }, 'INVALID_CURSOR')
     const tasksOnly = (await connect(f.memberId, { scopes: ['tasks:read'], projectIds: [f.proj.id] })).ctx
     await expectError(tasksOnly, 'inbox_changes', {}, 'INSUFFICIENT_SCOPE')

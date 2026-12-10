@@ -67,7 +67,11 @@ export async function setAppPolicy(
 ): Promise<boolean> {
   const projectIds = Object.keys(input.projects ?? {})
   if (projectIds.length) {
-    const owned = await db.select({ id: project.id }).from(project).where(eq(project.organizationId, organizationId))
+    // Standard projects only, like the list: the hidden No project gets no override nobody could see or clear.
+    const owned = await db
+      .select({ id: project.id })
+      .from(project)
+      .where(and(eq(project.organizationId, organizationId), standardProjectsOnly))
     const ownedIds = new Set(owned.map((p) => p.id))
     if (projectIds.some((id) => !ownedIds.has(id))) return false
   }

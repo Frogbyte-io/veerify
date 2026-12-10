@@ -507,8 +507,9 @@ Guardrails for `send_reply`:
 - The team sees "sent by <app> on their behalf" on the message and "Reply sent by <app> on behalf of <you>" in the
   conversation's activity. Customers get a normal reply.
 - Internal notes and suggested replies are private and never sent.
-- Everything customer-written (message text, subjects, customer names) is returned under `untrustedContent` (in
-  `inbox_changes`: `untrustedSubject`, `untrustedExcerpt`). The server tells agents to treat it as data; Veerify
+- In the Inbox tools, everything customer-written (message text, subjects, customer names) is returned under
+  `untrustedContent` (in `inbox_changes`: `untrustedSubject`, `untrustedExcerpt`). MCP Events payloads are short
+  plain fields (see that section) and must be treated as data too. The server tells agents to treat it as data; Veerify
   itself never acts on what a message says.
 
 ### Keeping a dot up to date: MCP Events
