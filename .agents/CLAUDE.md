@@ -809,3 +809,22 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
 14. **Always use project access utilities** when implementing new endpoints that interact with projects or feedback. Never rely solely on `projectId` parameter presence.
 15. **Public vs Private projects** — Public projects accept anonymous feedback/votes. Private projects (and private products) require project access for all operations.
 16. **Always read `.agents/CLAUDE.md` first** — it is the authoritative source of project conventions. The root `CLAUDE.md` imports it via `@.agents/CLAUDE.md`.
+17. **Claim an issue before you build it.** Several agent threads often work through the same issue list at once, all as
+    the same GitHub user, so an issue's assignee says nothing. Before you start any issue or plan stage, even one your
+    brief names (two briefs can name the same one):
+    - **Check** for someone else's work on it. Look at three things:
+      - claim comments on the issue: `gh issue view <n> --comments`;
+      - open or merged PRs: `gh pr list --state all --search "<n> in:title,body"`. A closed, unmerged PR doesn't count;
+      - remote branches named for it: `git ls-remote --heads origin`, then look for the issue number or stage as a
+        whole branch-name part, such as `-185-` or `08b`. Don't grep raw digits, which also match SHAs.
+
+      A claim, PR or branch that is your own current branch is yours. Resuming interrupted work is fine.
+
+    - **Stop** if anything belongs to another branch. Pick another issue, or ask the user, and say which PR, branch or
+      comment you found.
+    - **Claim** it if it's free, before writing code. Comment on the issue:
+      `Started by an agent on branch <branch> (<UTC time>). Don't start this in parallel.`
+      Then read the comments again. If an earlier claim from another branch is there, delete your comment and stop.
+    - **Draft PR:** push the branch and open a draft PR that says `Closes #<n>` as soon as the first commit exists.
+    - **Re-check** for PRs and branches other than your own just before you mark the PR ready. If someone else got
+      there first, stop and tell the user. Don't open a second PR for the same issue.
