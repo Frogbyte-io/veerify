@@ -392,7 +392,7 @@
               @toggle-done="toggleTaskDone"
               @select="toggleTaskSelected"
               @actions="openTaskActions"
-              @assign="openTaskActions"
+              @assign="openTaskAssign"
               @done="markTasksDone([$event])"
             />
             <div v-if="hasMore" class="mt-3 flex justify-center">
@@ -428,6 +428,7 @@
       :task="actionsTask"
       :projects="moveChoices"
       :to="actionsTask ? taskLink(actionsTask) : ''"
+      :focus="actionsFocus"
       @close="closeTaskActions"
       @update="taskActionUpdate"
       @delete="taskActionDelete"

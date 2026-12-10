@@ -12,15 +12,15 @@ describe('task gestures', () => {
     expect(swipeAxis(2, 30)).toBe('y')
   })
 
-  it('swipe right past min(120 px, 35 %) is Done; left reveals at 80 px and deletes past 60 %', () => {
+  it('a swipe past min(120 px, 35 %) commits: right is Done, left is Assign; shorter swipes spring back', () => {
     expect(swipeOutcome(119, 390)).toBe('cancel')
     expect(swipeOutcome(120, 390)).toBe('done')
     // A narrow row commits at 35 % of its width.
     expect(swipeOutcome(106, 300)).toBe('done')
-    expect(swipeOutcome(-79, 390)).toBe('cancel')
-    expect(swipeOutcome(-80, 390)).toBe('reveal')
-    expect(swipeOutcome(-233, 390)).toBe('reveal')
-    expect(swipeOutcome(-234, 390)).toBe('delete')
+    expect(swipeOutcome(-119, 390)).toBe('cancel')
+    expect(swipeOutcome(-120, 390)).toBe('assign')
+    expect(swipeOutcome(-300, 390)).toBe('assign')
+    expect(swipeOutcome(-106, 300)).toBe('assign')
     expect(swipeOutcome(10, 390)).toBe('cancel')
     // A row not measured yet (width 0) never commits.
     expect(swipeOutcome(5, 0)).toBe('cancel')

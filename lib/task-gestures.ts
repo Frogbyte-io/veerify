@@ -1,6 +1,6 @@
 /**
  * Touch gestures on task rows and cards (Stage 09B), as pure functions so the thresholds are tested in one place:
- * swipe right for Done, swipe left for Delete, long press for the action sheet, pull down to refresh.
+ * swipe right for Done, swipe left for Assign, long press for the action sheet, pull down to refresh.
  */
 
 /**
@@ -23,13 +23,9 @@ export const AXIS_LOCK_PX = 10
 /** A long press: held this long without moving more than `LONG_PRESS_SLOP_PX`. */
 export const LONG_PRESS_MS = 500
 export const LONG_PRESS_SLOP_PX = 8
-/** Swipe right commits Done past min(120 px, 35 % of the row). */
-export const SWIPE_DONE_MAX_PX = 120
-export const SWIPE_DONE_RATIO = 0.35
-/** Swipe left past this keeps the row open on its Delete button. */
-export const SWIPE_REVEAL_PX = 80
-/** Swipe left past this share of the row deletes on release. */
-export const SWIPE_DELETE_RATIO = 0.6
+/** A swipe commits past min(120 px, 35 % of the row): right for Done, left for Assign. Shorter swipes spring back. */
+export const SWIPE_COMMIT_MAX_PX = 120
+export const SWIPE_COMMIT_RATIO = 0.35
 /** Pull to refresh: the indicator follows at half the finger's distance and commits at this many pixels. */
 export const PULL_COMMIT_PX = 64
 export const PULL_MAX_PX = 96
@@ -42,22 +38,26 @@ export function swipeAxis(dx: number, dy: number): SwipeAxis {
   return Math.abs(dx) > 1.5 * Math.abs(dy) ? 'x' : 'y'
 }
 
-export type SwipeOutcome = 'done' | 'delete' | 'reveal' | 'cancel'
+export type SwipeOutcome = 'done' | 'assign' | 'cancel'
+
+/** Pixels a swipe must travel on a row `width` pixels wide to commit (Infinity for an unmeasured row). */
+export function swipeCommitDistance(width: number): number {
+  return width > 0 ? Math.min(SWIPE_COMMIT_MAX_PX, width * SWIPE_COMMIT_RATIO) : Infinity
+}
 
 /** What releasing a horizontal swipe of `dx` pixels on a row `width` pixels wide does. */
 export function swipeOutcome(dx: number, width: number): SwipeOutcome {
-  // An unmeasured row (width 0) never commits or stays open.
-  if (width <= 0) return 'cancel'
-  if (dx >= Math.min(SWIPE_DONE_MAX_PX, width * SWIPE_DONE_RATIO)) return 'done'
-  if (dx <= -width * SWIPE_DELETE_RATIO) return 'delete'
-  if (dx <= -SWIPE_REVEAL_PX) return 'reveal'
+  // An unmeasured row (width 0) never commits.
+  const distance = swipeCommitDistance(width)
+  if (dx >= distance) return 'done'
+  if (dx <= -distance) return 'assign'
   return 'cancel'
 }
 
-/** How far the row follows the finger: freely up to the width, and only left when `canDelete`. */
-export function swipeOffset(dx: number, width: number, canDelete = true): number {
+/** How far the row follows the finger: freely up to the width, and only left when `canLeft`. */
+export function swipeOffset(dx: number, width: number, canLeft = true): number {
   const limit = Math.max(width, 0)
-  return Math.max(canDelete ? -limit : 0, Math.min(limit, dx))
+  return Math.max(canLeft ? -limit : 0, Math.min(limit, dx))
 }
 
 /** Whether a press moved too far to count as a long press. */

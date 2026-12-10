@@ -130,7 +130,7 @@ test('search finds tasks by title and by part of the key', async ({ page }) => {
   await expect(page.getByTestId(`task-row-${a.key}`)).toHaveCount(0)
 })
 
-test('desktop rows show Assign on hover, which opens the action sheet with the people', async ({ page }) => {
+test('desktop rows show Assign on hover, which opens the sheet on the people only', async ({ page }) => {
   await login(page)
   const task = await createTask(page.request, projectId, { title: `Hover ${RUN}` })
   await page.goto(`/tasks?view=all&project=${projectId}`, { waitUntil: 'domcontentloaded' })
@@ -143,6 +143,8 @@ test('desktop rows show Assign on hover, which opens the action sheet with the p
   await expect(sheet.locator(`[data-testid="task-actions-assignee-${owner.userId}"]`)).toBeVisible({
     timeout: PAGE_LOAD,
   })
+  await expect(sheet.getByTestId('task-actions-status-done')).toHaveCount(0)
+  await expect(sheet.getByTestId('task-actions-move-personal')).toHaveCount(0)
 })
 
 test('Move to personal from the sheet opens the Move dialog on the page with Personal chosen', async ({ page }) => {
@@ -152,7 +154,7 @@ test('Move to personal from the sheet opens the Move dialog on the page with Per
   const row = page.getByTestId(`task-row-${task.key}`)
   await expect(row).toBeVisible({ timeout: PAGE_LOAD })
   await row.hover()
-  await page.getByTestId(`task-assign-${task.key}`).click()
+  await page.getByTestId(`task-actions-${task.key}`).click()
   await page.getByTestId('task-actions-move-personal').click()
   // Moves happen on the Tasks page itself now (#180), with the same warning before anything changes.
   await expect(page.getByTestId('task-move-dialog-destination')).toHaveValue('personal', { timeout: PAGE_LOAD })

@@ -86,6 +86,8 @@ const taskActionsMixin = {
       resolvingUncertain: null as number | null,
       // The task the action sheet (long press, "…", right-click) is open for; the sheet shows it as listed now.
       actionsTaskId: null as string | null,
+      // What the sheet shows: everything, or only the people (a swipe left or Assign).
+      actionsFocus: 'all' as 'all' | 'assign',
     }
   },
 
@@ -510,6 +512,13 @@ const taskActionsMixin = {
 
     /** Opens the action sheet for `task` (long press on phones, the "…" button or a right-click elsewhere). */
     openTaskActions(this: Host, task: Task) {
+      this.actionsFocus = 'all'
+      this.actionsTaskId = task.id
+    },
+
+    /** The sheet with only the people (a swipe left on a row, or its Assign button). */
+    openTaskAssign(this: Host, task: Task) {
+      this.actionsFocus = 'assign'
       this.actionsTaskId = task.id
     },
 
