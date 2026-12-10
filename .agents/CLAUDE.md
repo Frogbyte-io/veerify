@@ -316,6 +316,8 @@ creation from feedback onto the App.
   Moving off it: `legacy-migration.ts` (report on the old row's `settings.appMigration`).
 - Any code that reads and then writes a repository's connections, visibility or issue links takes
   `lockWorkspaceRepositories` (`repo-lock.ts`) first, before installation, connection or issue locks.
+- Feedback on GitHub (App filing, its settings, the old integration's filing and PUT, the move to the App) takes
+  `lockFeedbackGithubProject` (`feedback-lock.ts`) first, before `lockWorkspaceRepositories`.
 
 ### Status monitors
 

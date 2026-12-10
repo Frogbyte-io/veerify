@@ -537,6 +537,23 @@ decides that the sections above left open:
 - A moved project reports `hasAccessToken: false`. Connecting reports success even when the refresh after it fails;
   the move's counts go in its toast; the list's 5 s refresh while an issue is on its way is silent.
 
+## 07C2 independent review, second round (2026-12-10)
+
+- **One lock per project** for where its feedback goes on GitHub (`lockFeedbackGithubProject`,
+  `server/services/github/feedback-lock.ts`), taken first by every transaction that files a post or changes the
+  destination: App manual and automatic filing, the App settings PUT, the old integration's manual filing, automatic
+  create and PUT, and the move (connection step and cutover). Lock order: this lock → workspace repository locks → the
+  old `github_integration` row → settings and connection rows → the per-post claim → task space locks. The destination
+  check and the claim (or the old POST) run under it, so a filing never uses a destination changed meanwhile, and the
+  old manual filing, an App filing of the same post and the move can no longer deadlock.
+- **The move** checks its record under that lock before connecting: once another run finished, it makes no connection
+  (the cleanup delete is gone).
+- **Old manual action:** records `legacy_github_attempt_at` in its own committed write right before the POST; a lost
+  answer or a 5xx keeps it, a refusal or the committed link clears it.
+- **Access past the listing cap** is proven by a newly minted narrowed token (`installationToken(..., { fresh: true })`).
+- **Feedback list:** a background refresh is skipped while a foreground load runs and its answer is dropped when one
+  started since.
+
 ## Open questions for 07C (recommendations)
 
 1. **A "Veerify → GitHub only" direction?** Recommended: not now. It needs GitHub's changes to be ignored while the
