@@ -240,3 +240,54 @@ test('notification settings: tasks you follow and due-date reminders', async ({ 
   expect(prefs).toMatchObject({ taskFollowing: false, taskReminderHour: 7, taskDueReminders: false })
   expect(typeof prefs.taskReminderTimeZone).toBe('string')
 })
+
+test('notification settings: send to push and email, and the email address', async ({ page }) => {
+  await login(page)
+  // Due-date reminders off, so their menu waits for the row and their email choice does not count.
+  const off = await page.request.put('/api/notifications/preferences', {
+    data: { taskDueReminders: false },
+    maxRetries: 1,
+  })
+  expect(off.ok()).toBeTruthy()
+  await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
+  const menu = page.getByTestId('pref-channels-taskAssigned')
+  await expect(menu).toBeVisible({ timeout: PAGE_LOAD })
+  await expect(menu).toContainText('Push, Email')
+  // Push only for rows that are not emailed.
+  await page.getByTestId('pref-channels-newComments').click()
+  await expect(page.getByTestId('pref-channel-newComments-push')).toBeVisible()
+  await expect(page.getByTestId('pref-channel-newComments-email')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  const address = page.getByTestId('pref-notification-email')
+  await expect(address).toBeVisible()
+  await expect(address.getByRole('button', { name: 'Use another address' })).toBeVisible()
+
+  const saved = (key: string) =>
+    page.waitForResponse(
+      (r) =>
+        r.url().includes('/api/notifications/preferences') &&
+        r.request().method() === 'PUT' &&
+        (r.request().postData() || '').includes(key)
+    )
+  await expect(page.getByTestId('pref-channels-taskDueReminders')).toBeDisabled()
+  // With email off on every row that is on, the address field goes away.
+  await menu.click()
+  const emailSaved = saved('taskAssignedEmail')
+  await page.getByTestId('pref-channel-taskAssigned-email').click()
+  expect((await emailSaved).ok()).toBeTruthy()
+  await page.keyboard.press('Escape')
+  await expect(menu).toContainText('Push')
+  await expect(menu).not.toContainText('Email')
+  await expect(address).toHaveCount(0)
+
+  await menu.click()
+  const back = saved('taskAssignedEmail')
+  await page.getByTestId('pref-channel-taskAssigned-email').click()
+  expect((await back).ok()).toBeTruthy()
+  await page.keyboard.press('Escape')
+  await expect(address).toBeVisible()
+
+  const prefs = (await (await page.request.get('/api/notifications/preferences', { maxRetries: 1 })).json()).data
+  expect(prefs).toMatchObject({ taskAssignedEmail: true, taskAssignedPush: true, taskDueReminders: false })
+})

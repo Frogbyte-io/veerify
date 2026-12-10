@@ -8,6 +8,8 @@ import { createLogger } from '~/server/utils/logger'
 import { safeErrorFields } from '~/server/utils/safe-error'
 import { publishRealtime, userChannel } from '~/server/services/realtime'
 import { sendPushToUser } from '~/server/services/push'
+import { prefersChannelFor, type NotificationChannel } from '~/lib/notification-channels'
+import { PREFERENCE_KEY_BY_TYPE } from '~/server/utils/notification-preference-keys'
 
 const logger = createLogger('notifications')
 
@@ -36,33 +38,6 @@ export type NotificationType =
   | 'task_imported'
   /** A task assigned to the user and its GitHub issue were changed differently (Stage 07B). */
   | 'task_sync_conflict'
-
-/**
- * Which user preference key gates each notification type.
- *
- * A type absent from this map is ungated and always delivered (subject to the
- * global `inAppNotifications` switch) - `feedback_pinned` has no toggle of its
- * own today. Keys must stay in step with `DEFAULT_PREFERENCES` in
- * `server/api/notifications/preferences.get.ts` and the zod whitelist in
- * `preferences.put.ts`, or a toggle silently does nothing.
- *
- * `marketingDigest` is not a notification type: it gates the daily Marketing
- * mentions digest email (`server/services/marketing/mentions/digest.ts`).
- */
-const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
-  new_feedback: 'newFeedback',
-  status_change: 'statusChanges',
-  new_comment: 'newComments',
-  conversation_assigned: 'conversationAssigned',
-  conversation_mention: 'conversationMentions',
-  task_assigned: 'taskAssigned',
-  task_mention: 'taskMentions',
-  task_activity: 'taskFollowing',
-  task_due: 'taskDueReminders',
-  // "GitHub sync": issues imported for the user and tasks whose GitHub issue was changed differently.
-  task_imported: 'githubSync',
-  task_sync_conflict: 'githubSync',
-}
 
 /**
  * Merges `patch` into the user's stored notification preferences in one UPDATE, so two saves of different keys at
@@ -105,6 +80,26 @@ export function prefersNotification(
   if (key && prefs[key] === false) return false
 
   return true
+}
+
+/**
+ * Does the user want this notification type also sent to `channel` (Settings → Notifications, "Send to")? Checks
+ * the type's own switch, the channel's master switch (`pushNotifications`, `emailNotifications`) and the row's
+ * channel choice (`lib/notification-channels.ts`). A type without a row of its own is pushed when push is on and
+ * never emailed.
+ */
+export function prefersNotificationChannel(
+  settings: NotificationSettings | null | undefined,
+  type: NotificationType,
+  channel: NotificationChannel
+): boolean {
+  const prefs = settings?.notificationPreferences ?? null
+  const key = PREFERENCE_KEY_BY_TYPE[type]
+  if (key && prefs?.[key] === false) return false
+  const master = channel === 'push' ? 'pushNotifications' : 'emailNotifications'
+  if (prefs?.[master] === false) return false
+  if (!key) return channel === 'push'
+  return prefersChannelFor(prefs, key, channel)
 }
 
 export interface CreateNotificationParams {

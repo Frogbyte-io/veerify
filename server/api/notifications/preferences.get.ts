@@ -11,7 +11,7 @@
  *       - cookieAuth: []
  *       - userApiKeyAuth: []
  *     responses:
- *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null)" }
+ *       200: { description: "Preference flags: emailNotifications, inAppNotifications, pushNotifications, newFeedback, statusChanges, newComments, conversationAssigned, conversationMentions, taskAssigned, taskMentions, taskFollowing, taskDueReminders, githubSync, marketingDigest (booleans); taskReminderHour (0-23); taskReminderTimeZone (IANA name or null); per-row delivery channels as <preference>Push and <preference>Email booleans (e.g. taskAssignedEmail; Email is offered on taskAssigned and taskDueReminders only)" }
  *       401: { description: "Not authenticated" }
  */
 import { eq } from 'drizzle-orm'
@@ -19,6 +19,7 @@ import { createSuccessResponse } from '~/server/utils/response'
 import { requireAuth } from '~/server/utils/auth-middleware'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
+import { channelPreferenceDefaults } from '~/lib/notification-channels'
 
 const DEFAULT_PREFERENCES = {
   emailNotifications: true,
@@ -48,6 +49,8 @@ const DEFAULT_PREFERENCES = {
   taskReminderTimeZone: null as string | null,
   // Daily Marketing mentions digest email (team admins only receive it)
   marketingDigest: true,
+  // Where each row is also sent ("Send to" in Settings → Notifications), e.g. taskAssignedEmail: lib/notification-channels.ts
+  ...channelPreferenceDefaults(),
 }
 
 export default defineEventHandler(async (event) => {

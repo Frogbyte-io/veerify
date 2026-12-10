@@ -1,0 +1,28 @@
+import type { NotificationType } from './notifications'
+
+/**
+ * Which user preference key gates each notification type.
+ *
+ * A type absent from this map is ungated and always delivered (subject to the
+ * global `inAppNotifications` switch) - `feedback_pinned` has no toggle of its
+ * own today. Keys must stay in step with `DEFAULT_PREFERENCES` in
+ * `server/api/notifications/preferences.get.ts` and the zod whitelist in
+ * `preferences.put.ts`, or a toggle silently does nothing.
+ *
+ * `marketingDigest` is not a notification type: it gates the daily Marketing
+ * mentions digest email (`server/services/marketing/mentions/digest.ts`).
+ */
+export const PREFERENCE_KEY_BY_TYPE: Partial<Record<NotificationType, string>> = {
+  new_feedback: 'newFeedback',
+  status_change: 'statusChanges',
+  new_comment: 'newComments',
+  conversation_assigned: 'conversationAssigned',
+  conversation_mention: 'conversationMentions',
+  task_assigned: 'taskAssigned',
+  task_mention: 'taskMentions',
+  task_activity: 'taskFollowing',
+  task_due: 'taskDueReminders',
+  // "GitHub sync": issues imported for the user and tasks whose GitHub issue was changed differently.
+  task_imported: 'githubSync',
+  task_sync_conflict: 'githubSync',
+}

@@ -15,6 +15,7 @@ import {
   prefersNotification,
   type CreateNotificationParams,
 } from '~/server/utils/notifications'
+import { queueNotificationEmail } from '~/server/services/notification-email/queue'
 import { lockAccessSnapshot, roleIn } from './access-lock'
 
 /**
@@ -46,7 +47,12 @@ export async function notifyProjectMemberLocked(
     if (!recipient || !prefersNotification(recipient.settings, params.type)) return null
     // An actor whose account was deleted meanwhile keeps their name on it, not the reference.
     const actorGone = Boolean(params.actorUserId) && !rows.some((row) => row.id === params.actorUserId)
-    return (await insertNotification(actorGone ? { ...params, actorUserId: undefined } : params, tx)) ?? null
+    const inserted = await insertNotification(actorGone ? { ...params, actorUserId: undefined } : params, tx)
+    // Collected into their next notification email when they chose email for this kind (same transaction).
+    if (inserted && options.taskId) {
+      await queueNotificationEmail(tx, { notification: inserted, settings: recipient.settings, taskId: options.taskId })
+    }
+    return inserted ?? null
   })
   if (!created) return false
   announceNotification(created, params)
