@@ -1159,11 +1159,16 @@ describe('security review round 3 regressions (real Postgres)', () => {
     expect(await db.select({ id: task.id }).from(task).where(eq(task.title, 'r8-1 expired at commit'))).toHaveLength(0)
   })
 
-  it('r8-4: a renewal includes a workspace the user joined during the callback challenge', async () => {
+  it('r8-4: a renewal includes a workspace the user joined during its callback challenge, as a new generation', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
     const joined = await extraProject('joined', f.otherOrgId)
     expect(ctx.grant.projectIds).not.toContain(joined.id)
-    events.setCallbackCheckForTests(async (raw) => String(raw))
+    receiver('/r8-4')
+    const { id } = await subscribeTo(ctx, 'feedback.created', '/r8-4')
+    const row = async () =>
+      (await db.select().from(schema.oauthEventSubscription).where(eq(schema.oauthEventSubscription.id, id)))[0]!
+    const first = await row()
+    expect(first.projectIds).not.toContain(joined.id)
     events.setEventSenderForTests(async (_url, init) => {
       const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
       if (parsed.type === 'verification') {
@@ -1176,15 +1181,40 @@ describe('security review round 3 regressions (real Postgres)', () => {
       return { status: 200, body: '' }
     })
     try {
-      const { id } = await subscribeTo(ctx, 'feedback.created', '/r8-4')
-      const [sub] = await db
-        .select()
-        .from(schema.oauthEventSubscription)
-        .where(eq(schema.oauthEventSubscription.id, id))
-      expect(sub!.projectIds).toContain(joined.id)
+      // The renewal is made with the same (earlier) token: its project list predates the new membership.
+      await subscribeTo(ctx, 'feedback.created', '/r8-4')
+      const renewed = await row()
+      expect(renewed.projectIds).toContain(joined.id)
+      expect(renewed.generation).toBe(first.generation + 1)
     } finally {
       await db.delete(member).where(and(eq(member.organizationId, f.otherOrgId), eq(member.userId, f.memberId)))
     }
+  })
+
+  it('r9-2: a new subscription whose token expires while its write waits is rolled back', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [f.proj.id] })
+    receiver('/r9-2')
+    await db
+      .update(schema.oauthToken)
+      .set({ expiresAt: new Date(Date.now() + 1500) })
+      .where(eq(schema.oauthToken.id, ctx.tokenId!))
+    const { user } = await import('../../server/database/schema/auth')
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        // The new row's user foreign key waits for this lock.
+        await tx.execute(sql`select 1 from ${user} where ${user.id} = ${f.memberId} for update`)
+      },
+      () => subscribeTo(ctx, 'feedback.created', '/r9-2'),
+      () => sleep(2000)
+    )
+    expect(outcome.status).toBe('rejected')
+    expect((outcome as PromiseRejectedResult).reason).toMatchObject({ data: { reason: 'token_renewed' } })
+    expect(
+      await db
+        .select()
+        .from(schema.oauthEventSubscription)
+        .where(eq(schema.oauthEventSubscription.grantId, ctx.grant.id))
+    ).toHaveLength(0)
   })
 
   it('r6-4: a project the user loses during the callback challenge is not snapshotted', async () => {

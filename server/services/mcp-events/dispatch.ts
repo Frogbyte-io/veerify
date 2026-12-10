@@ -116,9 +116,9 @@ export async function currentCheck(check: Check, executor: Executor = db, lockTx
   // With `lockTx` (the final check before a POST): the row is share-locked until that transaction ends, so it cannot
   // move, be deleted or be marked spam before the request starts. Its project, the one the event was queued for, is
   // share-locked first, after its workspace (a deletion's order: workspace, project, then the rows its cascade
-  // deletes), and the row is only returned (and kept locked) while it is still in that project; a row that moved is
-  // not returned and the event is dropped. (Under Read Committed the lock may briefly wait on a row before rechecking
-  // the project predicate; it is not held once the row no longer matches.)
+  // deletes), and the row is only returned while it is still in that project; a row that moved is not returned and
+  // the event is dropped. (If the move commits while this lock waits, PostgreSQL may still keep a lock on the moved
+  // row until the transaction ends, even though the rechecked predicate leaves it out of the result.)
   const expected = check.projectId ?? null
   if (lockTx && expected) await lockProjectParents(lockTx, expected)
   const run: Executor = lockTx ?? executor

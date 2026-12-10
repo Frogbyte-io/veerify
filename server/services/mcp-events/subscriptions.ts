@@ -331,7 +331,7 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
     // workspace joined during the challenge counts), otherwise its own list. A grant widened since the token was
     // issued ended that token (checked above), so the row never grants more than the request was issued with.
     const pool = grant.allProjects
-      ? (await listAccessibleProjectsForUser(ctx.user.id, { includeWorkspace: true })).map((p) => p.id)
+      ? (await listAccessibleProjectsForUser(ctx.user.id, { includeWorkspace: true, executor: tx })).map((p) => p.id)
       : grant.projectIds
     const candidates = [...new Set(pool)].filter((projectId) => !filter || projectId === filter).sort()
     for (const projectId of candidates) {
@@ -447,6 +447,13 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
         ...values,
       })
       .onConflictDoUpdate({ target: oauthEventSubscription.id, set: values })
+    // Last, after the write's own lock waits (e.g. its user foreign key): a token that expired meanwhile rolls the
+    // subscription back.
+    if (tokenExpiresAt && tokenExpiresAt.getTime() <= Date.now()) {
+      throw new McpEventError(EVENT_ERRORS.forbidden, 'This access token is no longer valid', {
+        reason: 'token_renewed',
+      })
+    }
     return refreshBefore
   })
   // No replay: events are delivered from now on.

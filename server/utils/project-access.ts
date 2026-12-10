@@ -41,7 +41,11 @@ export function isWorkspaceProject(proj: { kind?: string | null } | null | undef
 }
 
 /** Listing options: `includeWorkspace` adds the hidden No project (Tasks only). */
-export type ProjectListOptions = { includeWorkspace?: boolean }
+export type ProjectListOptions = {
+  includeWorkspace?: boolean
+  /** The caller's transaction, when inside one: every query runs on it, never on a second pooled connection. */
+  executor?: AccessExecutor
+}
 export type ProductRow = typeof product.$inferSelect
 export type OrganizationRole = 'owner' | 'admin' | 'member'
 
@@ -277,7 +281,8 @@ export async function listAccessibleProjectsForUser(
   userId: string,
   options: ProjectListOptions = {}
 ): Promise<Array<ProjectRow & { role: ProjectRole; organizationName: string }>> {
-  const orgs = await db
+  const run = options.executor ?? db
+  const orgs = await run
     .select({ organizationId: member.organizationId, role: member.role, name: organization.name })
     .from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
@@ -285,7 +290,7 @@ export async function listAccessibleProjectsForUser(
   if (orgs.length === 0) return []
   const orgById = new Map(orgs.map((org) => [org.organizationId, org]))
 
-  const projects = await db
+  const projects = await run
     .select()
     .from(project)
     .where(
@@ -296,7 +301,7 @@ export async function listAccessibleProjectsForUser(
     .orderBy(asc(project.createdAt), asc(project.id))
   if (projects.length === 0) return []
 
-  const memberships = await db
+  const memberships = await run
     .select({ projectId: projectMember.projectId, role: projectMember.role })
     .from(projectMember)
     .where(

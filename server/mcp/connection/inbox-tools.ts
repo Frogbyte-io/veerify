@@ -277,8 +277,9 @@ async function lockConversation(
 ) {
   // The conversation as it is now (locked): its current inbox and state, not the ones read before the lock wait. Its
   // project (the one the caller checked) is share-locked first, after its workspace, the order a deletion takes them
-  // in (workspace, project, then the conversations its cascade deletes), and the conversation is only returned (and
-  // kept locked) while it is still in that project: one moved meanwhile counts as not found.
+  // in (workspace, project, then the conversations its cascade deletes), and the conversation is only returned while
+  // it is still in that project: one moved meanwhile counts as not found. (If the move commits while this lock waits,
+  // PostgreSQL may still keep a lock on the moved row until the transaction ends.)
   await lockProjectParents(tx, projectId)
   const [conv] = await tx
     .select()
