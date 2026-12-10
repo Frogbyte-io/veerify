@@ -14,11 +14,12 @@ const state = vi.hoisted(() => ({
   registered: [] as string[],
   deleted: [] as string[],
   onRegister: null as null | (() => Promise<void>),
+  cookie: undefined as string | undefined,
 }))
 
 vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
 vi.stubGlobal('readBody', async () => state.body)
-vi.stubGlobal('getCookie', () => undefined)
+vi.stubGlobal('getCookie', () => state.cookie)
 vi.stubGlobal('deleteCookie', () => undefined)
 vi.stubGlobal('getRequestURL', () => new URL('http://localhost/api/projects/web/github'))
 vi.stubGlobal('createError', (input: Record<string, unknown>) =>
@@ -45,6 +46,10 @@ const handler = (await import('../../server/api/projects/[slug]/github.put')).de
   event: unknown
 ) => Promise<{ data: Record<string, unknown> }>
 
+const getHandler = (await import('../../server/api/projects/[slug]/github.get')).default as unknown as (
+  event: unknown
+) => Promise<{ data: Record<string, unknown> }>
+
 describe('Old GitHub integration PUT after the move to the App (real Postgres)', () => {
   const fx = taskFixture('gh_legacy_put')
   const integrationId = randomUUID()
@@ -63,6 +68,7 @@ describe('Old GitHub integration PUT after the move to the App (real Postgres)',
     state.registered = []
     state.deleted = []
     state.onRegister = null
+    state.cookie = undefined
     await db.delete(githubIntegration).where(eq(githubIntegration.id, integrationId))
     await db.insert(githubIntegration).values({
       id: integrationId,
@@ -110,5 +116,15 @@ describe('Old GitHub integration PUT after the move to the App (real Postgres)',
     state.body = { repoFullName: `acme/web-${integrationId}`, autoCreateIssues: false }
     const result = await handler({})
     expect(result.data).toMatchObject({ autoCreateIssues: false, hasAccessToken: true })
+  })
+
+  it('a moved project never reports an access token, also with an OAuth cookie from before the move', async () => {
+    state.cookie = 'cookie-token'
+    expect((await getHandler({})).data).toMatchObject({ hasAccessToken: true, movedToApp: false })
+    await db
+      .update(githubIntegration)
+      .set({ accessToken: null, settings: { appMigration: { status: 'migrated' } } })
+      .where(eq(githubIntegration.id, integrationId))
+    expect((await getHandler({})).data).toMatchObject({ hasAccessToken: false, movedToApp: true })
   })
 })

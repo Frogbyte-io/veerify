@@ -5,7 +5,7 @@
  *     tags: [Projects]
  *     summary: Get GitHub integration
  *     description: >
- *       Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
+ *       Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes and `hasAccessToken` is false. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: getProjectGithubIntegration
  *     security:
  *       - cookieAuth: []
@@ -44,6 +44,7 @@ export default defineEventHandler(async (event) => {
     return createSuccessResponse(null)
   }
 
+  const moved = movedToApp(integration.settings)
   return createSuccessResponse({
     id: integration.id,
     owner: integration.owner,
@@ -52,11 +53,14 @@ export default defineEventHandler(async (event) => {
     syncEnabled: integration.syncEnabled,
     autoCreateIssues: integration.autoCreateIssues,
     autoSyncStatus: integration.autoSyncStatus,
-    hasAccessToken: hasGithubIntegrationAccessToken({
-      persistedAccessToken: integration.accessToken,
-      oauthToken,
-    }),
-    movedToApp: movedToApp(integration.settings),
+    // A moved project has no old token any more; an OAuth cookie that outlived the move does not bring it back.
+    hasAccessToken:
+      !moved &&
+      hasGithubIntegrationAccessToken({
+        persistedAccessToken: integration.accessToken,
+        oauthToken,
+      }),
+    movedToApp: moved,
     updatedAt: integration.updatedAt,
   })
 })
