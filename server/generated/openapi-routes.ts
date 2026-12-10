@@ -10231,7 +10231,7 @@ export const openapiPaths = {
         "Feedback"
       ],
       "summary": "Change how the project's feedback reaches GitHub",
-      "description": "Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on; `issue_only`: a GitHub issue without a task), the repository connection issues go to (one of this project's, also while `off`; two-way, reachable, sharing confirmed for `task_and_issue`) and `autoCreate` (every new post is filed). An issue closed on GitHub always completes its linked posts. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on; `issue_only`: a GitHub issue without a task), the repository connection issues go to and `autoCreate` (every new post is filed). The connection must be one of this project's. While `off` that is all (it is kept for later, and `autoCreate` is off); in the other modes it must also be two-way and reachable, and for `task_and_issue` its sharing confirmed. An issue closed on GitHub always completes its linked posts. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateFeedbackGithubSettings",
       "security": [
         {
@@ -10477,7 +10477,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Get GitHub integration",
-      "description": "Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes and `hasAccessToken` is false. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getProjectGithubIntegration",
       "security": [
         {
