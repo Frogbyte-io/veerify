@@ -246,6 +246,34 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
         labelFilter: 'docs',
       })
     ).rejects.toSatisfy((error) => errorCode(error) === 'LABEL_MAPPED')
+    // Also when that project reaches the repository through another installation of the workspace.
+    const secondRow = randomUUID()
+    await db.insert(githubInstallation).values({
+      id: secondRow,
+      organizationId: fx.orgId,
+      installationId: installationId + 1,
+      accountId: installationId + 1,
+      accountLogin: 'acme-two',
+      accountType: 'Organization',
+      repositorySelection: 'all',
+    })
+    await db
+      .update(githubRepoConnection)
+      .set({ installationRowId: secondRow })
+      .where(eq(githubRepoConnection.id, otherConnectionId))
+    try {
+      await expect(
+        updateConnection({ id: fx.other.id, organizationId: fx.orgId }, fx.ownerId, otherConnectionId, {
+          labelFilter: 'docs',
+        })
+      ).rejects.toSatisfy((error) => errorCode(error) === 'LABEL_MAPPED')
+    } finally {
+      await db
+        .update(githubRepoConnection)
+        .set({ installationRowId: rowId })
+        .where(eq(githubRepoConnection.id, otherConnectionId))
+      await db.delete(githubInstallation).where(eq(githubInstallation.id, secondRow))
+    }
   })
 
   it('a mapping change clears the label from the links’ snapshots and queues a read of each linked issue', async () => {

@@ -288,6 +288,80 @@ test('a rename on GitHub keeps the mapping; Map all by name maps the rest', asyn
   })
 })
 
+test('Map all by name counts the label cap; an unreadable repository shows its reason without a retry', async ({
+  page,
+}) => {
+  test.slow()
+  await loginViaProgrammaticPage(page, { email: TEST_EMAIL, password: TEST_PASSWORD })
+  const docs = fakeLabel(store, repo.full_name, 'docs')
+  fakeLabel(store, repo.full_name, 'needs-triage')
+  // Unmapped again, and the project at its label cap (the project's label list as the page reads it).
+  const unmapped = await page.request.put(
+    `/api/tasks/projects/${projectId}/github/connections/${connectionId}/label-mappings/${docs.id}`,
+    { data: { target: 'none' } }
+  )
+  expect(unmapped.ok(), await unmapped.text()).toBeTruthy()
+  const own = (await (await page.request.get(`/api/tasks/projects/${projectId}/labels`)).json()).data as {
+    id: string
+    name: string
+  }[]
+  const full = [
+    ...own,
+    ...Array.from({ length: 200 - own.length }, (_, index) => ({
+      id: `filler-${index}`,
+      projectId,
+      name: `Filler ${index}`,
+      color: '#64748b',
+      taskCount: 0,
+    })),
+  ]
+  await page.route(`**/api/tasks/projects/${projectId}/labels`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: full }),
+        })
+      : route.continue()
+  )
+  const { mapping } = await openLabelMapping(page)
+  await mapping.getByTestId('task-github-labels-map-all').click()
+  const confirm = mapping.getByTestId('task-github-labels-map-all-confirm')
+  // `docs` maps to its namesake; `needs-triage` would need a new label, past the cap.
+  await expect(confirm).toContainText('Skipped (the project has 200 labels at most): needs-triage')
+  await page.unroute(`**/api/tasks/projects/${projectId}/labels`)
+
+  // GitHub cannot be read for this repository now (409): a note, no retry.
+  const labelsUrl = `**/api/tasks/projects/${projectId}/github/connections/${connectionId}/labels`
+  await page.route(labelsUrl, (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        statusCode: 409,
+        data: {
+          success: false,
+          error: { code: 'CONFLICT', message: 'The GitHub app cannot reach this repository right now' },
+        },
+      }),
+    })
+  )
+  try {
+    await page.goto('/tasks/settings?tab=github', { waitUntil: 'domcontentloaded' })
+    await page
+      .getByTestId(`task-github-repo-${repo.full_name}`)
+      .getByTestId('task-github-repo-settings-open')
+      .click({ timeout: PAGE_LOAD })
+    const note = page.getByTestId('task-github-labels-unavailable')
+    await expect(note).toBeVisible({ timeout: PAGE_LOAD })
+    await expect(page.getByTestId('task-github-label-mapping').getByRole('button', { name: 'Try again' })).toHaveCount(
+      0
+    )
+  } finally {
+    await page.unroute(labelsUrl)
+  }
+})
+
 test('phone: the label mapping fits the dialog', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 390, height: 844 })

@@ -208,7 +208,8 @@ only repository GitHub's mapped label changes reach tasks and nothing is sent ba
 on the task. Pushes add and remove labels by node id through
 GraphQL (`issue_labels` ops, `sync-labels.ts`), never by name, so nothing is created on GitHub. A label renamed on
 GitHub keeps its mapping; a deleted one drops it (the Tasks label stays). Mapping a label ends with the union of both
-sides on existing linked issues of a two-way repository (on a one-way one, only on the task).
+sides on existing linked issues of a two-way repository (on a one-way one, only on the task); a task already at its
+20-label cap leaves a GitHub label it has no room for on GitHub only, never removing it there.
 
 ## Reconcile (missed webhooks)
 

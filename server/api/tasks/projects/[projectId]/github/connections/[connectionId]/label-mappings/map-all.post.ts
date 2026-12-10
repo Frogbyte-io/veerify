@@ -25,7 +25,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: "{ mapped, created, skipped[] ({ name, reason }) }" }
+ *       200: { description: "{ mapped, created, complete, skipped[] ({ name, reason }); complete is false when GitHub has more labels than Veerify reads (1,000) and the rest were not mapped" }
  *       401: { description: Not authenticated }
  *       403: { description: "Not a project admin, or Tasks is off" }
  *       404: { description: Project or connection not found }

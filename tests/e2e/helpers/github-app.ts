@@ -180,7 +180,7 @@ export function issueOut(store: FakeIssueStore, repoName: string, issue: FakeGit
 /** `addLabelsToLabelable` / `removeLabelsFromLabelable` by node ids (Stage 08B). */
 function labelMutation(store: FakeIssueStore, body: any): { status: number; body: unknown } | null {
   const query = String(body?.query ?? '')
-  if (query.includes('nodes(ids:')) {
+  if (query.includes('nodes(ids:') && query.includes('... on Label')) {
     // Labels by node id: `{ id, name }` while the repository still has the label, else null.
     const ids: string[] = body.variables?.ids ?? []
     const nodes = ids.map((id) => {

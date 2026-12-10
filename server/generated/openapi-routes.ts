@@ -22207,7 +22207,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ mapped, created, skipped[] ({ name, reason }) }"
+          "description": "{ mapped, created, complete, skipped[] ({ name, reason }); complete is false when GitHub has more labels than Veerify reads (1,000) and the rest were not mapped"
         },
         "401": {
           "description": "Not authenticated"
