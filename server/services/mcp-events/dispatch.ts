@@ -926,9 +926,29 @@ export async function purgeFinishedDeliveries(): Promise<number> {
 
 /**
  * One pass: retire, produce, deliver, then housekeeping. Producers are independent: one failing does not stop the
- * others. Housekeeping runs after delivery, so a slow purge never delays an event.
+ * others. Housekeeping runs after delivery (so a slow purge never delays an event), and also when a step before it
+ * failed (so recurring delivery errors do not let finished payloads and unused clients pile up).
  */
 export async function runMcpEvents() {
+  try {
+    return await produceAndDeliver()
+  } finally {
+    await housekeeping()
+  }
+}
+
+async function housekeeping(): Promise<void> {
+  for (const [name, purge] of [
+    ['finished deliveries', purgeFinishedDeliveries],
+    ['unused dynamic clients', purgeUnusedDynamicClients],
+  ] as const) {
+    await purge().catch((error) =>
+      log.error('MCP events purge failed', { purge: name, error: error instanceof Error ? error.message : error })
+    )
+  }
+}
+
+async function produceAndDeliver() {
   await retireSubscriptions()
   const producers = {
     inboxMessages: produceInboxMessages,
@@ -948,13 +968,5 @@ export async function runMcpEvents() {
     }
   }
   const delivery = await deliverMcpEvents()
-  for (const [name, purge] of [
-    ['finished deliveries', purgeFinishedDeliveries],
-    ['unused dynamic clients', purgeUnusedDynamicClients],
-  ] as const) {
-    await purge().catch((error) =>
-      log.error('MCP events purge failed', { purge: name, error: error instanceof Error ? error.message : error })
-    )
-  }
   return { produced, ...delivery }
 }

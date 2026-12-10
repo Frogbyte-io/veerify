@@ -7,8 +7,6 @@
 import { and, asc, desc, eq, gte, isNull } from 'drizzle-orm'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
-import { resolveProjectRole } from '~/server/utils/project-access'
-import { listAccessibleInboxes } from '~/server/utils/support-access'
 import { z } from 'zod'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -54,6 +52,7 @@ import {
   requireScope,
   requireTaskSpaceRef,
   requireUnexpired,
+  workableInboxes,
   taskUrl,
   type ConnectionContext,
   type GrantPlace,
@@ -163,14 +162,7 @@ const listProjects = defineTool({
     // Inbox tools return): such a project is usable by them even with Feedback and Tasks off.
     const inboxOn = new Set<string>()
     if (ctx.grant.scopes.includes('inbox:read')) {
-      const withRoles = []
-      for (const p of await allowedProjects(ctx, 'supportEnabled')) {
-        const role = await resolveProjectRole(p, ctx.user.id)
-        if (role) withRoles.push({ id: p.id, role })
-      }
-      for (const inbox of await listAccessibleInboxes(ctx.user.id, withRoles)) {
-        if (inbox.capabilities.canWorkConversations) inboxOn.add(inbox.projectId)
-      }
+      for (const inbox of await workableInboxes(ctx)) inboxOn.add(inbox.projectId)
     }
     const refs = await listTaskProjectRefs(ctx.grant.projectIds)
     const visible = [...feedbackOn, ...tasksOn, ...inboxOn]

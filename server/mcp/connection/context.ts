@@ -20,6 +20,7 @@ import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { resolveTaskKey, type ResolvedTaskKey } from '~/server/services/tasks/resolve'
 import { getTask, type TaskDto } from '~/server/services/tasks/tasks'
 import { getProjectById, resolveProjectRole, type ProjectRole, type ProjectRow } from '~/server/utils/project-access'
+import { listAccessibleInboxes, type InboxAccess } from '~/server/utils/support-access'
 
 export type ConnectionUser = { id: string; name: string; email: string }
 
@@ -227,14 +228,34 @@ export async function requireGrantProject(
 
 /** Granted projects the user can still open, with `module` on. */
 export async function allowedProjects(ctx: ConnectionContext, module: ModuleKey): Promise<ProjectRow[]> {
-  const rows: ProjectRow[] = []
+  return (await allowedProjectsWithRoles(ctx, module)).map((allowed) => allowed.project)
+}
+
+export type AllowedProject = { project: ProjectRow; role: ProjectRole }
+
+/** Granted projects the user can still open, with `module` on, each with the user's role (resolved once). */
+export async function allowedProjectsWithRoles(ctx: ConnectionContext, module: ModuleKey): Promise<AllowedProject[]> {
+  const rows: AllowedProject[] = []
   for (const id of ctx.grant.projectIds) {
     const row = await getProjectById(id)
-    if (!row || !(await resolveProjectRole(row, ctx.user.id))) continue
-    if (!isModuleEnabled(row.settings as Record<string, unknown> | null, module)) continue
-    rows.push(row)
+    if (!row || !isModuleEnabled(row.settings as Record<string, unknown> | null, module)) continue
+    const role = await resolveProjectRole(row, ctx.user.id)
+    if (role) rows.push({ project: row, role })
   }
   return rows
+}
+
+/**
+ * The inboxes the user can work conversations in, among `projects` (default: the granted projects with the Inbox
+ * on). What every Inbox tool reads from, and what `list_projects` reports as `inbox`.
+ */
+export async function workableInboxes(ctx: ConnectionContext, projects?: AllowedProject[]): Promise<InboxAccess[]> {
+  const allowed = projects ?? (await allowedProjectsWithRoles(ctx, 'supportEnabled'))
+  const inboxes = await listAccessibleInboxes(
+    ctx.user.id,
+    allowed.map(({ project: row, role }) => ({ id: row.id, role }))
+  )
+  return inboxes.filter((inbox) => inbox.capabilities.canWorkConversations)
 }
 
 /** `personal` (when granted) or a granted project with Tasks on. */

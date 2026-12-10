@@ -294,6 +294,18 @@ test('an MCP client connects with OAuth, uses only what was granted, and is cut 
   await expect(secret).toBeVisible()
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click()
   await expect(secret).toBeHidden()
+  // A test whose status refresh fails says so instead of leaving a stale status line.
+  await page.route('**/api/orgs/*/agent-webhook/test', (route) =>
+    route.fulfill({ json: { success: true, data: { ok: true, status: 202 } } })
+  )
+  await page.route('**/api/orgs/*/agent-webhook', (route) =>
+    route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { success: false } }) : route.continue()
+  )
+  await page.getByTestId('agent-handoff-test').click()
+  await expect(page.getByTestId('agent-handoff-test-result')).toContainText('Delivered (HTTP 202)')
+  await expect(page.getByTestId('agent-handoff-form-error')).toBeVisible()
+  await page.unroute('**/api/orgs/*/agent-webhook/test')
+  await page.unroute('**/api/orgs/*/agent-webhook')
   await page.getByTestId('agent-handoff-remove').click()
   await expect(page.getByTestId('agent-handoff-current')).toBeHidden()
   await client.close().catch(() => {})

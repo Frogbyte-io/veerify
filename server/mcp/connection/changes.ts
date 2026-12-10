@@ -11,9 +11,14 @@ import { conversation, conversationMessage } from '~/server/database/schema/supp
 import { task, taskActivity, taskComment, taskProjectSettings } from '~/server/database/schema/tasks'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { describeTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
-import { listAccessibleInboxes } from '~/server/utils/support-access'
-import { resolveProjectRole } from '~/server/utils/project-access'
-import { allowedProjects, ConnectionToolError, taskUrl, type ConnectionContext } from './context'
+import {
+  allowedProjects,
+  allowedProjectsWithRoles,
+  ConnectionToolError,
+  taskUrl,
+  workableInboxes,
+  type ConnectionContext,
+} from './context'
 import { conversationUrl } from './inbox-tools'
 import type { ConnectionTool } from './tools'
 
@@ -176,15 +181,9 @@ const inboxChanges = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   async handler(ctx, input) {
     const start = startOf(input, 'inbox')
-    const projects = await allowedProjects(ctx, 'supportEnabled')
-    const withRoles = []
-    for (const p of projects) {
-      const role = await resolveProjectRole(p, ctx.user.id)
-      if (role) withRoles.push({ id: p.id, role })
-    }
-    const inboxes = (await listAccessibleInboxes(ctx.user.id, withRoles)).filter(
-      (inbox) => inbox.capabilities.canWorkConversations
-    )
+    const allowed = await allowedProjectsWithRoles(ctx, 'supportEnabled')
+    const projects = allowed.map((entry) => entry.project)
+    const inboxes = await workableInboxes(ctx, allowed)
     if (!inboxes.length) return { changes: [], nextCursor: encodeCursor(start, 'inbox'), hasMore: false }
     // One settled cutoff for the query and for an empty page's cursor, so nothing lands between them.
     const settled = Date.now() - settleMs

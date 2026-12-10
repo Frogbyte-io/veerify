@@ -21,7 +21,7 @@ import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed, lockAppPolicyShared } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
 import { createConversationReply } from '~/server/utils/conversation-reply'
-import { listAccessibleInboxes, requireConversationAccess, requireInboxAccess } from '~/server/utils/support-access'
+import { requireConversationAccess, requireInboxAccess } from '~/server/utils/support-access'
 import { oauthGrant } from '~/server/database/schema/oauth'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import type { OAuthScope } from '~/lib/oauth-scopes'
@@ -30,7 +30,7 @@ import { notifyTaskMentioned, publishTasksChanged } from '~/server/utils/task-re
 import { isModuleEnabled } from '~/lib/modules'
 import { resolveProjectRole } from '~/server/utils/project-access'
 import {
-  allowedProjects,
+  allowedProjectsWithRoles,
   ConnectionToolError,
   connectionTaskChecks,
   requireGrantProject,
@@ -38,6 +38,7 @@ import {
   requireLiveGrant,
   requireLiveToken,
   taskUrl,
+  workableInboxes,
   type ConnectionContext,
 } from './context'
 import type { ConnectionTool } from './tools'
@@ -130,16 +131,11 @@ const listInboxConversations = defineTool({
   },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   async handler(ctx, input) {
-    let projects = await allowedProjects(ctx, 'supportEnabled')
-    if (input.project) projects = [(await requireGrantProject(ctx, input.project, 'supportEnabled')).project]
-    const withRoles = []
-    for (const p of projects) {
-      const role = await resolveProjectRole(p, ctx.user.id)
-      if (role) withRoles.push({ id: p.id, role })
-    }
-    const inboxes = (await listAccessibleInboxes(ctx.user.id, withRoles)).filter(
-      (inbox) => inbox.capabilities.canWorkConversations
-    )
+    const allowed = input.project
+      ? [await requireGrantProject(ctx, input.project, 'supportEnabled')]
+      : await allowedProjectsWithRoles(ctx, 'supportEnabled')
+    const projects = allowed.map((entry) => entry.project)
+    const inboxes = await workableInboxes(ctx, allowed)
     if (!inboxes.length) return { conversations: [], note: UNTRUSTED_NOTE }
     const conditions = [
       inArray(
