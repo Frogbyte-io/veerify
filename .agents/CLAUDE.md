@@ -420,6 +420,11 @@ Self-signup by email domain: `organization_signup_domain` (one claimed domain pe
 
 Never edit migration files manually. Never use `db:push` in production.
 
+Parallel branches all take the next free number, so migrations collide (see rule 18). CI's Lint job runs
+`yarn db:check-migrations` (`scripts/check-migrations.mjs`), which fails when the branch's journal does not start with
+main's, a new migration's `when` is not later than main's last one (Drizzle would skip it on production) or its snapshot
+does not follow main's last snapshot.
+
 ---
 
 ## Email System
@@ -845,3 +850,9 @@ Reusable skill prompts live in `.agents/skills/`. Use them when asked to scaffol
     - **Draft PR:** push the branch and open a draft PR that says `Closes #<n>` as soon as the first commit exists.
     - **Re-check** for PRs and branches other than your own just before you mark the PR ready. If someone else got
       there first, stop and tell the user. Don't open a second PR for the same issue.
+
+18. **Rebase and regenerate migrations right before merge.** Other branches take migration numbers too. Just before
+    you mark a PR with a migration ready, and again before merging, run `git fetch origin main` and
+    `yarn db:check-migrations`. If main has a new migration, rebase on main, delete your migration's SQL file, snapshot
+    and journal entry, and run `yarn db:generate` again. Never renumber by renaming files or editing the journal: the
+    `when` and the snapshot's `prevId` would stay old. Update the PR's deploy notes to the new number.
