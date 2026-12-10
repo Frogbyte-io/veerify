@@ -39,6 +39,21 @@ the 07B / 07C plans.
 - **One-way repositories (07C):** labels follow GitHub only; nothing is pushed (no `issue_labels` op).
 - **Imports (07C picker and auto-import)** set mapped labels through the shared `createTaskFromIssue`.
 
+## Decisions made while building 08B (2026-12-10)
+
+- **No `issue_labels` op kind.** Mapped labels are one more set field of the issue merge (`IssueFields.labels`,
+  `mergeLabels` in `merge.ts`, never a conflict), so they ride on `issue_push` and every read: the same merge, snapshot,
+  push marker (`push_in_flight.labels`), echo check, one-way and pause handling as the other fields. The push still
+  adds or removes each changed mapped label on its own by node id (GraphQL `addLabelsToLabelable` /
+  `removeLabelsFromLabelable`), never REST by name. No migration of the op kind check.
+- A label change on a linked task queues `issue_push` only when an added or removed label is mapped
+  (`touchesMappedLabels`, `outbox.ts`).
+- Labels take part in a merge only when the link's connection maps labels and the payload's labels carry ids (real
+  deliveries always do); otherwise labels are left alone.
+- Labels GitHub sends that the task has no room for (20 per task) are left out of the snapshot, so a later merge offers
+  them again instead of reading them as removed in Veerify.
+- The mapping writes apply right away in the Settings dialog (they are not part of its Save).
+
 ## User decisions this plan follows (2026-12-08)
 
 1. **Tasks labels (08A):** per project; a label has a name and a colour; names are unique per project ignoring case

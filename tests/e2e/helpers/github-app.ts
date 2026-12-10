@@ -110,17 +110,71 @@ export interface FakeGithubIssue {
   user?: { id: number; login: string }
 }
 
+/** A repository label with GitHub's ids (Stage 08B). */
+export interface FakeGithubLabel {
+  id: number
+  node_id: string
+  name: string
+  color: string
+}
+
 /** Issues, labels and comments of the fake API, by lowercase repository name. */
 export interface FakeIssueStore {
   issues: Map<string, Map<number, FakeGithubIssue>>
   labels: Map<string, Set<string>>
+  /** Labels with ids, by `<lowercase repository>:<lowercase name>`; made on first use. */
+  labelMeta?: Map<string, FakeGithubLabel>
   comments: { id: number; repo: string; issueNumber: number; body: string; updated_at: string }[]
   /** Every write the server made: `METHOD /path`. */
   writes: string[]
 }
 
 export function createFakeIssueStore(): FakeIssueStore {
-  return { issues: new Map(), labels: new Map(), comments: [], writes: [] }
+  return { issues: new Map(), labels: new Map(), labelMeta: new Map(), comments: [], writes: [] }
+}
+
+let nextLabelId = 9_100_000_000
+
+/** The repository's label `name` with stable ids (created on first use, also in the repository's label list). */
+export function fakeLabel(
+  store: FakeIssueStore,
+  repoFullName: string,
+  name: string,
+  color = 'ededed'
+): FakeGithubLabel {
+  const repo = repoFullName.toLowerCase()
+  store.labelMeta ??= new Map()
+  const key = `${repo}:${name.toLowerCase()}`
+  let found = store.labelMeta.get(key)
+  if (!found) {
+    const id = nextLabelId++
+    found = { id, node_id: `LA_e2e_${id}`, name, color }
+    store.labelMeta.set(key, found)
+  }
+  const set = store.labels.get(repo) ?? new Set<string>()
+  set.add(name.toLowerCase())
+  store.labels.set(repo, set)
+  return found
+}
+
+/** Renames a label as GitHub does: same id; issues carry it under the new name. */
+export function renameFakeLabel(store: FakeIssueStore, repoFullName: string, from: string, to: string) {
+  const repo = repoFullName.toLowerCase()
+  const label = fakeLabel(store, repoFullName, from)
+  store.labelMeta!.delete(`${repo}:${from.toLowerCase()}`)
+  store.labels.get(repo)?.delete(from.toLowerCase())
+  label.name = to
+  store.labelMeta!.set(`${repo}:${to.toLowerCase()}`, label)
+  store.labels.get(repo)?.add(to.toLowerCase())
+  for (const issue of store.issues.get(repo)?.values() ?? []) {
+    for (const item of issue.labels) if (item.name.toLowerCase() === from.toLowerCase()) item.name = to
+  }
+  return label
+}
+
+/** An issue as GitHub sends it: labels with their ids. */
+export function issueWithLabelIds(store: FakeIssueStore, repoFullName: string, issue: FakeGithubIssue) {
+  return { ...issue, labels: issue.labels.map((label) => ({ ...fakeLabel(store, repoFullName, label.name) })) }
 }
 
 /**
@@ -135,6 +189,47 @@ function issueRoute(
   body: any,
   query: URLSearchParams = new URLSearchParams()
 ): { status: number; body: unknown } | null {
+  if (method === 'POST' && path === '/graphql' && /LabelsToLabelable|LabelsFromLabelable/.test(body?.query ?? '')) {
+    // Stage 08B: labels added / removed by node id; an unknown label is GitHub's NOT_FOUND.
+    const adding = /addLabelsToLabelable/.test(body.query)
+    const field = adding ? 'addLabelsToLabelable' : 'removeLabelsFromLabelable'
+    store.writes.push(`GRAPHQL ${field}`)
+    for (const [repoName, issues] of store.issues) {
+      for (const issue of issues.values()) {
+        if (issue.node_id !== body.variables?.labelableId) continue
+        const labels = (body.variables?.labelIds ?? []).map(
+          (id: string) => [...(store.labelMeta?.values() ?? [])].find((label) => label.node_id === id) ?? null
+        )
+        if (labels.some((label: FakeGithubLabel | null) => !label)) {
+          return { status: 200, body: { data: { [field]: null }, errors: [{ type: 'NOT_FOUND' }] } }
+        }
+        for (const label of labels as FakeGithubLabel[]) {
+          const has = issue.labels.some((item) => item.name.toLowerCase() === label.name.toLowerCase())
+          if (adding && !has) issue.labels.push({ name: label.name })
+          if (!adding)
+            issue.labels = issue.labels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase())
+        }
+        issue.updated_at = new Date(Math.max(Date.now(), Date.parse(issue.updated_at) + 1000)).toISOString()
+        const out = issueWithLabelIds(store, repoName, issue)
+        return {
+          status: 200,
+          body: {
+            data: {
+              [field]: {
+                labelable: {
+                  updatedAt: issue.updated_at,
+                  labels: {
+                    nodes: out.labels.map((label) => ({ databaseId: label.id, id: label.node_id, name: label.name })),
+                  },
+                },
+              },
+            },
+          },
+        }
+      }
+    }
+    return { status: 200, body: { data: { [field]: null }, errors: [{ type: 'NOT_FOUND' }] } }
+  }
   if (method === 'GET' && path === '/search/issues') {
     // The picker's search (Stage 07C): `repo:`, `is:open`, `assignee:`, `no:assignee` and quoted words.
     const q = query.get('q') ?? ''
@@ -191,9 +286,18 @@ function issueRoute(
   store.issues.set(name, issues)
   const labels = store.labels.get(name) ?? new Set<string>()
   store.labels.set(name, labels)
+  const out = (issue: FakeGithubIssue) => issueWithLabelIds(store, name, issue)
   const touch = (issue: FakeGithubIssue) => {
     issue.updated_at = new Date(Math.max(Date.now(), Date.parse(issue.updated_at) + 1000)).toISOString()
-    return { status: 200, body: issue }
+    return { status: 200, body: out(issue) }
+  }
+  if (rest === '/labels' && method === 'GET') {
+    const page = Number(query.get('page') || 1)
+    const perPage = Number(query.get('per_page') || 30)
+    const all = [...(store.labelMeta?.entries() ?? [])]
+      .filter(([key]) => key.startsWith(`${name}:`))
+      .map(([, label]) => ({ ...label, description: null }))
+    return { status: 200, body: all.slice((page - 1) * perPage, page * perPage) }
   }
   if (rest === '/issues' && method === 'GET') {
     const assignee = query.get('assignee')
@@ -209,7 +313,7 @@ function issueRoute(
             : issue.assignees.some((item) => item.login.toLowerCase() === assignee.toLowerCase())
       )
       .sort((a, b) => b.number - a.number)
-    return { status: 200, body: list.slice((page - 1) * perPage, page * perPage) }
+    return { status: 200, body: list.slice((page - 1) * perPage, page * perPage).map(out) }
   }
   if (rest === '/issues' && method === 'POST') {
     const number = Math.max(0, ...issues.keys()) + 1
@@ -229,7 +333,7 @@ function issueRoute(
       user: { id: 1, login: `${E2E_GITHUB.slug}[bot]` },
     }
     issues.set(number, issue)
-    return { status: 201, body: issue }
+    return { status: 201, body: out(issue) }
   }
   const label = /^\/labels\/(.+)$/.exec(rest)
   if (label && method === 'GET') {
@@ -239,7 +343,7 @@ function issueRoute(
   }
   if (rest === '/labels' && method === 'POST') {
     labels.add(String(body.name).toLowerCase())
-    return { status: 201, body: { name: body.name } }
+    return { status: 201, body: { ...fakeLabel(store, name, String(body.name), body.color ?? 'ededed') } }
   }
   const comment = /^\/issues\/comments\/(\d+)$/.exec(rest)
   if (comment) {
@@ -263,7 +367,7 @@ function issueRoute(
   const issue = issues.get(Number(issuePath[1]))
   if (!issue) return { status: 404, body: { message: 'Not Found' } }
   const sub = issuePath[2] ?? ''
-  if (sub === '' && method === 'GET') return { status: 200, body: issue }
+  if (sub === '' && method === 'GET') return { status: 200, body: out(issue) }
   if (sub === '' && method === 'PATCH') {
     if (body.title !== undefined) issue.title = body.title
     if (body.body !== undefined) issue.body = body.body
@@ -277,13 +381,13 @@ function issueRoute(
     for (const item of body.labels ?? [])
       if (!issue.labels.some((l) => l.name === item)) issue.labels.push({ name: item })
     touch(issue)
-    return { status: 200, body: issue.labels }
+    return { status: 200, body: out(issue).labels }
   }
   const removeLabel = /^\/labels\/(.+)$/.exec(sub)
   if (removeLabel && method === 'DELETE') {
     issue.labels = issue.labels.filter((item) => item.name !== decodeURIComponent(removeLabel[1]!))
     touch(issue)
-    return { status: 200, body: issue.labels }
+    return { status: 200, body: out(issue).labels }
   }
   if (sub === '/assignees') {
     const logins: string[] = body?.assignees ?? []

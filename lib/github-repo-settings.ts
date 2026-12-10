@@ -26,6 +26,7 @@ export const ONE_WAY_NOT_SENT = [
   'Edits to title, description, type and priority',
   'Status changes (marking Done does not close the issue, reopening does not reopen it)',
   'Assignee changes',
+  'Mapped label changes',
   'Comments, comment edits and comments made internal',
   'Deleting a task (its issue stays open)',
   'New issues: Create GitHub issue and feedback issues cannot use this repository',

@@ -122,8 +122,8 @@
                   <TaskGithubHelp topic="Sync direction">
                     <p>
                       <strong class="text-foreground">Two-way:</strong> title, description, status (open / Done), type,
-                      priority, assignees and comments sync both ways. A field changed on both sides waits for you to
-                      choose.
+                      priority, assignees, mapped labels and comments sync both ways. A field changed on both sides
+                      waits for you to choose.
                     </p>
                     <p>
                       <strong class="text-foreground">One-way:</strong> Veerify follows GitHub and never writes to this
@@ -162,6 +162,13 @@
             </AlertDescription>
           </Alert>
         </section>
+
+        <TaskGithubLabelMapping
+          v-if="open && !connection.accessLost"
+          :project-id="projectId"
+          :connection="connection"
+          :can-manage="canManage"
+        />
 
         <section class="space-y-2" aria-labelledby="repo-settings-routing">
           <h3 id="repo-settings-routing" class="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -258,7 +265,7 @@ const SELECT_CLASS =
 /**
  * Repository settings (Stage 07C): automatic import and the type / priority imported issues get without labels, the
  * sync direction (with what one-way leaves behind), and routing (label filter, default project). One PATCH of what
- * changed. Members see it read-only. 08B adds the label mapping through the `extra` slot.
+ * changed. Members see it read-only. The Labels section (08B, `TaskGithubLabelMapping`) applies its changes right away.
  */
 export default {
   name: 'TaskGithubRepoSettings',

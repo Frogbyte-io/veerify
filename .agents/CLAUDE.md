@@ -307,6 +307,11 @@ integration (`github_integration`, Feedback settings → GitHub) is read-only si
   (`both` | `from_github`). GitHub → Veerify only never writes to the repository: the worker ends push, comment,
   close and create ops of such links without a call (`SyncLink.oneWay`), and the merge takes GitHub's value where
   both sides changed. Helpers in `lib/github-repo-settings.ts`.
+- Label mapping (08B, `labels.ts`, `github_label_mapping`, Settings dialog → Labels, `TaskGithubLabelMapping.vue`):
+  one to one per connection; `type:*`, `priority:*` and routing labels are reserved. Mapped labels are a set field of
+  the issue merge (`mergeLabels`, `task_github_issue.snap_labels`), pushed by node id through GraphQL, never by name;
+  unmapped labels never leave Veerify. A mapping change clears the id from linked issues' base and reads them (union).
+  The `label` webhook follows renames and deletes.
 - Pick-and-import (07C, `/tasks/github/import`, `picker.ts`): one repository per listing; imports run
   `importPickedIssue` / `createTaskFromIssue` in `sync-inbound.ts` under a delivery's locks, like auto-import.
 - Feedback on the App (07C2, `feedback-issues.ts`, `feedback-issue-sync.ts`): `feedback_github_settings` per project,
