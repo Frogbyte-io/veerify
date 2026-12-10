@@ -256,11 +256,17 @@ export class OneWayError extends Error {
   }
 }
 
-/** Thrown right before a write when the link's connection is gone: the op waits like a paused link's. */
+/**
+ * Thrown right before a write when the link's connection is gone: the op waits like a paused link's. `sentFields`
+ * are the push marker's fields this op already wrote to GitHub before it stopped: their markers stay, so the echo
+ * of those writes is still recognised as ours.
+ */
 export class PausedError extends Error {
-  constructor() {
+  readonly sentFields: string[]
+  constructor(sentFields: string[] = []) {
     super('The repository is no longer connected')
     this.name = 'PausedError'
+    this.sentFields = sentFields
   }
 }
 
@@ -776,6 +782,8 @@ async function writeIssueFields(
     await tx.update(taskGithubIssue).set({ pushInFlight: inFlight }).where(eq(taskGithubIssue.id, link.id))
   })
 
+  // The marker's fields whose writes all went through: a disconnect after them keeps those markers (`PausedError`).
+  const sent = new Set<string>()
   const answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx, as) => {
     let latest = issue
     // The new label first, then the old ones: a failure in between leaves both, never neither (which would read as a
@@ -793,10 +801,15 @@ async function writeIssueFields(
         if (!goneForInstallation(error, as)) throw error
       }
     }
+    for (const prefix of ['type', 'priority'] as const) if (pushed.includes(prefix)) sent.add(prefix)
     if (addLogins.length) latest = await addAssignees(ctx, link.repoId, link.issueNumber!, addLogins)
     if (removeLogins.length) latest = await removeAssignees(ctx, link.repoId, link.issueNumber!, removeLogins)
+    if (pushed.includes('assignees')) sent.add('assignees')
     if (Object.keys(patch).length) latest = await patchIssue(ctx, link.repoId, link.issueNumber!, patch)
     return latest
+  }).catch((error: unknown) => {
+    if (error instanceof PausedError) throw new PausedError(Object.keys(inFlight).filter((field) => sent.has(field)))
+    throw error
   })
   if (pushed.includes('assignees')) {
     // Only what GitHub's answer confirms counts as agreed: an assignee it skipped (someone who cannot be assigned in

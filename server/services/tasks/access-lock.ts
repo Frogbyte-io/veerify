@@ -3,10 +3,12 @@
  * reads the deciding rows with a share lock, so a revocation waits for it instead of slipping between the check and
  * the write.
  */
-import { and, asc, inArray } from 'drizzle-orm'
+import { createError } from 'h3'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { member, organization, user } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import { isOrganizationAdminRole } from '~/server/utils/project-access'
+import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { Tx } from './counter'
 
 type ProjectRow = typeof project.$inferSelect
@@ -69,6 +71,34 @@ export async function lockAccessSnapshot(tx: Tx, projectIds: string[], userIds: 
     projects: new Map(projects.map((row) => [row.id, row])),
     orgRoles: new Map(members.map((row) => [`${row.organizationId}:${row.userId}`, row.role || 'member'])),
     projectRoles: new Map(memberships.map((row) => [`${row.projectId}:${row.userId}`, row.role])),
+  }
+}
+
+/**
+ * Holds the project and its workspace (`for key share`, parent first) until the transaction ends, so neither can be
+ * deleted meanwhile. Take it before locking any row a deletion of theirs cascades into (a conversation, a member):
+ * a deletion locks the workspace, then the project, then cascades, so the same order means the two wait for each
+ * other instead of deadlocking. 404 when the project is gone.
+ */
+export async function lockProjectParents(tx: Tx, projectId: string): Promise<void> {
+  const [parent] = await tx
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(eq(project.id, projectId))
+  if (parent) {
+    await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, parent.organizationId))
+      .for('key share')
+  }
+  const [locked] = await tx.select({ id: project.id }).from(project).where(eq(project.id, projectId)).for('key share')
+  if (!locked) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: 'Not Found',
+      data: createErrorResponse(ErrorCode.NOT_FOUND, 'Project not found'),
+    })
   }
 }
 

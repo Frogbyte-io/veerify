@@ -343,6 +343,10 @@ feedback reaches GitHub only through the App.
 - Feedback on the App (07C2, `feedback-issues.ts`, `feedback-issue-sync.ts`): `feedback_github_settings` per project,
   `feedback_github_issue` for "issue only" posts (created by the `feedback_issue` op), closes completing posts in the
   delivery's transaction.
+- Linking a GitHub account later (`recordGithubIdentity` → `link-catchup.ts`) drops the person's id from the merge base
+  of tasks that do not have them and queues quiet reads (they are added, not notified) and pushes (Veerify-only
+  assignments go to GitHub). Without it the next sync would unassign them on GitHub. `/tasks` asks people without
+  GitHub to connect it (`TaskGithubConnectBanner`, `GET /api/tasks/github-account`).
 - Label mapping (08B, `labels.ts`, `github_label_mapping`; Repository settings → Labels, `TaskGithubLabelMapping.vue`):
   one GitHub label per Tasks label per connection, stored by GitHub id and node id; `type:*`, `priority:*` and routing
   labels are reserved. Mapped labels merge as sets (`mergeLabels`), both ways on two-way repositories (one-way ones send
