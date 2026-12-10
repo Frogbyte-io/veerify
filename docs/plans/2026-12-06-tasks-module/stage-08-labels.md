@@ -39,6 +39,26 @@ the 07B / 07C plans.
 - **One-way repositories (07C):** labels follow GitHub only; nothing is pushed (no `issue_labels` op).
 - **Imports (07C picker and auto-import)** set mapped labels through the shared `createTaskFromIssue`.
 
+## Decisions made while building 08B (2026-12-10)
+
+- **Base:** 07C2 merged, so 08B is cut from `main` (`agent/TASKS-08B-label-mapping`); one migration (`0112`) adds
+  `github_label_mapping`, `task_github_issue.snap_labels`, `task_github_issue.labels_in_flight` and the `issue_labels`
+  op kind.
+- **Echo of a label push:** its own column, `labels_in_flight` (`{ add, remove }` label ids), instead of a key in
+  `push_in_flight`, so a field push and a label push never clear each other's marker.
+- **Routing labels** are reserved across every connection of the repository in the workspace, and a routing label
+  cannot be set to a label mapped on any connection of that repository (`LABEL_MAPPED`), not just its own.
+- **Reading a repository's labels** needs the same as reading its issues: reachable, and a private repository's
+  sharing confirmed.
+- **New issues:** `issue_create` links the issue and queues `issue_push`, whose read merges labels and queues
+  `issue_labels`; `issue_labels` itself ends for a pending create.
+- **Deleted labels** (webhook, listing, or a node GitHub cannot resolve) drop the mapping and the snapshot entry
+  without reading every linked issue; mapping changes do read them (union).
+- **Per-task cap (20):** GitHub labels a task has no room for are left off the task and out of the snapshot, so they
+  are never removed from GitHub and are tried again on the next read.
+- **Stored issue state:** `remote_state.labelIds` only when the payload carries every label's id; otherwise the names
+  decide (states stored before 08B).
+
 ## User decisions this plan follows (2026-12-08)
 
 1. **Tasks labels (08A):** per project; a label has a name and a colour; names are unique per project ignoring case
