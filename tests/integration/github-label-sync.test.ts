@@ -568,7 +568,8 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
         .select()
         .from(githubLabelMapping)
         .where(eq(githubLabelMapping.connectionId, connectionId))
-      expect(mappings.map((row) => row.taskLabelId)).toEqual([labels.bug])
+      // Nothing is deleted on a payload's word: the mapping stays until GitHub itself says the label is reserved.
+      expect(mappings).toHaveLength(2)
     })
 
     it('a push that fails part way waits for its backoff instead of retrying at once', async () => {
@@ -600,7 +601,8 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
         .select()
         .from(githubLabelMapping)
         .where(eq(githubLabelMapping.connectionId, connectionId))
-      expect(mappings.map((row) => row.taskLabelId)).toEqual([labels.bug])
+      // Nothing is deleted on a payload's word: the mapping stays until GitHub itself says the label is reserved.
+      expect(mappings).toHaveLength(2)
     })
 
     it('the echo of a half-done push does not retry it before its backoff', async () => {
@@ -615,6 +617,23 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       await runWorker()
       // The add's echo arrives: the removal still waits for its backoff.
       await deliver('issues', { action: 'labeled', issue: payloadOf(issue) })
+      await runWorker()
+      expect(github.calls.filter((call) => isRemove(call))).toHaveLength(1)
+    })
+
+    it('an echo arriving while the failing request is on its way does not cut its backoff short', async () => {
+      const { taskId, issue } = await linkedTask('Early echo', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      github.reset()
+      const isRemove = (call: { path: string; body?: any }) =>
+        call.path === '/graphql' && String(call.body?.query).includes('removeLabelsFromLabelable')
+      github.beforeAnswer(isRemove, async () => {
+        // The add went through; its echo arrives before the remove answers.
+        await deliver('issues', { action: 'labeled', issue: payloadOf(issue) })
+      })
+      github.failNext(isRemove, 502)
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug], removeLabelIds: [labels.frontend] })
       await runWorker()
       expect(github.calls.filter((call) => isRemove(call))).toHaveLength(1)
     })

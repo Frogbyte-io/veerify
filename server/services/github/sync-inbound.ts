@@ -88,7 +88,7 @@ import { mergeComment, mergeIssue, mergeLabels, type MergeResult } from './merge
 import {
   applyMappedLabels,
   connectionLabelMap,
-  dropRenamedIntoReserved,
+  mapForIssue,
   EMPTY_LABEL_MAP,
   mappedIssueLabelIds,
   mappedSnapshot,
@@ -1201,11 +1201,9 @@ async function applyIssueState(
   if (statusChanged && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
 
   // Mapped labels (08B): merged as a set, never a conflict; the task's unmapped labels stay.
-  // A mapped label the issue now shows under a type or priority name (renamed on GitHub, its delivery missed) means
-  // that now: its mapping goes here, and the label counts as unmapped on both sides (the task keeps its label).
-  const labelMap = input.access.connectionId
-    ? await dropRenamedIntoReserved(tx, input.access.connectionId, issue)
-    : EMPTY_LABEL_MAP
+  // A mapped label the issue shows under a type or priority name counts as unmapped for this merge (the task keeps
+  // its label); see `mapForIssue`.
+  const labelMap = input.access.connectionId ? await mapForIssue(tx, input.access.connectionId, issue) : EMPTY_LABEL_MAP
   let labelSnapshot: number[] = []
   let labelPush = false
   let labelsChanged = false
@@ -1608,7 +1606,7 @@ export async function createTaskFromIssue(
     .select({ id: githubRepoConnection.id })
     .from(githubRepoConnection)
     .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.id)))
-  const importMap = importConnection ? await dropRenamedIntoReserved(tx, importConnection.id, issue) : EMPTY_LABEL_MAP
+  const importMap = importConnection ? await mapForIssue(tx, importConnection.id, issue) : EMPTY_LABEL_MAP
   const importedLabels = mappedIssueLabelIds(issue, importMap).slice(0, LABELS_PER_TASK)
   if (importedLabels.length) {
     await tx

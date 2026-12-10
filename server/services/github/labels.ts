@@ -807,30 +807,28 @@ export async function confirmPushLabels(
 }
 
 /**
- * The connection's mappings for a delivered or read issue (08B), after dropping those whose label the issue now shows
- * under a type or priority name (renamed on GitHub, its `label` delivery missed). Call in the delivery's transaction
- * (repository lock held).
+ * The connection's mappings for a delivered or read issue (08B), without those whose label the issue shows under a
+ * type or priority name (renamed on GitHub, perhaps its `label` delivery missed): for this merge such a label counts as
+ * unmapped on both sides, so the task keeps its label. Nothing is deleted on a payload's word (it may be older than a
+ * rename back); the `label` webhook, the listing and the check before a push drop a mapping that really is reserved.
  */
-export async function dropRenamedIntoReserved(
-  tx: Tx,
+export async function mapForIssue(
+  executor: Tx | typeof db,
   connectionId: string,
   issue: Pick<GithubIssuePayload, 'labels'>
 ): Promise<LabelMap> {
-  const map = await connectionLabelMap(tx, connectionId)
-  const renamed = issueLabelRefs(issue).filter(
-    (label) =>
-      label.id !== null &&
-      map.byGithubId.has(label.id) &&
-      (prefixed(label.name, 'type') !== null || prefixed(label.name, 'priority') !== null)
+  const map = await connectionLabelMap(executor, connectionId)
+  const renamed = new Set(
+    issueLabelRefs(issue)
+      .filter(
+        (label) =>
+          label.id !== null &&
+          map.byGithubId.has(label.id) &&
+          (prefixed(label.name, 'type') !== null || prefixed(label.name, 'priority') !== null)
+      )
+      .map((label) => label.id as number)
   )
-  if (!renamed.length) return map
-  const ids = renamed.map((label) => label.id as number)
-  const [connection] = await tx.select().from(githubRepoConnection).where(eq(githubRepoConnection.id, connectionId))
-  await tx
-    .delete(githubLabelMapping)
-    .where(and(eq(githubLabelMapping.connectionId, connectionId), inArray(githubLabelMapping.githubLabelId, ids)))
-  if (connection) await afterMappingChange(tx, connection, ids, { read: false })
-  return labelMapOf(map.rows.filter((row) => !ids.includes(row.githubLabelId)))
+  return renamed.size ? labelMapOf(map.rows.filter((row) => !renamed.has(row.githubLabelId))) : map
 }
 
 /** No mappings (a link without a connection, or a personal task). */

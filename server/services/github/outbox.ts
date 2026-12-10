@@ -74,7 +74,9 @@ export async function enqueueSyncOp(executor: Executor, input: EnqueueInput): Pr
     on conflict (kind, coalesce(task_id, ''), coalesce(feedback_id, ''), coalesce(task_comment_id, ''),
       coalesce(connection_id, ''))
     do update set
-      revision = github_sync_op.revision + 1,
+      -- keepDue (queued by a delivery or read): no new revision, so a run in progress keeps its outcome (a failure its
+      -- backoff); what that delivery left to do is read again after the run.
+      revision = github_sync_op.revision + ${input.keepDue ? 0 : 1},
       actor_user_id = coalesce(excluded.actor_user_id, github_sync_op.actor_user_id),
       github_comment_id = coalesce(excluded.github_comment_id, github_sync_op.github_comment_id),
       direction_revision = coalesce(excluded.direction_revision, github_sync_op.direction_revision),
