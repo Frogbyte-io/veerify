@@ -12,8 +12,11 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  * at a time and can never wait for each other in a circle.
  *
  * Lock order: this lock → workspace repository locks → the settings and connection rows → the per-post filing claim →
- * task space locks. Nothing takes this lock while holding any of those. A new post's transaction in a project on the
- * App takes it first too (`lockForAutoFiling`), so switching automatic filing on there never misses a post in flight.
+ * task space locks. Nothing takes this lock while holding any of those. Only the acting user's row (`for key share`)
+ * may come before it: connection writes (`withLockedConnection`) take it first, as an account deletion locks that row
+ * and then clears or cascades rows these writes lock; it never waits on this lock. A new post's transaction in a
+ * project on the App takes it first too (`lockForAutoFiling`), so switching automatic filing on there never misses a
+ * post in flight.
  */
 export async function lockFeedbackGithubProject(tx: Tx, projectId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github-project:' + projectId}, 0))`)

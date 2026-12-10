@@ -36,6 +36,7 @@ import {
 import { queueLinkReads } from './outbox'
 import { kickSyncOps } from './sync-kick'
 import { forgetInstallationTokens } from './tokens'
+import { applyLabelEvent } from './labels'
 
 /**
  * GitHub App webhook deliveries. The route checks the signature on the raw body before anything is parsed; this
@@ -66,6 +67,8 @@ export const HANDLED_EVENTS = new Set([
   'github_app_authorization',
   'issues',
   'issue_comment',
+  // Stage 08B: renames and deletes of mapped labels.
+  'label',
 ])
 
 export type DeliveryResult = 'processed' | 'duplicate' | 'ignored'
@@ -208,7 +211,7 @@ export async function handleWebhookDelivery(input: {
         .select({ id: githubInstallation.id, organizationId: githubInstallation.organizationId })
         .from(githubInstallation)
         .where(eq(githubInstallation.installationId, installationId))
-      if (known && (input.event === 'issues' || input.event === 'issue_comment')) {
+      if (known && (input.event === 'issues' || input.event === 'issue_comment' || input.event === 'label')) {
         const changes = (input.payload.changes ?? {}) as { new_repository?: { id?: unknown } }
         const repoIds = [
           safeId((input.payload.repository as { id?: unknown } | undefined)?.id),
@@ -223,6 +226,20 @@ export async function handleWebhookDelivery(input: {
         ])
         if (locked && locked.organizationId !== known.organizationId) throw new RepositoryLocksChanged()
         heldRepos = locked?.repoIds ?? []
+      }
+
+      if (input.event === 'label') {
+        // Same installation checks as issues: linked to the workspace whose repository lock is held.
+        const linked = known ? await lockDeliveryInstallations(tx, installationId, input.payload) : null
+        if (!linked || linked.organizationId !== known?.organizationId) return false
+        const changed = await applyLabelEvent(tx, {
+          organizationId: linked.organizationId,
+          repoId: safeId((input.payload.repository as { id?: unknown } | undefined)?.id),
+          action,
+          label: input.payload.label,
+        })
+        if (changed) after.push(async () => kickSyncOps())
+        return false
       }
 
       if (input.event === 'issues' || input.event === 'issue_comment') {

@@ -542,7 +542,7 @@ export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParam
       )
       .orderBy(asc(oauthEventSubscription.id))
       .for('update')
-    await requireLiveToken(ctx, tx, { lock: true }).catch(() => {
+    const expiresAt = await requireLiveToken(ctx, tx, { lock: true }).catch(() => {
       throw tokenGone()
     })
     if (!rows.length) return
@@ -555,6 +555,8 @@ export async function unsubscribe(ctx: ConnectionContext, params: SubscribeParam
           rows.map((row) => row.id)
         )
       )
+    // The update can wait (a table lock taken for maintenance, for one): a token that expired meanwhile rolls it back.
+    if (expiresAt && expiresAt.getTime() <= Date.now()) throw tokenGone()
   })
   return {}
 }

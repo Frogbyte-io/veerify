@@ -217,3 +217,38 @@ test('"Task + GitHub issue": the list action makes a Backlog task whose issue th
     )
     .toBe('in_progress')
 })
+
+test('the detail page renders the description as markdown and files the post on GitHub', async ({ page }) => {
+  test.slow()
+  await setup(page)
+  const saved = await page.request.put(`/api/projects/${SLUG}/feedback-github`, {
+    data: { mode: 'issue_only', connectionId, autoCreate: false },
+  })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+  const title = `Detail filing ${RUN}`
+  const response = await page.request.post('/api/feedback', {
+    data: {
+      projectId,
+      productId,
+      title,
+      body: 'Steps:\n\n1. Open **Export**\n2. Press `Save`\n\n<script>alert(1)</script>',
+    },
+  })
+  expect(response.status(), await response.text()).toBe(201)
+  const id = (await response.json()).data.id as string
+
+  await page.goto(`/feedback/${id}`, { waitUntil: 'domcontentloaded' })
+  const body = page.getByTestId('feedback-detail-body')
+  await expect(body.locator('ol li')).toHaveCount(2, { timeout: 90_000 })
+  await expect(body.locator('strong')).toHaveText('Export')
+  await expect(body.locator('code')).toHaveText('Save')
+  await expect(body.locator('script')).toHaveCount(0)
+
+  const github = page.getByTestId('feedback-detail-github')
+  await github.getByTestId('feedback-detail-github-create').click()
+  await expect.poll(() => issueTitled(title)?.number ?? null, { timeout: 30_000 }).not.toBeNull()
+  // The page reloads while the issue is on its way, then shows its link.
+  await expect(github.getByTestId('feedback-detail-github-issue')).toHaveText(`#${issueTitled(title)!.number}`, {
+    timeout: 30_000,
+  })
+})

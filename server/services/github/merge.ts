@@ -63,6 +63,22 @@ export function mergeAssignees(
 }
 
 /**
+ * Mapped GitHub labels (Stage 08B), as sets of GitHub label ids, all restricted by the caller to the connection's mapped
+ * labels: `local` (the task's labels through the mapping), `remote` (the issue's) and `base` (the snapshot). Like
+ * assignees, each label is merged on its own: whoever changed it from the base wins, so it never conflicts (also for a
+ * GitHub → Veerify only repository, which pushes nothing). `snapshot` is the issue's set: what is still to push stays
+ * visible as `local != base`.
+ */
+export function mergeLabels(
+  local: number[],
+  remote: number[],
+  base: number[]
+): { merged: number[]; applyLocal: boolean; push: boolean; snapshot: number[] } {
+  // The assignee set merge with every label comparable (the caller already restricted all three to mapped labels).
+  return mergeAssignees(local, remote, base, () => true)
+}
+
+/**
  * Merges every synced field. A `null` type or priority on the issue means "unknown" (no label or several) and counts
  * as unchanged; a `null` one in the snapshot counts as the task's value. `remoteWins` (a repository synced GitHub →
  * Veerify only) applies GitHub's value where both sides changed instead of recording a conflict.

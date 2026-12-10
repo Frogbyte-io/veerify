@@ -34,6 +34,7 @@ import {
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
+import { queueLabelPush } from '~/server/services/github/labels'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { lockAccessSnapshot, roleIn } from './access-lock'
@@ -729,10 +730,21 @@ export async function updateTask(
       actorUserId,
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
-    if (labelIds) changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId)
-    else if (addLabelIds?.length || removeLabelIds?.length) {
-      changed.labels = await setTaskLabels(tx, space, taskId, { add: addLabelIds, remove: removeLabelIds }, actorUserId)
+    const changedLabelIds: string[] = []
+    if (labelIds) {
+      changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId, { changedIds: changedLabelIds })
+    } else if (addLabelIds?.length || removeLabelIds?.length) {
+      changed.labels = await setTaskLabels(
+        tx,
+        space,
+        taskId,
+        { add: addLabelIds, remove: removeLabelIds },
+        actorUserId,
+        { changedIds: changedLabelIds }
+      )
     }
+    // Mapped labels go to a linked issue (08B); unmapped ones never leave Veerify.
+    if (projectId && (await queueLabelPush(tx, taskId, changedLabelIds, actorUserId))) queued = true
     if (projectId && fields.description !== undefined) {
       mentionedUserIds = await syncTaskMentions(tx, {
         projectId,
@@ -747,7 +759,7 @@ export async function updateTask(
     // A linked issue gets the synced fields that changed (07B); typing in the title or description waits a moment.
     if (projectId && syncedFieldsChanged(existing, updated!, changed.assignees)) {
       const typing = updated!.title !== existing.title || updated!.description !== existing.description
-      queued = await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })
+      queued = (await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })) || queued
       kickDelay = typing ? DEBOUNCE_MS + 250 : 0
     }
     options.beforeCommit?.()
