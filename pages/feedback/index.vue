@@ -840,6 +840,7 @@
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
+import { apiErrorCode } from '~/lib/api-error'
 import { cn } from '~/lib/utils'
 import { cachedActiveProject, loadActiveProject } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
@@ -1233,7 +1234,9 @@ export default {
       await Promise.all([this.loadFeedback(), this.loadCategories(), this.loadGithubIntegration()])
     },
 
-    async loadFeedback() {
+    /** `silent` (background refresh): no skeleton and no error state; the list stays as it is until the answer. */
+    async loadFeedback(options = {}) {
+      const silent = options?.silent === true
       if (!this.project || (this.isAll && this.viewProjectIds.length === 0)) {
         this.feedbackItems = []
         this.pagination = { ...this.pagination, page: 1, total: 0, totalPages: 0 }
@@ -1242,9 +1245,11 @@ export default {
         return
       }
 
-      this.isFeedbackLoading = true
-      this.feedbackError = null
-      this.kanbanNotice = ''
+      if (!silent) {
+        this.isFeedbackLoading = true
+        this.feedbackError = null
+        this.kanbanNotice = ''
+      }
       const requestId = ++this.feedbackRequestId
 
       try {
@@ -1275,10 +1280,11 @@ export default {
         this.buildKanbanData()
         this.updateStatusCounts()
       } catch (err) {
-        if (requestId !== this.feedbackRequestId) return
+        if (requestId !== this.feedbackRequestId || silent) return
         console.error('Error loading feedback:', err)
         this.feedbackError = 'Failed to load feedback. Please try again.'
       } finally {
+        // The latest request ends any loading state (also one a silent refresh took over).
         if (requestId === this.feedbackRequestId) this.isFeedbackLoading = false
       }
     },
@@ -1547,7 +1553,7 @@ export default {
 
     /** An earlier automatic create may have made the issue (409 `GITHUB_ISSUE_MAY_EXIST`): ask before sending again. */
     askGithubConfirm(item, err) {
-      if (err?.data?.error?.code !== 'GITHUB_ISSUE_MAY_EXIST') return false
+      if (apiErrorCode(err) !== 'GITHUB_ISSUE_MAY_EXIST') return false
       this.githubConfirmItem = item
       return true
     },
@@ -1570,7 +1576,7 @@ export default {
       this.githubPendingTimer = setTimeout(async () => {
         this.githubPendingTimer = null
         this.githubPendingChecks++
-        await this.loadFeedback().catch(() => {})
+        await this.loadFeedback({ silent: true }).catch(() => {})
         if (this.feedbackItems.some((item) => item.githubPending && !item.githubPending.error)) {
           this.checkGithubPendingLater()
         }

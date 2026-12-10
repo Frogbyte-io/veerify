@@ -17,3 +17,49 @@ describe('Feedback list: an issue that may exist already (07C2)', () => {
     expect(createGithubIssue).toHaveBeenCalledWith(item, true)
   })
 })
+
+describe('Feedback list: the background refresh while an issue is on its way', () => {
+  it('reloads without the skeleton or an error state', async () => {
+    const seen: boolean[] = []
+    const page = {
+      project: { id: 'p' },
+      isAll: false,
+      viewProjectIds: [],
+      pagination: { page: 1, limit: 20 },
+      productFilterId: null,
+      searchQuery: '',
+      viewMode: 'table',
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
+      statusFilter: '',
+      feedbackRequestId: 0,
+      isFeedbackLoading: false,
+      feedbackError: null as string | null,
+      kanbanNotice: 'kept',
+      feedbackItems: [] as unknown[],
+      buildKanbanData: vi.fn(),
+      updateStatusCounts: vi.fn(),
+    }
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async () => {
+        seen.push(page.isFeedbackLoading)
+        return { data: { items: [{ id: 'a' }], pagination: page.pagination } }
+      })
+    )
+    await methods.loadFeedback!.call(page, { silent: true })
+    expect(seen).toEqual([false])
+    expect(page.kanbanNotice).toBe('kept')
+    expect(page.feedbackItems).toHaveLength(1)
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async () => {
+        throw new Error('offline')
+      })
+    )
+    await methods.loadFeedback!.call(page, { silent: true })
+    expect(page.feedbackError).toBeNull()
+    expect(page.feedbackItems).toHaveLength(1)
+    vi.unstubAllGlobals()
+  })
+})
