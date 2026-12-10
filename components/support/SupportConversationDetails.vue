@@ -43,19 +43,89 @@
             <dt :class="termClass">Status</dt>
             <dd>
               <select
+                :key="statusSelectKey"
                 :value="conversation.status"
                 data-testid="support-thread-status"
                 :disabled="isUpdating"
                 :class="selectClass"
                 aria-label="Status"
-                @change="onUpdate('status', $event.target.value)"
+                @change="onStatusChange($event.target.value)"
               >
                 <option value="open">Open</option>
                 <option value="pending">Pending</option>
-                <option value="snoozed">Snoozed</option>
+                <option value="snoozed">Snoozed…</option>
                 <option value="resolved">Resolved</option>
                 <option value="closed">Archived</option>
               </select>
+              <p
+                v-if="conversation.status === 'snoozed' && !snoozePicking"
+                class="flex flex-wrap items-center gap-x-1.5 px-1.5 text-xs text-muted-foreground"
+                data-testid="support-thread-snoozed-until"
+              >
+                <span>{{ snoozedUntilText }}</span>
+                <button
+                  type="button"
+                  class="underline-offset-2 hover:underline"
+                  :disabled="isUpdating"
+                  data-testid="support-thread-snooze-change"
+                  @click="snoozePicking = true"
+                >
+                  Change
+                </button>
+              </p>
+              <div
+                v-if="snoozePicking"
+                class="mt-1.5 space-y-1.5 rounded-md border p-2"
+                data-testid="support-thread-snooze-picker"
+              >
+                <p class="text-xs font-medium">Snooze until</p>
+                <div class="flex flex-col gap-1">
+                  <Button
+                    v-for="option in snoozeOptions"
+                    :key="option.id"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 justify-between px-2 font-normal"
+                    :disabled="isUpdating"
+                    :data-testid="`support-thread-snooze-${option.id}`"
+                    @click="snooze(option.until)"
+                  >
+                    <span>{{ option.label }}</span>
+                    <span class="text-xs text-muted-foreground">{{ option.detail }}</span>
+                  </Button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input
+                    v-model="snoozeCustom"
+                    type="datetime-local"
+                    :min="snoozeMin"
+                    class="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-1.5 text-xs"
+                    aria-label="Custom snooze time"
+                    data-testid="support-thread-snooze-custom"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    class="h-7"
+                    :disabled="isUpdating || !customSnooze"
+                    data-testid="support-thread-snooze-custom-save"
+                    @click="snooze(customSnooze)"
+                  >
+                    Snooze
+                  </Button>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="h-7 w-full"
+                  data-testid="support-thread-snooze-cancel"
+                  @click="snoozePicking = false"
+                >
+                  Cancel
+                </Button>
+              </div>
             </dd>
 
             <dt :class="termClass">Priority</dt>
@@ -191,6 +261,13 @@
 
 <script>
 import { supportTagColor } from '~/lib/support-tags'
+import {
+  formatSnoozeTime,
+  snoozeFromLocalInput,
+  snoozeNextMonday,
+  snoozeTomorrow,
+  toLocalInput,
+} from '~/lib/support-snooze'
 
 export default {
   name: 'SupportConversationDetails',
@@ -208,10 +285,30 @@ export default {
   emits: ['close', 'update-conversation', 'convert-to-feedback', 'add-tag', 'remove-tag'],
 
   data() {
-    return { nowMs: Date.now(), ticker: null }
+    return { nowMs: Date.now(), ticker: null, snoozePicking: false, snoozeCustom: '', statusSelectKey: 0 }
   },
 
   computed: {
+    snoozeOptions() {
+      const now = new Date(this.nowMs)
+      const tomorrow = snoozeTomorrow(now)
+      const monday = snoozeNextMonday(now)
+      return [
+        { id: 'tomorrow', label: 'Tomorrow', detail: formatSnoozeTime(tomorrow), until: tomorrow },
+        { id: 'monday', label: 'Next Monday', detail: formatSnoozeTime(monday), until: monday },
+        { id: 'reply', label: 'Until the customer replies', detail: '', until: null },
+      ]
+    },
+    snoozeMin() {
+      return toLocalInput(new Date(this.nowMs + 60_000))
+    },
+    customSnooze() {
+      return snoozeFromLocalInput(this.snoozeCustom, new Date(this.nowMs))
+    },
+    snoozedUntilText() {
+      const until = this.conversation?.snoozedUntil
+      return until ? `Until ${formatSnoozeTime(until)}` : 'Until the customer replies'
+    },
     headingClass() {
       return 'mb-2.5 text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground'
     },
@@ -261,7 +358,31 @@ export default {
     if (this.ticker) window.clearInterval(this.ticker)
   },
 
+  watch: {
+    'conversation.id'() {
+      this.snoozePicking = false
+      this.snoozeCustom = ''
+    },
+  },
+
   methods: {
+    onStatusChange(value) {
+      if (value !== 'snoozed') {
+        this.snoozePicking = false
+        this.onUpdate('status', value)
+        return
+      }
+      // Snoozed asks until when first; the select shows the current status until one is picked.
+      this.snoozePicking = true
+      this.statusSelectKey++
+    },
+
+    snooze(until) {
+      this.snoozePicking = false
+      this.snoozeCustom = ''
+      this.$emit('update-conversation', { status: 'snoozed', snoozedUntil: until ? until.toISOString() : null })
+    },
+
     onUpdate(field, value) {
       this.$emit('update-conversation', { [field]: value })
     },

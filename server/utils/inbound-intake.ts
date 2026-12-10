@@ -299,7 +299,11 @@ export async function fileInboundMessage(tx: Tx, input: InboundIntakeInput): Pro
         .returning({ assigneeUserId: conversation.assigneeUserId })
       await reMarkConversationUnreadForIncoming(tx, conversationId, updatedThread.assigneeUserId)
 
-      if (existingThread.status === 'resolved' || existingThread.status === 'pending') {
+      if (
+        existingThread.status === 'resolved' ||
+        existingThread.status === 'pending' ||
+        existingThread.status === 'snoozed'
+      ) {
         await recordConversationActivity(
           tx,
           conversationId,

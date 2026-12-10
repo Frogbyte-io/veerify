@@ -101,6 +101,7 @@ export default defineNuxtConfig({
       // Stage 06 (SLA sweeper), Stage 08 (CSAT dispatch), and Stage 09 rollups.
       '* * * * *': [
         'support:outbound-delivery',
+        'support:snooze-wake',
         'marketing:audit-advance',
         'marketing:visibility-advance',
         'imports:advance',

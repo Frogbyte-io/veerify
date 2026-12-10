@@ -35,6 +35,8 @@ const TRACKED_FIELDS = ['status', 'priority', 'assigneeUserId', 'behaviour'] as 
 
 export interface ConversationPatch {
   status?: string
+  /** When a snoozed conversation comes back (#39); only with status `snoozed`. Null: until the customer replies. */
+  snoozedUntil?: Date | null
   priority?: string | null
   assigneeUserId?: string | null
   subject?: string | null
@@ -43,6 +45,7 @@ export interface ConversationPatch {
 
 interface ConversationState {
   status?: string | null
+  snoozedUntil?: Date | null
   priority?: string | null
   assigneeUserId?: string | null
   subject?: string | null
@@ -169,6 +172,16 @@ export function diffConversationPatch(
 
   if ('status' in updates) {
     updates.resolvedAt = updates.status === 'resolved' || updates.status === 'closed' ? now : null
+  }
+  // A snooze's wake time lives only while the conversation is snoozed: set with it, cleared by any other status.
+  const nextStatus = (updates.status as string | undefined) ?? existing.status
+  if (nextStatus === 'snoozed') {
+    const previousUntil = existing.snoozedUntil ?? null
+    if ('snoozedUntil' in patch && (patch.snoozedUntil?.getTime() ?? null) !== (previousUntil?.getTime() ?? null)) {
+      updates.snoozedUntil = patch.snoozedUntil ?? null
+    }
+  } else if ('status' in updates) {
+    updates.snoozedUntil = null
   }
 
   return { changes, updates }

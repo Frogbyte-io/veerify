@@ -39,6 +39,7 @@
  *             type: object
  *             properties:
  *               status: { type: string, enum: [open, pending, resolved, snoozed, closed] }
+ *               snoozedUntil: { type: string, format: date-time, nullable: true, description: "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Any other status clears it. A customer reply always reopens it." }
  *               priority: { type: string, enum: [low, normal, high, urgent], nullable: true }
  *               assigneeUserId: { type: string, nullable: true }
  *               subject: { type: string, maxLength: 500, nullable: true }
@@ -59,8 +60,13 @@ import { requireConversationAccess } from '~/server/utils/support-access'
 import { updateConversation } from '~/server/utils/conversation-update'
 import { validateBody } from '~/server/utils/validation'
 
+/** How far ahead a snooze may run. */
+const SNOOZE_MAX_MS = 365 * 24 * 3600_000
+
 const bodySchema = z.object({
   status: z.enum(['open', 'pending', 'resolved', 'snoozed', 'closed']).optional(),
+  // When a snoozed conversation comes back by itself (#39); null: when the customer replies.
+  snoozedUntil: z.string().datetime({ offset: true }).nullable().optional(),
   priority: z.enum(['low', 'normal', 'high', 'urgent']).nullable().optional(),
   assigneeUserId: z.string().nullable().optional(),
   subject: z.string().trim().max(500).nullable().optional(),
@@ -89,6 +95,27 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const result = await updateConversation({ existing, patch: body, actor: session.user })
+  const { snoozedUntil, ...rest } = body
+  const patch: Parameters<typeof updateConversation>[0]['patch'] = { ...rest }
+  if (snoozedUntil !== undefined) {
+    if ((body.status ?? existing.status) !== 'snoozed') {
+      throw createError({
+        statusCode: 400,
+        statusMessage: 'Bad Request',
+        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'snoozedUntil goes with status snoozed'),
+      })
+    }
+    const until = snoozedUntil === null ? null : new Date(snoozedUntil)
+    if (until && (until.getTime() <= Date.now() || until.getTime() > Date.now() + SNOOZE_MAX_MS)) {
+      throw createError({
+        statusCode: 400,
+        statusMessage: 'Bad Request',
+        data: createErrorResponse(ErrorCode.VALIDATION_ERROR, 'Snooze until a time in the next 365 days'),
+      })
+    }
+    patch.snoozedUntil = until
+  }
+
+  const result = await updateConversation({ existing, patch, actor: session.user })
   return createSuccessResponse(result)
 })

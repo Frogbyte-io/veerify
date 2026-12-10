@@ -850,6 +850,23 @@ export const openapiPaths = {
       }
     }
   },
+  "/api/cron/support-snooze-wake": {
+    "get": {
+      "tags": [
+        "Internal"
+      ],
+      "summary": "Reopen snoozed inbox conversations whose snooze time has come",
+      "operationId": "cronSupportSnoozeWake",
+      "responses": {
+        "200": {
+          "description": "Wake pass executed"
+        },
+        "401": {
+          "description": "Missing or invalid cron secret"
+        }
+      }
+    }
+  },
   "/api/cron/support-trash-purge": {
     "get": {
       "tags": [
@@ -15938,6 +15955,12 @@ export const openapiPaths = {
                     "snoozed",
                     "closed"
                   ]
+                },
+                "snoozedUntil": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true,
+                  "description": "With status snoozed: when it reopens by itself (within 365 days); null keeps it snoozed until the customer replies. Any other status clears it. A customer reply always reopens it."
                 },
                 "priority": {
                   "type": "string",

@@ -39,15 +39,20 @@ interface InboundConversationState {
 }
 
 /**
- * State written when mail continues an existing thread. A resolved ticket is
+ * State written when mail continues an existing thread. A resolved, pending or snoozed ticket is
  * reopened, while omission of `assigneeUserId` deliberately preserves its
  * owner. The weak subject fallback never selects a resolved thread, so this
  * path is reached only by a strong RFC header/thread-key match.
  */
 export function updatesForInboundReply(existing: InboundConversationState, receivedAt: Date, updatedAt: Date) {
   return {
-    ...(existing.status === 'resolved' || existing.status === 'pending'
-      ? { status: 'open', ...(existing.status === 'resolved' ? { resolvedAt: null } : {}) }
+    ...(existing.status === 'resolved' || existing.status === 'pending' || existing.status === 'snoozed'
+      ? {
+          status: 'open',
+          ...(existing.status === 'resolved' ? { resolvedAt: null } : {}),
+          // A customer reply ends a snooze early (#39).
+          ...(existing.status === 'snoozed' ? { snoozedUntil: null } : {}),
+        }
       : {}),
     lastActivityAt: receivedAt,
     lastCustomerReplyAt: receivedAt,
