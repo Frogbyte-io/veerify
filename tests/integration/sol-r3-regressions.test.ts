@@ -1217,6 +1217,33 @@ describe('security review round 3 regressions (real Postgres)', () => {
     ).toHaveLength(0)
   })
 
+  it('r10-1: an Inbox note whose token expires while its write waits is rolled back', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    await db
+      .update(schema.oauthToken)
+      .set({ expiresAt: new Date(Date.now() + 1500) })
+      .where(eq(schema.oauthToken.id, ctx.tokenId!))
+    const { user } = await import('../../server/database/schema/auth')
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        // The message's sender foreign key waits for this lock, after the final authorization.
+        await tx.execute(sql`select 1 from ${user} where ${user.id} = ${f.memberId} for update`)
+      },
+      () => call(ctx, 'suggest_reply', { id: ids.conv, body: 'r10-1 never saved' }),
+      () => sleep(2000)
+    )
+    expect(outcome.status).toBe('fulfilled')
+    const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+    expect(result.isError).toBe(true)
+    expect(result.body.error.code).toBe('TOKEN_RENEWED')
+    expect(
+      await db
+        .select({ id: support.conversationMessage.id })
+        .from(support.conversationMessage)
+        .where(eq(support.conversationMessage.body, 'r10-1 never saved'))
+    ).toHaveLength(0)
+  })
+
   it('r6-4: a project the user loses during the callback challenge is not snapshotted', async () => {
     const fleeting = await extraProject('fleeting')
     const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })

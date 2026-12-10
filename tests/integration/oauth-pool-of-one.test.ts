@@ -12,6 +12,8 @@ const { cleanupClients, connect } = await import('./oauth-helpers')
 
 const f = taskFixture('pool_one')
 const SECRET = `whsec_${Buffer.alloc(32, 7).toString('base64')}`
+// Set when subscribe hung: its transaction still holds the only connection, so teardown would hang behind it.
+let hung = false
 
 describe('OAuth connection with a pool of one connection (real Postgres)', () => {
   beforeAll(async () => {
@@ -27,20 +29,27 @@ describe('OAuth connection with a pool of one connection (real Postgres)', () =>
   afterAll(async () => {
     events.setEventSenderForTests(null)
     events.setCallbackCheckForTests(null)
+    if (hung) return // fixtures stay behind (random ids); only after this test has caught a regression
     await f.teardown()
     await cleanupClients()
   })
 
   it('r9-1: an All projects subscription completes without a second connection', async () => {
     const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
+    let timer: ReturnType<typeof setTimeout> | undefined
     const subscribed = await Promise.race([
       events.subscribe(ctx, {
         name: 'feedback.created',
         arguments: {},
         delivery: { mode: 'webhook', url: 'https://receiver.example.test/pool-one', secret: SECRET },
       }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('subscribe hung on the pool')), 5000)),
-    ])
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          hung = true
+          reject(new Error('subscribe hung on the pool'))
+        }, 5000)
+      }),
+    ]).finally(() => clearTimeout(timer))
     const [row] = await db
       .select()
       .from(schema.oauthEventSubscription)

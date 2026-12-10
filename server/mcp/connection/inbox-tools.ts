@@ -238,6 +238,7 @@ const suggestReply = defineTool({
   async handler(ctx, input) {
     const { conversation: row } = await requireGrantConversation(ctx, input.id)
     await requireLiveGrant(ctx, ['inbox:draft'], { projectId: row.projectId })
+    let tokenExpiresAt: Date | null = null
     const { message } = await createConversationReply({
       existing: row,
       actor: actorOf(ctx),
@@ -247,8 +248,10 @@ const suggestReply = defineTool({
       skipAutomation: true,
       beforeMessage: async (tx) => {
         await lockAndCountSends(tx, ctx.grant.id, 'note')
-        await assertStillAllowed(tx, ctx, 'inbox:draft', row)
+        tokenExpiresAt = (await assertStillAllowed(tx, ctx, 'inbox:draft', row)).expiresAt
       },
+      // After the note and activity writes (and their foreign-key waits): the token has not expired meanwhile.
+      beforeCommit: () => requireUnexpired(tokenExpiresAt),
     })
     return { saved: true, messageId: message.id, sent: false, url: conversationUrl(ctx, row) }
   },
@@ -337,6 +340,7 @@ async function authorizeLocked(
   }
   // Last: the token has not expired during the waits above.
   requireUnexpired(expiresAt)
+  return expiresAt
 }
 
 /** Lock the conversation, then authorize (messages without recipients: internal notes). */
@@ -347,8 +351,8 @@ async function assertStillAllowed(
   checked: { id: string; projectId: string }
 ) {
   const conv = await lockConversation(tx, checked.id, checked.projectId)
-  await authorizeLocked(tx, ctx, scope, conv)
-  return conv
+  const expiresAt = await authorizeLocked(tx, ctx, scope, conv)
+  return { conv, expiresAt }
 }
 
 /** Runs a `NOWAIT` lock query; a row another transaction holds answers CONVERSATION_BUSY (retry). */
@@ -514,6 +518,7 @@ const sendReply = defineTool({
     }
     await requireLiveGrant(ctx, ['inbox:send'], { projectId: row.projectId })
     const userId = ctx.user.id
+    let tokenExpiresAt: Date | null = null
     try {
       const { message } = await createConversationReply({
         existing: row,
@@ -532,8 +537,10 @@ const sendReply = defineTool({
           }
           await assertRecipientsUnchanged(tx, fresh, row, outgoing)
           // Authorization last, after every lock above: nothing it checks can change before the reply commits.
-          await authorizeLocked(tx, ctx, 'inbox:send', fresh)
+          tokenExpiresAt = await authorizeLocked(tx, ctx, 'inbox:send', fresh)
         },
+        // After the message, activity and outbox writes (and their foreign-key waits): the token has not expired.
+        beforeCommit: () => requireUnexpired(tokenExpiresAt),
       })
       return { sent: true, messageId: message.id, url: conversationUrl(ctx, row) }
     } catch (error) {

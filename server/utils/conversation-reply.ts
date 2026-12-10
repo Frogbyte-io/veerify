@@ -115,6 +115,8 @@ export interface CreateConversationReplyParams {
   metadata?: Record<string, unknown>
   /** Runs first in the commit transaction; throwing aborts the message (nothing is sent). */
   beforeMessage?: (tx: Tx, outgoing: ReturnType<typeof buildOutgoingReply> | null) => Promise<void>
+  /** Runs last in the commit transaction (after the message, activity and outbox writes); throwing aborts it. */
+  beforeCommit?: () => void
   /** Write no `message_created` automation event (a connected app's suggested reply must not run workspace rules). */
   skipAutomation?: boolean
 }
@@ -311,6 +313,7 @@ export async function createConversationReply(params: CreateConversationReplyPar
       }
       if (sentVia) await recordAppMessageActivity(tx, conversationId, body.kind, sentVia, actor)
     },
+    beforeCommit: params.beforeCommit,
     message: {
       id: newMessageId,
       kind: body.kind,

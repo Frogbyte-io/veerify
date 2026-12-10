@@ -439,9 +439,10 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 
 - Token and subscription expiry are compared with the clock after the last lock wait, right before the write, reply,
   handoff POST (`beforeSend`) or event POST; `requireLiveToken` also checks it after its own lock wait.
-- Event delivery locks the project the event was queued for, then the row only while it is still in that project
-  (`... and project_id = $expected for share`): a row that moved is never locked and the event is dropped. Inbox
-  writes do the same with the project the tool checked.
+- Event delivery locks the project the event was queued for, then reads the row with that project in the locking
+  query (`... and project_id = $expected for share`): a row that moved is not returned and the event is dropped (if
+  the move commits while the lock waits, PostgreSQL may still keep a lock on the moved row until the transaction
+  ends). Inbox writes do the same with the project the tool checked.
 - The task guard runs first after the task-space lock (before the epic and conversation locks), so the project is
   locked before any row of it. With a guard, task settings (and the project's key) are created inside the
   transaction after it, so a refused creation leaves nothing behind.
@@ -476,6 +477,12 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
 - Residual (nit): after a handoff POST, settling the attempt (status and the task's activity) can still lose a
   deadlock to a project deletion that runs at that moment; the agent was already started and the attempt stays
   `sending`. The project and its task are being deleted then anyway.
+
+### Security review, round 10 (behaviour that changed)
+
+- Inbox writes (suggest and send) check the token's expiry once more at the end of the message transaction
+  (`beforeCommit` of `createConversationReply` / `commitMessageWithAttachments`), after the message, activity and
+  outbox writes and their foreign-key waits.
 
 ### All projects
 
