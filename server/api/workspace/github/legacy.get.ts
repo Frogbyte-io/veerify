@@ -6,9 +6,10 @@
  *     summary: Projects still on the old GitHub integration
  *     description: >
  *       The workspace's projects with the old per-project GitHub integration and where their move to the GitHub App
- *       stands (Stage 07C2): `migrated` (with how many feedback ↔ issue links moved and how many issues GitHub no longer
- *       has), `not_migrated` with the reason (`no_installation`, `repo_not_reachable`, `github_unavailable`), or
- *       `not_tried`. Workspace owners and admins of `organizationId`. Requires authentication: a session cookie or a
+ *       stands (Stage 07C2): `migrated` (with how many feedback ↔ issue links moved and how many did not: the issue is
+ *       gone, was in another repository, is a pull request or is linked to another post), `not_migrated` with the
+ *       reason (`no_installation`, `repo_not_reachable`, `github_unavailable`, `one_way_repository`; null when the old
+ *       integration changed during the move), or `not_tried`. Workspace owners and admins of `organizationId`. Requires authentication: a session cookie or a
  *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: getWorkspaceGithubLegacyReport
  *     security:

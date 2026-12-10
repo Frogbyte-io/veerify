@@ -357,9 +357,9 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
      `null`, which counts as off), set `feedback_github_mode = 'issue_only'` (today's behaviour, decided
      2026-12-08), `feedback_issue_connection_id`, `feedback_auto_create = auto_create_issues`. `auto_sync_status` is
      not carried over: closing always completes linked feedback now;
-  3. for every old `github_issue_link`: resolve the issue (GraphQL by repository + number, batches of 25) and write a
-     `feedback_github_issue` row (`linked`, with its state); no tasks are created. An issue that is gone is reported,
-     not invented;
+  3. for every old `github_issue_link`: resolve the issue (REST `GET /repositories/{id}/issues/{n}` with the
+     installation token, one by one; see "Decisions made while building 07C2") and write a `feedback_github_issue` row
+     (`linked`, with its state); no tasks are created. An issue that is gone is reported, not invented;
   4. turn the old row's `auto_create_issues` / `sync_enabled` off and **clear its stored `access_token`** (an anti-goal
      says no plaintext GitHub tokens; the old integration stores them unencrypted).
   - Works with Tasks off ("issue only" does not need it); nothing switches Tasks on.
@@ -369,8 +369,8 @@ end of `stage-06-github-app.md` (what Stage 07 inherits). Base: the stage 01–0
   because the App can only reach repositories a workspace admin installed it on.
 - **Report** (`GET /api/workspace/github/legacy` for workspace admins, shown in Workspace settings → GitHub; the CLI
   reports every workspace): projects not migrated with the reason
-  (`no_installation`, `repo_not_reachable`, `issue_missing` counts). Projects the App cannot reach are
-  reported, never dropped (stage 06 inheritance).
+  (`no_installation`, `repo_not_reachable`, `github_unavailable`, `one_way_repository`; links not moved are counted).
+  Projects the App cannot reach are reported, never dropped (stage 06 inheritance).
 - **07D removes** `github_integration`, the old `github_issue_link` (one migration), `/api/github/issues*`,
   `/api/github/webhook`, `/api/projects/[slug]/github*`, `/api/auth/callback/github/integration`,
   `server/utils/github-integration.ts`, `server/utils/github-webhook.ts` helpers no longer used, the old-integration
@@ -493,6 +493,21 @@ decides that the sections above left open:
 - **The move:** links verified by their stored URL; App left `off` becomes issue only; target re-checked under the
   cutover lock (one-way / unreachable reported); links written meanwhile retried; the old token can never come back
   (guarded PUT, OAuth write and attempt reports); feedback issues are created as the app (`create_as_app`).
+
+## 07C2 bot review (Cubic, 2026-12-10)
+
+- **The move** finds the repository past the 1,000-per-installation listing cap by asking each cut-short installation
+  for it directly; links it cannot move (issue gone, another repository, a pull request, an issue linked to another
+  post) are counted and remembered on the record (`unmoved`), so later runs only move links written after the move.
+- **Repositories added** to an installation queue the workspace's move as an after-commit effect of the delivery.
+- **Reconcile:** the "issue only" pass respects the background quota share and stops on a rate limit.
+- **Worker:** a stopped or refused `feedback_issue` writes its row only under the op's lease.
+- **Settings:** a `connectionId` saved while `off` must still be one of the project's; the admin's connection list is
+  checked for "Task + GitHub issue" (so the form disables unconfirmed private repositories for that mode), and
+  connecting a private repository there asks for the sharing confirmation.
+- **Not changed:** a Tasks-off disconnect of a repository connected for feedback (product decision; Tasks settings
+  disconnects it), hiding the repository name from members (the feedback list's issue links name it already, as the
+  old integration did), and chunking the background move (it runs per project after the delivery commits).
 
 ## Open questions for 07C (recommendations)
 

@@ -34,8 +34,8 @@
  *       400: { description: Validation failed }
  *       401: { description: Not authenticated }
  *       403: { description: Not a project admin }
- *       404: { description: The repository is not available to the workspace }
- *       409: { description: Already connected, or the app's access changed }
+ *       404: { description: "Project not found, or the repository is not available to the workspace" }
+ *       409: { description: "Already connected, or the app's access changed" }
  *       502: { description: GitHub could not be reached (`GITHUB_UNAVAILABLE`) }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */

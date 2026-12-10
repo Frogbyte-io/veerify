@@ -6,7 +6,8 @@
  *     summary: Repositories feedback issues could go to
  *     description: >
  *       The repositories the workspace's GitHub accounts give the Veerify app access to, with whether each is connected
- *       to this project already (Stage 07C2, Feedback settings → GitHub). Works with Tasks off. Project admins only.
+ *       to this project already (Stage 07C2, Feedback settings → GitHub). The listing is capped at 1,000 repositories per
+ *       installation: repositories past that are not listed. Works with Tasks off. Project admins only.
  *       Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: listFeedbackGithubRepositories
  *     security:

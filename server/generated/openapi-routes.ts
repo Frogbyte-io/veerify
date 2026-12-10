@@ -10161,7 +10161,7 @@ export const openapiPaths = {
         "Feedback"
       ],
       "summary": "How the project's feedback reaches GitHub",
-      "description": "The project's feedback → GitHub settings on the GitHub App (Stage 07C2): `mode` (`off`, `task_and_issue` or `issue_only`), the chosen repository connection (with a `problem` when it cannot take issues now: `access_lost`, `suspended`, `not_shared`, `one_way`), `autoCreate`, and whether Tasks is on. Project admins also get every connection of the project to choose from (`canManage`). Any project member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The project's feedback → GitHub settings on the GitHub App (Stage 07C2): `mode` (`off`, `task_and_issue` or `issue_only`), the chosen repository connection (with a `problem` when it cannot take issues now: `access_lost`, `suspended`, `not_shared`, `one_way`), `autoCreate`, and whether Tasks is on. Project admins also get every connection of the project to choose from (`canManage`), each with its `problem` for \"Task + GitHub issue\" (`not_shared` does not matter for \"GitHub issue only\"). Any project member. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getFeedbackGithubSettings",
       "security": [
         {
@@ -10201,7 +10201,7 @@ export const openapiPaths = {
         "Feedback"
       ],
       "summary": "Change how the project's feedback reaches GitHub",
-      "description": "Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on; `issue_only`: a GitHub issue without a task), the repository connection issues go to (one of this project's, two-way, reachable, sharing confirmed) and `autoCreate` (every new post is filed). An issue closed on GitHub always completes its linked posts. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on; `issue_only`: a GitHub issue without a task), the repository connection issues go to (one of this project's, also while `off`; two-way, reachable, sharing confirmed for `task_and_issue`) and `autoCreate` (every new post is filed). An issue closed on GitHub always completes its linked posts. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "updateFeedbackGithubSettings",
       "security": [
         {
@@ -10334,11 +10334,10 @@ export const openapiPaths = {
           "description": "Not a project admin"
         },
         "404": {
-          "description": "The repository is not available to the workspace"
+          "description": "Project not found, or the repository is not available to the workspace"
         },
         "409": {
-          "description": "Already connected",
-          "or the app's access changed": null
+          "description": "Already connected, or the app's access changed"
         },
         "502": {
           "description": "GitHub could not be reached (`GITHUB_UNAVAILABLE`)"
@@ -10386,8 +10385,7 @@ export const openapiPaths = {
           "description": "Not a project admin"
         },
         "404": {
-          "description": "Project not found",
-          "or it has no old GitHub integration": null
+          "description": "Project not found, or it has no old GitHub integration"
         },
         "503": {
           "description": "GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`)"
@@ -10401,7 +10399,7 @@ export const openapiPaths = {
         "Feedback"
       ],
       "summary": "Repositories feedback issues could go to",
-      "description": "The repositories the workspace's GitHub accounts give the Veerify app access to, with whether each is connected to this project already (Stage 07C2, Feedback settings → GitHub). Works with Tasks off. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The repositories the workspace's GitHub accounts give the Veerify app access to, with whether each is connected to this project already (Stage 07C2, Feedback settings → GitHub). The listing is capped at 1,000 repositories per installation: repositories past that are not listed. Works with Tasks off. Project admins only. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "listFeedbackGithubRepositories",
       "security": [
         {
@@ -10449,7 +10447,7 @@ export const openapiPaths = {
         "Projects"
       ],
       "summary": "Get GitHub integration",
-      "description": "Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Returns the project's GitHub integration settings, or null when none is connected. The access token is never returned, only `hasAccessToken`. `movedToApp` is true once the project moved to the GitHub App (Stage 07C2); the old integration then no longer changes. The project is looked up by slug in the active workspace (override with the `X-Veerify-Organization` header when using an API key). Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getProjectGithubIntegration",
       "security": [
         {
@@ -10568,7 +10566,7 @@ export const openapiPaths = {
           "description": "Project not found in the active workspace"
         },
         "409": {
-          "description": "Repository already connected to another project"
+          "description": "Repository already connected to another project, or the project moved to the GitHub app"
         }
       }
     }
@@ -24743,7 +24741,7 @@ export const openapiPaths = {
         "GitHub"
       ],
       "summary": "Projects still on the old GitHub integration",
-      "description": "The workspace's projects with the old per-project GitHub integration and where their move to the GitHub App stands (Stage 07C2): `migrated` (with how many feedback ↔ issue links moved and how many issues GitHub no longer has), `not_migrated` with the reason (`no_installation`, `repo_not_reachable`, `github_unavailable`), or `not_tried`. Workspace owners and admins of `organizationId`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "The workspace's projects with the old per-project GitHub integration and where their move to the GitHub App stands (Stage 07C2): `migrated` (with how many feedback ↔ issue links moved and how many did not: the issue is gone, was in another repository, is a pull request or is linked to another post), `not_migrated` with the reason (`no_installation`, `repo_not_reachable`, `github_unavailable`, `one_way_repository`; null when the old integration changed during the move), or `not_tried`. Workspace owners and admins of `organizationId`. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "getWorkspaceGithubLegacyReport",
       "security": [
         {

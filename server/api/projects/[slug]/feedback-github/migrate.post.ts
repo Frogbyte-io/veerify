@@ -24,7 +24,7 @@
  *       200: { description: "{ projectId, repository, status, reason, linked, missing }" }
  *       401: { description: Not authenticated }
  *       403: { description: Not a project admin }
- *       404: { description: Project not found, or it has no old GitHub integration }
+ *       404: { description: "Project not found, or it has no old GitHub integration" }
  *       503: { description: GitHub is not set up on this server (`GITHUB_NOT_CONFIGURED`) }
  */
 import { requireGithubApp } from '~/server/services/github/config'

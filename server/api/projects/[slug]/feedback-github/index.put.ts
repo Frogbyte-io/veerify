@@ -7,7 +7,7 @@
  *     description: >
  *       Sets `mode` (`off`; `task_and_issue`: a Backlog task linked to the post with a GitHub issue, needs Tasks on;
  *       `issue_only`: a GitHub issue without a task), the repository connection issues go to (one of this project's,
- *       two-way, reachable, sharing confirmed) and `autoCreate` (every new post is filed). An issue closed on GitHub
+ *       also while `off`; two-way, reachable, sharing confirmed for `task_and_issue`) and `autoCreate` (every new post is filed). An issue closed on GitHub
  *       always completes its linked posts. Project admins only. Requires authentication: a session cookie or a
  *       personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: updateFeedbackGithubSettings

@@ -8,7 +8,8 @@
  *       The project's feedback → GitHub settings on the GitHub App (Stage 07C2): `mode` (`off`, `task_and_issue` or
  *       `issue_only`), the chosen repository connection (with a `problem` when it cannot take issues now:
  *       `access_lost`, `suspended`, `not_shared`, `one_way`), `autoCreate`, and whether Tasks is on. Project admins
- *       also get every connection of the project to choose from (`canManage`). Any project member. Requires
+ *       also get every connection of the project to choose from (`canManage`), each with its `problem` for "Task +
+ *       GitHub issue" (`not_shared` does not matter for "GitHub issue only"). Any project member. Requires
  *       authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).
  *     operationId: getFeedbackGithubSettings
  *     security:
