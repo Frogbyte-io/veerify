@@ -43,7 +43,12 @@ async function activeRow(rowId: string): Promise<GithubInstallationRow> {
 export async function installationToken(
   config: GithubAppConfig,
   rowId: string,
-  options: { repositoryIds?: number[]; now?: number } = {}
+  options: {
+    repositoryIds?: number[]
+    now?: number
+    /** Always mint (never a cached token): the mint itself is the proof that the installation reaches the repositories. */
+    fresh?: boolean
+  } = {}
 ): Promise<string> {
   // An empty selection must never fall back to an installation-wide token.
   if (options.repositoryIds && options.repositoryIds.length === 0) {
@@ -53,7 +58,7 @@ export async function installationToken(
   const now = options.now ?? Date.now()
   const key = cacheKey(row.id, options.repositoryIds)
   const cached = tokenCache.get(key)
-  if (cached && cached.expiresAt - REFRESH_BEFORE_MS > now) return cached.token
+  if (!options.fresh && cached && cached.expiresAt - REFRESH_BEFORE_MS > now) return cached.token
 
   const state = inflight.get(rowId) ?? { mints: 0, forgets: 0 }
   state.mints++

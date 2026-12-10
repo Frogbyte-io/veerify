@@ -181,7 +181,8 @@ export async function findWorkspaceRepository(
     // Any public repository answers the lookup: only one the installation was given is listed by it. GitHub mints a
     // token narrowed to the repository only for those (422 otherwise), so that is the check.
     try {
-      await installationToken(config, installation.id, { repositoryIds: [repo.id] })
+      // Minted now, never from the cache: a token from before the installation lost the repository proves nothing.
+      await installationToken(config, installation.id, { repositoryIds: [repo.id], fresh: true })
     } catch (error) {
       if (error instanceof GithubApiError && !error.rateLimited && [403, 404, 422].includes(error.status)) continue
       throw error
