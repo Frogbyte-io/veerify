@@ -38,14 +38,12 @@
           >
             <component
               :is="sectionComponent(id)"
-              v-bind="sectionProps(id, active)"
+              v-bind="sectionProps(id)"
               @categories-updated="onCategoriesUpdated"
               @statuses-updated="onStatusesUpdated"
               @feedback-default-updated="onFeedbackDefaultUpdated"
               @feedback-default-invalidated="invalidateFeedbackDefault"
               @feedback-default-status-replaced="onFeedbackDefaultStatusReplaced"
-              @github-integration-updated="onGithubIntegrationUpdated"
-              @github-repos-invalidated="invalidateGithubRepos"
             />
           </fieldset>
         </div>
@@ -117,7 +115,6 @@ function createResources() {
     statuses: createResourceState(),
     feedbackDefault: createResourceState(),
     githubIntegration: createResourceState(),
-    githubRepos: createResourceState(),
   }
 }
 
@@ -189,7 +186,7 @@ export default {
       return !this.isAdmin && SECTIONS.find((s) => s.id === id)?.adminOnly === true
     },
 
-    sectionProps(id, active) {
+    sectionProps(id) {
       const base = { project: this.projectData }
       switch (id) {
         case 'categories':
@@ -212,12 +209,7 @@ export default {
           return {
             ...base,
             integrationResourceState: this.resources.githubIntegration,
-            reposResourceState: this.resources.githubRepos,
-            ensureIntegrationLoaded: () => this.ensureGithubIntegrationLoaded(),
             refreshIntegration: () => this.ensureGithubIntegrationLoaded({ force: true }),
-            ensureReposLoaded: () => this.ensureGithubReposLoaded(),
-            refreshRepos: () => this.ensureGithubReposLoaded({ force: true }),
-            isActive: id === active,
           }
         default:
           return {
@@ -356,17 +348,6 @@ export default {
       )
     },
 
-    ensureGithubReposLoaded(options = {}) {
-      return this.ensureResource(
-        'githubRepos',
-        async () => {
-          const response = await $fetch(`/api/projects/${this.projectData.slug}/github/repos`)
-          return Array.isArray(response?.data) ? response.data : []
-        },
-        { force: options.force === true, fallbackError: 'Failed to load repositories from GitHub' }
-      )
-    },
-
     async loadProject() {
       this.isLoading = true
       this.error = null
@@ -382,12 +363,6 @@ export default {
           this.setResourceReady('categories', this.cloneArray(this.projectData.categories))
         }
         await this.warmSection(this.requestedSection).catch(() => null)
-        if (
-          this.requestedSection === 'github' &&
-          (this.resources.githubIntegration.data?.hasAccessToken || this.$route.query.githubConnected === '1')
-        ) {
-          await this.ensureGithubReposLoaded().catch(() => null)
-        }
       } catch (err) {
         console.error('Error loading feedback settings:', err)
         this.error = apiErrorMessage(err, 'Failed to load project')
@@ -422,14 +397,6 @@ export default {
         status: item.status === fromValue ? toValue : item.status,
       }))
       this.setResourceReady('feedbackDefault', { ...resource.data, items })
-    },
-
-    onGithubIntegrationUpdated(integration) {
-      this.setResourceReady('githubIntegration', integration)
-    },
-
-    invalidateGithubRepos() {
-      this.invalidateResource('githubRepos', [])
     },
   },
 }

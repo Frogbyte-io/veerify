@@ -356,12 +356,12 @@ export default {
       this.connecting = null
     },
     async refreshAfterConnect(connectionId) {
-      const draft = { ...this.form }
       try {
         const fresh = await $fetch(this.api)
         this.view = fresh.data
-        // Keep what is being edited, and pick the new repository.
-        this.form = { ...draft, connectionId }
+        // Keep what is being edited (read now: the form stays editable while the list loads), and pick the new
+        // repository.
+        this.form = { ...this.form, connectionId }
       } catch {
         toast.error('Connected, but the list could not be refreshed. Reload the page.')
       }

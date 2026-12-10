@@ -25,9 +25,8 @@ import { deleteProjectViaApi } from './helpers/projects'
 /**
  * Stage 07C2: feedback on the GitHub App. An admin picks "GitHub issue only" and a repository in Feedback settings →
  * GitHub; a new post creates an issue in the fake GitHub; closing it there (signed webhook) completes the post; with
- * "Task + GitHub issue" the list's action makes a Backlog task with an issue; a post an earlier create may have filed
- * asks "Check GitHub first"; moving the old integration shows the App settings it turned on. Screenshots go to
- * E2E_SCREENSHOT_DIR.
+ * "Task + GitHub issue" the list's action makes a Backlog task with an issue; moving the old (read-only) integration
+ * shows the App settings it turned on. Screenshots go to E2E_SCREENSHOT_DIR.
  */
 const TEST_EMAIL = process.env.E2E_USER_EMAIL || 'test@preview.local'
 const TEST_PASSWORD = process.env.E2E_USER_PASSWORD || 'password123'
@@ -217,33 +216,6 @@ test('"Task + GitHub issue": the list action makes a Backlog task whose issue th
       async () => (await db.select({ status: feedback.status }).from(feedback).where(eq(feedback.id, id)))[0]?.status
     )
     .toBe('in_progress')
-})
-
-test('a post whose earlier create may have worked asks "Check GitHub first" before sending again', async ({ page }) => {
-  test.slow()
-  await setup(page)
-  const saved = await page.request.put(`/api/projects/${SLUG}/feedback-github`, {
-    data: { mode: 'issue_only', connectionId, autoCreate: false },
-  })
-  expect(saved.ok(), await saved.text()).toBeTruthy()
-  const title = `Maybe filed already ${RUN}`
-  const id = await postFeedback(page, title)
-  await db.update(feedback).set({ legacyGithubAttemptAt: new Date() }).where(eq(feedback.id, id))
-  await page.goto('/feedback', { waitUntil: 'domcontentloaded' })
-  await page.getByTestId('feedback-view-table').click({ timeout: 90_000 })
-  const action = page.getByTestId(`feedback-table-create-issue-${id}`)
-  await expect(action).toHaveText(/Create GitHub issue/, { timeout: 90_000 })
-  await action.click()
-  const dialog = page.getByTestId('feedback-github-confirm')
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('Check GitHub first')
-  await shot(page, '07c2-feedback-check-github-first')
-  expect(issueTitled(title)).toBeUndefined()
-  await dialog.getByTestId('feedback-github-confirm-create').click()
-  await expect(dialog).toBeHidden()
-  await expect.poll(() => issueTitled(title)?.number ?? null, { timeout: 30_000 }).not.toBeNull()
-  const [row] = await db.select({ at: feedback.legacyGithubAttemptAt }).from(feedback).where(eq(feedback.id, id))
-  expect(row!.at).toBeNull()
 })
 
 test('moving the old integration shows the app settings it turned on without a reload', async ({ page }) => {

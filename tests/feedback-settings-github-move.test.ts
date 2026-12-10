@@ -35,6 +35,18 @@ describe('Feedback settings → GitHub (07C2)', () => {
     })
   })
 
+  it('the move note counts issues and links in words', () => {
+    const text = (FeedbackSettingsGithub.computed as unknown as Record<string, () => string>).migrationText!
+    expect(text.call({ migration: { status: 'migrated', linked: 1, missing: 0 } })).toBe('Moved: 1 linked issue.')
+    expect(text.call({ migration: { status: 'migrated', linked: 3, missing: 2 } })).toBe(
+      'Moved: 3 linked issues, 2 links not moved (issue gone, in another repository, a pull request or linked elsewhere).'
+    )
+    expect(text.call({ migration: { status: 'not_migrated', reason: 'no_installation' } })).toContain(
+      'Workspace settings → GitHub'
+    )
+    expect(text.call({ migration: { status: 'not_migrated' } })).toBe('Not moved yet. Try again.')
+  })
+
   it('a move that did not finish leaves the app section alone', async () => {
     vi.stubGlobal(
       '$fetch',
@@ -49,6 +61,25 @@ describe('Feedback settings → GitHub (07C2)', () => {
     const issueOnly = { form: { mode: 'issue_only' } }
     expect(problemFor.call(issueOnly, { problem: 'one_way' })).toBe('syncs one-way')
     expect(problemFor.call(issueOnly, { problem: 'not_shared' })).toBeNull()
+  })
+
+  it('edits made while the list reloads after a connect are kept', async () => {
+    const refresh = FeedbackSettingsGithubApp.methods?.refreshAfterConnect as (id: string) => Promise<void>
+    const instance: { form: Record<string, unknown>; view: unknown } = {
+      form: { mode: 'issue_only', connectionId: '', autoCreate: false },
+      view: null,
+    }
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async () => {
+        // The admin changes the mode and auto-create while the GET is pending.
+        instance.form = { ...instance.form, mode: 'task_and_issue', autoCreate: true }
+        return { data: { mode: 'off' } }
+      })
+    )
+    await refresh.call(instance, 'conn')
+    expect(instance.form).toEqual({ mode: 'task_and_issue', connectionId: 'conn', autoCreate: true })
+    expect(instance.view).toEqual({ mode: 'off' })
   })
 
   it('a connected repository is reported connected even when the list cannot be read again', async () => {

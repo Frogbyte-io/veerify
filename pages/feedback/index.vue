@@ -792,25 +792,6 @@
       </DialogContent>
     </Dialog>
 
-    <!-- An earlier automatic create may have made the issue (07C2): a person checks GitHub before sending again. -->
-    <Dialog :open="Boolean(githubConfirmItem)" @update:open="!$event && (githubConfirmItem = null)">
-      <DialogContent class="sm:max-w-[420px]" data-testid="feedback-github-confirm">
-        <DialogHeader>
-          <DialogTitle>Check GitHub first</DialogTitle>
-          <DialogDescription>
-            An earlier try may have created an issue for "{{ githubConfirmItem?.title }}". Create one only if GitHub has
-            none.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" @click="githubConfirmItem = null">Cancel</Button>
-          <Button data-testid="feedback-github-confirm-create" @click="confirmGithubIssue">
-            There is none, create it
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-
     <!-- Delete Confirmation Dialog -->
     <Dialog :open="showDeleteDialog" @update:open="showDeleteDialog = $event">
       <DialogContent class="sm:max-w-[400px]">
@@ -840,7 +821,6 @@
 <script>
 import { VueDraggable } from 'vue-draggable-plus'
 import { toast } from 'vue-sonner'
-import { apiErrorCode } from '~/lib/api-error'
 import { cn } from '~/lib/utils'
 import { cachedActiveProject, loadActiveProject } from '~/lib/active-project'
 import { clearPageCommands, setPageCommands } from '~/lib/command-palette'
@@ -949,7 +929,6 @@ export default {
 
       showDeleteDialog: false,
       /** A post whose earlier automatic GitHub create may have worked: asked before sending again. */
-      githubConfirmItem: null,
       isDeleting: false,
       feedbackToDelete: null,
 
@@ -1475,72 +1454,32 @@ export default {
     githubActionLabel(item) {
       const app = this.githubAppFor(item)
       if (item.githubPending?.error) return 'Retry GitHub issue'
-      if (!app) return 'Create Issue'
-      return app.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
+      return app?.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
     },
 
+    /** Only through the GitHub App (07C2): the old integration is read-only and no longer creates issues. */
     canCreateGithubIssue(item) {
       // On its way: nothing to do. Stopped with a reason: filing again resumes it.
       if (item.githubIssue || (item.githubPending && !item.githubPending.error)) return false
-      return Boolean(this.githubAppFor(item)) || this.hasGithubIntegration(item)
+      return Boolean(this.githubAppFor(item))
     },
 
     isCreatingGithubIssue(feedbackId) {
       return this.creatingGithubIssueFeedbackIds.includes(feedbackId)
     },
 
-    async createGithubIssue(item, confirmNoIssue = false) {
+    async createGithubIssue(item) {
       if (!this.canCreateGithubIssue(item) || this.isCreatingGithubIssue(item.id)) return
-      if (this.githubAppFor(item)) return this.fileOnGithubApp(item, confirmNoIssue)
-
-      const repo = this.githubIntegrationFor(item)?.repoFullName
-      if (!repo) return
-
-      this.creatingGithubIssueFeedbackIds = [...this.creatingGithubIssueFeedbackIds, item.id]
-      try {
-        const response = await $fetch('/api/github/issues', {
-          method: 'POST',
-          body: {
-            feedbackId: item.id,
-            repo,
-            ...(confirmNoIssue ? { confirmNoIssue: true } : {}),
-          },
-        })
-
-        const issue = response?.data?.issue
-        if (issue) {
-          item.githubIssue = {
-            issueNumber: issue.number,
-            issueUrl: issue.html_url,
-            issueState: issue.state,
-          }
-        }
-
-        const updatedFeedback = response?.data?.feedback
-        if (updatedFeedback) {
-          item.status = updatedFeedback.status
-          item.updatedAt = updatedFeedback.updatedAt
-        }
-
-        this.updateStatusCounts()
-      } catch (err) {
-        if (this.askGithubConfirm(item, err)) return
-        console.error('Error creating GitHub issue:', err)
-        alert(err?.data?.error?.message || 'Failed to create GitHub issue')
-      } finally {
-        this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter(
-          (feedbackId) => feedbackId !== item.id
-        )
-      }
+      return this.fileOnGithubApp(item)
     },
 
     /** Files the post on the App (07C2): the issue is created in the background; the list shows it once it exists. */
-    async fileOnGithubApp(item, confirmNoIssue = false) {
+    async fileOnGithubApp(item) {
       this.creatingGithubIssueFeedbackIds = [...this.creatingGithubIssueFeedbackIds, item.id]
       try {
         const response = await $fetch(`/api/feedback/${item.id}/github-issue`, {
           method: 'POST',
-          body: confirmNoIssue ? { confirmNoIssue: true } : {},
+          body: {},
         })
         item.githubPending = { error: null }
         // The issue shows once the worker created it.
@@ -1551,24 +1490,10 @@ export default {
             : 'Creating the GitHub issue'
         )
       } catch (err) {
-        if (this.askGithubConfirm(item, err)) return
         toast.error(err?.data?.error?.message || 'Could not send the post to GitHub')
       } finally {
         this.creatingGithubIssueFeedbackIds = this.creatingGithubIssueFeedbackIds.filter((id) => id !== item.id)
       }
-    },
-
-    /** An earlier automatic create may have made the issue (409 `GITHUB_ISSUE_MAY_EXIST`): ask before sending again. */
-    askGithubConfirm(item, err) {
-      if (apiErrorCode(err) !== 'GITHUB_ISSUE_MAY_EXIST') return false
-      this.githubConfirmItem = item
-      return true
-    },
-
-    confirmGithubIssue() {
-      const item = this.githubConfirmItem
-      this.githubConfirmItem = null
-      if (item) this.createGithubIssue(item, true)
     },
 
     /** Reloads the list every 5 s, for up to a minute, while a post's GitHub issue is still on its way. */
