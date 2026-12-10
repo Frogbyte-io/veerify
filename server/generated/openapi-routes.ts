@@ -22686,7 +22686,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Map all GitHub labels by name",
-      "description": "Maps every unmapped GitHub label of the connected repository that is not reserved (type, priority, routing) to the project's Tasks label of the same name (ignoring case), creating missing ones with GitHub's colour. Skipped and reported: a Tasks label already mapped to another GitHub label of the repository (`label_mapped_elsewhere`) labels past the project's label cap (`label_limit`) and labels GitHub renamed into a reserved one meanwhile (`reserved`). One transaction. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Maps every unmapped GitHub label of the connected repository that is not reserved (type, priority, routing) to the project's Tasks label of the same name (ignoring case), creating missing ones with GitHub's colour. Skipped and reported: a Tasks label already mapped to another GitHub label of the repository (`label_mapped_elsewhere`), labels past the project's label cap (`label_limit`), and labels GitHub renamed into a reserved one meanwhile (`reserved`). The mappings are written in one transaction; right after it, GitHub is asked for the labels again and those now reserved are unmapped in a second step (502, with the new mappings removed, when GitHub cannot be asked). Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "mapAllTaskGithubLabels",
       "security": [
         {

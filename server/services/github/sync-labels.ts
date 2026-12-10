@@ -78,11 +78,11 @@ interface ConfirmedChange {
 type LabelMergeResult = NonNullable<DeliveryContext['labelMerge']>
 
 /**
- * The answers written back, and the in-flight marker cleared (also when the link broke meanwhile). The snapshot takes
- * only what was sent and GitHub's answer confirms (a label added that GitHub now shows, a label removed that it no
- * longer shows), and only when nothing newer from GitHub was applied since that answer (GitHub's `updatedAt`): a late
- * answer never undoes a later change on either side. Other labels GitHub shows stay out of it, so they never read as
- * removed in Veerify. When anything was applied since the op's read, the issue is read again too.
+ * The answers written back. The snapshot takes what an answer proves (a label added that GitHub shows; a label removed
+ * that a complete label list no longer shows), and only when nothing was applied since the op's own read. Every other
+ * change that was sent and may have reached GitHub stays in the in-flight marker for the next read to settle (and a
+ * read is queued); changes never sent or refused leave it, and a broken link clears it. Other labels GitHub shows stay
+ * out of the snapshot, so they never read as removed in Veerify.
  */
 async function writeBack(
   op: SyncOpRow,
@@ -123,6 +123,22 @@ async function writeBack(
       for (const id of sent[change]) {
         if (sent.uncertain && !answeredIds[change].has(id) && stillMarked(change, id)) keep[change].add(id)
       }
+    }
+    // The connection as it is now, under the locks: reconnected meanwhile, the answers cannot be read against it.
+    const [connection] = await tx
+      .select({ id: githubRepoConnection.id })
+      .from(githubRepoConnection)
+      .where(
+        and(
+          eq(githubRepoConnection.projectId, sync.task.projectId!),
+          eq(githubRepoConnection.repoId, link.repoId),
+          eq(githubRepoConnection.installationRowId, link.installationRowId!)
+        )
+      )
+    if (connection?.id !== connectionId) {
+      await tx.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.id, link.id))
+      await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
+      return
     }
     const map = await connectionLabelMap(tx, connectionId)
     const snapshot = new Set(current.snapLabels)
@@ -271,13 +287,15 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     // A retry with the installation token (`withWriteAuth`) never sends again what GitHub already answered.
     const done = new Set(answered.filter((item) => item.change === change).flatMap((item) => item.ids))
     // The lease and direction first, then the mapping, read last before the request goes out.
+    // Lease and direction, then the mapping; `changeIssueLabels` checks lease and direction once more right before
+    // the request goes out.
     await ctx.beforeWrite?.()
     const current = await connectionLabelMap(db, connectionId)
     const still = ids.filter((id) => !done.has(id)).filter(unchanged(current))
     if (!still.length) return
     attempted[change].push(...still)
     const answer = await changeIssueLabels(
-      { ...ctx, beforeWrite: undefined },
+      ctx,
       change,
       link.issueNodeId!,
       still.map((id) => current.byGithubId.get(id)!.githubLabelNodeId)

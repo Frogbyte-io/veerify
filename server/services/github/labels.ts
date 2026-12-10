@@ -551,7 +551,14 @@ async function unmapIfReservedNow(
     for (const row of reserved) {
       const deleted = await tx
         .delete(githubLabelMapping)
-        .where(and(eq(githubLabelMapping.id, row.id), eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId)))
+        // Only the mapping as this write left it: a remap made since is not undone.
+        .where(
+          and(
+            eq(githubLabelMapping.id, row.id),
+            eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId),
+            eq(githubLabelMapping.taskLabelId, row.taskLabelId)
+          )
+        )
         .returning({ id: githubLabelMapping.id })
       if (deleted.length) dropped.add(row.githubLabelId)
     }
