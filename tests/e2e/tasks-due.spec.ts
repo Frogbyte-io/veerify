@@ -243,6 +243,12 @@ test('notification settings: tasks you follow and due-date reminders', async ({ 
 
 test('notification settings: send to push and email, and the email address', async ({ page }) => {
   await login(page)
+  // Due-date reminders off, so their menu waits for the row and their email choice does not count.
+  const off = await page.request.put('/api/notifications/preferences', {
+    data: { taskDueReminders: false },
+    maxRetries: 1,
+  })
+  expect(off.ok()).toBeTruthy()
   await page.goto('/settings?tab=notifications', { waitUntil: 'domcontentloaded' })
   const menu = page.getByTestId('pref-channels-taskAssigned')
   await expect(menu).toBeVisible({ timeout: PAGE_LOAD })
@@ -264,7 +270,6 @@ test('notification settings: send to push and email, and the email address', asy
         r.request().method() === 'PUT' &&
         (r.request().postData() || '').includes(key)
     )
-  // The test above switched due-date reminders off: their menu waits for the row, and they no longer count.
   await expect(page.getByTestId('pref-channels-taskDueReminders')).toBeDisabled()
   // With email off on every row that is on, the address field goes away.
   await menu.click()

@@ -18,7 +18,8 @@ export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number]['key']
 /**
  * The channels each preference offers, and whether each is on until the user chooses. Every row offers push
  * (a mirror of the in-app notification); email is collected for 10 minutes and sent as one message
- * (`server/services/notification-email/`).
+ * (`server/services/notification-email/`). Offering email on a row also needs its type in
+ * `EMAIL_NOTIFICATION_TYPES` (`queue.ts`), a queue call where it is stored and a `liveItem` case (`digest.ts`).
  */
 export const PREFERENCE_CHANNELS: Record<string, Partial<Record<NotificationChannel, boolean>>> = {
   newFeedback: { push: true },

@@ -91,8 +91,10 @@ export const notificationEmailQueue = pgTable(
       .notNull(),
     // Set when the email went out, or when every item was dropped; null while waiting.
     sentAt: timestamp('sent_at'),
-    // Failed sends; the job gives up on a row after 5.
+    // Failed sends; the job gives up on a row after `MAX_SEND_ATTEMPTS` (`digest.ts`).
     attempts: integer('attempts').notNull().default(0),
+    // After a failed send: not retried before this time (backoff doubles per attempt).
+    nextAttemptAt: timestamp('next_attempt_at'),
   },
   (table) => ({
     pendingIdx: index('notification_email_queue_pending_idx')
@@ -100,6 +102,7 @@ export const notificationEmailQueue = pgTable(
       .where(sql`${table.sentAt} is null`),
     sentIdx: index('notification_email_queue_sent_idx').on(table.sentAt),
     taskIdx: index('notification_email_queue_task_idx').on(table.taskId),
+    notificationIdx: index('notification_email_queue_notification_idx').on(table.notificationId),
   })
 )
 

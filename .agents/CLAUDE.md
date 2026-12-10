@@ -295,7 +295,7 @@ project is a filter (`lib/task-view-config.ts`).
 
 ### Notification channels and emails
 
-Each row in Settings → Notifications has a "Send to" menu (`SettingsNotificationChannels`); the channels each row
+Each notification-type row in Settings → Notifications has a "Send to" menu (`SettingsNotificationChannels`); the channels each row
 offers and their defaults are in `lib/notification-channels.ts`, stored as flat keys (`taskAssignedEmail`,
 `newFeedbackPush`). `prefersNotificationChannel` (`server/utils/notifications.ts`) combines the row switch, the master
 switch (`pushNotifications` / `emailNotifications`) and that choice; push checks it per type.
@@ -305,8 +305,9 @@ switch (`pushNotifications` / `emailNotifications`) and that choice; push checks
   `notifications:email-digest` (every minute, `server/services/notification-email/digest.ts`) sends one email per
   person 10 minutes after their oldest waiting row, re-checking each item (done, unassigned, moved, access, choice).
 - The address is the verified account email, or another one confirmed with a mailed 6-digit code
-  (`user_notification_email`, `/api/notifications/email`, browser session only).
-- New emailed kind: add it to `PREFERENCE_CHANNELS`, `EMAIL_NOTIFICATION_TYPES`, a `liveItem` case and the template.
+  (`user_notification_email`, `/api/notifications/email`; setting, confirming and resetting need a browser session).
+- New emailed kind: its `PREFERENCE_KEY_BY_TYPE` entry, email in `PREFERENCE_CHANNELS`, `EMAIL_NOTIFICATION_TYPES`, a
+  `queueNotificationEmail` call in the transaction that stores it, a `liveItem` case and the template.
   New channel (Discord, Dot): an entry in `NOTIFICATION_CHANNELS` and its delivery.
 
 ### GitHub App

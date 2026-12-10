@@ -6,15 +6,23 @@ import { user } from '../../server/database/schema/auth'
 import { notification, notificationEmailQueue, userNotificationEmail } from '../../server/database/schema/notifications'
 import { task as taskTable, taskAssignee } from '../../server/database/schema/tasks'
 import {
+  cancelPendingNotificationEmail,
   confirmNotificationEmail,
   loadNotificationEmailState,
   requestNotificationEmail,
+  resetNotificationEmail,
 } from '../../server/services/notification-email/address'
-import { runNotificationEmailDigest, MAX_SEND_ATTEMPTS } from '../../server/services/notification-email/digest'
+import {
+  MAX_SEND_ATTEMPTS,
+  retryDelayMs,
+  runNotificationEmailDigest,
+} from '../../server/services/notification-email/digest'
 import { runTaskDueReminders } from '../../server/services/tasks/reminders'
 import { createTask, updateTask } from '../../server/services/tasks/tasks'
 import { notifyTaskAssigned } from '../../server/utils/task-realtime'
 import { taskFixture } from './task-fixtures'
+
+process.env.BETTER_AUTH_SECRET ??= 'notification-email-test-secret'
 
 const f = taskFixture('notif_email')
 const TODAY = '2026-12-07'
@@ -133,8 +141,10 @@ describe('notification emails (real Postgres)', () => {
     await runTaskDueReminders(DUE_AT)
     await updateTask(f.proj.id, t.id, f.ownerId, { dueDate: '2026-12-20' })
     await age(f.memberId, 11)
-    await runNotificationEmailDigest(new Date(), { send })
+    const summary = await runNotificationEmailDigest(new Date(), { send })
     expect(send).not.toHaveBeenCalled()
+    expect(summary.itemsDropped).toBe(1)
+    expect((await queued(f.memberId)).every((row) => row.sentAt)).toBe(true)
   })
 
   it('queues nothing when email is off for that row or overall; push and in-app still happen', async () => {
@@ -158,12 +168,21 @@ describe('notification emails (real Postgres)', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('retries a failed send and gives up after 5 attempts', async () => {
+  it('retries a failed send with growing waits and gives up after MAX_SEND_ATTEMPTS', async () => {
     send.mockResolvedValue({ accepted: false, response: 'down' })
     const t = await createTask(f.proj, f.ownerId, { title: 'Flaky', assigneeIds: [f.memberId] })
     await notifyTaskAssigned({ task: t, projectId: f.proj.id, assigneeIds: [f.memberId], actor: actor() })
     await age(f.memberId, 11)
-    for (let i = 0; i < MAX_SEND_ATTEMPTS + 2; i++) await runNotificationEmailDigest(new Date(), { send })
+    let now = Date.now()
+    await runNotificationEmailDigest(new Date(now), { send })
+    expect(send).toHaveBeenCalledTimes(1)
+    // Not again before the wait is over.
+    await runNotificationEmailDigest(new Date(now + retryDelayMs(1) - 1000), { send })
+    expect(send).toHaveBeenCalledTimes(1)
+    for (let attempt = 1; attempt < MAX_SEND_ATTEMPTS + 2; attempt++) {
+      now += retryDelayMs(attempt)
+      await runNotificationEmailDigest(new Date(now), { send })
+    }
     expect(send).toHaveBeenCalledTimes(MAX_SEND_ATTEMPTS)
     const [row] = await queued(f.memberId)
     expect(row).toMatchObject({ attempts: MAX_SEND_ATTEMPTS, sentAt: null })
@@ -217,6 +236,34 @@ describe('notification emails (real Postgres)', () => {
       requestNotificationEmail(f.memberId, `${f.memberId}@EXAMPLE.com`, fail, new Date(), codeSend)
     ).resolves.toBe('account')
     expect((await loadNotificationEmailState(f.memberId))?.address).toBeNull()
+  })
+
+  it('cancelling a new address keeps the confirmed one, and resetting keeps the one-code-a-minute rule', async () => {
+    const codeSend = vi.fn().mockResolvedValue({ accepted: true, response: '250 OK' })
+    const start = new Date(Date.now() - 5 * 60_000)
+    await requestNotificationEmail(f.memberId, 'first@example.org', fail, start, codeSend)
+    await confirmNotificationEmail(f.memberId, codeSend.mock.calls[0]![0].code, fail)
+    await requestNotificationEmail(f.memberId, 'second@example.org', fail, new Date(), codeSend)
+    await cancelPendingNotificationEmail(f.memberId)
+    expect(await loadNotificationEmailState(f.memberId)).toMatchObject({
+      address: 'first@example.org',
+      pendingAddress: null,
+    })
+    await resetNotificationEmail(f.memberId)
+    expect((await loadNotificationEmailState(f.memberId))?.address).toBeNull()
+    await expect(requestNotificationEmail(f.memberId, 'third@example.org', fail, new Date(), codeSend)).rejects.toThrow(
+      /Wait a minute/
+    )
+  })
+
+  it('two code requests at once send one code', async () => {
+    const codeSend = vi.fn().mockResolvedValue({ accepted: true, response: '250 OK' })
+    const results = await Promise.allSettled([
+      requestNotificationEmail(f.memberId, 'race@example.org', fail, new Date(), codeSend),
+      requestNotificationEmail(f.memberId, 'race@example.org', fail, new Date(), codeSend),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(codeSend).toHaveBeenCalledTimes(1)
   })
 
   it('ends the attempt after 5 wrong codes', async () => {

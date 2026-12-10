@@ -2,8 +2,8 @@
  * Where a person's notification emails go: their account email (while it is verified), or another address they
  * proved they read by entering the 6-digit code mailed to it (Settings → Notifications).
  */
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { createHmac, hkdfSync, randomInt, timingSafeEqual } from 'node:crypto'
+import { eq, isNull, lt, or } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
 import { userNotificationEmail } from '~/server/database/schema/notifications'
@@ -29,8 +29,12 @@ export function normalizeAddress(address: string): string {
   return address.trim().toLowerCase()
 }
 
+/** Keyed with the server secret, so a copy of the table alone does not give the 6-digit code away. */
 function hashCode(userId: string, address: string, code: string): string {
-  return createHash('sha256').update(`${userId}\n${address}\n${code}`).digest('hex')
+  const secret = process.env.BETTER_AUTH_SECRET
+  if (!secret) throw new Error('BETTER_AUTH_SECRET is not set')
+  const key = Buffer.from(hkdfSync('sha256', secret, 'veerify-notification-email', 'notification-email-code', 32))
+  return createHmac('sha256', key).update(`${userId}\n${address}\n${code}`).digest('hex')
 }
 
 function deliverTo(account: { email: string; emailVerified: boolean }, address: string | null): string | null {
@@ -82,10 +86,6 @@ export async function requestNotificationEmail(
     await resetNotificationEmail(userId)
     return 'account'
   }
-  const [existing] = await db.select().from(userNotificationEmail).where(eq(userNotificationEmail.userId, userId))
-  if (existing?.codeSentAt && now.getTime() - existing.codeSentAt.getTime() < CODE_RESEND_MS) {
-    fail(429, 'A code was just sent. Wait a minute before asking for another one.')
-  }
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
   const values = {
     pendingAddress: address,
@@ -95,10 +95,20 @@ export async function requestNotificationEmail(
     codeSentAt: now,
     updatedAt: now,
   }
-  await db
+  // One statement checks the one-code-a-minute rule and stores the code, so two requests at once send one code.
+  const stored = await db
     .insert(userNotificationEmail)
     .values({ userId, ...values })
-    .onConflictDoUpdate({ target: userNotificationEmail.userId, set: values })
+    .onConflictDoUpdate({
+      target: userNotificationEmail.userId,
+      set: values,
+      setWhere: or(
+        isNull(userNotificationEmail.codeSentAt),
+        lt(userNotificationEmail.codeSentAt, new Date(now.getTime() - CODE_RESEND_MS))
+      ),
+    })
+    .returning({ userId: userNotificationEmail.userId })
+  if (!stored.length) fail(429, 'A code was just sent. Wait a minute before asking for another one.')
   const result = await send({ to: address, name: account!.name, code })
   if (!('accepted' in result) || !result.accepted) {
     // Let them try again right away: nothing was delivered.
@@ -151,7 +161,23 @@ export async function confirmNotificationEmail(
     .then((address) => address ?? fail(400, 'That code is not right.'))
 }
 
-/** Back to the account email; a pending address is dropped too. */
-export async function resetNotificationEmail(userId: string): Promise<void> {
-  await db.delete(userNotificationEmail).where(eq(userNotificationEmail.userId, userId))
+const NO_PENDING = { pendingAddress: null, codeHash: null, codeExpiresAt: null, codeAttempts: 0 }
+
+/**
+ * Back to the account email; a pending address is dropped too. `codeSentAt` is kept, so resetting does not skip the
+ * one-code-a-minute rule.
+ */
+export async function resetNotificationEmail(userId: string, now: Date = new Date()): Promise<void> {
+  await db
+    .update(userNotificationEmail)
+    .set({ address: null, ...NO_PENDING, updatedAt: now })
+    .where(eq(userNotificationEmail.userId, userId))
+}
+
+/** Drops the address waiting for its code and keeps the confirmed one. */
+export async function cancelPendingNotificationEmail(userId: string, now: Date = new Date()): Promise<void> {
+  await db
+    .update(userNotificationEmail)
+    .set({ ...NO_PENDING, updatedAt: now })
+    .where(eq(userNotificationEmail.userId, userId))
 }

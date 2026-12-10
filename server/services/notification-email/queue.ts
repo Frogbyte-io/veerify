@@ -3,10 +3,13 @@ import type { db } from '~/server/database/drizzle'
 import { notificationEmailQueue } from '~/server/database/schema/notifications'
 import { prefersNotificationChannel, type NotificationType } from '~/server/utils/notifications'
 
-/** Notification types that can be sent by email (`lib/notification-channels.ts` offers email on their rows). */
+/**
+ * Notification types that can be sent by email. Must match the rows that offer email in `PREFERENCE_CHANNELS`
+ * (`lib/notification-channels.ts`); `tests/notification-channels.test.ts` checks it.
+ */
 export const EMAIL_NOTIFICATION_TYPES = new Set<NotificationType>(['task_assigned', 'task_due'])
 
-/** How long the first waiting item collects company before the email goes out. */
+/** How long the oldest waiting item waits for more before the email goes out. */
 export const EMAIL_BATCH_WINDOW_MS = 10 * 60 * 1000
 
 type QueueExecutor = Pick<typeof db, 'insert'>

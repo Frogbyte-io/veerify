@@ -20,7 +20,7 @@
  *       400: { description: "Validation failed" }
  *       401: { description: "Not authenticated" }
  *       403: { description: "Requires signing in directly" }
- *       429: { description: "A code was sent less than a minute ago" }
+ *       429: { description: "A code was sent less than a minute ago, or more than 10 requests in an hour" }
  *       502: { description: "The code email could not be sent" }
  */
 import { z } from 'zod'

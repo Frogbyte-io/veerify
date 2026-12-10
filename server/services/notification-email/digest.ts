@@ -6,7 +6,11 @@
  * same rows twice): every waiting row is checked again as things are now (the task is still open, theirs and in a
  * project they can open with Tasks on; a due reminder's due date has not moved; they still want email for it) and
  * the rest go out in one message. The rows are marked sent in the same transaction, after the send was accepted. A
- * failed send counts an attempt; after 5 the rows are given up.
+ * failed send counts an attempt and waits before the next one (1, 2, 4 ... 60 minutes), so a mail outage of a few
+ * hours delays the email rather than losing it; after `MAX_SEND_ATTEMPTS` the rows are given up.
+ *
+ * The send stays inside the transaction on purpose: the advisory lock must be held until the rows are marked sent,
+ * or a second instance could send them again. The mail transport's own connection and socket timeouts bound it.
  */
 import { and, eq, inArray, isNull, lt, lte, min, or, sql } from 'drizzle-orm'
 import { isModuleEnabled } from '~/lib/modules'
@@ -26,7 +30,22 @@ import { EMAIL_BATCH_WINDOW_MS } from './queue'
 
 const logger = createLogger('notification-email')
 
-export const MAX_SEND_ATTEMPTS = 5
+export const MAX_SEND_ATTEMPTS = 8
+const MAX_RETRY_DELAY_MS = 60 * 60 * 1000
+
+/** How long to wait after the `attempts`-th failed send: 1, 2, 4 ... minutes, at most an hour. */
+export function retryDelayMs(attempts: number): number {
+  return Math.min(60_000 * 2 ** Math.max(0, attempts - 1), MAX_RETRY_DELAY_MS)
+}
+
+/** Waiting rows that may be tried at `now`. */
+function dueForAttempt(now: Date) {
+  return and(
+    isNull(notificationEmailQueue.sentAt),
+    lt(notificationEmailQueue.attempts, MAX_SEND_ATTEMPTS),
+    or(isNull(notificationEmailQueue.nextAttemptAt), lte(notificationEmailQueue.nextAttemptAt, now))
+  )
+}
 /** People handled per run; the rest wait for the next minute. */
 const USERS_PER_RUN = 200
 const SENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
@@ -143,12 +162,7 @@ export async function sendUserDigest(
       .select()
       .from(notificationEmailQueue)
       .where(
-        and(
-          eq(notificationEmailQueue.userId, userId),
-          isNull(notificationEmailQueue.sentAt),
-          lt(notificationEmailQueue.attempts, MAX_SEND_ATTEMPTS),
-          lte(notificationEmailQueue.createdAt, now)
-        )
+        and(eq(notificationEmailQueue.userId, userId), dueForAttempt(now), lte(notificationEmailQueue.createdAt, now))
       )
       .orderBy(notificationEmailQueue.createdAt)
     if (!rows.length) return { sent: false, items: 0, dropped: 0, failed: false }
@@ -202,9 +216,11 @@ export async function sendUserDigest(
       logger.error('Notification email send threw', { userId, ...safeErrorFields(error) })
     }
     if (!accepted) {
+      // The rows were tried together, so they share the highest count.
+      const attempts = Math.max(...rows.map((row) => row.attempts)) + 1
       await tx
         .update(notificationEmailQueue)
-        .set({ attempts: sql`${notificationEmailQueue.attempts} + 1` })
+        .set({ attempts, nextAttemptAt: new Date(now.getTime() + retryDelayMs(attempts)) })
         .where(inArray(notificationEmailQueue.id, ids))
       return { sent: false, items: 0, dropped: 0, failed: true }
     }
@@ -222,7 +238,7 @@ export async function runNotificationEmailDigest(
   const ready = await db
     .select({ userId: notificationEmailQueue.userId, oldest: min(notificationEmailQueue.createdAt) })
     .from(notificationEmailQueue)
-    .where(and(isNull(notificationEmailQueue.sentAt), lt(notificationEmailQueue.attempts, MAX_SEND_ATTEMPTS)))
+    .where(dueForAttempt(now))
     .groupBy(notificationEmailQueue.userId)
     .having(lte(min(notificationEmailQueue.createdAt), cutoff))
     .orderBy(min(notificationEmailQueue.createdAt))

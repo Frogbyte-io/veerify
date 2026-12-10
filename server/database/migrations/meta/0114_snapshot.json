@@ -1,5 +1,5 @@
 {
-  "id": "b9a205e1-d872-4aa8-a727-e112706d9602",
+  "id": "b260fe22-9ef6-4e7e-a8c3-e05ee641dd35",
   "prevId": "ae3c9d28-4ddf-4246-b931-4a32040f89d8",
   "version": "7",
   "dialect": "postgresql",
@@ -4213,6 +4213,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4258,6 +4264,21 @@
           "columns": [
             {
               "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notification_email_queue_notification_idx": {
+          "name": "notification_email_queue_notification_idx",
+          "columns": [
+            {
+              "expression": "notification_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

@@ -4,8 +4,14 @@
  *   delete:
  *     tags: [Notifications]
  *     summary: Send notification emails to the account email again
- *     description: "Removes the other address (and any address waiting for its code). Not available to API key principals."
+ *     description: "Removes the other address (and any address waiting for its code). With pending=true, drops only the address waiting for its code and keeps the confirmed one. Not available to API key principals."
  *     operationId: resetNotificationEmail
+ *     parameters:
+ *       - in: query
+ *         name: pending
+ *         required: false
+ *         schema: { type: boolean }
+ *         description: "true: cancel only the address waiting for its code"
  *     responses:
  *       200: { description: "The new state" }
  *       401: { description: "Not authenticated" }
@@ -13,10 +19,15 @@
  */
 import { requireInteractiveSession } from '~/server/utils/auth-middleware'
 import { createSuccessResponse } from '~/server/utils/response'
-import { loadNotificationEmailState, resetNotificationEmail } from '~/server/services/notification-email/address'
+import {
+  cancelPendingNotificationEmail,
+  loadNotificationEmailState,
+  resetNotificationEmail,
+} from '~/server/services/notification-email/address'
 
 export default defineEventHandler(async (event) => {
   const session = await requireInteractiveSession(event)
-  await resetNotificationEmail(session.user.id)
+  if (getQuery(event).pending === 'true') await cancelPendingNotificationEmail(session.user.id)
+  else await resetNotificationEmail(session.user.id)
   return createSuccessResponse(await loadNotificationEmailState(session.user.id))
 })

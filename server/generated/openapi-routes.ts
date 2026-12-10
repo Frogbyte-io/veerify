@@ -7241,8 +7241,19 @@ export const openapiPaths = {
         "Notifications"
       ],
       "summary": "Send notification emails to the account email again",
-      "description": "Removes the other address (and any address waiting for its code). Not available to API key principals.",
+      "description": "Removes the other address (and any address waiting for its code). With pending=true, drops only the address waiting for its code and keeps the confirmed one. Not available to API key principals.",
       "operationId": "resetNotificationEmail",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "pending",
+          "required": false,
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "true: cancel only the address waiting for its code"
+        }
+      ],
       "responses": {
         "200": {
           "description": "The new state"
@@ -7276,6 +7287,9 @@ export const openapiPaths = {
         },
         "401": {
           "description": "Not authenticated"
+        },
+        "404": {
+          "description": "User not found"
         }
       }
     },
@@ -7320,7 +7334,7 @@ export const openapiPaths = {
           "description": "Requires signing in directly"
         },
         "429": {
-          "description": "A code was sent less than a minute ago"
+          "description": "A code was sent less than a minute ago, or more than 10 requests in an hour"
         },
         "502": {
           "description": "The code email could not be sent"

@@ -50,7 +50,7 @@ import { isValidReportingTimezone } from '~/server/utils/support-reporting-calen
 import { channelPreferenceDefaults } from '~/lib/notification-channels'
 
 // Keys must stay in step with `DEFAULT_PREFERENCES` in `preferences.get.ts`
-// and `PREFERENCE_KEY_BY_TYPE` in `server/utils/notifications.ts`: a key
+// and `PREFERENCE_KEY_BY_TYPE` in `server/utils/notification-preference-keys.ts`: a key
 // missing here is silently dropped, so its toggle appears to work and then
 // resets on reload.
 const preferencesSchema = z.object({

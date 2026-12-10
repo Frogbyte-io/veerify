@@ -8,7 +8,8 @@ CREATE TABLE "notification_email_queue" (
 	"actor_name" text,
 	"created_at" timestamp NOT NULL,
 	"sent_at" timestamp,
-	"attempts" integer DEFAULT 0 NOT NULL
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"next_attempt_at" timestamp
 );
 --> statement-breakpoint
 CREATE TABLE "user_notification_email" (
@@ -28,4 +29,5 @@ ALTER TABLE "notification_email_queue" ADD CONSTRAINT "notification_email_queue_
 ALTER TABLE "user_notification_email" ADD CONSTRAINT "user_notification_email_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "notification_email_queue_pending_idx" ON "notification_email_queue" USING btree ("user_id","created_at") WHERE "notification_email_queue"."sent_at" is null;--> statement-breakpoint
 CREATE INDEX "notification_email_queue_sent_idx" ON "notification_email_queue" USING btree ("sent_at");--> statement-breakpoint
-CREATE INDEX "notification_email_queue_task_idx" ON "notification_email_queue" USING btree ("task_id");
+CREATE INDEX "notification_email_queue_task_idx" ON "notification_email_queue" USING btree ("task_id");--> statement-breakpoint
+CREATE INDEX "notification_email_queue_notification_idx" ON "notification_email_queue" USING btree ("notification_id");

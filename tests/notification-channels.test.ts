@@ -5,12 +5,28 @@ import {
   channelPreferenceDefaults,
   channelPreferenceKey,
   channelsOf,
+  PREFERENCE_CHANNELS,
   prefersChannelFor,
 } from '~/lib/notification-channels'
 import { notificationDigestTemplate } from '~/lib/email-templates'
 import { prefersNotificationChannel } from '~/server/utils/notifications'
+import { PREFERENCE_KEY_BY_TYPE } from '~/server/utils/notification-preference-keys'
+import { EMAIL_NOTIFICATION_TYPES } from '~/server/services/notification-email/queue'
+import { retryDelayMs } from '~/server/services/notification-email/digest'
 
 describe('notification channels', () => {
+  it('offers email exactly on the rows whose types the queue sends', () => {
+    const offered = Object.keys(PREFERENCE_CHANNELS).filter((key) => PREFERENCE_CHANNELS[key]?.email !== undefined)
+    const queued = [...EMAIL_NOTIFICATION_TYPES].map(
+      (type) => (PREFERENCE_KEY_BY_TYPE as Record<string, string | undefined>)[type]
+    )
+    expect(queued.sort()).toEqual(offered.sort())
+  })
+
+  it('waits longer after each failed digest send, at most an hour', () => {
+    expect([1, 2, 3, 4, 8, 20].map((n) => retryDelayMs(n) / 60_000)).toEqual([1, 2, 4, 8, 60, 60])
+  })
+
   it('names stored keys after the row and channel', () => {
     expect(channelPreferenceKey('taskAssigned', 'email')).toBe('taskAssignedEmail')
     expect(channelPreferenceDefaults()).toMatchObject({

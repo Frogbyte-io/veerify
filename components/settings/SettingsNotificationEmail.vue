@@ -70,7 +70,7 @@
               Confirm
             </Button>
             <Button type="button" variant="ghost" size="sm" :disabled="busy" @click="resend">Resend</Button>
-            <Button type="button" variant="ghost" size="sm" :disabled="busy" @click="reset">Cancel</Button>
+            <Button type="button" variant="ghost" size="sm" :disabled="busy" @click="reset(true)">Cancel</Button>
           </div>
         </form>
 
@@ -78,7 +78,7 @@
           <Button variant="outline" size="sm" data-testid="pref-notification-email-change" @click="startEdit">
             Use another address
           </Button>
-          <Button v-if="state.address" variant="ghost" size="sm" :disabled="busy" @click="reset">
+          <Button v-if="state.address" variant="ghost" size="sm" :disabled="busy" @click="reset(false)">
             Use my account email
           </Button>
         </div>
@@ -154,7 +154,7 @@ export default {
         this.state = state
         this.editing = false
         this.code = ''
-        this.say(status === 'account' ? 'Emails go to your account email.' : '')
+        this.say(status === 'account' && state.deliverTo ? 'Emails go to your account email.' : '')
       } catch (error) {
         this.say(errorText(error, 'The address could not be saved.'), true)
       } finally {
@@ -181,11 +181,15 @@ export default {
         this.busy = false
       }
     },
-    async reset() {
+    /** `pendingOnly`: drop the address waiting for its code and keep the confirmed one. */
+    async reset(pendingOnly) {
       this.busy = true
       this.say('')
       try {
-        const res = await $fetch('/api/notifications/email', { method: 'DELETE' })
+        const res = await $fetch('/api/notifications/email', {
+          method: 'DELETE',
+          query: pendingOnly ? { pending: 'true' } : undefined,
+        })
         this.state = res.data
         this.code = ''
       } catch (error) {
