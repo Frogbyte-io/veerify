@@ -1,210 +1,279 @@
 <template>
   <Dialog :open="open" @update:open="onOpenChange">
-    <DialogContent class="sm:max-w-[520px]">
-      <div class="space-y-4" data-testid="task-create-dialog">
-        <DialogHeader>
+    <!--
+      Phones: full screen, sized to what the keyboard leaves visible, so the description, its properties and Create
+      stay in view while typing. Wider screens: a centred dialog.
+    -->
+    <DialogContent
+      class="flex flex-col gap-0 p-0 sm:max-h-[90dvh] sm:max-w-[560px] max-sm:top-0 max-sm:left-0 max-sm:h-[100dvh] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 max-sm:data-[state=open]:zoom-in-100 max-sm:data-[state=closed]:zoom-out-100"
+      :style="phoneStyle"
+    >
+      <div class="flex min-h-0 flex-1 flex-col" data-testid="task-create-dialog">
+        <DialogHeader class="shrink-0 border-b px-4 py-3 text-left sm:border-0 sm:px-5 sm:pb-0 sm:pt-5">
           <DialogTitle>New task</DialogTitle>
-          <DialogDescription>Ctrl/⌘+Enter creates. N opens this from any task list.</DialogDescription>
+          <DialogDescription class="max-sm:sr-only">
+            Describe it; the title is written for you. Ctrl/⌘+Enter creates.
+          </DialogDescription>
         </DialogHeader>
 
-        <form class="space-y-4" @submit.prevent="submit">
-          <!-- Description first (Stage 11D): a title is suggested from it when none is typed. -->
-          <Textarea
-            ref="description"
-            v-model="description"
-            rows="4"
-            maxlength="50000"
-            placeholder="What needs doing? (Ctrl/⌘+Enter creates)"
-            aria-label="Description"
-            data-testid="task-create-description"
-            @keydown.enter.meta.prevent="submit"
-            @keydown.enter.ctrl.prevent="submit"
-          />
-          <div class="space-y-1">
-            <Input
-              ref="title"
-              v-model="title"
-              :placeholder="suggestedTitle ? suggestedTitle : 'Title'"
-              maxlength="300"
-              aria-label="Title"
-              data-testid="task-create-title"
+        <form id="task-create-form" class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
+          <div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5 sm:py-4">
+            <!-- Description first (Stage 11D): the title is suggested from it when none is typed. -->
+            <Textarea
+              ref="description"
+              v-model="description"
+              rows="5"
+              maxlength="50000"
+              placeholder="What needs doing?"
+              aria-label="Description"
+              class="min-h-[28dvh] resize-none border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0 sm:min-h-[140px] sm:text-sm dark:bg-transparent"
+              data-testid="task-create-description"
+              @keydown.enter.meta.prevent="submit"
+              @keydown.enter.ctrl.prevent="submit"
             />
-            <p
-              v-if="!title.trim() && suggestedTitle"
-              class="flex items-center gap-1 text-xs text-muted-foreground"
-              data-testid="task-create-title-hint"
-            >
-              <Icon
-                :name="suggestionSource === 'ai' ? 'lucide:sparkles' : 'lucide:text'"
-                class="h-3.5 w-3.5 shrink-0"
-              />
-              <template v-if="suggesting">Writing a title…</template>
-              <template v-else-if="suggestionSource === 'ai'">Title written by AI. Type to change it.</template>
-              <template v-else>Title from your first sentence. Type to change it.</template>
-              <button
-                v-if="!suggesting && suggestionSource !== 'ai'"
-                type="button"
-                class="ml-1 underline underline-offset-2 hover:text-foreground"
-                data-testid="task-create-write-title"
-                @click="requestSuggestion({ retry: true })"
+
+            <!-- The title: written from the description; typing here replaces it. -->
+            <div class="space-y-1 border-t pt-3">
+              <div class="flex items-center gap-2">
+                <Icon
+                  :name="suggestionSource === 'ai' ? 'lucide:sparkles' : 'lucide:heading'"
+                  class="h-4 w-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  ref="title"
+                  v-model="title"
+                  :placeholder="suggestedTitle ? suggestedTitle : 'Title (written from the description)'"
+                  maxlength="300"
+                  aria-label="Title"
+                  class="h-8 border-0 bg-transparent px-0 font-medium shadow-none focus-visible:ring-0 dark:bg-transparent"
+                  data-testid="task-create-title"
+                />
+              </div>
+              <p
+                v-if="!title.trim() && suggestedTitle"
+                class="flex flex-wrap items-center gap-1 pl-6 text-xs text-muted-foreground"
+                data-testid="task-create-title-hint"
               >
-                Write title
-              </button>
+                <template v-if="suggesting">Writing a title…</template>
+                <template v-else-if="suggestionSource === 'ai'">Title written by AI. Tap to change it.</template>
+                <template v-else>Title from your first sentence. Tap to change it.</template>
+                <button
+                  v-if="!suggesting && suggestionSource !== 'ai'"
+                  type="button"
+                  class="ml-1 underline underline-offset-2 hover:text-foreground"
+                  data-testid="task-create-write-title"
+                  @click="requestSuggestion({ retry: true })"
+                >
+                  Write title
+                </button>
+              </p>
+            </div>
+
+            <!-- Properties as compact pills; native selects open the phone's own picker (no keyboard). -->
+            <div class="flex flex-wrap items-center gap-1.5 border-t pt-3" data-testid="task-create-properties">
+              <label v-if="projectOptions.length" :class="pillClass">
+                <Icon name="lucide:folder" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="sr-only">Project</span>
+                <select
+                  v-model="destination"
+                  :class="pillSelectClass"
+                  :disabled="saving"
+                  data-testid="task-create-project"
+                >
+                  <option v-if="!destination" value="" disabled>Choose where it goes</option>
+                  <option v-for="option in projectOptions" :key="option.id" :value="option.id">
+                    {{ option.label }}
+                  </option>
+                  <option v-if="allowPersonal" value="personal">Personal (only you)</option>
+                </select>
+              </label>
+              <label v-else-if="allowPersonal && projectId !== 'personal'" :class="pillClass">
+                <Icon name="lucide:folder" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="sr-only">Where</span>
+                <select
+                  v-model="destination"
+                  :class="pillSelectClass"
+                  :disabled="saving"
+                  data-testid="task-create-destination"
+                >
+                  <option :value="projectId">{{ projectName || 'This project' }}</option>
+                  <option value="personal">Personal (only you)</option>
+                </select>
+              </label>
+              <label :class="pillClass">
+                <span class="sr-only">Status</span>
+                <select v-model="status" :class="pillSelectClass" data-testid="task-create-status">
+                  <option v-for="option in statuses" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </option>
+                </select>
+              </label>
+              <label :class="pillClass">
+                <Icon name="lucide:signal" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="sr-only">Priority</span>
+                <select v-model="priority" :class="pillSelectClass" data-testid="task-create-priority">
+                  <option v-for="option in priorities" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </option>
+                </select>
+              </label>
+              <label :class="pillClass">
+                <span class="sr-only">Type</span>
+                <select v-model="type" :class="pillSelectClass" data-testid="task-create-type">
+                  <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+              <label :class="pillClass">
+                <Icon name="lucide:calendar" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="sr-only">Due date</span>
+                <input
+                  v-model="dueDate"
+                  type="date"
+                  :class="[pillSelectClass, !dueDate && 'text-muted-foreground']"
+                  data-testid="task-create-due"
+                />
+              </label>
+              <label :class="pillClass">
+                <Icon name="lucide:repeat" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="sr-only">Repeat</span>
+                <select v-model="repeat" :class="pillSelectClass" data-testid="task-create-repeat">
+                  <option value="">Does not repeat</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </label>
+              <label v-if="shownEpics.length && !isPersonal" :class="pillClass">
+                <Icon name="lucide:layers" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span class="sr-only">Epic</span>
+                <select v-model="epicId" :class="pillSelectClass" data-testid="task-create-epic">
+                  <option value="">No epic</option>
+                  <option v-for="epic in shownEpics" :key="epic.id" :value="epic.id">
+                    {{ epic.key }} {{ epic.title }}
+                  </option>
+                </select>
+              </label>
+              <template v-if="shownLabels && !isPersonal">
+                <div class="contents" data-testid="task-create-labels">
+                  <TaskLabelChip
+                    v-for="label in chosenLabels"
+                    :key="label.id"
+                    :label="label"
+                    removable
+                    :disabled="saving"
+                    @remove="labelIds = labelIds.filter((id) => id !== label.id)"
+                  />
+                  <TaskLabelPicker
+                    :key="destination"
+                    :labels="shownLabels"
+                    :selected="labelIds"
+                    :api="`/api/tasks/projects/${destination}`"
+                    testid="task-create-label-picker"
+                    :disabled="saving"
+                    @change="onLabelsChanged"
+                    @created="onLabelCreated"
+                    @creating="labelCreating = $event"
+                  />
+                </div>
+              </template>
+            </div>
+
+            <p v-if="listsError && !isPersonal" class="text-xs text-destructive" data-testid="task-create-lists-error">
+              {{ listsError }}
+              <button type="button" class="underline" @click="loadLists(true)">Retry</button>
             </p>
-          </div>
 
-          <label v-if="projectOptions.length" class="block space-y-1 text-xs text-muted-foreground">
-            Project
-            <select v-model="destination" :class="selectClass" :disabled="saving" data-testid="task-create-project">
-              <option v-if="!destination" value="" disabled>Choose where it goes</option>
-              <option v-for="option in projectOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
-              <option v-if="allowPersonal" value="personal">Personal (only you)</option>
-            </select>
-          </label>
-          <label
-            v-else-if="allowPersonal && projectId !== 'personal'"
-            class="block space-y-1 text-xs text-muted-foreground"
-          >
-            Where
-            <select v-model="destination" :class="selectClass" :disabled="saving" data-testid="task-create-destination">
-              <option :value="projectId">{{ projectName || 'This project' }}</option>
-              <option value="personal">Personal (only you)</option>
-            </select>
-          </label>
-
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label class="space-y-1 text-xs text-muted-foreground">
-              Type
-              <select v-model="type" :class="selectClass" data-testid="task-create-type">
-                <option v-for="option in types" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
-            </label>
-            <label class="space-y-1 text-xs text-muted-foreground">
-              Priority
-              <select v-model="priority" :class="selectClass" data-testid="task-create-priority">
-                <option v-for="option in priorities" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
-            </label>
-            <label class="space-y-1 text-xs text-muted-foreground">
-              Status
-              <select v-model="status" :class="selectClass" data-testid="task-create-status">
-                <option v-for="option in statuses" :key="option.value" :value="option.value">
-                  {{ option.label }}
-                </option>
-              </select>
-            </label>
-          </div>
-
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label class="block space-y-1 text-xs text-muted-foreground">
-              Due date
-              <input v-model="dueDate" type="date" :class="selectClass" data-testid="task-create-due" />
-            </label>
-            <label class="block space-y-1 text-xs text-muted-foreground">
-              Repeat
-              <select v-model="repeat" :class="selectClass" data-testid="task-create-repeat">
-                <option value="">Does not repeat</option>
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
-              </select>
-            </label>
-          </div>
-
-          <p v-if="listsError && !isPersonal" class="text-xs text-destructive" data-testid="task-create-lists-error">
-            {{ listsError }}
-            <button type="button" class="underline" @click="loadLists(true)">Retry</button>
-          </p>
-          <label v-if="shownEpics.length && !isPersonal" class="block space-y-1 text-xs text-muted-foreground">
-            Epic
-            <select v-model="epicId" :class="selectClass" data-testid="task-create-epic">
-              <option value="">No epic</option>
-              <option v-for="epic in shownEpics" :key="epic.id" :value="epic.id">
-                {{ epic.key }} {{ epic.title }}
-              </option>
-            </select>
-          </label>
-
-          <div v-if="shownLabels && !isPersonal" class="space-y-1">
-            <p class="text-xs text-muted-foreground">Labels</p>
-            <div class="flex flex-wrap items-center gap-1.5" data-testid="task-create-labels">
-              <TaskLabelChip
-                v-for="label in chosenLabels"
-                :key="label.id"
-                :label="label"
-                removable
-                :disabled="saving"
-                @remove="labelIds = labelIds.filter((id) => id !== label.id)"
-              />
-              <TaskLabelPicker
-                :key="destination"
-                :labels="shownLabels"
-                :selected="labelIds"
-                :api="`/api/tasks/projects/${destination}`"
-                testid="task-create-label-picker"
-                :disabled="saving"
-                @change="onLabelsChanged"
-                @created="onLabelCreated"
-                @creating="labelCreating = $event"
-              />
+            <!-- Assignees: tap people to assign. A personal task is only yours; Assign people moves it to the team. -->
+            <div v-if="shownMembers.length && !isPersonal" class="space-y-1.5 border-t pt-3">
+              <p class="text-xs text-muted-foreground">Assignees</p>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="person in shownMembers"
+                  :key="person.userId"
+                  type="button"
+                  :aria-pressed="assigneeIds.includes(person.userId)"
+                  :class="[
+                    'inline-flex h-8 items-center gap-1.5 rounded-full border pl-1 pr-2.5 text-[13px] transition-colors',
+                    assigneeIds.includes(person.userId)
+                      ? 'border-primary bg-primary-soft font-medium text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
+                  ]"
+                  :data-testid="`task-create-assignee-${person.userId}`"
+                  @click="toggleAssignee(person.userId)"
+                >
+                  <TaskAssignees :assignees="[{ id: person.userId, name: person.name, image: person.image }]" />
+                  <span class="max-w-[10rem] truncate">{{ person.name }}</span>
+                  <Icon
+                    v-if="assigneeIds.includes(person.userId)"
+                    name="lucide:check"
+                    class="h-3.5 w-3.5 text-primary"
+                  />
+                </button>
+              </div>
             </div>
-          </div>
-
-          <div v-if="shownMembers.length && !isPersonal" class="space-y-1">
-            <p class="text-xs text-muted-foreground">Assignees</p>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="person in shownMembers"
-                :key="person.userId"
-                type="button"
-                :aria-pressed="assigneeIds.includes(person.userId)"
-                :class="[
-                  'rounded-full border px-2.5 py-1 text-xs transition-colors',
-                  assigneeIds.includes(person.userId)
-                    ? 'border-primary bg-primary/10 text-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                ]"
-                :data-testid="`task-create-assignee-${person.userId}`"
-                @click="toggleAssignee(person.userId)"
-              >
-                {{ person.name }}
-              </button>
-            </div>
-          </div>
-
-          <div v-if="githubConnections.length && !isPersonal" class="space-y-2" data-testid="task-create-github">
-            <label class="flex items-center gap-2 text-sm">
-              <input v-model="createIssue" type="checkbox" data-testid="task-create-github-issue" />
-              Also create GitHub issue
-            </label>
-            <select
-              v-if="createIssue && githubConnections.length > 1"
-              v-model="githubConnectionId"
-              :class="selectClass"
-              aria-label="Repository"
-              data-testid="task-create-github-repo"
+            <div
+              v-else-if="isPersonal && teamDestination"
+              class="flex flex-wrap items-center gap-2 border-t pt-3 text-xs text-muted-foreground"
+              data-testid="task-create-personal-assign"
             >
-              <option v-for="item in githubConnections" :key="item.id" :value="item.id">
-                {{ item.repoFullName }}
-              </option>
-            </select>
+              <span>Personal tasks are only yours.</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="h-7 gap-1.5"
+                @click="destination = teamDestination"
+              >
+                <Icon name="lucide:user-plus" class="h-3.5 w-3.5" />
+                Assign people
+              </Button>
+            </div>
+
+            <div v-if="githubConnections.length && !isPersonal" class="space-y-2" data-testid="task-create-github">
+              <label class="flex items-center gap-2 text-sm">
+                <input v-model="createIssue" type="checkbox" data-testid="task-create-github-issue" />
+                Also create GitHub issue
+              </label>
+              <select
+                v-if="createIssue && githubConnections.length > 1"
+                v-model="githubConnectionId"
+                :class="selectClass"
+                aria-label="Repository"
+                data-testid="task-create-github-repo"
+              >
+                <option v-for="item in githubConnections" :key="item.id" :value="item.id">
+                  {{ item.repoFullName }}
+                </option>
+              </select>
+            </div>
+
+            <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
           </div>
 
-          <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" :disabled="saving" @click="onOpenChange(false)">Cancel</Button>
+          <div
+            class="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 sm:px-5"
+            :class="keyboardUp ? '' : 'max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]'"
+          >
+            <Button
+              type="button"
+              variant="outline"
+              class="max-sm:hidden"
+              :disabled="saving"
+              @click="onOpenChange(false)"
+            >
+              Cancel
+            </Button>
             <Button
               type="submit"
+              class="max-sm:flex-1"
               :disabled="!finalTitle || !destination || saving || labelCreating || defaultsPending"
               data-testid="task-create-submit"
             >
               <Icon v-if="saving" name="lucide:loader-2" class="mr-2 h-4 w-4 animate-spin" />
               Create task
             </Button>
-          </DialogFooter>
+          </div>
         </form>
       </div>
     </DialogContent>
@@ -226,12 +295,18 @@ import {
 import { markTasksPresent } from '~/lib/tasks-presence'
 import { loadGithubConnections, rememberGithubConnection, usableGithubConnections } from '~/lib/task-github'
 import { rememberCreateProject, taskCreateChoices } from '~/lib/task-create-target'
+import { watchPhoneScreen, watchVisualViewport } from '~/lib/task-page-screen'
+
+const PILL_CLASS =
+  'inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border bg-background pl-2.5 pr-1 text-[13px] focus-within:ring-2 focus-within:ring-ring'
+const PILL_SELECT_CLASS =
+  'h-8 min-w-0 max-w-[12rem] truncate bg-transparent pr-1.5 text-[13px] text-foreground outline-none disabled:opacity-50'
 
 const SELECT_CLASS =
   'mt-1 flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /**
- * Quick-create: title, type, priority, status, due date, repeat, epic, labels and assignees, then POST to the
+ * Quick-create, description first: the title is written from it (typed titles win). Full screen on phones. Type, priority, status, due date, repeat, epic, labels and assignees, then POST to the
  * project's tasks, or to the caller's personal tasks when "Personal" is picked (or `projectId` is `personal`). "Also
  * create GitHub issue" (07B) asks for an issue in one of the project's connected repositories right after.
  *
@@ -270,6 +345,8 @@ export default {
     personalTitle: { type: String, default: '' },
     /** Links the new task to this Inbox conversation. */
     inboxConversationId: { type: String, default: '' },
+    /** Text the description starts with (the command palette's "Create task" from a search). */
+    initialDescription: { type: String, default: '' },
     /** Projects to offer in a Project field (`{ id, name, organizationId?, organizationName?, modules? }`). */
     projectChoices: { type: Array, default: () => [] },
     /** The workspace the `none` (No project) choice belongs to; it is created there on first use. */
@@ -294,7 +371,8 @@ export default {
       dueDate: '',
       repeat: '',
       destination: this.projectId,
-      description: '',
+      // Mounted already open (a page opened with `?new=1`): the open watcher does not run, so start from the prop here.
+      description: this.open ? this.initialDescription.slice(0, 50_000) : '',
       // The workspace the choices were offered for when the dialog opened (No project is made there, never in one
       // another tab switched to meanwhile).
       openedWorkspaceId: '',
@@ -324,12 +402,30 @@ export default {
       githubConnectionId: '',
       createIssue: false,
       selectClass: SELECT_CLASS,
+      pillClass: PILL_CLASS,
+      pillSelectClass: PILL_SELECT_CLASS,
+      // Phones: the visible viewport (the keyboard leaves out its `inset`), so the dialog fits above the keyboard.
+      phone: false,
+      viewport: null,
       types: TASK_TYPES.map((value) => ({ value, label: TASK_TYPE_LABELS[value] })),
       priorities: TASK_PRIORITIES.map((value) => ({ value, label: TASK_PRIORITY_LABELS[value] })),
       statuses: TASK_STATUSES.map((value) => ({ value, label: TASK_STATUS_LABELS[value] })),
     }
   },
   computed: {
+    /** The phone dialog takes the visible part of the screen, so Create sits just above the keyboard. */
+    phoneStyle() {
+      if (!this.phone || !this.viewport) return undefined
+      return { height: `${this.viewport.height}px`, top: `${this.viewport.offsetTop}px` }
+    },
+    keyboardUp() {
+      return Boolean(this.phone && this.viewport && this.viewport.inset > 0)
+    },
+    /** Where a personal task goes to be assigned: the first project offered (No project on the Tasks page). */
+    teamDestination() {
+      if (this.projectOptions.length) return this.projectOptions[0].id
+      return this.projectId && this.projectId !== 'personal' ? this.projectId : ''
+    },
     isPersonal() {
       return this.destination === 'personal'
     },
@@ -384,7 +480,8 @@ export default {
     },
     /** The picked project's labels; null hides the field (a page that does not load them, or still loading). */
     shownLabels() {
-      if (this.isPersonal) return null
+      // No project before it exists has no labels to pick from (nor a place to create one).
+      if (this.isPersonal || this.destination === 'none') return null
       if (this.usesPropLists) return this.labels
       return this.listsFor === this.destination ? this.loadedLabels : null
     },
@@ -429,6 +526,12 @@ export default {
     },
     workspaceId(value) {
       if (!this.open || value === this.openedWorkspaceId) return
+      // The page's first workspace answer (the dialog opened before it arrived) is not a switch.
+      if (!this.openedWorkspaceId) {
+        this.openedWorkspaceId = value
+        if (this.destination === 'none') this.loadLists(true)
+        return
+      }
       // The choices now belong to another workspace: nothing chosen for the old one is kept, and no title request
       // for the old one runs on (or is charged to) the new one.
       this.openedWorkspaceId = value
@@ -442,6 +545,10 @@ export default {
       }
     },
     open(value) {
+      this.stopViewport?.()
+      this.stopViewport = null
+      this.viewport = null
+      if (value && this.phone) this.stopViewport = watchVisualViewport((viewport) => (this.viewport = viewport))
       if (!value) {
         this.listsRequest++
         this.githubRequest++
@@ -454,7 +561,7 @@ export default {
       this.destinationStale = false
       this.destination = this.projectId
       this.defaultsApplied = false
-      this.description = ''
+      this.description = this.initialDescription.slice(0, 50_000)
       this.title = this.projectId === 'personal' ? this.personalTitle.slice(0, 300) : ''
       this.type = 'task'
       this.priority = 'none'
@@ -481,7 +588,21 @@ export default {
       })
     },
   },
+  mounted() {
+    this.stopWatchingScreen = watchPhoneScreen((phone) => {
+      this.phone = phone
+      if (!phone) {
+        this.stopViewport?.()
+        this.stopViewport = null
+        this.viewport = null
+      } else if (this.open && !this.stopViewport) {
+        this.stopViewport = watchVisualViewport((viewport) => (this.viewport = viewport))
+      }
+    })
+  },
   beforeUnmount() {
+    this.stopWatchingScreen?.()
+    this.stopViewport?.()
     this.gone = true
     this.cancelSuggestion()
   },
@@ -552,13 +673,37 @@ export default {
     },
     async loadLists(force = false) {
       const projectId = this.destination
-      if (!force && projectId && this.listsFor === projectId && !this.listsError) return
+      // No project before it exists is read again on every load: its people depend on the active workspace.
+      if (!force && projectId && projectId !== 'none' && this.listsFor === projectId && !this.listsError) return
       // Any answer still on its way is for a project no longer picked (or the dialog closed): it is dropped.
       const request = ++this.listsRequest
       this.listsError = ''
-      // No project before it exists (`none`) has no epics or people to load yet.
-      if (!projectId || projectId === 'personal' || projectId === 'none' || this.usesPropLists) return
+      if (!projectId || projectId === 'personal' || this.usesPropLists) return
       this.listsFor = ''
+      // No project before it exists (`none`) has no epics or labels yet, but everyone in the workspace can be
+      // assigned (it is open to every member).
+      if (projectId === 'none') {
+        try {
+          const response = await $fetch('/api/tasks/list', { query: { project: 'none', people: '1', limit: '1' } })
+          if (request !== this.listsRequest || this.destination !== projectId) return
+          // Another workspace became active meanwhile: its people are not offered here.
+          const data = response?.data || {}
+          const sameWorkspace = !this.openedWorkspaceId || data.organizationId === this.openedWorkspaceId
+          this.loadedMembers = sameWorkspace
+            ? (data.people || []).map((person) => ({ userId: person.id, name: person.name, image: person.image }))
+            : []
+        } catch (err) {
+          if (request !== this.listsRequest || this.destination !== projectId) return
+          this.loadedMembers = []
+          this.assigneeIds = []
+          this.listsError = apiErrorMessage(err, 'Could not load the people of the workspace.')
+        }
+        this.loadedEpics = []
+        this.loadedLabels = []
+        this.listsFor = projectId
+        this.dropMissingChoices()
+        return
+      }
       try {
         const base = `/api/tasks/projects/${encodeURIComponent(projectId)}`
         const [epics, people, labels] = await Promise.all([

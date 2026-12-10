@@ -122,7 +122,19 @@
                 </div>
 
                 <div class="min-w-0 flex-1 space-y-4">
-                  <p v-if="item.body" class="whitespace-pre-line text-sm leading-6 text-foreground/85">
+                  <!-- Safe: html is produced and sanitised by the server (renderMarkdown allowlist) -->
+                  <!-- eslint-disable-next-line vue/no-v-html -->
+                  <div
+                    v-if="item.bodyHtml"
+                    class="feedback-detail-prose text-sm leading-6 text-foreground/85"
+                    data-testid="feedback-detail-body"
+                    v-html="item.bodyHtml"
+                  />
+                  <p
+                    v-else-if="item.body"
+                    class="whitespace-pre-line text-sm leading-6 text-foreground/85"
+                    data-testid="feedback-detail-body"
+                  >
                     {{ item.body }}
                   </p>
                   <p v-else class="text-sm italic text-muted-foreground">No description provided.</p>
@@ -417,6 +429,39 @@
                 {{ feedbackTypeLabel(item.tag) || item.tag || 'Unspecified' }}
               </span>
             </SettingsRow>
+            <SettingsRow v-if="showGithubRow" label="GitHub" data-testid="feedback-detail-github">
+              <a
+                v-if="item.githubIssue?.issueUrl"
+                :href="item.githubIssue.issueUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 text-sm hover:underline"
+                data-testid="feedback-detail-github-issue"
+              >
+                <Icon name="lucide:github" class="h-3.5 w-3.5" />
+                #{{ item.githubIssue.issueNumber }}
+              </a>
+              <Button
+                v-else-if="canFileOnGithub"
+                variant="outline"
+                size="sm"
+                :disabled="isFilingGithub"
+                :title="item.githubPending?.error || undefined"
+                data-testid="feedback-detail-github-create"
+                @click="fileOnGithub"
+              >
+                <Icon v-if="isFilingGithub" name="lucide:loader-2" class="mr-2 h-3.5 w-3.5 animate-spin" />
+                {{ githubActionLabel }}
+              </Button>
+              <span
+                v-else-if="item.githubPending"
+                :class="['text-xs', item.githubPending.error ? 'text-destructive' : 'text-muted-foreground']"
+                :title="item.githubPending.error || undefined"
+                data-testid="feedback-detail-github-pending"
+              >
+                {{ item.githubPending.error ? 'GitHub issue failed' : 'Creating on GitHub…' }}
+              </span>
+            </SettingsRow>
           </SettingsSection>
 
           <FeedbackLinkedTasks
@@ -586,11 +631,18 @@
 </template>
 
 <script>
+import { toast } from 'vue-sonner'
+
 export default {
   name: 'FeedbackDetailPage',
 
   data() {
     return {
+      // The project's feedback → GitHub on the App (07C2): `{ mode, connection, appConfigured }`, members only.
+      githubApp: null,
+      isFilingGithub: false,
+      githubPendingTimer: null,
+      githubPendingChecks: 0,
       item: null,
       comments: [],
       categories: [],
@@ -641,6 +693,20 @@ export default {
   },
 
   computed: {
+    showGithubRow() {
+      return Boolean(
+        this.canManageFeedback && (this.item?.githubIssue || this.item?.githubPending || this.githubAppReady())
+      )
+    },
+    /** Only through the GitHub App (07C2); on its way: nothing to do; stopped with a reason: filing again resumes it. */
+    canFileOnGithub() {
+      if (this.item?.githubIssue || (this.item?.githubPending && !this.item.githubPending.error)) return false
+      return this.githubAppReady()
+    },
+    githubActionLabel() {
+      if (this.item?.githubPending?.error) return 'Retry GitHub issue'
+      return this.githubApp?.mode === 'task_and_issue' ? 'Create task + issue' : 'Create GitHub issue'
+    },
     backTo() {
       return this.showProductBreadcrumb ? `/feedback?product=${this.item.product.slug}` : '/feedback'
     },
@@ -691,7 +757,59 @@ export default {
     await this.loadFeedback()
   },
 
+  beforeUnmount() {
+    if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
+  },
+
   methods: {
+    /** The App files posts for the project, and its repository can take issues now (as on the feedback list). */
+    githubAppReady() {
+      const app = this.githubApp
+      return Boolean(app && app.appConfigured && app.mode !== 'off' && app.connection && !app.connection.problem)
+    },
+
+    async loadGithubApp() {
+      this.githubApp = null
+      if (!this.canManageFeedback || !this.item?.project?.slug) return
+      const response = await $fetch(`/api/projects/${this.item.project.slug}/feedback-github`).catch(() => null)
+      this.githubApp = response?.data || null
+    },
+
+    async fileOnGithub() {
+      if (!this.canFileOnGithub || this.isFilingGithub) return
+      this.isFilingGithub = true
+      try {
+        const response = await $fetch(`/api/feedback/${this.item.id}/github-issue`, { method: 'POST', body: {} })
+        this.item = { ...this.item, githubPending: { error: null } }
+        toast.success(
+          response?.data?.kind === 'task'
+            ? `Created ${response.data.key}; its GitHub issue follows`
+            : 'Creating the GitHub issue'
+        )
+        this.watchGithubPending()
+      } catch (err) {
+        toast.error(err?.data?.error?.message || 'Could not send the post to GitHub')
+      } finally {
+        this.isFilingGithub = false
+      }
+    },
+
+    /** Reloads every 5 s, for up to a minute, while the post's GitHub issue is on its way. */
+    watchGithubPending() {
+      if (this.githubPendingTimer) clearTimeout(this.githubPendingTimer)
+      this.githubPendingChecks = 0
+      const check = () => {
+        if (this.githubPendingChecks >= 12) return
+        this.githubPendingTimer = setTimeout(async () => {
+          this.githubPendingTimer = null
+          this.githubPendingChecks++
+          await this.loadFeedback().catch(() => {})
+          if (this.item?.githubPending && !this.item.githubPending.error) check()
+        }, 5_000)
+      }
+      check()
+    },
+
     async loadFeedback() {
       // Re-loads after an action keep the page on screen; only the first load shows the skeleton
       if (!this.item) this.isLoading = true
@@ -703,7 +821,7 @@ export default {
           this.error = 'Feedback not found'
           return
         }
-        await Promise.all([this.loadComments(), this.loadProjectControls()])
+        await Promise.all([this.loadComments(), this.loadProjectControls(), this.loadGithubApp()])
       } catch (err) {
         console.error('Error loading feedback:', err)
         if (err?.statusCode === 404) this.error = 'Feedback not found'
@@ -1094,3 +1212,62 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+.feedback-detail-prose :deep(p) {
+  margin: 0 0 0.75rem;
+}
+.feedback-detail-prose :deep(p:last-child) {
+  margin-bottom: 0;
+}
+.feedback-detail-prose :deep(h2),
+.feedback-detail-prose :deep(h3),
+.feedback-detail-prose :deep(h4) {
+  margin: 1rem 0 0.5rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.feedback-detail-prose :deep(ul),
+.feedback-detail-prose :deep(ol) {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+}
+.feedback-detail-prose :deep(ul) {
+  list-style: disc;
+}
+.feedback-detail-prose :deep(ol) {
+  list-style: decimal;
+}
+.feedback-detail-prose :deep(a) {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.feedback-detail-prose :deep(code) {
+  border-radius: 0.25rem;
+  background: var(--muted);
+  padding: 0.1rem 0.3rem;
+  font-size: 0.85em;
+}
+.feedback-detail-prose :deep(pre) {
+  margin: 0 0 0.75rem;
+  overflow-x: auto;
+  border-radius: 0.375rem;
+  background: var(--muted);
+  padding: 0.75rem;
+}
+.feedback-detail-prose :deep(pre code) {
+  background: transparent;
+  padding: 0;
+}
+.feedback-detail-prose :deep(blockquote) {
+  margin: 0 0 0.75rem;
+  border-left: 2px solid var(--border);
+  padding-left: 0.75rem;
+  color: var(--muted-foreground);
+}
+.feedback-detail-prose :deep(img) {
+  max-width: 100%;
+  border-radius: 0.375rem;
+}
+</style>

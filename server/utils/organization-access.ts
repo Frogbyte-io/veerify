@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import type { H3Event } from 'h3'
 import { isReservedSlug } from './reserved-slugs'
 import { and, count, eq, ne } from 'drizzle-orm'
@@ -160,7 +161,7 @@ export async function getOrganizationDetails(
       id: member.id,
       userId: member.userId,
       role: member.role,
-      name: user.name,
+      name: userDisplayName,
       email: user.email,
       image: user.image,
       createdAt: member.createdAt,
@@ -184,7 +185,7 @@ export async function getOrganizationMembers(organizationId: string): Promise<Or
       id: member.id,
       userId: member.userId,
       role: member.role,
-      name: user.name,
+      name: userDisplayName,
       email: user.email,
       image: user.image,
       createdAt: member.createdAt,

@@ -179,7 +179,7 @@ export async function requireInboxAccess(inboxId: string, userId: string, execut
     .limit(1)
 
   const [proj] = await executor.select().from(project).where(eq(project.id, inbox.projectId)).limit(1)
-  const projectRole = proj ? await resolveProjectRole(proj, userId) : null
+  const projectRole = proj ? await resolveProjectRole(proj, userId, executor) : null
 
   if (projectRole === 'admin') {
     return withInboxAccess(inbox, 'admin', true)

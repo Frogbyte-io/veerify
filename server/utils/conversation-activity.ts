@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
@@ -184,7 +185,7 @@ async function describeChange(tx: Tx, change: ConversationChange): Promise<strin
 
     case 'assigneeUserId': {
       if (!change.to) return `Unassigned.`
-      const [assignee] = await tx.select({ name: user.name }).from(user).where(eq(user.id, change.to)).limit(1)
+      const [assignee] = await tx.select({ name: userDisplayName }).from(user).where(eq(user.id, change.to)).limit(1)
       return `Assigned to ${assignee?.name ?? change.to}.`
     }
 
@@ -220,6 +221,8 @@ export async function recordConversationActivity(
       senderKind: 'system',
       senderUserId: actorUserId,
       isPrivate: true,
+      // Structured copy of the change (read by MCP event producers, e.g. inbox.conversation.assigned).
+      metadata: { change: { field: change.field, from: change.from, to: change.to } },
       createdAt: now,
     })
   }

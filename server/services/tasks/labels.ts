@@ -128,36 +128,41 @@ export async function createLabel(
   actorUserId: string | null,
   input: { name: string; color?: string }
 ): Promise<TaskLabelDto> {
-  const name = nameOrFail(input.name)
-  const color = input.color ? colorOrFail(input.color) : defaultLabelColor(name)
   try {
     const row = await db.transaction(async (tx) => {
       await lockTaskSpaces(tx, [projectSpace(projectId)])
-      if (await nameInUse(tx, projectId, name)) nameTaken()
-      const [total] = await tx.select({ value: count() }).from(taskLabel).where(eq(taskLabel.projectId, projectId))
-      if (Number(total?.value ?? 0) >= LABELS_PER_PROJECT) {
-        fail(409, LabelErrorCode.LABEL_LIMIT, `A project can have up to ${LABELS_PER_PROJECT} labels`)
-      }
-      const now = new Date()
-      const [inserted] = await tx
-        .insert(taskLabel)
-        .values({
-          id: randomUUID(),
-          projectId,
-          name,
-          color,
-          createdByUserId: actorUserId,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-      return inserted!
+      return createLabelLocked(tx, projectId, actorUserId, input)
     })
     return toDto(row, 0)
   } catch (error) {
     if (isUniqueViolation(error, 'task_label_project_name_idx')) nameTaken()
     throw error
   }
+}
+
+/**
+ * `createLabel` inside a transaction that already holds the project's task space lock (the GitHub label mapping
+ * creates labels while it holds the repository's lock). 409 `LABEL_NAME_TAKEN` / `LABEL_LIMIT`.
+ */
+export async function createLabelLocked(
+  tx: Tx,
+  projectId: string,
+  actorUserId: string | null,
+  input: { name: string; color?: string }
+): Promise<TaskLabelRow> {
+  const name = nameOrFail(input.name)
+  const color = input.color ? colorOrFail(input.color) : defaultLabelColor(name)
+  if (await nameInUse(tx, projectId, name)) nameTaken()
+  const [total] = await tx.select({ value: count() }).from(taskLabel).where(eq(taskLabel.projectId, projectId))
+  if (Number(total?.value ?? 0) >= LABELS_PER_PROJECT) {
+    fail(409, LabelErrorCode.LABEL_LIMIT, `A project can have up to ${LABELS_PER_PROJECT} labels`)
+  }
+  const now = new Date()
+  const [inserted] = await tx
+    .insert(taskLabel)
+    .values({ id: randomUUID(), projectId, name, color, createdByUserId: actorUserId, createdAt: now, updatedAt: now })
+    .returning()
+  return inserted!
 }
 
 /** Renames and / or recolours a label (project admins; the route checks). Task activity is not written. */
@@ -255,7 +260,13 @@ export async function setTaskLabels(
   spaceRef: SpaceRef,
   taskId: string,
   labelIds: string[] | { add?: string[]; remove?: string[] },
-  actorUserId: string | null
+  actorUserId: string | null,
+  /** Extra activity data (`source: 'github'` for labels the GitHub sync applied). */
+  options: {
+    activityData?: Record<string, unknown>
+    /** Filled with the ids of labels added or removed (the GitHub label sync checks whether they are mapped). */
+    changedIds?: string[]
+  } = {}
 ): Promise<boolean> {
   const space = toSpace(spaceRef)
   let wanted: string[]
@@ -293,6 +304,7 @@ export async function setTaskLabels(
   const added = found.filter((label) => !current.some((row) => row.id === label.id))
   const removed = current.filter((row) => !wanted.includes(row.id))
   if (!added.length && !removed.length) return false
+  options.changedIds?.push(...added.map((label) => label.id), ...removed.map((row) => row.id))
   if (removed.length) {
     await tx.delete(taskLabelAssignment).where(
       and(
@@ -316,6 +328,7 @@ export async function setTaskLabels(
       data: {
         added: sortLabels(added).map((label) => label.name),
         removed: sortLabels(removed).map((label) => label.name),
+        ...options.activityData,
       },
     },
   ])

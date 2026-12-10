@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, isNull } from 'drizzle-orm'
@@ -7,7 +8,7 @@ import { task, taskComment, taskMention, type TaskCommentRow } from '~/server/da
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import type { CreateTaskCommentInput, UpdateTaskCommentInput } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import type { Tx } from './counter'
+import type { TaskWriteChecks, Tx } from './counter'
 import { assertNoNewMentions, syncTaskMentions } from './mentions'
 import { liveTaskIn, lockLiveTask, toSpace, type SpaceRef } from './space'
 import {
@@ -40,7 +41,7 @@ function fail(statusCode: 403 | 404, message: string): never {
 async function toDto(row: TaskCommentRow): Promise<TaskCommentDto> {
   const [author] = row.authorUserId
     ? await db
-        .select({ id: user.id, name: user.name, image: user.image })
+        .select({ id: user.id, name: userDisplayName, image: user.image })
         .from(user)
         .where(eq(user.id, row.authorUserId))
     : []
@@ -72,7 +73,7 @@ async function liveComment(tx: Tx, taskId: string, commentId: string): Promise<T
  */
 export async function listTaskComments(spaceRef: SpaceRef, taskId: string): Promise<TaskCommentDto[]> {
   const rows = await db
-    .select({ comment: taskComment, authorId: user.id, authorName: user.name, authorImage: user.image })
+    .select({ comment: taskComment, authorId: user.id, authorName: userDisplayName, authorImage: user.image })
     .from(taskComment)
     .innerJoin(task, liveTaskIn(spaceRef, taskComment.taskId))
     .leftJoin(user, eq(user.id, taskComment.authorUserId))
@@ -95,12 +96,14 @@ export async function createTaskComment(
   spaceRef: SpaceRef,
   taskId: string,
   actorUserId: string,
-  input: CreateTaskCommentInput
+  input: CreateTaskCommentInput,
+  options: TaskWriteChecks = {}
 ): Promise<{ comment: TaskCommentDto; mentionedUserIds: string[] }> {
   const space = toSpace(spaceRef)
   if (space.kind === 'personal') assertNoNewMentions('', input.body)
   const { row, mentionedUserIds, queued } = await db.transaction(async (tx) => {
     await lockLiveTask(tx, space, taskId)
+    await options.guard?.(tx)
     const [inserted] = await tx
       .insert(taskComment)
       .values({
@@ -125,6 +128,7 @@ export async function createTaskComment(
       space.kind === 'project' && !inserted!.internal
         ? await enqueueCommentSync(tx, { taskId, taskCommentId: inserted!.id, actorUserId })
         : false
+    options.beforeCommit?.()
     return { row: inserted!, mentionedUserIds: mentioned, queued }
   })
   if (queued) kickSyncOps()

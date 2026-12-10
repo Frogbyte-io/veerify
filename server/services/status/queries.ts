@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, desc, eq, gte, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -126,7 +127,7 @@ async function openIncidents(monitorIds: string[]) {
   if (monitorIds.length === 0)
     return new Map<string, { incident: StatusIncidentRow; acknowledgedByName: string | null }>()
   const rows = await db
-    .select({ incident: statusIncident, acknowledgedByName: user.name })
+    .select({ incident: statusIncident, acknowledgedByName: userDisplayName })
     .from(statusIncident)
     .leftJoin(user, eq(user.id, statusIncident.acknowledgedByUserId))
     .where(and(inArray(statusIncident.monitorId, monitorIds), isNull(statusIncident.resolvedAt)))
@@ -196,7 +197,7 @@ export async function getMonitorDetail(monitor: StatusMonitorRow, options: { can
       .orderBy(desc(statusCheck.checkedAt))
       .limit(50),
     db
-      .select({ incident: statusIncident, acknowledgedByName: user.name })
+      .select({ incident: statusIncident, acknowledgedByName: userDisplayName })
       .from(statusIncident)
       .leftJoin(user, eq(user.id, statusIncident.acknowledgedByUserId))
       .where(eq(statusIncident.monitorId, monitor.id))
@@ -236,7 +237,7 @@ export async function getMonitorDetail(monitor: StatusMonitorRow, options: { can
 
 export async function listProjectIncidents(projectId: string, limit = 50) {
   const rows = await db
-    .select({ incident: statusIncident, monitorName: statusMonitor.name, acknowledgedByName: user.name })
+    .select({ incident: statusIncident, monitorName: statusMonitor.name, acknowledgedByName: userDisplayName })
     .from(statusIncident)
     .innerJoin(statusMonitor, eq(statusMonitor.id, statusIncident.monitorId))
     .leftJoin(user, eq(user.id, statusIncident.acknowledgedByUserId))

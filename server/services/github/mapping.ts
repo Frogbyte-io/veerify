@@ -34,7 +34,7 @@ export interface GithubIssuePayload {
   body?: string | null
   state: string
   state_reason?: string | null
-  labels?: (string | { name?: string | null })[]
+  labels?: (string | { id?: number | null; node_id?: string | null; name?: string | null })[]
   assignees?: { id: number; login: string; avatar_url?: string | null }[] | null
   assignee?: { id: number; login: string; avatar_url?: string | null } | null
   updated_at: string
@@ -48,6 +48,17 @@ export function labelNames(issue: Pick<GithubIssuePayload, 'labels'>): string[] 
   return (issue.labels ?? [])
     .map((label) => (typeof label === 'string' ? label : (label?.name ?? '')))
     .filter((name): name is string => Boolean(name))
+}
+
+/** An issue's labels with GitHub's ids where the payload carries them (webhooks and REST do; older fakes may not). */
+export function issueLabelRefs(issue: Pick<GithubIssuePayload, 'labels'>): { id: number | null; name: string }[] {
+  return (issue.labels ?? [])
+    .map((label) =>
+      typeof label === 'string'
+        ? { id: null, name: label }
+        : { id: typeof label?.id === 'number' ? label.id : null, name: label?.name ?? '' }
+    )
+    .filter((label) => Boolean(label.name))
 }
 
 /** `Type: Bug`, `type:bug` and `type : bug` are the same label for us: the lowercase value after the prefix. */

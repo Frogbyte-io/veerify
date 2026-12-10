@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { and, asc, eq, ne } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
 import { user } from '~/server/database/schema/auth'
@@ -35,12 +36,12 @@ export async function keepOnlyFollower(tx: Tx, taskId: string, keepUserId: strin
  */
 export async function getTaskFollowState(spaceRef: SpaceRef, taskId: string, userId: string): Promise<TaskFollowState> {
   const followers = await db
-    .select({ id: user.id, name: user.name, image: user.image })
+    .select({ id: user.id, name: userDisplayName, image: user.image })
     .from(taskFollower)
     .innerJoin(task, liveTaskIn(spaceRef, taskFollower.taskId))
     .innerJoin(user, eq(user.id, taskFollower.userId))
     .where(eq(taskFollower.taskId, taskId))
-    .orderBy(asc(user.name))
+    .orderBy(asc(userDisplayName))
   return { following: followers.some((follower) => follower.id === userId), followers }
 }
 

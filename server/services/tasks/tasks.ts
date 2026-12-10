@@ -1,3 +1,4 @@
+import { userDisplayName } from '~/server/utils/user-display-name'
 import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import {
@@ -33,6 +34,7 @@ import {
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { DEBOUNCE_MS, enqueueTaskSync } from '~/server/services/github/outbox'
+import { queueLabelPush } from '~/server/services/github/labels'
 import { kickSyncOps } from '~/server/services/github/sync-kick'
 import { githubStateOfTasks, type TaskGithubDto } from '~/server/services/github/task-state'
 import { lockAccessSnapshot, lockProjectParents, roleIn } from './access-lock'
@@ -67,7 +69,13 @@ import {
   type UpdateTaskInput,
 } from '~/server/utils/task-input'
 import { recordTaskActivity } from './activity'
-import { allocatePersonalTaskNumber, allocateTaskNumber, lockProjectTasks, type Tx } from './counter'
+import {
+  allocatePersonalTaskNumber,
+  allocateTaskNumber,
+  lockProjectTasks,
+  type TaskWriteChecks,
+  type Tx,
+} from './counter'
 import { isProjectEpic } from './epics'
 import { WORKSPACE_PROJECT_NAME } from './workspace-project'
 import { addTaskFollowers } from './followers'
@@ -300,14 +308,14 @@ async function toDtos(rows: TaskRow[], keyOf: (row: TaskRow) => string): Promise
           projectId: task.projectId,
           ownerUserId: task.ownerUserId,
           id: user.id,
-          name: user.name,
+          name: userDisplayName,
           image: user.image,
         })
         .from(taskAssignee)
         .innerJoin(task, eq(task.id, taskAssignee.taskId))
         .innerJoin(user, eq(user.id, taskAssignee.userId))
         .where(inArray(taskAssignee.taskId, ids))
-        .orderBy(asc(taskAssignee.createdAt), asc(user.name))
+        .orderBy(asc(taskAssignee.createdAt), asc(userDisplayName))
     : []
   const labels = await labelsByTask(rows)
   const github = await githubStateOfTasks(rows)
@@ -396,18 +404,24 @@ export async function createTask(
 export async function createTaskDetailed(
   project: { id: string; organizationId: string; name: string },
   actorUserId: string,
-  input: CreateTaskInput
+  input: CreateTaskInput,
+  options: TaskWriteChecks = {}
 ): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
-  const settings = await ensureTaskSettings(project)
+  // With a guard the settings (and the project's task key) are created only after it passed, in the transaction.
+  let settings = options.guard ? null : await ensureTaskSettings(project)
   const status = input.status ?? 'backlog'
 
   let mentionedUserIds: string[] = []
   const row = await db.transaction(async (tx) => {
     await lockProjectTasks(tx, project.id)
-    // Parents before the conversation, as a workspace or project deletion locks them before cascading into its
-    // conversations; otherwise holding the conversation while the insert waits for the project can deadlock.
+    // Parents before the conversation (the connection guard locks it), as a workspace or project deletion locks them
+    // before cascading into its conversations; otherwise holding the conversation while the insert waits for the
+    // project can deadlock.
     if (input.inboxConversationId) await lockProjectParents(tx, project.id)
+    // Then the guard, before any other row of the project (a project deletion's order).
+    await options.guard?.(tx)
+    settings ??= await ensureTaskSettings(project, tx)
     await assertProjectEpic(tx, project.id, input.epicId)
     await assertLiveConversation(tx, input.inboxConversationId, project.id)
     const number = await allocateTaskNumber(tx, project.id)
@@ -455,21 +469,28 @@ export async function createTaskDetailed(
     if (inserted!.status === 'done') {
       await startNextOccurrence(tx, { kind: 'project', projectId: project.id }, inserted!, actorUserId)
     }
+    options.beforeCommit?.()
     return inserted!
   })
 
-  const [dto] = await toDtos([row], () => settings.key)
+  const key = settings!.key
+  const [dto] = await toDtos([row], () => key)
   return { task: dto!, mentionedUserIds }
 }
 
 /** Creates a task in the user's personal space (`ME-n`); no assignees, epic, feedback link or mentions. */
-export async function createPersonalTask(userId: string, input: CreateTaskInput): Promise<TaskDto> {
+export async function createPersonalTask(
+  userId: string,
+  input: CreateTaskInput,
+  options: TaskWriteChecks = {}
+): Promise<TaskDto> {
   assertPersonalFields(input)
   assertNoNewMentions('', input.description ?? '')
   const space = personalSpace(userId)
   const status = input.status ?? 'backlog'
   const row = await db.transaction(async (tx) => {
     await lockTaskSpaces(tx, [space])
+    await options.guard?.(tx)
     await assertLiveConversation(tx, input.inboxConversationId)
     const number = await allocatePersonalTaskNumber(tx, userId)
     const position = positionBetween(await lastPosition(tx, space, status), null)
@@ -497,6 +518,7 @@ export async function createPersonalTask(userId: string, input: CreateTaskInput)
     // The owner follows, so the task keeps them informed once it moves into a project.
     await addTaskFollowers(tx, inserted!.id, [userId])
     if (inserted!.status === 'done') await startNextOccurrence(tx, space, inserted!, userId)
+    options.beforeCommit?.()
     return inserted!
   })
   return taskToDto(space, row)
@@ -583,7 +605,7 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } = {}
+  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } & TaskWriteChecks = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -679,6 +701,7 @@ export async function updateTask(
       }
       if (adding.some((id) => !roleIn(access, projectId, id))) badRequest('Assignee cannot open this project')
     }
+    await options.guard?.(tx)
     // After the access rows: project, then epic, the order a project deletion takes them in.
     if (projectId) await assertProjectEpic(tx, projectId, patch.epicId)
     else if (fields.description !== undefined) assertNoNewMentions(existing.description, fields.description)
@@ -720,10 +743,21 @@ export async function updateTask(
       actorUserId,
       diffTaskActivity(snapshotOf(existing, current), snapshotOf(updated!, assigneeIds ?? current))
     )
-    if (labelIds) changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId)
-    else if (addLabelIds?.length || removeLabelIds?.length) {
-      changed.labels = await setTaskLabels(tx, space, taskId, { add: addLabelIds, remove: removeLabelIds }, actorUserId)
+    const changedLabelIds: string[] = []
+    if (labelIds) {
+      changed.labels = await setTaskLabels(tx, space, taskId, labelIds, actorUserId, { changedIds: changedLabelIds })
+    } else if (addLabelIds?.length || removeLabelIds?.length) {
+      changed.labels = await setTaskLabels(
+        tx,
+        space,
+        taskId,
+        { add: addLabelIds, remove: removeLabelIds },
+        actorUserId,
+        { changedIds: changedLabelIds }
+      )
     }
+    // Mapped labels go to a linked issue (08B); unmapped ones never leave Veerify.
+    if (projectId && (await queueLabelPush(tx, taskId, changedLabelIds, actorUserId))) queued = true
     if (projectId && fields.description !== undefined) {
       mentionedUserIds = await syncTaskMentions(tx, {
         projectId,
@@ -738,9 +772,10 @@ export async function updateTask(
     // A linked issue gets the synced fields that changed (07B); typing in the title or description waits a moment.
     if (projectId && syncedFieldsChanged(existing, updated!, changed.assignees)) {
       const typing = updated!.title !== existing.title || updated!.description !== existing.description
-      queued = await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })
+      queued = (await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })) || queued
       kickDelay = typing ? DEBOUNCE_MS + 250 : 0
     }
+    options.beforeCommit?.()
     return updated!
   })
   if (queued) kickSyncOps(kickDelay)
