@@ -6,6 +6,19 @@ import { user } from '~/server/database/schema/auth'
 const logger = createConsola().withTag('veerify').withTag('auth')
 
 /**
+ * What runs after a GitHub account is linked: the Tasks catch-up (`server/services/github/link-catchup.ts`), set by
+ * `server/plugins/github-link-catchup.ts`. Set from a server plugin rather than imported here, because `lib/auth.ts`
+ * (which imports this file) is also bundled into the page renderer, and any import path from here to the GitHub sync
+ * code breaks that bundle.
+ */
+type GithubLinkedHandler = (userId: string, githubId: number) => Promise<unknown>
+let onGithubLinked: GithubLinkedHandler | null = null
+
+export function setGithubLinkedHandler(handler: GithubLinkedHandler | null) {
+  onGithubLinked = handler
+}
+
+/**
  * GitHub profiles better-auth's GitHub provider just read during an OAuth callback (sign-in or Connect GitHub), by
  * numeric GitHub id, handed over by `mapProfileToUser` in `lib/auth.ts`. The account hooks of that same callback take
  * the login from here, so no token is ever sent anywhere else to read it again. Entries expire quickly; this process
@@ -57,9 +70,9 @@ export async function recordGithubIdentity(account: { providerId: string; accoun
     return
   }
   // Issues already assigned to them on GitHub (best effort; later deliveries and reads still converge).
+  if (!onGithubLinked) return
   try {
-    const { catchUpGithubAssignments } = await import('~/server/services/github/link-catchup')
-    await catchUpGithubAssignments(account.userId, Number(account.accountId))
+    await onGithubLinked(account.userId, Number(account.accountId))
   } catch (error) {
     logger.warn('Could not catch up GitHub assignments', {
       userId: account.userId,

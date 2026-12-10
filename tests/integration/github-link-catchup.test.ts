@@ -13,9 +13,13 @@ import {
 } from '../../server/database/schema/github'
 import { notification } from '../../server/database/schema/notifications'
 import { taskAssignee } from '../../server/database/schema/tasks'
-import { recordGithubIdentity, rememberGithubProfile } from '../../server/services/auth/github-identity'
+import {
+  recordGithubIdentity,
+  rememberGithubProfile,
+  setGithubLinkedHandler,
+} from '../../server/services/auth/github-identity'
 import { clearEtagCache } from '../../server/services/github/issues-api'
-import { taskGithubAccountState } from '../../server/services/github/link-catchup'
+import { catchUpGithubAssignments, taskGithubAccountState } from '../../server/services/github/link-catchup'
 import { resetQuotas } from '../../server/services/github/quota'
 import { clearLabelCache } from '../../server/services/github/sync-outbound'
 import { runDueSyncOps } from '../../server/services/github/sync-worker'
@@ -95,6 +99,8 @@ describe('GitHub assignments caught up when someone links GitHub (real Postgres)
     (await db.select().from(taskAssignee).where(eq(taskAssignee.taskId, taskId))).map((row) => row.userId).sort()
 
   beforeAll(async () => {
+    // What `server/plugins/github-link-catchup.ts` does at server start.
+    setGithubLinkedHandler(catchUpGithubAssignments)
     stubGithubEnv()
     await fx.setup()
     await db.insert(githubInstallation).values({
@@ -146,6 +152,7 @@ describe('GitHub assignments caught up when someone links GitHub (real Postgres)
   })
 
   afterAll(async () => {
+    setGithubLinkedHandler(null)
     vi.unstubAllEnvs()
     await fx.teardown()
   })
