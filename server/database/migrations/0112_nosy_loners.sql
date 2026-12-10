@@ -13,6 +13,7 @@ CREATE TABLE "github_label_mapping" (
 --> statement-breakpoint
 ALTER TABLE "github_sync_op" DROP CONSTRAINT "github_sync_op_kind_check";--> statement-breakpoint
 ALTER TABLE "task_github_issue" ADD COLUMN "snap_labels" bigint[] DEFAULT '{}'::bigint[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "task_github_issue" ADD COLUMN "labels_in_flight" jsonb;--> statement-breakpoint
 ALTER TABLE "github_label_mapping" ADD CONSTRAINT "github_label_mapping_connection_id_github_repo_connection_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."github_repo_connection"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "github_label_mapping" ADD CONSTRAINT "github_label_mapping_task_label_id_task_label_id_fk" FOREIGN KEY ("task_label_id") REFERENCES "public"."task_label"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "github_label_mapping" ADD CONSTRAINT "github_label_mapping_created_by_user_id_user_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint

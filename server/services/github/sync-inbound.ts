@@ -19,11 +19,13 @@ import {
   task,
   taskAssignee,
   taskComment,
+  taskLabelAssignment,
   taskMention,
   type TaskConflict,
   type TaskRow,
 } from '~/server/database/schema/tasks'
 import { isModuleEnabled } from '~/lib/modules'
+import { LABELS_PER_TASK } from '~/lib/task-labels'
 import { importDefaultsOf, writesToGithub } from '~/lib/github-repo-settings'
 import { diffTaskActivity, type TaskActivityEntry } from '~/lib/task-activity'
 import { parseMentions } from '~/lib/task-mentions'
@@ -61,6 +63,7 @@ import {
   issueAssignees,
   issueToFields,
   hasPriorityLabel,
+  issueLabelRefs,
   labelNames,
   normalizeGithubText,
   priorityFromLabels,
@@ -81,7 +84,16 @@ import {
   feedbackInProgressForTask,
   linkFeedbackToImportedTask,
 } from './feedback-issue-sync'
-import { mergeComment, mergeIssue, type MergeResult } from './merge'
+import { mergeComment, mergeIssue, mergeLabels, type MergeResult } from './merge'
+import {
+  applyMappedLabels,
+  connectionLabelMap,
+  EMPTY_LABEL_MAP,
+  mappedIssueLabelIds,
+  mappedSnapshot,
+  mappedTaskLabelIds,
+  type LabelMap,
+} from './labels'
 import { enqueueSyncOp } from './outbox'
 import { githubIdsOfUsers, githubLoginsOfUsers, projectUsersByGithubId, projectUsersByLogin } from './people'
 import { resolveIssueProject } from './routing'
@@ -115,6 +127,10 @@ export interface DeliveryContext {
    * queued for it.
    */
   noPushQueue?: boolean
+  /** The worker's own read before an `issue_labels` push (08B): the labels left to push go out with that same op. */
+  noLabelQueue?: boolean
+  /** Set by `applyIssueState` (08B): the mapped labels merged, and the issue's mapped labels as read. */
+  labelMerge?: { merged: number[]; remote: number[]; connectionId: string } | null
   /**
    * A full read of the issue's comments (07B `comments_read`): comments written before the issue became a task are its
    * history and notify nobody.
@@ -442,6 +458,8 @@ interface LinkAccess {
   deletedOnly: boolean
   /** The repository syncs GitHub → Veerify only for this project (07C): GitHub wins, nothing is queued for GitHub. */
   oneWay: boolean
+  /** The project's connection of the repository (its label mapping, 08B); null when there is none. */
+  connectionId: string | null
 }
 
 /**
@@ -464,6 +482,7 @@ async function linkAccess(
   const projectId = found.row.projectId
   const connections = await tx
     .select({
+      id: githubRepoConnection.id,
       installationRowId: githubRepoConnection.installationRowId,
       accessLostAt: githubRepoConnection.accessLostAt,
       repoVisibility: githubRepoConnection.repoVisibility,
@@ -497,6 +516,7 @@ async function linkAccess(
     deletedOnly: deleted && reachable && tasksOn,
     // One connection per project and repository: its direction is the link's.
     oneWay: connections.some((item) => !writesToGithub(item)),
+    connectionId: connections[0]?.id ?? null,
   }
 }
 
@@ -711,12 +731,17 @@ export async function breakLinkAfterRead(
 }
 
 export function issueStateOf(issue: GithubIssuePayload): GithubIssueState {
+  const refs = issueLabelRefs(issue)
   return {
     title: issue.title,
     body: issue.body ?? '',
     state: issue.state,
     stateReason: issue.state_reason ?? null,
     labels: labelNames(issue).sort(),
+    // Only when the payload carries every label's id (webhooks and REST do): otherwise unknown, and the names decide.
+    ...(refs.every((label) => label.id !== null)
+      ? { labelIds: sortedIds(refs.map((label) => label.id as number)) }
+      : {}),
     assigneeIds: sortedIds(issueAssignees(issue).map((item) => item.id)),
   }
 }
@@ -731,6 +756,8 @@ export function sameIssueState(a: GithubIssueState, b: GithubIssueState): boolea
     a.state === b.state &&
     (a.stateReason ?? null) === (b.stateReason ?? null) &&
     sameList(a.labels, b.labels) &&
+    // Stored before 08B without label ids: the names decide.
+    (a.labelIds === undefined || b.labelIds === undefined || sameList(a.labelIds, b.labelIds)) &&
     sameList(a.assigneeIds, b.assigneeIds)
   )
 }
@@ -983,6 +1010,18 @@ function baseWithPushInFlight(link: TaskGithubIssueRow, remote: IssueFields): Is
   return base
 }
 
+/**
+ * The label merge base (08B): the mapped snapshot, with labels an `issue_labels` push is adding or removing right now
+ * counted as agreed where GitHub already shows the result, so its echo is never a change on GitHub.
+ */
+function labelBaseWithPushInFlight(link: TaskGithubIssueRow, remote: number[], map: LabelMap): number[] {
+  const base = new Set(mappedSnapshot(link.snapLabels, map))
+  const inFlight = link.labelsInFlight
+  for (const id of inFlight?.add ?? []) if (remote.includes(id) && map.byGithubId.has(id)) base.add(id)
+  for (const id of inFlight?.remove ?? []) if (!remote.includes(id)) base.delete(id)
+  return sortedIds(base)
+}
+
 export function snapshotFields(link: TaskGithubIssueRow): IssueFields {
   return {
     title: link.snapTitle,
@@ -1130,9 +1169,47 @@ async function applyIssueState(
   const statusChanged = updated!.status !== existing.status
   if (statusChanged && updated!.status === 'done') await startNextOccurrence(tx, space, updated!, actorUserId)
 
+  // Mapped labels (08B): merged as a set, never a conflict; the task's unmapped labels stay.
+  const labelMap = input.access.connectionId ? await connectionLabelMap(tx, input.access.connectionId) : EMPTY_LABEL_MAP
+  let labelSnapshot: number[] = []
+  let labelPush = false
+  let labelsChanged = false
+  if (labelMap.rows.length) {
+    const remoteLabels = mappedIssueLabelIds(issue, labelMap)
+    const localLabels = await mappedTaskLabelIds(tx, existing.id, labelMap)
+    const labelBase = input.access.oneWay
+      ? mappedSnapshot(link.snapLabels, labelMap)
+      : labelBaseWithPushInFlight(link, remoteLabels, labelMap)
+    const labels = mergeLabels(localLabels, remoteLabels, labelBase, { remoteWins: input.access.oneWay })
+    let skipped: number[] = []
+    if (labels.applyLocal) {
+      const applied = await applyMappedLabels(
+        tx,
+        projectId,
+        existing.id,
+        { merged: labels.merged, current: localLabels },
+        labelMap,
+        actorUserId,
+        { source: 'github', login: sender.login }
+      )
+      labelsChanged = applied.changed
+      skipped = applied.skipped
+    }
+    // Labels the task had no room for stay out of the snapshot: never removed from GitHub, tried again next time.
+    labelSnapshot = labels.snapshot.filter((id) => !skipped.includes(id))
+    labelPush = labels.push
+    ctx.labelMerge = {
+      // Labels skipped for the task's cap are on GitHub and in `merged`: never removed there.
+      merged: labels.merged,
+      remote: remoteLabels,
+      connectionId: input.access.connectionId!,
+    }
+  }
+
   await tx
     .update(taskGithubIssue)
     .set({
+      snapLabels: labelSnapshot,
       snapTitle: result.snapshot.title,
       snapBody: result.snapshot.description,
       snapOpen: result.snapshot.open,
@@ -1161,6 +1238,10 @@ async function applyIssueState(
   if (pushPending && !ctx.noPushQueue && !input.access.oneWay) {
     await enqueueSyncOp(tx, { kind: 'issue_push', taskId: existing.id })
   }
+  // Mapped labels left to add or remove on GitHub go out as their own op (08B).
+  if (labelPush && !ctx.noLabelQueue && !input.access.oneWay) {
+    await enqueueSyncOp(tx, { kind: 'issue_labels', taskId: existing.id })
+  }
   const conflictAssignees = newConflictFields.length ? nextAssignees : []
 
   // What the task API shows of the issue changed (GitHub-only assignees, the "Unassigned on GitHub" badge), even
@@ -1168,7 +1249,7 @@ async function applyIssueState(
   const newGithubAssignees = githubUsers(issue)
   const githubStateChanged =
     !sameGithubUsers(link.githubAssignees, newGithubAssignees) || link.repoFullName !== input.repo.fullName
-  const changedTask = updated !== existing || githubStateChanged
+  const changedTask = updated !== existing || githubStateChanged || labelsChanged
   const key = formatTaskKey((await spaceInfo(space, tx))?.key ?? '', existing.number)
   const ref = { id: existing.id, key, title: updated!.title }
   // Closed on GitHub since the last state applied (open in the snapshot, closed now), also when the task was already
@@ -1478,6 +1559,19 @@ export async function createTaskFromIssue(
   if (assigneeIds.length) {
     await tx.insert(taskAssignee).values(assigneeIds.map((userId) => ({ taskId: row!.id, userId })))
   }
+  // The issue's mapped labels (08B), up to the per-task cap; the snapshot is what the task got.
+  const [importConnection] = await tx
+    .select({ id: githubRepoConnection.id })
+    .from(githubRepoConnection)
+    .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.id)))
+  const importMap = importConnection ? await connectionLabelMap(tx, importConnection.id) : EMPTY_LABEL_MAP
+  const importedLabels = mappedIssueLabelIds(issue, importMap).slice(0, LABELS_PER_TASK)
+  if (importedLabels.length) {
+    await tx
+      .insert(taskLabelAssignment)
+      .values(importedLabels.map((id) => ({ taskId: row!.id, labelId: importMap.byGithubId.get(id)!.taskLabelId })))
+      .onConflictDoNothing()
+  }
   await addTaskFollowers(tx, row!.id, [creatorId, ...assigneeIds])
   const ref = issueRef(repo.fullName, issue.number)
   await recordTaskActivity(tx, row!.id, creatorId, withSource([{ kind: 'created', data: { issue: ref } }], sender))
@@ -1507,6 +1601,7 @@ export async function createTaskFromIssue(
     remoteUpdatedAt: new Date(issue.updated_at),
     remoteState: issueStateOf(issue),
     syncedAt: now,
+    snapLabels: importedLabels,
   })
   // Posts filed "GitHub issue only" with this issue (07C2) are linked to its task too.
   await linkFeedbackToImportedTask(tx, {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { createError } from 'h3'
 import { db } from '~/server/database/drizzle'
 import {
@@ -10,15 +10,15 @@ import {
   type GithubLabelMappingRow,
   type GithubRepoConnectionRow,
 } from '~/server/database/schema/github'
-import { task, taskLabel } from '~/server/database/schema/tasks'
-import { labelNameKey, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
+import { task, taskLabel, taskLabelAssignment } from '~/server/database/schema/tasks'
+import { labelNameKey, LABELS_PER_TASK, normalizeLabelColor, normalizeLabelName } from '~/lib/task-labels'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
-import { createLabelLocked } from '~/server/services/tasks/labels'
+import { createLabelLocked, setTaskLabels } from '~/server/services/tasks/labels'
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import { installationAuth } from './actor-token'
 import type { GithubAppConfig } from './config'
 import { listRepositoryLabels, type CallContext, type GithubLabelPayload } from './issues-api'
-import { prefixed } from './mapping'
+import { issueLabelRefs, prefixed, sortedIds, type GithubIssuePayload } from './mapping'
 import { enqueueSyncOp } from './outbox'
 import { lockWorkspaceRepositories } from './repo-lock'
 import { fromGithub, sameRepository, withLockedConnection } from './repos'
@@ -140,7 +140,13 @@ async function routingLabels(executor: Tx | typeof db, connection: GithubRepoCon
  * After mappings of `githubLabelIds` changed on a connection: the ids leave the snapshot of its links, and each linked
  * issue is read again (paced by the worker), so the next merge ends in the union of both sides.
  */
-export async function afterMappingChange(tx: Tx, connection: { projectId: string; repoId: number }, ids: number[]) {
+export async function afterMappingChange(
+  tx: Tx,
+  connection: { projectId: string; repoId: number },
+  ids: number[],
+  /** False when the label is gone from GitHub (deleted): nothing to merge, so no read. */
+  options: { read?: boolean } = {}
+) {
   if (!ids.length) return
   const links = await tx
     .select({ id: taskGithubIssue.id, taskId: taskGithubIssue.taskId, state: taskGithubIssue.state })
@@ -173,6 +179,7 @@ export async function afterMappingChange(tx: Tx, connection: { projectId: string
         isNull(task.deletedAt)
       )
     )
+  if (options.read === false) return
   for (const link of live) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
 }
 
@@ -214,7 +221,7 @@ async function refreshFromListing(
     await tx
       .delete(githubLabelMapping)
       .where(and(eq(githubLabelMapping.connectionId, connection.id), inArray(githubLabelMapping.githubLabelId, gone)))
-    await afterMappingChange(tx, connection, gone)
+    await afterMappingChange(tx, connection, gone, { read: false })
   }
   return gone.length > 0
 }
@@ -452,7 +459,192 @@ export function labelMapOf(rows: GithubLabelMappingRow[]) {
     rows,
     byGithubId: new Map(rows.map((row) => [row.githubLabelId, row])),
     byTaskLabelId: new Map(rows.map((row) => [row.taskLabelId, row])),
+    byNodeId: new Map(rows.map((row) => [row.githubLabelNodeId, row])),
   }
 }
 
 export type LabelMap = ReturnType<typeof labelMapOf>
+
+/**
+ * After a task's labels changed (in its transaction): queues an `issue_labels` push when the task is linked to an issue
+ * and one of `changedLabelIds` is mapped on its project's two-way connection of that repository. Unmapped labels queue
+ * nothing (they never leave Veerify). Returns whether an op was queued (the caller kicks the worker after commit).
+ */
+export async function queueLabelPush(
+  tx: Tx,
+  taskId: string,
+  changedLabelIds: string[],
+  actorUserId: string | null
+): Promise<boolean> {
+  if (!changedLabelIds.length) return false
+  const [row] = await tx
+    .select({ state: taskGithubIssue.state, repoId: taskGithubIssue.repoId, projectId: task.projectId })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(eq(taskGithubIssue.taskId, taskId))
+  // A pending create sends its labels after it: the push that follows the create reads the issue and queues them.
+  if (!row?.projectId || row.state !== 'linked') return false
+  const [mapped] = await tx
+    .select({ id: githubLabelMapping.id })
+    .from(githubLabelMapping)
+    .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .where(
+      and(
+        eq(githubRepoConnection.projectId, row.projectId),
+        eq(githubRepoConnection.repoId, row.repoId),
+        eq(githubRepoConnection.syncDirection, 'both'),
+        inArray(githubLabelMapping.taskLabelId, changedLabelIds)
+      )
+    )
+    .limit(1)
+  if (!mapped) return false
+  await enqueueSyncOp(tx, { kind: 'issue_labels', taskId, actorUserId })
+  return true
+}
+
+/** No mappings (a link without a connection, or a personal task). */
+export const EMPTY_LABEL_MAP: LabelMap = labelMapOf([])
+
+/**
+ * The issue's labels that are mapped, as GitHub label ids, sorted. By id; a payload label without one (older payloads)
+ * is matched by the name GitHub last told us.
+ */
+export function mappedIssueLabelIds(issue: Pick<GithubIssuePayload, 'labels'>, map: LabelMap): number[] {
+  if (!map.rows.length) return []
+  const byName = new Map(map.rows.map((row) => [row.githubLabelName.toLowerCase(), row.githubLabelId]))
+  const ids = issueLabelRefs(issue)
+    .map((label) =>
+      label.id !== null
+        ? map.byGithubId.has(label.id)
+          ? label.id
+          : null
+        : (byName.get(label.name.toLowerCase()) ?? null)
+    )
+    .filter((id): id is number => id !== null)
+  return sortedIds([...new Set(ids)])
+}
+
+/** The task's mapped labels, as GitHub label ids, sorted. */
+export async function mappedTaskLabelIds(executor: Tx | typeof db, taskId: string, map: LabelMap): Promise<number[]> {
+  if (!map.rows.length) return []
+  const rows = await executor
+    .select({ labelId: taskLabelAssignment.labelId })
+    .from(taskLabelAssignment)
+    .where(eq(taskLabelAssignment.taskId, taskId))
+  return sortedIds(
+    rows.map((row) => map.byTaskLabelId.get(row.labelId)?.githubLabelId).filter((id): id is number => id !== undefined)
+  )
+}
+
+/** The snapshot restricted to mapped labels, sorted. */
+export function mappedSnapshot(snapLabels: number[], map: LabelMap): number[] {
+  return sortedIds(snapLabels.filter((id) => map.byGithubId.has(id)))
+}
+
+/**
+ * Gives the task the mapped labels in `merged` and takes off the mapped ones not in it; unmapped task labels stay.
+ * Labels past the per-task cap are left off (their ids are returned, so the caller keeps them out of the snapshot and
+ * never removes them from GitHub). Records one `labels_changed` with `activityData`.
+ */
+export async function applyMappedLabels(
+  tx: Tx,
+  projectId: string,
+  taskId: string,
+  input: { merged: number[]; current: number[] },
+  map: LabelMap,
+  actorUserId: string | null,
+  activityData: Record<string, unknown>
+): Promise<{ changed: boolean; skipped: number[] }> {
+  const add = input.merged.filter((id) => !input.current.includes(id))
+  const remove = input.current.filter((id) => !input.merged.includes(id))
+  if (!add.length && !remove.length) return { changed: false, skipped: [] }
+  const [{ value: carried } = { value: 0 }] = await tx
+    .select({ value: count() })
+    .from(taskLabelAssignment)
+    .where(eq(taskLabelAssignment.taskId, taskId))
+  const room = Math.max(0, LABELS_PER_TASK - (Number(carried) - remove.length))
+  const fits = add.slice(0, room)
+  const skipped = add.slice(room)
+  const toTaskLabel = (id: number) => map.byGithubId.get(id)!.taskLabelId
+  const changed = await setTaskLabels(
+    tx,
+    projectSpace(projectId),
+    taskId,
+    { add: fits.map(toTaskLabel), remove: remove.map(toTaskLabel) },
+    actorUserId,
+    { activityData }
+  )
+  return { changed, skipped }
+}
+
+/**
+ * A `label` delivery (08B), under the repository's lock: `edited` stores GitHub's new name on mappings of that label
+ * on the workspace's connections of the repository (the Tasks label keeps its own name; colours are not synced);
+ * `deleted` drops those mappings (the Tasks label and its tasks stay) and the label leaves the links' snapshots.
+ * `created` does nothing (the mapping dialog lists labels live). Returns whether sync work was queued.
+ */
+export async function applyLabelEvent(
+  tx: Tx,
+  input: { organizationId: string; repoId: number | null; action: string | null; label: unknown }
+): Promise<boolean> {
+  const label = input.label as { id?: unknown; node_id?: unknown; name?: unknown } | null | undefined
+  const labelId = typeof label?.id === 'number' && Number.isSafeInteger(label.id) && label.id > 0 ? label.id : null
+  if (!input.repoId || !labelId || (input.action !== 'edited' && input.action !== 'deleted')) return false
+  const mappings = await tx
+    .select({ mapping: githubLabelMapping, projectId: githubRepoConnection.projectId })
+    .from(githubLabelMapping)
+    .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(
+      and(
+        eq(githubLabelMapping.repoId, input.repoId),
+        eq(githubLabelMapping.githubLabelId, labelId),
+        eq(githubRepoConnection.repoId, input.repoId),
+        eq(githubInstallation.organizationId, input.organizationId)
+      )
+    )
+    .for('update', { of: githubLabelMapping })
+  if (!mappings.length) return false
+  if (input.action === 'edited') {
+    const name = typeof label?.name === 'string' && label.name ? label.name : null
+    const nodeId = typeof label?.node_id === 'string' && label.node_id ? label.node_id : null
+    if (!name) return false
+    await tx
+      .update(githubLabelMapping)
+      .set({ githubLabelName: name, ...(nodeId ? { githubLabelNodeId: nodeId } : {}), updatedAt: new Date() })
+      .where(
+        inArray(
+          githubLabelMapping.id,
+          mappings.map((row) => row.mapping.id)
+        )
+      )
+    return false
+  }
+  await tx.delete(githubLabelMapping).where(
+    inArray(
+      githubLabelMapping.id,
+      mappings.map((row) => row.mapping.id)
+    )
+  )
+  for (const row of mappings) {
+    await afterMappingChange(tx, { projectId: row.projectId, repoId: input.repoId }, [labelId], { read: false })
+  }
+  return true
+}
+
+/**
+ * A mapped label GitHub no longer knows (a node id it cannot resolve, 08B): the `label.deleted` delivery was missed.
+ * Drops that connection's mapping, as the delivery would have.
+ */
+export async function dropMissingMapping(tx: Tx, connectionId: string, githubLabelId: number): Promise<void> {
+  const [row] = await tx
+    .select({ mapping: githubLabelMapping, projectId: githubRepoConnection.projectId })
+    .from(githubLabelMapping)
+    .innerJoin(githubRepoConnection, eq(githubRepoConnection.id, githubLabelMapping.connectionId))
+    .where(and(eq(githubLabelMapping.connectionId, connectionId), eq(githubLabelMapping.githubLabelId, githubLabelId)))
+  if (!row) return
+  await tx.delete(githubLabelMapping).where(eq(githubLabelMapping.id, row.mapping.id))
+  await afterMappingChange(tx, { projectId: row.projectId, repoId: row.mapping.repoId }, [githubLabelId], {
+    read: false,
+  })
+}

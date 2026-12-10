@@ -1,5 +1,6 @@
 import type { GithubAppConfig } from './config'
 import { GithubApiError, githubRequest, type GithubAuth } from './http'
+import type { CallContext } from './issues-api'
 
 /**
  * GitHub's GraphQL API (Stage 07B2: the reconcile's cheap reads). Errors never carry GitHub's message (it may echo
@@ -97,4 +98,75 @@ export async function issueStates(
     const node = data.nodes?.[index]
     return node && 'id' in node && node.id ? (node as IssueStateNode) : null
   })
+}
+
+/** A label node id GitHub could not resolve (the label was deleted): the mapping is stale. */
+export class LabelNodeNotFoundError extends Error {
+  constructor() {
+    super('GitHub could not resolve a label')
+    this.name = 'LabelNodeNotFoundError'
+  }
+}
+
+/** An issue's labels after a label mutation: node ids and names. */
+export interface LabelMutationAnswer {
+  updatedAt: string | null
+  labels: { id: string; name: string }[]
+}
+
+const ADD_LABELS = `mutation VeerifyAddLabels($labelableId: ID!, $labelIds: [ID!]!) {
+  addLabelsToLabelable(input: { labelableId: $labelableId, labelIds: $labelIds }) {
+    labelable { ... on Issue { updatedAt labels(first: 100) { nodes { id name } } } }
+  }
+}`
+
+const REMOVE_LABELS = `mutation VeerifyRemoveLabels($labelableId: ID!, $labelIds: [ID!]!) {
+  removeLabelsFromLabelable(input: { labelableId: $labelableId, labelIds: $labelIds }) {
+    labelable { ... on Issue { updatedAt labels(first: 100) { nodes { id name } } } }
+  }
+}`
+
+/**
+ * Adds or removes labels on an issue by node id (Stage 08B). Node ids name exactly one label and never create one on
+ * GitHub, unlike the REST endpoints that take names. A node GitHub cannot resolve throws `LabelNodeNotFoundError`;
+ * other GraphQL errors are a `GithubApiError` without GitHub's message.
+ */
+export async function changeIssueLabels(
+  ctx: CallContext,
+  change: 'add' | 'remove',
+  issueNodeId: string,
+  labelNodeIds: string[]
+): Promise<LabelMutationAnswer> {
+  await ctx.beforeWrite?.()
+  const field = change === 'add' ? 'addLabelsToLabelable' : 'removeLabelsFromLabelable'
+  const { data } = await githubRequest<{
+    data?: Record<
+      string,
+      { labelable?: { updatedAt?: string; labels?: { nodes?: ({ id: string; name: string } | null)[] } } } | null
+    >
+    errors?: { type?: string }[]
+  }>(ctx.config, {
+    method: 'POST',
+    path: '/graphql',
+    auth: ctx.auth,
+    quotaKey: ctx.quotaKey,
+    body: {
+      query: change === 'add' ? ADD_LABELS : REMOVE_LABELS,
+      variables: { labelableId: issueNodeId, labelIds: labelNodeIds },
+    },
+  })
+  const errors = data?.errors ?? []
+  if (errors.some((error) => error?.type === 'NOT_FOUND')) throw new LabelNodeNotFoundError()
+  const result = data?.data?.[field]
+  if (errors.length || !result?.labelable) {
+    const rateLimited = errors.some((error) => error?.type === 'RATE_LIMITED')
+    const forbidden = errors.some((error) => error?.type === 'FORBIDDEN')
+    throw new GithubApiError(rateLimited || forbidden ? 403 : 502, 'GitHub refused the label change', { rateLimited })
+  }
+  return {
+    updatedAt: result.labelable.updatedAt ?? null,
+    labels: (result.labelable.labels?.nodes ?? []).filter((node): node is { id: string; name: string } =>
+      Boolean(node)
+    ),
+  }
 }

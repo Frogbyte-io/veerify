@@ -288,6 +288,12 @@ export const taskGithubIssue = pgTable(
      * never looks like a change on GitHub (and a newer Veerify edit made meanwhile is pushed, not a conflict).
      */
     pushInFlight: jsonb('push_in_flight').$type<Record<string, unknown> | null>(),
+    /**
+     * The mapped labels an `issue_labels` push is adding and removing right now (GitHub label ids, 08B), until its
+     * answer is written back: their echo never looks like a change on GitHub. Kept apart from `push_in_flight`, so a
+     * field push and a label push never clear each other's.
+     */
+    labelsInFlight: jsonb('labels_in_flight').$type<{ add: number[]; remove: number[] } | null>(),
     /** The reconcile's last cheap read of the issue (state, `updatedAt`, assignees, labels, comment counts). */
     fingerprint: jsonb('fingerprint').$type<GithubIssueFingerprint | null>(),
     /** When the reconcile reads this issue next; `null` = not polled (closed for a day; webhooks still apply). */

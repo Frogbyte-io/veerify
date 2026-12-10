@@ -17,6 +17,7 @@ export type SyncOpKind =
   | 'issue_create'
   | 'issue_push'
   | 'issue_close'
+  | 'issue_labels'
   | 'comment_push'
   | 'comment_delete'
   | 'issue_read'

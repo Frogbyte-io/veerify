@@ -260,7 +260,13 @@ export async function setTaskLabels(
   spaceRef: SpaceRef,
   taskId: string,
   labelIds: string[] | { add?: string[]; remove?: string[] },
-  actorUserId: string | null
+  actorUserId: string | null,
+  /** Extra activity data (`source: 'github'` for labels the GitHub sync applied). */
+  options: {
+    activityData?: Record<string, unknown>
+    /** Filled with the ids of labels added or removed (the GitHub label sync checks whether they are mapped). */
+    changedIds?: string[]
+  } = {}
 ): Promise<boolean> {
   const space = toSpace(spaceRef)
   let wanted: string[]
@@ -298,6 +304,7 @@ export async function setTaskLabels(
   const added = found.filter((label) => !current.some((row) => row.id === label.id))
   const removed = current.filter((row) => !wanted.includes(row.id))
   if (!added.length && !removed.length) return false
+  options.changedIds?.push(...added.map((label) => label.id), ...removed.map((row) => row.id))
   if (removed.length) {
     await tx.delete(taskLabelAssignment).where(
       and(
@@ -321,6 +328,7 @@ export async function setTaskLabels(
       data: {
         added: sortLabels(added).map((label) => label.name),
         removed: sortLabels(removed).map((label) => label.name),
+        ...options.activityData,
       },
     },
   ])

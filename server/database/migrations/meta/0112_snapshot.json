@@ -1,5 +1,5 @@
 {
-  "id": "7e1f1c72-0514-475c-b573-e0d9e519ccad",
+  "id": "d88e432b-11f5-4c29-bfad-6a0a6611298b",
   "prevId": "d22da732-cccb-4d9e-903d-7bf0cc0367f9",
   "version": "7",
   "dialect": "postgresql",
@@ -20647,6 +20647,12 @@
         },
         "push_in_flight": {
           "name": "push_in_flight",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "labels_in_flight": {
+          "name": "labels_in_flight",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
