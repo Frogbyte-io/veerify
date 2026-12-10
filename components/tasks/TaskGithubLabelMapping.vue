@@ -181,7 +181,10 @@ export default {
     },
     /** What "Map all by name" would do, as the server will (it reads GitHub again), in its order. */
     plan() {
-      const mapped = new Set(this.labels.map((label) => label.taskLabelId).filter(Boolean))
+      const mapped = new Set([
+        ...this.labels.map((label) => label.taskLabelId).filter(Boolean),
+        ...(this.view?.mappedOutsideListing ?? []),
+      ])
       let room = Math.max(0, LABELS_PER_PROJECT - this.projectLabels.length)
       const toMap = []
       const toCreate = []
@@ -232,6 +235,7 @@ export default {
       return this.projectLabels.find((option) => labelNameKey(option.name) === key) || null
     },
     mappedElsewhere(taskLabelId, githubLabelId) {
+      if ((this.view?.mappedOutsideListing ?? []).includes(taskLabelId)) return true
       return this.labels.some((label) => label.taskLabelId === taskLabelId && label.id !== githubLabelId)
     },
     async load() {

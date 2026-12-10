@@ -26,7 +26,7 @@
  *         required: true
  *         schema: { type: string }
  *     responses:
- *       200: { description: "{ connectionId, repoFullName, complete, labels[] ({ id, name, color, description, reserved, taskLabelId }) }" }
+ *       200: { description: "{ connectionId, repoFullName, complete, labels[] ({ id, name, color, description, reserved, taskLabelId }), mappedOutsideListing[] (Tasks label ids mapped to GitHub labels not listed) }" }
  *       401: { description: Not authenticated }
  *       403: { description: "No access to the project, or Tasks is off" }
  *       404: { description: Project or connection not found }

@@ -6,7 +6,7 @@ import { changeIssueLabels, labelNodes, LabelNodeNotFoundError, type LabelMutati
 import { GithubApiError } from './http'
 import { lockGithubIssues } from './issue-lock'
 import { getIssue, type CallContext } from './issues-api'
-import { connectionLabelMap, dropMissingMapping, labelMapOf, type LabelMap } from './labels'
+import { connectionLabelMap, dropMissingMapping, type LabelMap } from './labels'
 import { sortedIds, type GithubIssuePayload } from './mapping'
 import { assertLeaseIn, enqueueSyncOp, type SyncOpRow } from './outbox'
 import { lockWorkspaceRepositories } from './repo-lock'
@@ -84,7 +84,15 @@ type LabelMergeResult = NonNullable<DeliveryContext['labelMerge']>
  * answer never undoes a later change on either side. Other labels GitHub shows stay out of it, so they never read as
  * removed in Veerify. When anything was applied since the op's read, the issue is read again too.
  */
-async function writeBack(op: SyncOpRow, sync: SyncLink, read: GithubIssuePayload, confirmed: ConfirmedChange[]) {
+async function writeBack(
+  op: SyncOpRow,
+  sync: SyncLink,
+  read: GithubIssuePayload,
+  confirmed: ConfirmedChange[],
+  connectionId: string,
+  /** A failure that may have reached GitHub (no answer): the marker stays, so the echo still reads as agreed. */
+  options: { keepInFlight?: boolean } = {}
+) {
   const { link } = sync
   await db.transaction(async (tx) => {
     await lockWorkspaceRepositories(tx, sync.organizationId, [link.repoId])
@@ -96,15 +104,17 @@ async function writeBack(op: SyncOpRow, sync: SyncLink, read: GithubIssuePayload
       await tx.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.id, link.id))
       return
     }
+    if (!confirmed.length && options.keepInFlight) return
     const basedOn =
       current.remoteUpdatedAt?.getTime() === Date.parse(read.updated_at) &&
       (current.remoteState === null || sameIssueState(current.remoteState, issueStateOf(read)))
-    const map = await connectionLabelMapOfLink(tx, sync)
+    const map = await connectionLabelMap(tx, connectionId)
     const snapshot = new Set(current.snapLabels)
     for (const { change, ids, answer } of confirmed) {
       const at = answer.updatedAt ? Date.parse(answer.updatedAt) : null
-      // Something newer than this answer was applied already: it decided these labels.
-      if (at !== null && current.remoteUpdatedAt && current.remoteUpdatedAt.getTime() > at) continue
+      // GitHub state as new as this answer was applied already (its echo, or a later change in the same second): it
+      // decided these labels, and the answer is not applied over it.
+      if (at !== null && current.remoteUpdatedAt && current.remoteUpdatedAt.getTime() >= at) continue
       const shown = new Set(
         answer.labels.map((label) => map.byNodeId.get(label.id)?.githubLabelId).filter((id): id is number => !!id)
       )
@@ -118,18 +128,12 @@ async function writeBack(op: SyncOpRow, sync: SyncLink, read: GithubIssuePayload
       .update(taskGithubIssue)
       .set({
         snapLabels: sortedIds(snapshot),
-        labelsInFlight: null,
+        ...(options.keepInFlight ? {} : { labelsInFlight: null }),
         ...(confirmed.length ? { syncError: null, syncErrorAt: null, syncedAt: new Date() } : {}),
       })
       .where(eq(taskGithubIssue.id, link.id))
     if (confirmed.length && !basedOn) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
   })
-}
-
-/** The mappings of the link's connection (for node ids in an answer). */
-async function connectionLabelMapOfLink(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], sync: SyncLink) {
-  const id = await connectionIdOf(sync)
-  return id ? connectionLabelMap(tx, id) : labelMapOf([])
 }
 
 /**
@@ -237,11 +241,15 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
   const answered: ConfirmedChange[] = []
   /** One mutation, for the labels still mapped as the merge saw them, read right before it is sent. */
   const send = async (ctx: CallContext, change: 'add' | 'remove', ids: number[]) => {
+    // A retry with the installation token (`withWriteAuth`) never sends again what GitHub already answered.
+    const done = new Set(answered.filter((item) => item.change === change).flatMap((item) => item.ids))
+    // The lease and direction first, then the mapping, read last before the request goes out.
+    await ctx.beforeWrite?.()
     const current = await connectionLabelMap(db, connectionId)
-    const still = ids.filter(unchanged(current))
+    const still = ids.filter((id) => !done.has(id)).filter(unchanged(current))
     if (!still.length) return
     const answer = await changeIssueLabels(
-      ctx,
+      { ...ctx, beforeWrite: undefined },
       change,
       link.issueNodeId!,
       still.map((id) => current.byGithubId.get(id)!.githubLabelNodeId)
@@ -254,8 +262,14 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
       if (marked.remove.length) await send(ctx, 'remove', marked.remove)
     })
   } catch (error) {
-    // What GitHub already confirmed is recorded whatever failed after it.
-    await writeBack(op, sync, issue, answered)
+    // What GitHub already confirmed is recorded whatever failed after it. A failure without an answer (GitHub
+    // unreachable, a 5xx) may have been applied: the marker stays, so its echo reads as agreed, until this op runs
+    // again and sends what is still missing.
+    const uncertain =
+      !(error instanceof GithubApiError) || error.status === 0 || error.status >= 500 || error.status === 408
+    await writeBack(op, sync, issue, answered, connectionId, {
+      keepInFlight: uncertain && !(error instanceof LabelNodeNotFoundError),
+    })
     if (issueGone(error)) {
       // The issue went away since the op read it: the read decides what happened to it; this op looks again later.
       await enqueueSyncOp(db, { kind: 'issue_read', taskId: sync.task.id })
@@ -267,6 +281,6 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     if (await dropDeletedMappings(config, sync, connectionId, map)) return deferFor(1_000, 'A mapped label is gone')
     return { kind: 'refused', message: 'GitHub could not find a mapped label' }
   }
-  await writeBack(op, sync, issue, answered)
+  await writeBack(op, sync, issue, answered, connectionId)
   return DONE
 }

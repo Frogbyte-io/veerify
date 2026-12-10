@@ -191,7 +191,10 @@ function labelMutation(store: FakeIssueStore, body: any): { status: number; body
       }
       return null
     })
-    return { status: 200, body: { data: { nodes } } }
+    const errors = nodes.flatMap((node, index) =>
+      node ? [] : [{ type: 'NOT_FOUND', path: ['nodes', index], message: `Could not resolve '${ids[index]}'.` }]
+    )
+    return { status: 200, body: { data: { nodes }, ...(errors.length ? { errors } : {}) } }
   }
   const adding = query.includes('addLabelsToLabelable')
   if (!adding && !query.includes('removeLabelsFromLabelable')) return null

@@ -8,7 +8,7 @@
  *       Maps every unmapped GitHub label of the connected repository that is not reserved (type, priority, routing) to
  *       the project's Tasks label of the same name (ignoring case), creating missing ones with GitHub's colour. Skipped
  *       and reported: a Tasks label already mapped to another GitHub label of the repository (`label_mapped_elsewhere`)
- *       and labels past the project's label cap (`label_limit`). One transaction. Project admins only; the Tasks tool
+ *       labels past the project's label cap (`label_limit`) and labels GitHub renamed into a reserved one meanwhile (`reserved`). One transaction. Project admins only; the Tasks tool
  *       must be on. Requires authentication: a session cookie or a personal API key
  *       (`Authorization: Bearer vfy_usr_...`).
  *     operationId: mapAllTaskGithubLabels

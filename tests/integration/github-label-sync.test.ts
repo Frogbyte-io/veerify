@@ -54,6 +54,13 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
   const labels = { bug: '', frontend: '', local: '' }
 
   const runWorker = () => runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 20_000 })
+  /** GraphQL label mutations sent (not the label lookups mapping changes make). */
+  const labelMutations = () =>
+    github
+      .writes()
+      .filter(
+        (call) => call.path === '/graphql' && /LabelsToLabelable|LabelsFromLabelable/.test(String(call.body?.query))
+      )
 
   function payloadOf(issue: FakeIssue) {
     return {
@@ -283,7 +290,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(await opsOf(taskId)).toContain('issue_labels')
       await runWorker()
       expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
-      const mutations = github.writes().filter((call) => call.path === '/graphql')
+      const mutations = labelMutations()
       expect(mutations).toHaveLength(1)
       expect(mutations[0]!.body.query).toContain('addLabelsToLabelable')
       expect(mutations[0]!.body.variables).toEqual({
@@ -306,7 +313,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       github.reset()
       await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.bug] })
       await runWorker()
-      const mutations = github.writes().filter((call) => call.path === '/graphql')
+      const mutations = labelMutations()
       expect(mutations.map((call) => call.body.query.includes('removeLabelsFromLabelable'))).toEqual([true])
       // The unmapped GitHub label stays.
       expect(issue.labels.map((label) => label.name)).toEqual(['docs'])
@@ -318,7 +325,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(await opsOf(taskId)).not.toContain('issue_labels')
       await runWorker()
       expect(issue.labels).toEqual([])
-      expect(github.writes().filter((call) => call.path === '/graphql')).toEqual([])
+      expect(labelMutations()).toEqual([])
     })
 
     it('uses the acting person’s token when Veerify has one', async () => {
@@ -326,7 +333,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       const { taskId } = await linkedTask()
       await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
       await runWorker()
-      const [mutation] = github.writes().filter((call) => call.path === '/graphql')
+      const [mutation] = labelMutations()
       expect(mutation!.as).toBe(`user:${gh.owner.login}`)
     })
 
@@ -468,6 +475,44 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       // The person's latest add wins: on the task and on GitHub.
       expect(await labelNamesOf(taskId)).toEqual(['bug'])
       expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+    })
+
+    it('an add whose answer was lost keeps its marker, so its echo does not undo a removal made meanwhile', async () => {
+      const { taskId, issue } = await linkedTask('Lost answer')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      const isAdd = (call: { path: string; body?: any }) =>
+        call.path === '/graphql' && String(call.body?.query).includes('addLabelsToLabelable')
+      github.beforeAnswer(isAdd, async () => {
+        await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.bug] })
+      })
+      // GitHub applies the add; the answer never arrives.
+      github.failNext(isAdd, 0, { apply: true })
+      await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 2_000 })
+      // The echo of the add (whenever it arrives) reads as agreed: the person's removal stands and is sent.
+      await deliver('issues', { action: 'labeled', issue: payloadOf(issue) })
+      expect(await labelNamesOf(taskId)).toEqual([])
+      await runDueSyncOps({ now: () => new Date(Date.now() + 30 * 60_000), budgetMs: 5_000 })
+      expect(issue.labels).toEqual([])
+    })
+
+    it('a retry with the installation token never sends again what GitHub already answered', async () => {
+      tokens.set(fx.ownerId, `ghu_${gh.owner.login}`)
+      const { taskId } = await linkedTask('Fallback', ['frontend'])
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      await runWorker()
+      github.reset()
+      github.failNext(
+        (call) =>
+          call.path === '/graphql' &&
+          String(call.body?.query).includes('removeLabelsFromLabelable') &&
+          call.as.startsWith('user:'),
+        403
+      )
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug], removeLabelIds: [labels.frontend] })
+      await runWorker()
+      const adds = labelMutations().filter((call) => String(call.body.query).includes('addLabelsToLabelable'))
+      expect(adds).toHaveLength(1)
+      expect(labelMutations().filter((call) => call.as === 'installation')).toHaveLength(1)
     })
 
     it('a mapping cannot change while a push of its label is on its way', async () => {

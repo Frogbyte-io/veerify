@@ -224,6 +224,31 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     expect(github.apiCalls().some((call) => call.path.endsWith('/labels'))).toBe(false)
   })
 
+  it('a GitHub that cannot say whether a missing label is gone keeps its mapping', async () => {
+    const bug = await setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('bug'), 'create')
+    github.options.labelsHiddenFromListing.add('bug')
+    clearEtagCache()
+    github.failNext((call) => call.path === '/graphql', 200)
+    await expect(listLabelMappings(config, proj(), connectionId)).rejects.toMatchObject({ statusCode: 502 })
+    const rows = await db.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+    expect(rows.map((row) => row.taskLabelId)).toEqual([bug.taskLabelId])
+  })
+
+  it('a label renamed on GitHub into a reserved one while it was being mapped is unmapped again', async () => {
+    github.afterApplied(
+      (call) => call.method === 'GET' && call.path === `/repositories/${repoId}/labels`,
+      () => {
+        github.renameLabel(repo, 'docs', 'type:docs-bug')
+      }
+    )
+    const docsId = idOf('docs')
+    await expect(setLabelMapping(config, proj(), fx.ownerId, connectionId, docsId, 'create')).rejects.toSatisfy(
+      (error) => errorCode(error) === 'LABEL_RESERVED'
+    )
+    const rows = await db.select().from(githubLabelMapping).where(eq(githubLabelMapping.connectionId, connectionId))
+    expect(rows).toEqual([])
+  })
+
   it('GitHub down: 502 and nothing changes', async () => {
     github.failNext((call) => call.path.endsWith('/labels'), 502)
     await expect(

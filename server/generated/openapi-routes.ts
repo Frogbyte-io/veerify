@@ -22177,7 +22177,7 @@ export const openapiPaths = {
         "Tasks"
       ],
       "summary": "Map all GitHub labels by name",
-      "description": "Maps every unmapped GitHub label of the connected repository that is not reserved (type, priority, routing) to the project's Tasks label of the same name (ignoring case), creating missing ones with GitHub's colour. Skipped and reported: a Tasks label already mapped to another GitHub label of the repository (`label_mapped_elsewhere`) and labels past the project's label cap (`label_limit`). One transaction. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
+      "description": "Maps every unmapped GitHub label of the connected repository that is not reserved (type, priority, routing) to the project's Tasks label of the same name (ignoring case), creating missing ones with GitHub's colour. Skipped and reported: a Tasks label already mapped to another GitHub label of the repository (`label_mapped_elsewhere`) labels past the project's label cap (`label_limit`) and labels GitHub renamed into a reserved one meanwhile (`reserved`). One transaction. Project admins only; the Tasks tool must be on. Requires authentication: a session cookie or a personal API key (`Authorization: Bearer vfy_usr_...`).\n",
       "operationId": "mapAllTaskGithubLabels",
       "security": [
         {
@@ -22266,7 +22266,7 @@ export const openapiPaths = {
       ],
       "responses": {
         "200": {
-          "description": "{ connectionId, repoFullName, complete, labels[] ({ id, name, color, description, reserved, taskLabelId }) }"
+          "description": "{ connectionId, repoFullName, complete, labels[] ({ id, name, color, description, reserved, taskLabelId }), mappedOutsideListing[] (Tasks label ids mapped to GitHub labels not listed) }"
         },
         "401": {
           "description": "Not authenticated"

@@ -209,16 +209,43 @@ export async function labelNodes(
   const found: ({ id: string; name: string } | null)[] = []
   for (let start = 0; start < ids.length; start += 100) {
     const batch = ids.slice(start, start + 100)
-    const data = await githubGraphql<{ nodes: ({ id?: string; name?: string } | null)[] }>(
-      config,
+    const { data, headers } = await githubRequest<{
+      data?: { nodes?: ({ id?: string; name?: string } | null)[] }
+      errors?: { type?: string; message?: string; path?: unknown[] }[]
+    }>(config, {
+      method: 'POST',
+      path: '/graphql',
       auth,
       quotaKey,
-      `query VeerifyLabelNodes($ids: [ID!]!) { nodes(ids: $ids) { ... on Label { id name } } }`,
-      { ids: batch }
-    )
-    for (const [index] of batch.entries()) {
-      const node = data.nodes?.[index]
-      found.push(node?.id && typeof node.name === 'string' ? { id: node.id, name: node.name } : null)
+      body: {
+        query: `query VeerifyLabelNodes($ids: [ID!]!) { nodes(ids: $ids) { ... on Label { id name } } }`,
+        variables: { ids: batch },
+      },
+    })
+    const errors = data?.errors ?? []
+    // Only "not found" errors are an answer about a label; anything else (forbidden, rate limited, an outage) means
+    // GitHub did not tell, so nothing may be concluded from a missing node.
+    const other = errors.filter((error) => error?.type !== 'NOT_FOUND')
+    if (other.length || !data?.data?.nodes) {
+      const limits = rateLimitOf(headers)
+      const rateLimited = other.some((error) => error?.type === 'RATE_LIMITED')
+      throw new GithubApiError(rateLimited ? 403 : 502, 'GitHub did not resolve the labels', {
+        rateLimited,
+        retryAfterMs: limits.retryAfterMs,
+        rateLimitReset: limits.resetAt,
+      })
+    }
+    const notFound = (index: number, id: string) =>
+      errors.some(
+        (error) =>
+          (Array.isArray(error?.path) && error.path[0] === 'nodes' && error.path[1] === index) ||
+          (typeof error?.message === 'string' && error.message.includes(id))
+      )
+    for (const [index, id] of batch.entries()) {
+      const node = data.data.nodes[index]
+      if (node?.id && typeof node.name === 'string') found.push({ id: node.id, name: node.name })
+      else if (notFound(index, id)) found.push(null)
+      else throw new GithubApiError(502, 'GitHub did not resolve a label')
     }
   }
   return found

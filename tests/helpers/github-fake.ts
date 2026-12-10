@@ -371,7 +371,19 @@ export function fakeGithub(options: { apiUrl?: string; users?: FakeUser[]; idBas
         }
         return null
       })
-      return json(200, { data: { nodes } })
+      // GitHub answers a node it cannot resolve with `null` and a NOT_FOUND error naming its place.
+      const errors = nodes.flatMap((node, index) =>
+        node
+          ? []
+          : [
+              {
+                type: 'NOT_FOUND',
+                path: ['nodes', index],
+                message: `Could not resolve to a node with the global id of '${ids[index]}'.`,
+              },
+            ]
+      )
+      return json(200, { data: { nodes }, ...(errors.length ? { errors } : {}) })
     }
     if (method === 'GET' && path === '/installation/repositories') {
       const page = Number(call.query.get('page') || 1)
