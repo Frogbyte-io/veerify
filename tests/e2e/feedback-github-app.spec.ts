@@ -231,7 +231,7 @@ test('the detail page renders the description as markdown and files the post on 
       projectId,
       productId,
       title,
-      body: 'Steps:\n\n1. Open **Export**\n2. Press `Save`\n\n<script>alert(1)</script>',
+      body: 'Steps:\n\n1. Open **Export**\n2. Press `Save`\n\nSeen on desktop\nand on the phone\n\n<script>alert(1)</script>',
     },
   })
   expect(response.status(), await response.text()).toBe(201)
@@ -243,14 +243,23 @@ test('the detail page renders the description as markdown and files the post on 
   await expect(body.locator('strong')).toHaveText('Export')
   await expect(body.locator('code')).toHaveText('Save')
   await expect(body.locator('script')).toHaveCount(0)
+  // Plain-text line breaks stay
+  await expect(body.locator('p', { hasText: 'Seen on desktop' }).locator('br')).toHaveCount(1)
 
   const github = page.getByTestId('feedback-detail-github')
   await github.getByTestId('feedback-detail-github-create').click()
   await expect.poll(() => issueTitled(title)?.number ?? null, { timeout: 30_000 }).not.toBeNull()
-  // The page reloads while the issue is on its way, then shows its link.
+  // The page checks while the issue is on its way, then shows its link.
   await expect(github.getByTestId('feedback-detail-github-issue')).toHaveText(`#${issueTitled(title)!.number}`, {
     timeout: 30_000,
   })
+
+  // On a phone the description and the issue link fit without sideways scrolling
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(body.locator('ol li')).toHaveCount(2, { timeout: 30_000 })
+  await expect(github.getByTestId('feedback-detail-github-issue')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
 test('an app section that fails to reload after a move drops its guidance until Try again loads it', async ({
