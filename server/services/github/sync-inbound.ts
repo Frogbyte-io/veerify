@@ -1180,7 +1180,9 @@ async function applyIssueState(
     const labelBase = input.access.oneWay
       ? mappedSnapshot(link.snapLabels, labelMap)
       : labelBaseWithPushInFlight(link, remoteLabels, labelMap)
-    const labels = mergeLabels(localLabels, remoteLabels, labelBase, { remoteWins: input.access.oneWay })
+    // One-way repositories merge labels the same way (as assignees): nothing is pushed, but a Tasks label that was
+    // never on GitHub (one just mapped) stays on the task instead of being taken off.
+    const labels = mergeLabels(localLabels, remoteLabels, labelBase)
     let skipped: number[] = []
     if (labels.applyLocal) {
       const applied = await applyMappedLabels(

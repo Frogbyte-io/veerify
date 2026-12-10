@@ -17,12 +17,12 @@ import { createLabelLocked, setTaskLabels } from '~/server/services/tasks/labels
 import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import { installationAuth } from './actor-token'
 import type { GithubAppConfig } from './config'
-import { listRepositoryLabels, type CallContext, type GithubLabelPayload } from './issues-api'
+import { getRepository, listRepositoryLabels, type CallContext, type GithubLabelPayload } from './issues-api'
 import { issueLabelRefs, prefixed, sortedIds, type GithubIssuePayload } from './mapping'
 import { enqueueSyncOp } from './outbox'
 import { lockWorkspaceRepositories } from './repo-lock'
 import { fromGithub, sameRepository, withLockedConnection } from './repos'
-import { deliverySharesContent } from './sharing'
+import { deliverySharesContent, visibilityOf, type RepoVisibility } from './sharing'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
@@ -113,11 +113,26 @@ async function readableConnection(proj: { id: string; organizationId: string }, 
   return row.connection
 }
 
+/**
+ * The repository's labels, read with the installation token. The repository is checked on GitHub itself before and
+ * after (as the issue picker does): labels of a repository that turned private are never shown or used without the
+ * admin's sharing confirmation, also before a delivery told Veerify.
+ */
 async function readLabels(config: GithubAppConfig, connection: GithubRepoConnectionRow) {
   return fromGithub(async () => {
     const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
     const ctx: CallContext = { config, auth: auth.auth, quotaKey: connection.installationRowId }
-    return listRepositoryLabels(ctx, connection.repoId)
+    const shareable = async () => {
+      const found = await getRepository(ctx, connection.repoId)
+      const visibility: RepoVisibility = (found && found.id === connection.repoId && visibilityOf(found)) || 'private'
+      if (!found || found.id !== connection.repoId || !deliverySharesContent(connection, visibility)) {
+        fail(409, ErrorCode.CONFLICT, 'A project admin must confirm sharing this repository’s issues first')
+      }
+    }
+    await shareable()
+    const listing = await listRepositoryLabels(ctx, connection.repoId)
+    await shareable()
+    return listing
   })
 }
 
@@ -201,7 +216,8 @@ async function mappingsOf(executor: Tx | typeof db, connectionId: string) {
 async function refreshFromListing(
   tx: Tx,
   connection: GithubRepoConnectionRow,
-  listing: { labels: GithubLabelPayload[]; complete: boolean }
+  listing: { labels: GithubLabelPayload[]; complete: boolean },
+  routing: { own: string | null; elsewhere: (string | null)[] }
 ): Promise<boolean> {
   const byId = new Map(listing.labels.map((label) => [label.id, label]))
   const stored = await mappingsOf(tx, connection.id)
@@ -210,6 +226,9 @@ async function refreshFromListing(
     const label = byId.get(mapping.githubLabelId)
     if (!label) {
       if (listing.complete) gone.push(mapping.githubLabelId)
+    } else if (reservedReason(label.name, routing)) {
+      // Renamed on GitHub into a type, priority or routing label: it means that now, so it is no longer mapped.
+      gone.push(mapping.githubLabelId)
     } else if (label.name !== mapping.githubLabelName || label.node_id !== mapping.githubLabelNodeId) {
       await tx
         .update(githubLabelMapping)
@@ -244,11 +263,9 @@ export async function listLabelMappings(
       .from(githubRepoConnection)
       .where(and(eq(githubRepoConnection.id, connection.id), eq(githubRepoConnection.projectId, proj.id)))
     if (!current) fail(404, ErrorCode.NOT_FOUND, 'Repository connection not found')
-    await refreshFromListing(tx, current, listing)
-    return {
-      byId: await mappingsOf(tx, connection.id),
-      routing: await routingLabels(tx, current, proj.organizationId),
-    }
+    const routing = await routingLabels(tx, current, proj.organizationId)
+    await refreshFromListing(tx, current, listing, routing)
+    return { byId: await mappingsOf(tx, connection.id), routing }
   })
   const labels = listing.labels
     .map(
@@ -351,6 +368,7 @@ export async function setLabelMapping(
       if (reason) fail(400, LabelMappingErrorCode.LABEL_RESERVED, reservedMessage(reason))
     }
     const before = (await mappingsOf(tx, locked.id)).get(githubLabelId)
+    if (before) await assertNotInFlight(tx, locked, githubLabelId)
     if (target === 'none') {
       if (!before) return { taskLabelId: null }
       await tx.delete(githubLabelMapping).where(eq(githubLabelMapping.id, before.id))
@@ -381,6 +399,27 @@ export async function setLabelMapping(
     if (before?.taskLabelId !== taskLabelId) await afterMappingChange(tx, locked, [githubLabelId])
     return { taskLabelId }
   })
+}
+
+/**
+ * A mapping that changes or goes while an `issue_labels` push of that label is on its way is refused (409): the push
+ * reads the mapping under the same link row lock right before it writes (`sync-labels.ts`), so a change either
+ * commits first and the push leaves the label alone, or waits for the push's marker and is refused here.
+ */
+async function assertNotInFlight(tx: Tx, connection: { projectId: string; repoId: number }, githubLabelId: number) {
+  const links = await tx
+    .select({ id: taskGithubIssue.id, labelsInFlight: taskGithubIssue.labelsInFlight })
+    .from(taskGithubIssue)
+    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
+    .where(and(eq(taskGithubIssue.repoId, connection.repoId), eq(task.projectId, connection.projectId)))
+    .orderBy(taskGithubIssue.id)
+    .for('update', { of: taskGithubIssue })
+  const busy = links.some(
+    (link) => link.labelsInFlight?.add?.includes(githubLabelId) || link.labelsInFlight?.remove?.includes(githubLabelId)
+  )
+  if (busy) {
+    fail(409, ErrorCode.CONFLICT, 'This label is being synced with GitHub right now. Try again in a moment.')
+  }
 }
 
 function reservedMessage(reason: ReservedReason): string {
@@ -609,6 +648,26 @@ export async function applyLabelEvent(
     const name = typeof label?.name === 'string' && label.name ? label.name : null
     const nodeId = typeof label?.node_id === 'string' && label.node_id ? label.node_id : null
     if (!name) return false
+    const routes = await tx
+      .select({ labelFilter: githubRepoConnection.labelFilter })
+      .from(githubRepoConnection)
+      .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+      .where(
+        and(eq(githubRepoConnection.repoId, input.repoId), eq(githubInstallation.organizationId, input.organizationId))
+      )
+    if (reservedReason(name, { own: null, elsewhere: routes.map((row) => row.labelFilter) })) {
+      // Renamed into a type, priority or routing label: it means that now, so the mappings go (as for a delete).
+      await tx.delete(githubLabelMapping).where(
+        inArray(
+          githubLabelMapping.id,
+          mappings.map((row) => row.mapping.id)
+        )
+      )
+      for (const row of mappings) {
+        await afterMappingChange(tx, { projectId: row.projectId, repoId: input.repoId }, [labelId], { read: false })
+      }
+      return false
+    }
     await tx
       .update(githubLabelMapping)
       .set({ githubLabelName: name, ...(nodeId ? { githubLabelNodeId: nodeId } : {}), updatedAt: new Date() })

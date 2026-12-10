@@ -210,6 +210,15 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
     await expect(mapAllByName(config, proj(), fx.memberId, connectionId)).rejects.toMatchObject({ statusCode: 403 })
   })
 
+  it('a repository GitHub now reports private shows no labels without the sharing confirmation', async () => {
+    repo.visibility = 'private'
+    await expect(listLabelMappings(config, proj(), connectionId)).rejects.toMatchObject({ statusCode: 409 })
+    await expect(
+      setLabelMapping(config, proj(), fx.ownerId, connectionId, idOf('bug'), 'create')
+    ).rejects.toMatchObject({ statusCode: 409 })
+    expect(github.apiCalls().some((call) => call.path.endsWith('/labels'))).toBe(false)
+  })
+
   it('GitHub down: 502 and nothing changes', async () => {
     github.failNext((call) => call.path.endsWith('/labels'), 502)
     await expect(

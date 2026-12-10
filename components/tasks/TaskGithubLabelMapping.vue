@@ -88,7 +88,7 @@
             </div>
           </div>
           <select
-            v-if="!label.reserved"
+            v-if="!label.reserved || label.taskLabelId"
             :value="valueOf(label)"
             :class="selectClass"
             :disabled="!canManage || busy"
@@ -97,12 +97,13 @@
             @change="choose(label, $event.target.value)"
           >
             <option value="">Not mapped</option>
-            <option v-if="!namesake(label)" value="create">Create label “{{ label.name }}”</option>
+            <!-- A label that became reserved while mapped can only be unmapped. -->
+            <option v-if="!label.reserved && !namesake(label)" value="create">Create label “{{ label.name }}”</option>
             <option
               v-for="option in projectLabels"
               :key="option.id"
               :value="`label:${option.id}`"
-              :disabled="mappedElsewhere(option.id, label.id)"
+              :disabled="Boolean(label.reserved) || mappedElsewhere(option.id, label.id)"
             >
               {{ option.name }}{{ mappedElsewhere(option.id, label.id) ? ' (mapped)' : '' }}
             </option>

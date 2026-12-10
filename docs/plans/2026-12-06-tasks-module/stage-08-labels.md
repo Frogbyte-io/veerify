@@ -56,6 +56,18 @@ the 07B / 07C plans.
   without reading every linked issue; mapping changes do read them (union).
 - **Per-task cap (20):** GitHub labels a task has no room for are left off the task and out of the snapshot, so they
   are never removed from GitHub and are tried again on the next read.
+- **One-way repositories** merge labels as sets like two-way ones (as assignees do) and push nothing: GitHub's changes
+  apply, and a Tasks label that was never on GitHub (one just mapped) stays on the task. This replaces "labels follow
+  GitHub only" above.
+- **Write-back of a label push** records in the snapshot only what the push sent and GitHub's answer confirms, never
+  every label GitHub shows (a label the task has no room for, or a GitHub change whose delivery is still on its way,
+  must not read as removed in Veerify).
+- **A mapping cannot change while a push of its label is on its way** (409); the push reads the mapping under the
+  link's row lock before it marks and sends.
+- **Renamed into a reserved name** (a `type:*`, `priority:*` or routing label) on GitHub: the mapping goes, as for a
+  deleted label.
+- **Reading labels** checks the repository on GitHub before and after the listing (as the issue picker does), so a
+  repository that turned private shows nothing without the sharing confirmation.
 - **Stored issue state:** `remote_state.labelIds` only when the payload carries every label's id; otherwise the names
   decide (states stored before 08B).
 

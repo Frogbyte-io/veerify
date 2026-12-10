@@ -65,26 +65,23 @@ export function mergeAssignees(
 /**
  * Mapped GitHub labels (Stage 08B), as sets of GitHub label ids, all restricted by the caller to the connection's mapped
  * labels: `local` (the task's labels through the mapping), `remote` (the issue's) and `base` (the snapshot). Like
- * assignees, each label is merged on its own: whoever changed it from the base wins, so it never conflicts. With
- * `remoteWins` (GitHub → Veerify only) the issue's set is taken as it is. `snapshot` is the issue's set: what is still
- * to push stays visible as `local != base`.
+ * assignees, each label is merged on its own: whoever changed it from the base wins, so it never conflicts (also for a
+ * GitHub → Veerify only repository, which pushes nothing). `snapshot` is the issue's set: what is still to push stays
+ * visible as `local != base`.
  */
 export function mergeLabels(
   local: number[],
   remote: number[],
-  base: number[],
-  options: { remoteWins?: boolean } = {}
+  base: number[]
 ): { merged: number[]; applyLocal: boolean; push: boolean; snapshot: number[] } {
   const remoteSet = new Set(remote)
   const baseSet = new Set(base)
   const localSet = new Set(local)
-  const merged = options.remoteWins
-    ? sortedIds([...remoteSet])
-    : sortedIds(
-        [...new Set([...localSet, ...remoteSet, ...baseSet])].filter((id) =>
-          baseSet.has(id) ? localSet.has(id) && remoteSet.has(id) : localSet.has(id) || remoteSet.has(id)
-        )
-      )
+  const merged = sortedIds(
+    [...new Set([...localSet, ...remoteSet, ...baseSet])].filter((id) =>
+      baseSet.has(id) ? localSet.has(id) && remoteSet.has(id) : localSet.has(id) || remoteSet.has(id)
+    )
+  )
   return {
     merged,
     applyLocal: !sameSet(merged, local),

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { createError } from 'h3'
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { db } from '~/server/database/drizzle'
-import { member } from '~/server/database/schema/auth'
+import { member, user } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import {
   githubInstallation,
@@ -263,6 +263,9 @@ async function lockInstallation(
  * that decide it locked (`for share`) so a concurrent demotion waits for this write or is seen by it.
  */
 async function lockProjectAdmin(tx: Tx, projectId: string, userId: string, options: { allowTasksOff?: boolean } = {}) {
+  // The admin's user row first (key share), as `lockAccessSnapshot` does: an account deletion locks the user row and
+  // then cascades into the memberships, and these writes insert rows pointing at the user (`created_by_user_id`).
+  await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for('key share')
   const [proj] = await tx.select().from(project).where(eq(project.id, projectId)).for('share')
   if (!proj) fail(404, ErrorCode.NOT_FOUND, 'Project not found')
   await tx

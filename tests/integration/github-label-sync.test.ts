@@ -245,7 +245,7 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(link!.snapLabels).toEqual([github.labelOf(repo, 'bug').id])
     })
 
-    it('a GitHub → Veerify only repository takes GitHub’s mapped labels and queues nothing', async () => {
+    it('a GitHub → Veerify only repository takes GitHub’s mapped labels, keeps the task’s own and queues nothing', async () => {
       const { taskId, issue } = await linkedTask()
       await db
         .update(githubRepoConnection)
@@ -254,8 +254,25 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
       expect(await opsOf(taskId)).not.toContain('issue_labels')
       await changeOnGithub(issue, 'labeled', (item) => item.labels.push({ name: 'bug' }))
-      expect(await labelNamesOf(taskId)).toEqual(['bug'])
+      // The task's `frontend` never reached GitHub: it stays (labels merge as sets, as assignees do).
+      expect(await labelNamesOf(taskId)).toEqual(['bug', 'frontend'])
       expect(await opsOf(taskId)).not.toContain('issue_labels')
+      expect(issue.labels.map((label) => label.name)).toEqual(['bug'])
+    })
+
+    it('mapping a label in a one-way repository keeps it on tasks whose issue lacks it', async () => {
+      const { taskId } = await linkedTask()
+      const docsLabel = await createLabel(fx.proj.id, fx.ownerId, { name: 'Docs (one-way)' })
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [docsLabel.id] })
+      await db
+        .update(githubRepoConnection)
+        .set({ syncDirection: 'from_github' })
+        .where(eq(githubRepoConnection.id, connectionId))
+      await setLabelMapping(config, proj(), fx.ownerId, connectionId, github.labelOf(repo, 'docs').id, {
+        labelId: docsLabel.id,
+      })
+      await runWorker()
+      expect(await labelNamesOf(taskId)).toEqual(['Docs (one-way)'])
     })
   })
 
@@ -344,6 +361,72 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       await runWorker()
       expect(issue.labels.map((label) => label.name).sort()).toEqual(['bug', 'docs'])
       expect(await labelNamesOf(taskId)).toEqual(['Documentation', 'bug'])
+    })
+  })
+
+  describe('review fixes', () => {
+    it('a GitHub label the task has no room for is never removed from GitHub by a push', async () => {
+      const { taskId, issue } = await linkedTask('Full task', ['frontend'])
+      const fillers: string[] = []
+      for (let index = 0; index < 19; index++) {
+        fillers.push(
+          (await createLabel(fx.proj.id, fx.ownerId, { name: `Filler ${index} ${randomUUID().slice(0, 4)}` })).id
+        )
+      }
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: fillers })
+      // 19 local labels; GitHub has `frontend`, and the task gets `bug` (20 labels, no room for `frontend`).
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      await runWorker()
+      expect(issue.labels.map((label) => label.name).sort()).toEqual(['bug', 'frontend'])
+      const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(link!.snapLabels).toEqual([github.labelOf(repo, 'bug').id])
+      // Read again: `frontend` still does not fit, and stays on GitHub.
+      await db.insert(githubSyncOp).values({ id: randomUUID(), kind: 'issue_read', taskId }).onConflictDoNothing()
+      await runWorker()
+      expect(issue.labels.map((label) => label.name).sort()).toEqual(['bug', 'frontend'])
+      expect((await labelNamesOf(taskId)).includes('frontend')).toBe(false)
+    })
+
+    it('a label removed in Veerify while its add is on its way is removed again, even after an unrelated edit', async () => {
+      const { taskId, issue } = await linkedTask('Racing')
+      await updateTask(fx.proj.id, taskId, fx.ownerId, { addLabelIds: [labels.bug] })
+      github.beforeAnswer(
+        (call) => call.path === '/graphql' && String(call.body?.query).includes('addLabelsToLabelable'),
+        async () => {
+          // The person takes it off again, and a title edit on GitHub is delivered, before GitHub answers.
+          await updateTask(fx.proj.id, taskId, fx.ownerId, { removeLabelIds: [labels.bug] })
+          await changeOnGithub(issue, 'edited', (item) => {
+            item.title = 'Racing, renamed on GitHub'
+          })
+        }
+      )
+      await runWorker()
+      await runWorker()
+      expect(issue.labels.map((label) => label.name)).toEqual([])
+      expect(await labelNamesOf(taskId)).toEqual([])
+    })
+
+    it('a mapping cannot change while a push of its label is on its way', async () => {
+      const { taskId } = await linkedTask('In flight')
+      const bugId = github.labelOf(repo, 'bug').id
+      await db
+        .update(taskGithubIssue)
+        .set({ labelsInFlight: { add: [bugId], remove: [] } })
+        .where(eq(taskGithubIssue.taskId, taskId))
+      await expect(setLabelMapping(config, proj(), fx.ownerId, connectionId, bugId, 'none')).rejects.toMatchObject({
+        statusCode: 409,
+      })
+      await db.update(taskGithubIssue).set({ labelsInFlight: null }).where(eq(taskGithubIssue.taskId, taskId))
+    })
+
+    it('a label renamed on GitHub into a type label is no longer mapped', async () => {
+      const renamed = github.renameLabel(repo, 'frontend', 'type:bug')
+      await deliver('label', { action: 'edited', label: renamed, changes: { name: { from: 'frontend' } } })
+      const mappings = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(eq(githubLabelMapping.connectionId, connectionId))
+      expect(mappings.map((row) => row.taskLabelId)).toEqual([labels.bug])
     })
   })
 

@@ -69,15 +69,18 @@ async function clearInFlight(op: SyncOpRow, linkId: string, error: string | null
 }
 
 /**
- * The answer written back: the snapshot takes the mapped labels GitHub now shows, when the issue is still the one the
- * op read (nothing else applied meanwhile); otherwise the issue is read again, which merges from the newer state.
+ * The answer written back. The snapshot takes only what this op sent and GitHub's answer confirms: a label it added
+ * that GitHub now shows, a label it removed that GitHub no longer shows. Other labels GitHub shows (one the task had
+ * no room for, or one added on GitHub whose delivery has not arrived) stay out of it, so they never read as removed
+ * in Veerify. When anything else was applied since the op's read, the issue is read again too.
  */
 async function writeBack(
   op: SyncOpRow,
   sync: SyncLink,
   read: GithubIssuePayload,
   answer: LabelMutationAnswer,
-  map: LabelMap
+  map: LabelMap,
+  sent: { add: number[]; remove: number[] }
 ) {
   const { link } = sync
   await db.transaction(async (tx) => {
@@ -89,22 +92,23 @@ async function writeBack(
     const basedOn =
       current.remoteUpdatedAt?.getTime() === Date.parse(read.updated_at) &&
       (current.remoteState === null || sameIssueState(current.remoteState, issueStateOf(read)))
-    const now = new Date()
-    if (basedOn) {
-      const shown = sortedIds(
-        answer.labels.map((label) => map.byNodeId.get(label.id)?.githubLabelId).filter((id): id is number => !!id)
-      )
-      await tx
-        .update(taskGithubIssue)
-        .set({ snapLabels: shown, labelsInFlight: null, syncError: null, syncErrorAt: null, syncedAt: now })
-        .where(eq(taskGithubIssue.id, link.id))
-    } else {
-      await tx
-        .update(taskGithubIssue)
-        .set({ labelsInFlight: null, syncError: null, syncErrorAt: null, syncedAt: now })
-        .where(eq(taskGithubIssue.id, link.id))
-      await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
-    }
+    const shown = new Set(
+      answer.labels.map((label) => map.byNodeId.get(label.id)?.githubLabelId).filter((id): id is number => !!id)
+    )
+    const snapshot = new Set(current.snapLabels)
+    for (const id of sent.add) if (shown.has(id)) snapshot.add(id)
+    for (const id of sent.remove) if (!shown.has(id)) snapshot.delete(id)
+    await tx
+      .update(taskGithubIssue)
+      .set({
+        snapLabels: sortedIds(snapshot),
+        labelsInFlight: null,
+        syncError: null,
+        syncErrorAt: null,
+        syncedAt: new Date(),
+      })
+      .where(eq(taskGithubIssue.id, link.id))
+    if (!basedOn) await enqueueSyncOp(tx, { kind: 'issue_read', taskId: link.taskId })
   })
 }
 
@@ -185,25 +189,37 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     await clearInFlight(op, link.id)
     return DONE
   }
-  const map = await connectionLabelMap(db, connectionId)
-  const nodeIds = (ids: number[]) =>
-    ids.map((id) => map.byGithubId.get(id)?.githubLabelNodeId).filter((id): id is string => Boolean(id))
-  // Marked before the writes: an echo arriving before the answer is written back reads as agreed.
-  await db.transaction(async (tx) => {
+  // Marked before the writes: an echo arriving before the answer is written back reads as agreed. The mapping is read
+  // under the link's row lock: a mapping changed or removed before this commits is left alone (`assertNotInFlight`
+  // in `labels.ts` refuses such changes once the marker is there).
+  const marked = await db.transaction(async (tx) => {
     await tx
       .select({ id: taskGithubIssue.id })
       .from(taskGithubIssue)
       .where(eq(taskGithubIssue.id, link.id))
       .for('update')
     await assertLeaseIn(tx, op)
-    await tx.update(taskGithubIssue).set({ labelsInFlight: { add, remove } }).where(eq(taskGithubIssue.id, link.id))
+    const current = await connectionLabelMap(tx, connectionId)
+    const stillMapped = (id: number) => current.byGithubId.has(id)
+    const sending = { add: add.filter(stillMapped), remove: remove.filter(stillMapped) }
+    await tx
+      .update(taskGithubIssue)
+      .set({ labelsInFlight: sending.add.length || sending.remove.length ? sending : null })
+      .where(eq(taskGithubIssue.id, link.id))
+    return { map: current, ...sending }
   })
+  const { map } = marked
+  if (!marked.add.length && !marked.remove.length) return DONE
+  const nodeIds = (ids: number[]) =>
+    ids.map((id) => map.byGithubId.get(id)?.githubLabelNodeId).filter((id): id is string => Boolean(id))
   let answer: LabelMutationAnswer | null = null
   try {
     answer = await withWriteAuth(config, op, link, op.actorUserId, async (ctx) => {
       let last: LabelMutationAnswer | null = null
-      if (add.length) last = await changeIssueLabels(ctx, 'add', link.issueNodeId!, nodeIds(add))
-      if (remove.length) last = await changeIssueLabels(ctx, 'remove', link.issueNodeId!, nodeIds(remove))
+      if (marked.add.length) last = await changeIssueLabels(ctx, 'add', link.issueNodeId!, nodeIds(marked.add))
+      if (marked.remove.length) {
+        last = await changeIssueLabels(ctx, 'remove', link.issueNodeId!, nodeIds(marked.remove))
+      }
       return last
     })
   } catch (error) {
@@ -213,6 +229,6 @@ export async function pushIssueLabels(config: GithubAppConfig, op: SyncOpRow): P
     if (await dropDeletedMappings(config, sync, connectionId, map)) return deferFor(1_000, 'A mapped label is gone')
     return { kind: 'refused', message: 'GitHub could not find a mapped label' }
   }
-  if (answer) await writeBack(op, sync, issue, answer, map)
+  if (answer) await writeBack(op, sync, issue, answer, map, { add: marked.add, remove: marked.remove })
   return DONE
 }

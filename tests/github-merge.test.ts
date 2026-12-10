@@ -180,13 +180,4 @@ describe('mergeLabels (08B: mapped GitHub labels, by id)', () => {
       snapshot: [1, 2],
     })
   })
-
-  it('GitHub → Veerify only takes GitHub’s set', () => {
-    expect(mergeLabels([1, 3], [1, 2], [1], { remoteWins: true })).toEqual({
-      merged: [1, 2],
-      applyLocal: true,
-      push: false,
-      snapshot: [1, 2],
-    })
-  })
 })
