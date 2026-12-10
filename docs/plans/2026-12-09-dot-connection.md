@@ -467,6 +467,16 @@ https://developers.openai.com/apps-sdk/deploy/submission and https://developers.
   pre-merge migrations (agent and local test databases only; never released) must be recreated, since Drizzle would
   skip main's 0108/0109 there and 0110 would fail on existing tables.
 
+### Security review, round 9 (behaviour that changed)
+
+- Renewals list All projects on their own transaction (`listAccessibleProjectsForUser(..., { executor: tx })`), never
+  through a second pooled connection, so `PG_POOL_MAX=1` cannot hang (`tests/integration/oauth-pool-of-one.test.ts`).
+- A subscription write checks token expiry once more after its own lock waits (e.g. its user foreign key) and rolls
+  back if the token expired meanwhile.
+- Residual (nit): after a handoff POST, settling the attempt (status and the task's activity) can still lose a
+  deadlock to a project deletion that runs at that moment; the agent was already started and the attempt stays
+  `sending`. The project and its task are being deleted then anyway.
+
 ### All projects
 
 - A grant can cover **All projects** (`oauth_grant.all_projects`, `project_ids` then empty): every project the user can
