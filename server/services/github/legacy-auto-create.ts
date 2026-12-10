@@ -5,10 +5,11 @@ import { ensureGitHubLabels } from '~/server/utils/github'
 import { isSameLegacyConnection, legacyCreateMayExist, movedToApp } from '~/server/utils/github-integration'
 import { createLogger } from '~/server/utils/logger'
 import { feedbackGithubSettingsOf } from './feedback-issues'
+import { lockFeedbackGithubProject } from './feedback-lock'
 
 /**
- * The old integration's automatic create for a new post (removed in 07D). The old row is locked `for share` (a move to
- * the GitHub App locks it `for update`) and checked again under that lock before the POST: still this project's
+ * The old integration's automatic create for a new post (removed in 07D). Under the project's feedback → GitHub lock
+ * (taken first) and the old row `for share`, everything is checked again right before the POST: still this project's
  * connection to the repository read earlier, auto-create and sync on, a token, not moved to the App, and the project
  * not filing on the App. Changed meanwhile, nothing is sent.
  */
@@ -50,6 +51,9 @@ export async function legacyAutoCreateIssue(input: {
 }): Promise<LegacyAutoCreateResult> {
   const { owner, repo } = input.integration
   return db.transaction(async (tx) => {
+    // The project's feedback → GitHub lock first (`feedback-lock.ts`): a destination change (App settings, the old
+    // integration's PUT, the move) waits until this POST is answered, and one made before is seen below.
+    await lockFeedbackGithubProject(tx, input.integration.projectId)
     const [active] = await tx
       .select()
       .from(githubIntegration)

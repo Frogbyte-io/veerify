@@ -1,0 +1,21 @@
+import { sql } from 'drizzle-orm'
+import type { db } from '~/server/database/drizzle'
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/**
+ * One lock per project for "where this project's feedback goes on GitHub" (07C2), held until the transaction ends.
+ * Taken FIRST, before the workspace repository lock (`repo-lock.ts`) and any row, by every transaction that files a
+ * post or changes the destination: the App's manual and automatic filing (`feedback-issues.ts`), its settings PUT, the
+ * old integration's manual filing (`/api/github/issues`), automatic create (`legacy-auto-create.ts`) and PUT
+ * (`/api/projects/[slug]/github`), and the move to the App (its connection step and its cutover). The destination check
+ * and the post's claim (or the old integration's POST) then run under it, so filings and destination changes of one
+ * project run one at a time and can never wait for each other in a circle.
+ *
+ * Lock order: this lock → workspace repository locks → the old `github_integration` row → the settings and connection
+ * rows → the per-post filing claim → task space locks. Nothing takes this lock while holding any of those (a new post's
+ * transaction takes it after writing only its own new rows).
+ */
+export async function lockFeedbackGithubProject(tx: Tx, projectId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'feedback-github-project:' + projectId}, 0))`)
+}

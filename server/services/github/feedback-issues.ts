@@ -34,6 +34,7 @@ import { issueStates } from './graphql'
 import { applyAsInstallation } from './sync-apply'
 import { installationToken } from './tokens'
 import { GithubApiError } from './http'
+import { lockFeedbackGithubProject } from './feedback-lock'
 import { lockGithubIssues } from './issue-lock'
 import { createIssue, getRepository, listIssuesCreatedSince, type CallContext } from './issues-api'
 import type { GithubIssuePayload } from './mapping'
@@ -188,8 +189,9 @@ export async function updateFeedbackGithubSettings(
 ): Promise<FeedbackGithubSettings> {
   await withRepositoryLockRetry(() =>
     db.transaction(async (tx) => {
-      // The repository lock of the connection replaced and of the one chosen, first (as filing takes it): a filing
-      // that read the old choice finishes before this commits, or reads the new one under its lock.
+      // The project's feedback → GitHub lock first (`feedback-lock.ts`): filings of this project wait for the change.
+      await lockFeedbackGithubProject(tx, proj.id)
+      // Then the repository locks of the connection replaced and of the one chosen.
       const peek = await feedbackGithubSettingsOf(proj.id, tx)
       const ids = [peek.connectionId, changes.connectionId].filter((id): id is string => Boolean(id))
       const [owner] = await tx
@@ -294,7 +296,8 @@ export const GITHUB_ISSUE_MAY_EXIST = 'GITHUB_ISSUE_MAY_EXIST'
  * Files a post on GitHub the project's way, in the caller's transaction (the post's own for auto-create): "Task +
  * GitHub issue" creates a Backlog task linked to the post with a pending issue link and an `issue_create` op; "GitHub
  * issue only" a pending `feedback_github_issue` row and a `feedback_issue` op. Nothing reaches GitHub here. Lock order
- * as every GitHub write: the workspace repository lock, the settings row, the connection row, then the task space. The
+ * (`feedback-lock.ts`): the project's feedback → GitHub lock, the workspace repository lock, the settings row, the
+ * connection row, the post's claim, then the task space. The
  * settings are read again under the repository lock (`for share`; a settings change takes the same locks first): one
  * changed meanwhile throws `RepositoryLocksChanged`, and the caller runs again (`withRepositoryLockRetry`) or gives
  * up. `auto` files only while automatic filing is on. 409 when the post has an issue already (one per post), the
@@ -313,6 +316,9 @@ export async function fileFeedbackOnGithub(
   }
 ): Promise<FiledFeedback> {
   const { post } = input
+  // The project's feedback → GitHub lock first (`feedback-lock.ts`): the destination read below cannot change until
+  // this filing ends.
+  await lockFeedbackGithubProject(tx, input.project.id)
   const read = await feedbackGithubSettingsOf(input.project.id, tx)
   if (read.mode === 'off' || !read.connectionId || (input.auto && !read.autoCreate)) {
     fail(409, ErrorCode.CONFLICT, 'This project does not send feedback to GitHub')
@@ -556,6 +562,7 @@ export async function recordLegacyIssueOnApp(
     issue: { id?: number; node_id?: string; number: number; state: string; html_url?: string }
   }
 ): Promise<boolean> {
+  await lockFeedbackGithubProject(tx, input.projectId)
   const [active] = await tx
     .select({ settings: githubIntegration.settings, owner: githubIntegration.owner, repo: githubIntegration.repo })
     .from(githubIntegration)
@@ -617,6 +624,24 @@ export async function settleLegacyAttempt(tx: Tx, feedbackId: string, confirmedN
     )
   }
   await tx.update(feedback).set({ legacyGithubAttemptAt: null }).where(eq(feedback.id, feedbackId))
+}
+
+/**
+ * The old integration's manual action (07C2): refuses a marked post unless a person confirmed there is no issue, and
+ * changes nothing (the route records its own attempt, committed before its POST). Call under the post's filing claim.
+ */
+export async function requireNoLegacyAttempt(tx: Tx, feedbackId: string, confirmedNoIssue: boolean): Promise<void> {
+  const [row] = await tx
+    .select({ at: feedback.legacyGithubAttemptAt })
+    .from(feedback)
+    .where(eq(feedback.id, feedbackId))
+  if (row?.at && !confirmedNoIssue) {
+    fail(
+      409,
+      GITHUB_ISSUE_MAY_EXIST,
+      'An earlier try may have created a GitHub issue for this post. Check GitHub before creating another.'
+    )
+  }
 }
 
 /** The per-post filing claim (an advisory lock nothing else takes): App and old-integration filings of a post run one at a time. */

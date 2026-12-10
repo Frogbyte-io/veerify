@@ -122,8 +122,13 @@ import { requireFeedbackAccess } from '~/server/utils/project-access'
 import { db } from '~/server/database/drizzle'
 import { feedback, feedbackCategory, githubIntegration, githubIssueLink } from '~/server/database/schema/feedback'
 import { parseRepoFullName, buildIssueLabels, ensureGitHubLabels } from '~/server/utils/github'
-import { claimFeedbackFiling, feedbackHasAppIssue, settleLegacyAttempt } from '~/server/services/github/feedback-issues'
-import { isSameLegacyConnection, movedToApp } from '~/server/utils/github-integration'
+import {
+  claimFeedbackFiling,
+  feedbackHasAppIssue,
+  requireNoLegacyAttempt,
+} from '~/server/services/github/feedback-issues'
+import { lockFeedbackGithubProject } from '~/server/services/github/feedback-lock'
+import { isSameLegacyConnection, legacyCreateMayExist, movedToApp } from '~/server/utils/github-integration'
 
 const createGitHubIssueSchema = z.object({
   feedbackId: z.string().min(1, 'Feedback ID is required'),
@@ -219,16 +224,20 @@ export default defineEventHandler(async (event) => {
       `[View feedback on Veerify](${feedbackUrl})`,
     ].join('\n')
 
-  // The post is reserved before GitHub is written to (07C2): the per-post claim App filing takes, and the old row
-  // `for share`, which the move to the App locks `for update`. Both are held from before the POST until the link is
-  // committed, so neither an App filing nor a move can slip in between. (A rare, admin-triggered action holding one
-  // connection while GitHub answers.) The issue itself is not part of the transaction: if the link write fails after
-  // GitHub created it, the issue stays unlinked on GitHub, as with the old integration before 07C2; 07D removes this
-  // route.
+  // The post is reserved before GitHub is written to (07C2): the project's feedback → GitHub lock first
+  // (`feedback-lock.ts`, which every filing and destination change takes first), the per-post claim, and the old row
+  // `for share`. All are held from before the POST until the link is committed, so neither an App filing, a settings
+  // change nor a move can slip in between. (A rare, admin-triggered action holding them while GitHub answers.)
+  // The attempt is recorded on the post (`legacy_github_attempt_at`) in its own committed write right before the POST:
+  // if GitHub's answer is lost, the post stays marked and no later filing makes a second issue without a person's
+  // confirmation. A definite refusal or the committed link clears it. 07D removes this route.
+  const markAttempt = (at: Date | null) =>
+    db.update(feedback).set({ legacyGithubAttemptAt: at }).where(eq(feedback.id, selectedFeedback.id))
   const created = await db.transaction(async (tx) => {
+    await lockFeedbackGithubProject(tx, project.id)
     await claimFeedbackFiling(tx, selectedFeedback.id)
-    // An earlier automatic create may have made the issue: only after a person confirmed there is none.
-    await settleLegacyAttempt(tx, selectedFeedback.id, body.confirmNoIssue === true)
+    // An earlier create may have made the issue: only after a person confirmed there is none.
+    await requireNoLegacyAttempt(tx, selectedFeedback.id, body.confirmNoIssue === true)
     const [active] = await tx
       .select()
       .from(githubIntegration)
@@ -258,6 +267,9 @@ export default defineEventHandler(async (event) => {
 
     await ensureGitHubLabels(owner, repo, labels, active.accessToken)
 
+    // Committed before the POST (its own statement, outside this transaction; this transaction holds no lock on the
+    // post's row).
+    await markAttempt(new Date())
     const githubResponse = await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`, {
       method: 'POST',
       headers: {
@@ -275,6 +287,8 @@ export default defineEventHandler(async (event) => {
     })
 
     if (!githubResponse.ok) {
+      // A refusal made nothing: the mark goes. A server error may have created the issue: it stays.
+      if (!legacyCreateMayExist({ sent: true, status: githubResponse.status })) await markAttempt(null)
       const errorBody = (await githubResponse.json().catch(() => null)) as { message?: string } | null
       throw createError({
         statusCode: githubResponse.status,
@@ -304,6 +318,7 @@ export default defineEventHandler(async (event) => {
         updatedAt: at,
       })
       .returning()
+    await tx.update(feedback).set({ legacyGithubAttemptAt: null }).where(eq(feedback.id, selectedFeedback.id))
     return { issue, link }
   })
   if (!created) {

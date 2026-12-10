@@ -387,6 +387,11 @@ interface ConnectInput {
    * recorded as its creator.
    */
   system?: boolean
+  /**
+   * Runs first in the connecting transaction, before any lock (the legacy move takes the project's feedback → GitHub
+   * lock here and refuses when the move finished meanwhile: then nothing is inserted).
+   */
+  first?: (tx: Tx) => Promise<void>
 }
 
 export async function connectRepository(config: GithubAppConfig, input: ConnectInput): Promise<ConnectionDto> {
@@ -413,6 +418,7 @@ async function connectListedRepository(config: GithubAppConfig, input: ConnectIn
   if (!repo) fail(404, ErrorCode.NOT_FOUND, 'This repository is not available to the workspace’s GitHub accounts')
 
   return db.transaction(async (tx) => {
+    await input.first?.(tx)
     // The workspace repository's lock first (`repo-lock.ts`), then the installation row, as every sync path.
     await lockWorkspaceRepositories(tx, input.project.organizationId, [repo.repoId])
     const locked = await lockInstallation(tx, repo.installation.id, input.project.organizationId)

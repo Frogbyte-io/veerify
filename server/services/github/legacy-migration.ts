@@ -7,10 +7,7 @@ import {
   feedbackGithubSettings,
   githubInstallation,
   githubRepoConnection,
-  githubSyncOp,
-  taskGithubIssue,
 } from '~/server/database/schema/github'
-import { task } from '~/server/database/schema/tasks'
 import { notMovedToApp } from '~/server/utils/github-integration'
 import { createLogger } from '~/server/utils/logger'
 import { safeErrorFields } from '~/server/utils/safe-error'
@@ -23,6 +20,7 @@ import { feedbackConnectionProblem } from './feedback-issues'
 import { completeForClose } from './feedback-issue-sync'
 import type { GithubIssuePayload } from './mapping'
 import { connectRepository, findWorkspaceRepository } from './repos'
+import { lockFeedbackGithubProject } from './feedback-lock'
 import { lockWorkspaceRepositories } from './repo-lock'
 
 /**
@@ -91,48 +89,12 @@ async function unmovedLinkPosts(integrationId: string, record: MigrationRecord):
   return new Set(rows.filter((row) => !row.moved && !unmovable.has(row.feedbackId)).map((row) => row.feedbackId))
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
-
-/**
- * Whether a connection is used (read under its repository lock): chosen for feedback, carrying feedback issues or sync
- * work, or with task issue links of its project through its repository and installation.
- */
-export async function connectionInUse(
-  tx: Tx,
-  projectId: string,
-  connection: { id: string; repoId: number; installationRowId: string }
-): Promise<boolean> {
-  const [settings] = await tx
-    .select({ id: feedbackGithubSettings.projectId })
-    .from(feedbackGithubSettings)
-    .where(eq(feedbackGithubSettings.connectionId, connection.id))
-    .limit(1)
-  if (settings) return true
-  const [issue] = await tx
-    .select({ id: feedbackGithubIssue.id })
-    .from(feedbackGithubIssue)
-    .where(eq(feedbackGithubIssue.connectionId, connection.id))
-    .limit(1)
-  if (issue) return true
-  const [op] = await tx
-    .select({ id: githubSyncOp.id })
-    .from(githubSyncOp)
-    .where(eq(githubSyncOp.connectionId, connection.id))
-    .limit(1)
-  if (op) return true
-  const [linked] = await tx
-    .select({ id: taskGithubIssue.id })
-    .from(taskGithubIssue)
-    .innerJoin(task, eq(task.id, taskGithubIssue.taskId))
-    .where(
-      and(
-        eq(task.projectId, projectId),
-        eq(taskGithubIssue.repoId, connection.repoId),
-        eq(taskGithubIssue.installationRowId, connection.installationRowId)
-      )
-    )
-    .limit(1)
-  return Boolean(linked)
+/** Another run finished the move while this one was about to connect the repository. */
+class MoveFinishedMeanwhile extends Error {
+  constructor(readonly record: MigrationRecord) {
+    super('The move to the GitHub App finished meanwhile')
+    this.name = 'MoveFinishedMeanwhile'
+  }
 }
 
 /** Migrates one project's old integration; a project without one, or already migrated, changes nothing. */
@@ -273,8 +235,8 @@ export async function migrateLegacyGithubIntegration(
   if (!connection && previous?.status === 'migrated') {
     return result('migrated', null, previous.linked, previous.missing)
   }
-  let madeByThisRun = false
   if (!connection) {
+    let madeId: string | null = null
     try {
       const made = await connectRepository(config, {
         project: { id: projectId, organizationId: found.project.organizationId },
@@ -283,17 +245,34 @@ export async function migrateLegacyGithubIntegration(
         autoImport: false,
         allowTasksOff: true,
         system: true,
+        // Under the project's feedback → GitHub lock (taken first, as the cutover does): a move another run finished
+        // meanwhile means no connection is made at all (an admin may have disconnected the repository since).
+        first: async (tx) => {
+          await lockFeedbackGithubProject(tx, projectId)
+          const [row] = await tx
+            .select({ settings: githubIntegration.settings })
+            .from(githubIntegration)
+            .where(eq(githubIntegration.id, integration.id))
+          const record = (row?.settings?.appMigration ?? null) as MigrationRecord | null
+          if (record?.status === 'migrated') throw new MoveFinishedMeanwhile(record)
+        },
       })
+      madeId = made.id
       await db.update(githubRepoConnection).set({ autoImport: null }).where(eq(githubRepoConnection.id, made.id))
-      madeByThisRun = true
     } catch (error) {
+      if (error instanceof MoveFinishedMeanwhile)
+        return result('migrated', null, error.record.linked, error.record.missing)
       // Connected meanwhile (409) is fine: it is read below.
       if (!(error && typeof error === 'object' && 'statusCode' in error && error.statusCode === 409)) throw error
     }
     ;[connection] = await db
       .select()
       .from(githubRepoConnection)
-      .where(and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.repoId)))
+      .where(
+        madeId
+          ? eq(githubRepoConnection.id, madeId)
+          : and(eq(githubRepoConnection.projectId, projectId), eq(githubRepoConnection.repoId, repo.repoId))
+      )
   }
   if (!connection) {
     // A finished move stays reported as such when a rerun cannot get this far (it only revisits late links).
@@ -316,6 +295,9 @@ export async function migrateLegacyGithubIntegration(
   let movedMeanwhile: MigrationRecord | null = null
   let blocked: LegacyMigrationReason | null = null
   await db.transaction(async (tx) => {
+    // Lock order (`feedback-lock.ts`): the project's feedback → GitHub lock, the repository lock, the old row, the
+    // connection, then the settings row.
+    await lockFeedbackGithubProject(tx, projectId)
     await lockWorkspaceRepositories(tx, found.project.organizationId, [repo.repoId])
     const [current] = await tx
       .select()
@@ -360,13 +342,9 @@ export async function migrateLegacyGithubIntegration(
     }
     const lockedRecord = (current.settings?.appMigration as MigrationRecord | undefined) ?? null
     const wasMigrated = lockedRecord?.status === 'migrated'
-    // This run started before another one's cutover and connected the repository afterwards (an admin may have
-    // disconnected it since that cutover): the connection it made goes again, and nothing else changes. Not when
-    // something uses it already (an admin chose it for feedback, or issues and tasks are linked through it).
+    // This run started before another one's cutover: that one's outcome counts and nothing changes. (A connection this
+    // run made was made before that cutover, under the project's lock, so the cutover could use it: it stays.)
     if (wasMigrated && previous?.status !== 'migrated') {
-      if (madeByThisRun && !(await connectionInUse(tx, projectId, locked))) {
-        await tx.delete(githubRepoConnection).where(eq(githubRepoConnection.id, locked.id))
-      }
       movedMeanwhile = lockedRecord
       return
     }

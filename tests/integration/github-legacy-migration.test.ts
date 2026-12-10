@@ -14,11 +14,7 @@ import {
 import { task } from '../../server/database/schema/tasks'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
-import {
-  connectionInUse,
-  legacyReport,
-  migrateLegacyGithubIntegration,
-} from '../../server/services/github/legacy-migration'
+import { legacyReport, migrateLegacyGithubIntegration } from '../../server/services/github/legacy-migration'
 import { resetQuotas } from '../../server/services/github/quota'
 import { lockWorkspaceRepositories } from '../../server/services/github/repo-lock'
 import { forgetInstallationTokens } from '../../server/services/github/tokens'
@@ -659,41 +655,6 @@ describe('Legacy GitHub integration migration (real Postgres, fake GitHub)', () 
       } finally {
         await db.delete(project).where(eq(project.id, proj.projectId))
         await db.delete(githubInstallation).where(eq(githubInstallation.id, otherInstallation))
-      }
-    })
-
-    it('a connection the overlapping run made is kept once something uses it', async () => {
-      const proj = await movableProject()
-      const connectionId = randomUUID()
-      await db.insert(githubRepoConnection).values({
-        id: connectionId,
-        projectId: proj.projectId,
-        installationRowId: rowId,
-        repoId: repoIds.api,
-        repoFullName: 'acme/api',
-        repoVisibility: 'public',
-      })
-      const connection = { id: connectionId, repoId: repoIds.api, installationRowId: rowId }
-      try {
-        expect(await db.transaction((tx) => connectionInUse(tx, proj.projectId, connection))).toBe(false)
-        await db
-          .insert(feedbackGithubSettings)
-          .values({ projectId: proj.projectId, mode: 'issue_only', connectionId, autoCreate: false })
-        expect(await db.transaction((tx) => connectionInUse(tx, proj.projectId, connection))).toBe(true)
-        await db.delete(feedbackGithubSettings).where(eq(feedbackGithubSettings.projectId, proj.projectId))
-        const used = await post(proj.projectId, proj.productId, 'Filed there')
-        await db.insert(feedbackGithubIssue).values({
-          id: randomUUID(),
-          feedbackId: used.id,
-          connectionId,
-          installationRowId: rowId,
-          repoId: repoIds.api,
-          repoFullName: 'acme/api',
-          state: 'pending_create',
-        })
-        expect(await db.transaction((tx) => connectionInUse(tx, proj.projectId, connection))).toBe(true)
-      } finally {
-        await db.delete(project).where(eq(project.id, proj.projectId))
       }
     })
   })

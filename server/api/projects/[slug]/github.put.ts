@@ -47,6 +47,7 @@ import { requireProjectCategoryAccess } from '~/server/utils/project-categories'
 import { validateBody } from '~/server/utils/validation'
 import { registerGitHubWebhook, deleteGitHubWebhook } from '~/server/utils/github'
 import { movedToApp, notMovedToApp } from '~/server/utils/github-integration'
+import { lockFeedbackGithubProject } from '~/server/services/github/feedback-lock'
 
 const updateGithubIntegrationSchema = z.object({
   repoFullName: z
@@ -127,21 +128,28 @@ export default defineEventHandler(async (event) => {
       webhookFields = await registerGitHubWebhook(owner, repo, tokenForWebhook, webhookUrl)
     }
 
-    const [updated] = await db
-      .update(githubIntegration)
-      .set({
-        owner,
-        repo,
-        ...(accessToken !== null && { accessToken }),
-        ...(webhookFields && { webhookId: webhookFields.webhookId, webhookSecret: webhookFields.webhookSecret }),
-        ...(body.syncEnabled !== undefined && { syncEnabled: body.syncEnabled }),
-        ...(body.autoCreateIssues !== undefined && { autoCreateIssues: body.autoCreateIssues }),
-        ...(body.autoSyncStatus !== undefined && { autoSyncStatus: body.autoSyncStatus }),
-        updatedAt: now,
-      })
-      // Only while it has not moved meanwhile (the move clears the token under the row lock; this write waits for it).
-      .where(and(eq(githubIntegration.id, existing.id), notMovedToApp()))
-      .returning()
+    // Under the project's feedback → GitHub lock (`feedback-lock.ts`): a filing of this project finishes first, or
+    // sees the new destination.
+    const [updated] = await db.transaction(async (tx) => {
+      await lockFeedbackGithubProject(tx, project.id)
+      return (
+        tx
+          .update(githubIntegration)
+          .set({
+            owner,
+            repo,
+            ...(accessToken !== null && { accessToken }),
+            ...(webhookFields && { webhookId: webhookFields.webhookId, webhookSecret: webhookFields.webhookSecret }),
+            ...(body.syncEnabled !== undefined && { syncEnabled: body.syncEnabled }),
+            ...(body.autoCreateIssues !== undefined && { autoCreateIssues: body.autoCreateIssues }),
+            ...(body.autoSyncStatus !== undefined && { autoSyncStatus: body.autoSyncStatus }),
+            updatedAt: now,
+          })
+          // Only while it has not moved meanwhile (the move clears the token under the row lock; this write waits for it).
+          .where(and(eq(githubIntegration.id, existing.id), notMovedToApp()))
+          .returning()
+      )
+    })
     if (!updated) {
       // The move to the App won the race after the check above: the webhook this request registered is removed again
       // (best effort), so a stale reconnect leaves nothing behind on GitHub.
@@ -192,24 +200,27 @@ export default defineEventHandler(async (event) => {
 
   const webhook = await registerGitHubWebhook(owner, repo, accessToken!, webhookUrl)
 
-  const [created] = await db
-    .insert(githubIntegration)
-    .values({
-      id: crypto.randomUUID(),
-      projectId: project.id,
-      owner,
-      repo,
-      accessToken: accessToken!,
-      webhookId: webhook.webhookId,
-      webhookSecret: webhook.webhookSecret,
-      syncEnabled: body.syncEnabled ?? true,
-      autoCreateIssues: body.autoCreateIssues ?? false,
-      autoSyncStatus: body.autoSyncStatus ?? true,
-      settings: {},
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning()
+  const [created] = await db.transaction(async (tx) => {
+    await lockFeedbackGithubProject(tx, project.id)
+    return tx
+      .insert(githubIntegration)
+      .values({
+        id: crypto.randomUUID(),
+        projectId: project.id,
+        owner,
+        repo,
+        accessToken: accessToken!,
+        webhookId: webhook.webhookId,
+        webhookSecret: webhook.webhookSecret,
+        syncEnabled: body.syncEnabled ?? true,
+        autoCreateIssues: body.autoCreateIssues ?? false,
+        autoSyncStatus: body.autoSyncStatus ?? true,
+        settings: {},
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+  })
 
   deleteCookie(event, 'veerify_github_oauth_token', {
     httpOnly: true,
