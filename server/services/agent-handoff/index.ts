@@ -380,7 +380,11 @@ export async function handOffTask(params: {
    * re-checks (and share-locks) its credential. Throwing aborts the handoff before anything is sent.
    */
   authorize?: (tx: Tx) => Promise<void>
-  /** Runs in the send transaction after every lock wait, right before the POST (e.g. a token expiry check). */
+  /**
+   * A token expiry check: runs in the reservation transaction right after the attempt is inserted (so an attempt whose
+   * insert waited past expiry is rolled back and never counts toward the hourly limit), and in the send transaction
+   * after every lock wait, right before the POST.
+   */
   beforeSend?: () => void
 }): Promise<{ deliveryId: string; webhook: string; status: number | null }> {
   const noWebhook = () =>
@@ -476,18 +480,24 @@ export async function handOffTask(params: {
       grantId: params.grantId,
       status: 'sending',
     })
+    // The insert can wait (on the user's row, for one); a credential that expired meanwhile rolls the attempt back.
+    params.beforeSend?.()
     return hook
   })
 
   const settle = async (outcome: Outcome) => {
     await db.transaction(async (tx) => {
+      // Workspace, project and task before the attempt row, the order a project deletion takes them in (it cascades
+      // into the attempt): otherwise holding the attempt while waiting for the task can deadlock with it. A project
+      // deleted meanwhile took the attempt with it; nothing is left to settle.
+      if (!(await lockProjectParents(tx, params.task.project.id))) return
+      // The task may have been deleted meanwhile: then only the log row remains.
+      const live = outcome.ok ? await lockLiveTask(tx, params.task.project.id, params.task.id).catch(() => null) : null
       await tx
         .update(agentHandoff)
         .set({ status: outcome.ok ? 'delivered' : 'failed', responseStatus: outcome.status, error: outcome.error })
         .where(eq(agentHandoff.id, deliveryId))
       if (outcome.ok) {
-        // The task may have been deleted meanwhile: then only the log row remains.
-        const live = await lockLiveTask(tx, params.task.project.id, params.task.id).catch(() => null)
         if (live) {
           await recordTaskActivity(tx, params.task.id, params.userId, [
             { kind: 'handed_to_agent', data: { agent: webhook.name, deliveryId } },
