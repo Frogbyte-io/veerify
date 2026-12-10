@@ -109,7 +109,7 @@ After the schema change, update any server API routes or utilities that query th
 - [ ] `yarn db:generate` was run and migration file was reviewed
 - [ ] Before marking the PR ready and again before merging: `git fetch origin main && yarn db:check-migrations` passes;
       if main gained a migration, rebase, delete every migration this branch added, run `yarn db:generate` again and
-      review the new SQL (rule 18 in `.agents/CLAUDE.md`)
+      review the new SQL, then update the PR's deploy notes to the new number (rule 18 in `.agents/CLAUDE.md`)
 - [ ] `yarn db:migrate` was run successfully
 - [ ] Server code that queries affected tables is updated
 - [ ] `.env.example` updated if any new env var was introduced
