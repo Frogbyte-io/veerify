@@ -15,7 +15,7 @@ import {
   supportInbox,
 } from '~/server/database/schema/support'
 import { resolveConversationSender } from '~/server/utils/conversation-sender'
-import { lockInboxMembership, lockMembership } from '~/server/services/oauth/membership-lock'
+import { lockInboxMembership, lockMembership, lockProjectParents } from '~/server/services/oauth/membership-lock'
 import { project } from '~/server/database/schema/feedback'
 import { appInboxSendAllowed, lockAppPolicyShared } from '~/server/services/oauth/app-policy'
 import { createTaskDetailed } from '~/server/services/tasks/tasks'
@@ -31,7 +31,7 @@ import { resolveProjectRole } from '~/server/utils/project-access'
 import {
   allowedProjects,
   ConnectionToolError,
-  connectionTaskGuard,
+  connectionTaskChecks,
   requireGrantProject,
   requireUnexpired,
   requireLiveGrant,
@@ -276,10 +276,10 @@ async function lockConversation(
   mode: 'update' | 'share' = 'update'
 ) {
   // The conversation as it is now (locked): its current inbox and state, not the ones read before the lock wait. Its
-  // project (the one the caller checked) is share-locked first, the order a project deletion takes them in (project,
-  // then the conversations its cascade deletes), and the conversation is only locked while it is still in that
-  // project: one moved meanwhile is never locked and counts as not found.
-  await tx.select({ id: project.id }).from(project).where(eq(project.id, projectId)).limit(1).for('share')
+  // project (the one the caller checked) is share-locked first, after its workspace, the order a deletion takes them
+  // in (workspace, project, then the conversations its cascade deletes), and the conversation is only returned (and
+  // kept locked) while it is still in that project: one moved meanwhile counts as not found.
+  await lockProjectParents(tx, projectId)
   const [conv] = await tx
     .select()
     .from(conversation)
@@ -577,15 +577,16 @@ const createTaskFromConversation = defineTool({
       throw new ConnectionToolError('VALIDATION_ERROR', parsed.error.issues.map((i) => i.message).join('; '))
     }
     await requireLiveGrant(ctx, ['inbox:read', 'tasks:write'], { projectId: project.id })
-    const taskGuard = connectionTaskGuard(ctx, ['tasks:write'], { projectId: project.id })
+    const taskChecks = connectionTaskChecks(ctx, ['tasks:write'], { projectId: project.id })
     const { task, mentionedUserIds } = await createTaskDetailed(project, ctx.user.id, parsed.data, {
       // Under the task lock, before the insert: the conversation is still live in this project and the user can still
       // read its inbox through this connection (conversation, grant, token, memberships), then tasks:write and Tasks.
       guard: async (tx) => {
         const conv = await lockConversation(tx, row.id, project.id, 'share')
         await authorizeLocked(tx, ctx, 'inbox:read', conv)
-        await taskGuard(tx)
+        await taskChecks.guard(tx)
       },
+      beforeCommit: taskChecks.beforeCommit,
     })
     await publishTasksChanged(project.id)
     if (mentionedUserIds.length) {

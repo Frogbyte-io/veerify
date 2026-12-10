@@ -8,7 +8,7 @@ import { task, taskProjectSettings, taskReminder } from '~/server/database/schem
 import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey, PERSONAL_TASK_KEY } from '~/lib/tasks'
 import { createLogger } from '~/server/utils/logger'
-import type { TaskWriteGuard } from './counter'
+import type { TaskWriteChecks } from './counter'
 import {
   announceNotification,
   insertNotification,
@@ -61,7 +61,7 @@ export async function addTaskReminder(
   userId: string,
   remindAt: Date,
   now: Date = new Date(),
-  options: { guard?: TaskWriteGuard } = {}
+  options: TaskWriteChecks = {}
 ): Promise<TaskReminderDto> {
   if (remindAt.getTime() <= now.getTime()) fail(400, 'Pick a time in the future')
   const row = await db.transaction(async (tx) => {
@@ -75,6 +75,7 @@ export async function addTaskReminder(
       .insert(taskReminder)
       .values({ id: randomUUID(), taskId, userId, kind: 'custom', remindAt })
       .returning()
+    options.beforeCommit?.()
     return inserted!
   })
   return { id: row.id, remindAt: row.remindAt.toISOString() }

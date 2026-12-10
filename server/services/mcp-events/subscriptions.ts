@@ -6,7 +6,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { and, asc, count, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm'
-import { resolveProjectRole } from '~/server/utils/project-access'
+import { listAccessibleProjectsForUser, resolveProjectRole } from '~/server/utils/project-access'
 import { lockMembership } from '~/server/services/oauth/membership-lock'
 import { isModuleEnabled } from '~/lib/modules'
 import { db } from '~/server/database/drizzle'
@@ -327,9 +327,13 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
     // as the filter. A filtered subscription also needs its tool on. Delivery re-checks all of this too.
     const filter = typeof args.project === 'string' ? args.project : null
     const openable = new Set<string>()
-    const candidates = ctx.grant.projectIds
-      .filter((projectId) => grantCoversProject(grant, projectId) && (!filter || projectId === filter))
-      .sort()
+    // Candidates from the locked grant row as it is now: with All projects, the projects the user can open now (a
+    // workspace joined during the challenge counts), otherwise its own list. A grant widened since the token was
+    // issued ended that token (checked above), so the row never grants more than the request was issued with.
+    const pool = grant.allProjects
+      ? (await listAccessibleProjectsForUser(ctx.user.id, { includeWorkspace: true })).map((p) => p.id)
+      : grant.projectIds
+    const candidates = [...new Set(pool)].filter((projectId) => !filter || projectId === filter).sort()
     for (const projectId of candidates) {
       await lockMembership(tx, ctx.user.id, projectId)
       const [row] = await tx.select().from(project).where(eq(project.id, projectId)).limit(1)
@@ -359,7 +363,7 @@ export async function subscribe(ctx: ConnectionContext, params: SubscribeParams)
     // join at the next renewal, which then starts a new generation like any other widening.
     // A subscription filtered to one project snapshots only that project (and never Personal), so an unrelated
     // project joining the grant does not count as widening it.
-    const projectIds = ctx.grant.projectIds.filter((projectId) => openable.has(projectId))
+    const projectIds = candidates.filter((projectId) => openable.has(projectId))
     const includePersonal = !filter && grant.includePersonal && ctx.grant.includePersonal
     // A new, reactivated, expired or rebound subscription starts a new generation: only events from now on, no
     // deliveries queued for the earlier one, and no signing grace for the earlier secret. So does a renewal that

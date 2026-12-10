@@ -11,6 +11,12 @@ export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  */
 export type TaskWriteGuard = (tx: Tx) => Promise<void>
 
+/**
+ * A caller's checks around a task write: `guard` right after the service's locks (above), `beforeCommit` as the last
+ * step inside the transaction, after every later lock wait (e.g. a token that must not have expired meanwhile).
+ */
+export type TaskWriteChecks = { guard?: TaskWriteGuard; beforeCommit?: () => void }
+
 /** Serializes task writes within a project (positions, numbers, mentions) until the transaction ends. */
 export async function lockProjectTasks(tx: Tx, projectId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'tasks:' + projectId}, 0))`)

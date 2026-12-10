@@ -21,7 +21,7 @@ const { feedback, product, project } = await import('../../server/database/schem
 const { member } = await import('../../server/database/schema/auth')
 const schema = await import('../../server/database/schema/oauth')
 const support = await import('../../server/database/schema/support')
-const { task, taskProjectSettings } = await import('../../server/database/schema/tasks')
+const { task, taskCounter, taskProjectSettings } = await import('../../server/database/schema/tasks')
 const { runConnectionTool } = await import('../../server/mcp/connection/server')
 const { connectionTools } = await import('../../server/mcp/connection/tools')
 const { encodeCursor, setFeedSettleMsForTests } = await import('../../server/mcp/connection/changes')
@@ -1136,6 +1136,55 @@ describe('security review round 3 regressions (real Postgres)', () => {
     )
     expect(outcome.status, JSON.stringify(outcome)).toBe('fulfilled')
     expect((await row()).projectIds).not.toContain(fading.id)
+  })
+
+  it('r8-1: a task write whose token expires while it waits after the guard (task counter) is rolled back', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ALL, projectIds: [f.proj.id] })
+    await createTask(f.proj, f.ownerId, { title: 'r8-1 counter exists' })
+    await db
+      .update(schema.oauthToken)
+      .set({ expiresAt: new Date(Date.now() + 1500) })
+      .where(eq(schema.oauthToken.id, ctx.tokenId!))
+    const outcome = await settleBlockedBehind(
+      async (tx) => {
+        await tx.execute(sql`select 1 from ${taskCounter} where ${taskCounter.projectId} = ${f.proj.id} for update`)
+      },
+      () => call(ctx, 'create_task', { project: f.proj.id, title: 'r8-1 expired at commit' }),
+      () => sleep(2000)
+    )
+    expect(outcome.status).toBe('fulfilled')
+    const result = (outcome as PromiseFulfilledResult<Awaited<ReturnType<typeof call>>>).value
+    expect(result.isError).toBe(true)
+    expect(result.body.error.code).toBe('TOKEN_RENEWED')
+    expect(await db.select({ id: task.id }).from(task).where(eq(task.title, 'r8-1 expired at commit'))).toHaveLength(0)
+  })
+
+  it('r8-4: a renewal includes a workspace the user joined during the callback challenge', async () => {
+    const { ctx } = await connect(f.memberId, { scopes: ['feedback:read'], projectIds: [], allProjects: true })
+    const joined = await extraProject('joined', f.otherOrgId)
+    expect(ctx.grant.projectIds).not.toContain(joined.id)
+    events.setCallbackCheckForTests(async (raw) => String(raw))
+    events.setEventSenderForTests(async (_url, init) => {
+      const parsed = JSON.parse(init.body) as { type?: string; challenge?: string }
+      if (parsed.type === 'verification') {
+        await db
+          .insert(member)
+          .values({ id: randomUUID(), organizationId: f.otherOrgId, userId: f.memberId, role: 'member' })
+          .onConflictDoNothing()
+        return { status: 200, body: JSON.stringify({ challenge: parsed.challenge }) }
+      }
+      return { status: 200, body: '' }
+    })
+    try {
+      const { id } = await subscribeTo(ctx, 'feedback.created', '/r8-4')
+      const [sub] = await db
+        .select()
+        .from(schema.oauthEventSubscription)
+        .where(eq(schema.oauthEventSubscription.id, id))
+      expect(sub!.projectIds).toContain(joined.id)
+    } finally {
+      await db.delete(member).where(and(eq(member.organizationId, f.otherOrgId), eq(member.userId, f.memberId)))
+    }
   })
 
   it('r6-4: a project the user loses during the callback challenge is not snapshotted', async () => {

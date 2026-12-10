@@ -15,7 +15,7 @@ import { isModuleEnabled } from '~/lib/modules'
 import { formatTaskKey } from '~/lib/tasks'
 import { project } from '~/server/database/schema/feedback'
 import { resolveProjectRole } from '~/server/utils/project-access'
-import { lockMembership } from '~/server/services/oauth/membership-lock'
+import { lockMembership, lockProjectParents } from '~/server/services/oauth/membership-lock'
 import { resolveTarget, safeHttpRequest, type ResolvedTarget } from '~/server/services/status/net'
 import { createErrorResponse, ErrorCode } from '~/server/utils/response'
 import { decryptSecret, encryptSecret, isSecretsConfigured } from '~/server/utils/secrets'
@@ -388,14 +388,7 @@ export async function handOffTask(params: {
   const readLive = async (tx: Tx, lock: boolean): Promise<HandoffTask> => {
     const where = and(eq(task.id, params.task.id), eq(task.projectId, params.task.project.id), isNull(task.deletedAt))
     // The project before the task, the order a project deletion takes them in, so the two never deadlock.
-    if (lock) {
-      await tx
-        .select({ id: project.id })
-        .from(project)
-        .where(eq(project.id, params.task.project.id))
-        .limit(1)
-        .for('share')
-    }
+    if (lock) await lockProjectParents(tx, params.task.project.id)
     const [taskRow] = lock
       ? await tx.select().from(task).where(where).limit(1).for('share')
       : await tx.select().from(task).where(where).limit(1)

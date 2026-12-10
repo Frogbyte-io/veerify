@@ -37,7 +37,7 @@ import { requireInboxAccess } from '~/server/utils/support-access'
 import { findMcpEvent, type McpEventName } from './catalog'
 import { decodeWebhookSecret, signatureHeader } from './signing'
 import { decryptEventSecret, eventResolver, eventSender } from './subscriptions'
-import { lockInboxMembership, lockMembership } from '~/server/services/oauth/membership-lock'
+import { lockInboxMembership, lockMembership, lockProjectParents } from '~/server/services/oauth/membership-lock'
 import type { ResolvedTarget } from '~/server/services/status/net'
 
 const log = createLogger('mcp-events')
@@ -115,12 +115,12 @@ export async function mayReceive(
 export async function currentCheck(check: Check, executor: Executor = db, lockTx?: Tx): Promise<Check | null> {
   // With `lockTx` (the final check before a POST): the row is share-locked until that transaction ends, so it cannot
   // move, be deleted or be marked spam before the request starts. Its project, the one the event was queued for, is
-  // share-locked first (a project deletion's order: project, then the rows its cascade deletes), and the row is only
-  // locked while it is still in that project; a row that moved is not locked at all and the event is dropped.
+  // share-locked first, after its workspace (a deletion's order: workspace, project, then the rows its cascade
+  // deletes), and the row is only returned (and kept locked) while it is still in that project; a row that moved is
+  // not returned and the event is dropped. (Under Read Committed the lock may briefly wait on a row before rechecking
+  // the project predicate; it is not held once the row no longer matches.)
   const expected = check.projectId ?? null
-  if (lockTx && expected) {
-    await lockTx.select({ id: project.id }).from(project).where(eq(project.id, expected)).limit(1).for('share')
-  }
+  if (lockTx && expected) await lockProjectParents(lockTx, expected)
   const run: Executor = lockTx ?? executor
   if (check.taskId) {
     const where = lockTx
@@ -824,6 +824,8 @@ export async function deliverMcpEvents(): Promise<{
           .update(oauthEventDelivery)
           .set({ nextAttemptAt: new Date(Date.now() + LEASE_MS) })
           .where(eq(oauthEventDelivery.id, row.id))
+        // Once more right before the request: the subscription has not expired during the lease update.
+        if (current.sub.refreshBefore.getTime() <= Date.now()) return 'stale' as const
         try {
           // Signed with the secret(s) of the row locked above: a refresh that changed the secret is honoured.
           const lockedKeys = signingKeys(current.sub)

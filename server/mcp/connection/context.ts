@@ -14,7 +14,7 @@ import { oauthGrant, oauthToken } from '~/server/database/schema/oauth'
 import { mcpWwwAuthenticate } from '~/server/services/oauth/protocol'
 import { grantCoversProject } from '~/server/services/oauth/grant-projects'
 import { lockMembership } from '~/server/services/oauth/membership-lock'
-import type { TaskWriteGuard } from '~/server/services/tasks/counter'
+import type { TaskWriteChecks, TaskWriteGuard } from '~/server/services/tasks/counter'
 import { personalSpace, type SpaceRef } from '~/server/services/tasks/space'
 import { resolveTaskKey, type ResolvedTaskKey } from '~/server/services/tasks/resolve'
 import { getTask, type TaskDto } from '~/server/services/tasks/tasks'
@@ -138,8 +138,13 @@ export async function requireLiveGrant(
  * on. A disconnect, a narrowed grant or a lost membership that commits while the write waited for the task lock
  * stops it; one that comes later waits for the write. Lock order after the task locks: grant, token, membership.
  */
-export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[], place: GrantPlace): TaskWriteGuard {
-  return async (tx) => {
+export function connectionTaskChecks(
+  ctx: ConnectionContext,
+  scopes: OAuthScope[],
+  place: GrantPlace
+): Required<TaskWriteChecks> {
+  let expiresAt: Date | null = null
+  const guard: TaskWriteGuard = async (tx) => {
     const [grant] = await tx
       .select()
       .from(oauthGrant)
@@ -148,7 +153,7 @@ export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[]
       .for('share')
     if (!grant)
       throw new ConnectionToolError('REVOKED', 'This connection was disconnected in Veerify. Connect it again.')
-    const expiresAt = await requireLiveToken(ctx, tx, { lock: true })
+    expiresAt = await requireLiveToken(ctx, tx, { lock: true })
     for (const scope of scopes) {
       if (!grant.scopes.includes(scope)) {
         throw new ConnectionToolError('INSUFFICIENT_SCOPE', `This connection was not granted ${scope}.`, scope)
@@ -170,6 +175,9 @@ export function connectionTaskGuard(ctx: ConnectionContext, scopes: OAuthScope[]
     }
     requireUnexpired(expiresAt)
   }
+  // Last in the write's transaction, after every later lock wait (task row, counter, settings): an access token that
+  // expired meanwhile rolls the write back (its row stays share-locked, so it cannot be revoked in between either).
+  return { guard, beforeCommit: () => requireUnexpired(expiresAt) }
 }
 
 export function requireScope(ctx: ConnectionContext, scope: OAuthScope): void {

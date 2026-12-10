@@ -42,7 +42,7 @@ import {
 import {
   allowedProjects,
   ConnectionToolError,
-  connectionTaskGuard,
+  connectionTaskChecks,
   feedbackUrl,
   requireGrantProject,
   requireGrantTask,
@@ -398,13 +398,13 @@ const createTaskTool = defineTool({
     const actor = { id: ctx.user.id, name: ctx.user.name }
     if (!proj) {
       const task = await service(() =>
-        createPersonalTask(ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+        createPersonalTask(ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
       )
       await publishTasksChanged(space)
       return { key: task.key, projectId: null, title: task.title, status: task.status, url: taskUrl(ctx, task) }
     }
     const { task, mentionedUserIds } = await service(() =>
-      createTaskDetailed(proj, ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+      createTaskDetailed(proj, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
     )
     await publishTasksChanged(proj.id)
     if (body.assigneeIds?.length) {
@@ -459,7 +459,7 @@ const updateTaskTool = defineTool({
     const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
     await requireLiveGrant(ctx, ['tasks:write'], place)
     const { task, changed } = await service(() =>
-      updateTask(space, existing.id, ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+      updateTask(space, existing.id, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
     )
     await publishTasksChanged(space)
     if (proj && changed.status) {
@@ -495,7 +495,7 @@ const addTaskComment = defineTool({
     const place: GrantPlace = proj ? { projectId: proj.id } : { personal: true }
     await requireLiveGrant(ctx, ['tasks:write'], place)
     const { comment, mentionedUserIds } = await service(() =>
-      createTaskComment(space, task.id, ctx.user.id, body, { guard: connectionTaskGuard(ctx, ['tasks:write'], place) })
+      createTaskComment(space, task.id, ctx.user.id, body, connectionTaskChecks(ctx, ['tasks:write'], place))
     )
     await publishTasksChanged(space)
     const actor = { id: ctx.user.id, name: ctx.user.name }
@@ -529,9 +529,14 @@ const setTaskReminder = defineTool({
     const place: GrantPlace = task.projectId ? { projectId: task.projectId } : { personal: true }
     await requireLiveGrant(ctx, ['tasks:write'], place)
     const reminder = await service(() =>
-      addTaskReminder(space, task.id, ctx.user.id, body.remindAt, undefined, {
-        guard: connectionTaskGuard(ctx, ['tasks:write'], place),
-      })
+      addTaskReminder(
+        space,
+        task.id,
+        ctx.user.id,
+        body.remindAt,
+        undefined,
+        connectionTaskChecks(ctx, ['tasks:write'], place)
+      )
     )
     return { task: task.key, remindAt: reminder.remindAt, url: taskUrl(ctx, task) }
   },

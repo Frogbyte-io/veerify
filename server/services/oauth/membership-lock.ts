@@ -6,19 +6,42 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { db } from '~/server/database/drizzle'
-import { member } from '~/server/database/schema/auth'
+import { member, organization } from '~/server/database/schema/auth'
 import { project, projectMember } from '~/server/database/schema/feedback'
 import { supportInboxMember } from '~/server/database/schema/support'
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
-export async function lockMembership(tx: Tx, userId: string, projectId: string): Promise<void> {
+/**
+ * Locks a project's parents in the order a deletion takes them (workspace, then project, then their rows): the
+ * workspace row `for key share` (it only conflicts with deleting it), then the project `for share`. Every final check
+ * takes this before any row of the project (task, conversation, feedback, memberships), so neither a project nor a
+ * workspace deletion can deadlock with it. Returns the project's workspace, or null when the project is gone.
+ */
+export async function lockProjectParents(tx: Tx, projectId: string): Promise<{ organizationId: string } | null> {
+  const [seen] = await tx
+    .select({ organizationId: project.organizationId })
+    .from(project)
+    .where(eq(project.id, projectId))
+    .limit(1)
+  if (!seen) return null
+  await tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, seen.organizationId))
+    .limit(1)
+    .for('key share')
   const [proj] = await tx
     .select({ organizationId: project.organizationId })
     .from(project)
     .where(eq(project.id, projectId))
     .limit(1)
     .for('share')
+  return proj ?? null
+}
+
+export async function lockMembership(tx: Tx, userId: string, projectId: string): Promise<void> {
+  const proj = await lockProjectParents(tx, projectId)
   if (!proj) return
   await tx
     .select({ id: member.id })

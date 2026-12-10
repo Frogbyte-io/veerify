@@ -69,7 +69,7 @@ import {
   allocatePersonalTaskNumber,
   allocateTaskNumber,
   lockProjectTasks,
-  type TaskWriteGuard,
+  type TaskWriteChecks,
   type Tx,
 } from './counter'
 import { isProjectEpic } from './epics'
@@ -396,7 +396,7 @@ export async function createTaskDetailed(
   project: { id: string; organizationId: string; name: string },
   actorUserId: string,
   input: CreateTaskInput,
-  options: { guard?: TaskWriteGuard } = {}
+  options: TaskWriteChecks = {}
 ): Promise<{ task: TaskDto; mentionedUserIds: string[] }> {
   await assertAssignable(project.id, input.assigneeIds)
   // With a guard the settings (and the project's task key) are created only after it passed, in the transaction.
@@ -456,6 +456,7 @@ export async function createTaskDetailed(
     if (inserted!.status === 'done') {
       await startNextOccurrence(tx, { kind: 'project', projectId: project.id }, inserted!, actorUserId)
     }
+    options.beforeCommit?.()
     return inserted!
   })
 
@@ -468,7 +469,7 @@ export async function createTaskDetailed(
 export async function createPersonalTask(
   userId: string,
   input: CreateTaskInput,
-  options: { guard?: TaskWriteGuard } = {}
+  options: TaskWriteChecks = {}
 ): Promise<TaskDto> {
   assertPersonalFields(input)
   assertNoNewMentions('', input.description ?? '')
@@ -504,6 +505,7 @@ export async function createPersonalTask(
     // The owner follows, so the task keeps them informed once it moves into a project.
     await addTaskFollowers(tx, inserted!.id, [userId])
     if (inserted!.status === 'done') await startNextOccurrence(tx, space, inserted!, userId)
+    options.beforeCommit?.()
     return inserted!
   })
   return taskToDto(space, row)
@@ -590,7 +592,7 @@ export async function updateTask(
    * ms) refuses with 409 `SAVE_EXPIRED` when the task lock is only got after it: the client gave the save up by
    * then, and a later save of its may already have landed.
    */
-  options: { expectUpdatedAt?: string; position?: number; notAfter?: number; guard?: TaskWriteGuard } = {}
+  options: { expectUpdatedAt?: string; position?: number; notAfter?: number } & TaskWriteChecks = {}
 ): Promise<{
   task: TaskDto
   addedAssigneeIds: string[]
@@ -747,6 +749,7 @@ export async function updateTask(
       queued = await enqueueTaskSync(tx, taskId, actorUserId, { delayMs: typing ? DEBOUNCE_MS : 0 })
       kickDelay = typing ? DEBOUNCE_MS + 250 : 0
     }
+    options.beforeCommit?.()
     return updated!
   })
   if (queued) kickSyncOps(kickDelay)
