@@ -9,7 +9,9 @@
  *       `X-Hub-Signature-256` (HMAC-SHA256 with the App's webhook secret); nothing is parsed before that check.
  *       Each delivery is applied once by `X-GitHub-Delivery`; a redelivery of a processed one answers
  *       `duplicate`. Handles `ping`, `installation`, `installation_repositories`, `github_app_authorization`,
- *       `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub);
+ *       `issues` and `issue_comment` (issues on connected repositories sync into tasks, without calling GitHub)
+ *       and `label` (renames and deletes of labels mapped to Tasks labels: a rename stores the new name, a delete or
+ *       a rename into a type, priority or routing label drops the mapping);
  *       other events answer 202 and are not stored. Bodies above 25 MiB are refused; 1000 requests a minute per
  *       client IP, counted before the signature check (invalid ones included). Called by GitHub, not by clients.
  *     operationId: githubAppWebhook

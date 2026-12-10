@@ -13,7 +13,9 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  * project run one at a time and can never wait for each other in a circle.
  *
  * Lock order: this lock → workspace repository locks → the old `github_integration` row → the settings and connection
- * rows → the per-post filing claim → task space locks. Nothing takes this lock while holding any of those. A new post's
+ * rows → the per-post filing claim → task space locks. Nothing takes this lock while holding any of those. Only the
+ * acting user's row (`for key share`) may come before it: connection writes (`withLockedConnection`) take it first, as an
+ * account deletion locks that row and then clears or cascades rows these writes lock; it never waits on this lock. A new post's
  * transaction in a project on the App takes it first too (`lockForAutoFiling`), so switching automatic filing on
  * there never misses a post in flight.
  */

@@ -72,6 +72,16 @@ watch(
   }
 )
 
+// Local change (docs/ui.md): items that mount while a search is typed (the palette's record search results) are
+// filtered too, so their group shows; upstream only filters when the text changes.
+watch(
+  () => allItems.value.size,
+  () => {
+    if (filterState.search) filterItems()
+  },
+  { flush: 'post' }
+)
+
 provideCommandContext({
   allItems,
   allGroups,
