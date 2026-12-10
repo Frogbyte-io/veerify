@@ -195,9 +195,27 @@ describe('The project lock for feedback on GitHub (real Postgres)', () => {
     })
 
     it('a new post in a project not on the App takes no lock', async () => {
-      await expect(
-        settleBlockedBehind(holdProjectLock, () => db.transaction((tx) => lockForAutoFiling(tx, fx.proj.id)))
-      ).rejects.toThrow('the contender finished without waiting for the open transaction')
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      let held!: () => void
+      const holding = new Promise<void>((resolve) => (held = resolve))
+      const holder = db.transaction(async (tx) => {
+        await holdProjectLock(tx)
+        held()
+        await gate
+      })
+      await holding
+      try {
+        // Answers while the project lock is held (it would otherwise wait for the release below).
+        const result = await Promise.race([
+          db.transaction((tx) => lockForAutoFiling(tx, fx.proj.id)),
+          new Promise<'waited'>((resolve) => setTimeout(() => resolve('waited'), 3_000)),
+        ])
+        expect(result).toBe(false)
+      } finally {
+        release()
+        await holder
+      }
     })
 
     it('turning automatic filing on waits for a new post in flight, even one that read it off', async () => {

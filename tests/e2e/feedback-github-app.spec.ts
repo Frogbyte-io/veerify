@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import type { Server } from 'node:http'
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test'
 import { eq, inArray } from 'drizzle-orm'
 import { feedback, githubIntegration, product, project } from '../../server/database/schema/feedback'
 import {
@@ -235,6 +235,8 @@ test('an app section that fails to reload after a move drops its guidance until 
   })
   const settingsUrl = `**/api/projects/${SLUG}/feedback-github`
   const migrateUrl = `**/api/projects/${SLUG}/feedback-github/migrate`
+  const legacyUrl = `**/api/projects/${SLUG}/github`
+  const heldLegacy: Route[] = []
   try {
     await page.goto('/feedback/settings?tab=github', { waitUntil: 'domcontentloaded' })
     const section = page.getByTestId('feedback-github-app')
@@ -243,7 +245,12 @@ test('an app section that fails to reload after a move drops its guidance until 
     await expect(page.getByTestId('feedback-github-migrate')).toBeVisible({ timeout: 90_000 })
     await expect(legacy).toContainText('GitHub app above')
 
-    // The move answers "moved" (the old row stays, so the section stays), and the App section's reload then fails.
+    // The move answers "moved", the old section's refresh is still on its way (held, so the section stays), and the
+    // App section's reload fails.
+    await page.route(legacyUrl, (route) => {
+      if (route.request().method() === 'GET') heldLegacy.push(route)
+      else return route.continue()
+    })
     await page.route(migrateUrl, (route) =>
       route.fulfill({
         status: 200,
@@ -269,6 +276,8 @@ test('an app section that fails to reload after a move drops its guidance until 
     await expect(page.getByTestId('feedback-github-migrate')).toBeVisible()
     await expect(legacy).toContainText('GitHub app above')
   } finally {
+    await page.unroute(legacyUrl).catch(() => {})
+    for (const route of heldLegacy) await route.continue().catch(() => {})
     await page.unroute(settingsUrl).catch(() => {})
     await page.unroute(migrateUrl).catch(() => {})
     await db.delete(githubIntegration).where(eq(githubIntegration.id, legacyId))
