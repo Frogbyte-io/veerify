@@ -22,6 +22,7 @@ import {
 } from '../../server/services/github/labels'
 import { resetQuotas } from '../../server/services/github/quota'
 import { updateConnection } from '../../server/services/github/repos'
+import { runDueSyncOps } from '../../server/services/github/sync-worker'
 import { createLabel } from '../../server/services/tasks/labels'
 import { createTask } from '../../server/services/tasks/tasks'
 import { stubGithubEnv, TEST_GITHUB_ENV } from '../helpers/github-mock'
@@ -300,6 +301,17 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
       .update(githubRepoConnection)
       .set({ repoVisibility: 'private', contentSharedAt: null })
       .where(eq(githubRepoConnection.id, connectionId))
+    const waiting = await createLabel(fx.proj.id, fx.ownerId, { name: 'Waiting on sharing' })
+    await db.insert(githubLabelMapping).values({
+      id: randomUUID(),
+      connectionId,
+      repoId,
+      githubLabelId: idOf('docs'),
+      githubLabelNodeId: github.labelOf(repo, 'docs').node_id,
+      githubLabelName: 'docs',
+      taskLabelId: waiting.id,
+      verifiedAt: null,
+    })
     try {
       await updateConnection(proj(), fx.ownerId, connectionId, { confirmPrivate: true })
       const reads = await db
@@ -307,6 +319,13 @@ describe('GitHub label mapping (real Postgres, fake GitHub)', () => {
         .from(githubSyncOp)
         .where(and(eq(githubSyncOp.kind, 'repo_read'), eq(githubSyncOp.connectionId, connectionId)))
       expect(reads).toHaveLength(1)
+      // The read runs and confirms the pending mapping (GitHub answers for its label).
+      await runDueSyncOps({ now: () => new Date(Date.now() + 10_000), budgetMs: 5_000 })
+      const [confirmed] = await db
+        .select()
+        .from(githubLabelMapping)
+        .where(and(eq(githubLabelMapping.connectionId, connectionId), eq(githubLabelMapping.taskLabelId, waiting.id)))
+      expect(confirmed?.verifiedAt).not.toBeNull()
     } finally {
       await db
         .update(githubRepoConnection)

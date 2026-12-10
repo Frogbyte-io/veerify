@@ -705,6 +705,21 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       })
       const [link] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
       expect(link!.snapLabels).toEqual([])
+      // A suspended mapping's entry stays.
+      const frontendId = github.labelOf(repo, 'frontend').id
+      await db
+        .update(githubLabelMapping)
+        .set({ verifiedAt: null, suspendedAt: new Date() })
+        .where(and(eq(githubLabelMapping.connectionId, connectionId), eq(githubLabelMapping.githubLabelId, frontendId)))
+      await db
+        .update(taskGithubIssue)
+        .set({ snapLabels: [frontendId] })
+        .where(eq(taskGithubIssue.taskId, taskId))
+      await changeOnGithub(issue, 'edited', (item) => {
+        item.title = 'Foreign entries, edited again'
+      })
+      const [kept] = await db.select().from(taskGithubIssue).where(eq(taskGithubIssue.taskId, taskId))
+      expect(kept!.snapLabels).toEqual([frontendId])
     })
 
     it('a mapping cannot change while a push of its label is on its way', async () => {

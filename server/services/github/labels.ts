@@ -587,7 +587,9 @@ async function verifyMappings(
         eq(githubLabelMapping.id, row.id),
         eq(githubLabelMapping.githubLabelNodeId, row.githubLabelNodeId),
         eq(githubLabelMapping.taskLabelId, row.taskLabelId),
-        isNull(githubLabelMapping.verifiedAt)
+        isNull(githubLabelMapping.verifiedAt),
+        // Suspended again (or first) since it was read: that newer state waits for its own check.
+        row.suspendedAt ? eq(githubLabelMapping.suspendedAt, row.suspendedAt) : isNull(githubLabelMapping.suspendedAt)
       )
       if (!node || reservedReason(node.name, routing)) {
         // Deleted on GitHub, or renamed into a type, priority or routing label meanwhile: not mapped.

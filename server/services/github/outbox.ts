@@ -438,7 +438,11 @@ export async function queueLinkReads(tx: Tx, installationRowId: string, repoIds?
       and exists (select 1 from github_label_mapping m where m.connection_id = c.id and m.verified_at is null)
     on conflict (kind, coalesce(task_id, ''), coalesce(feedback_id, ''), coalesce(task_comment_id, ''),
       coalesce(connection_id, ''))
-    do update set revision = github_sync_op.revision + 1, not_before = excluded.not_before, updated_at = now()
+    do update set
+      revision = github_sync_op.revision + 1,
+      not_before = case when github_sync_op.last_status in (403, 429)
+        then greatest(github_sync_op.not_before, excluded.not_before) else excluded.not_before end,
+      updated_at = now()
   `)
   if (queued.rowCount) {
     await tx
