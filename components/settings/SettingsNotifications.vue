@@ -19,12 +19,18 @@
         <Button variant="outline" size="sm" @click="fetchPreferences">Retry</Button>
       </div>
       <div v-else class="divide-y">
-        <SettingsRow label="Email Notifications" description="Receive email updates about subscribed feedback items">
+        <SettingsRow
+          label="Email Notifications"
+          description="Allow notification emails. Choose which notifications are emailed in each row's menu below"
+        >
           <Switch
             :model-value="preferences.emailNotifications"
+            aria-label="Email notifications"
+            data-testid="pref-email-notifications"
             @update:model-value="updatePreference('emailNotifications', $event)"
           />
         </SettingsRow>
+        <SettingsNotificationEmail v-if="showEmailAddress" />
         <SettingsRow label="In-App Notifications" description="Show notifications in the dashboard notification bell">
           <Switch
             :model-value="preferences.inAppNotifications"
@@ -33,7 +39,7 @@
         </SettingsRow>
         <SettingsRow
           label="Push Notifications"
-          description="Also send in-app notifications to the devices you enabled above"
+          description="Allow push to the devices you enabled above. Choose which notifications are pushed in each row's menu below"
         >
           <Switch
             :model-value="preferences.pushNotifications"
@@ -43,39 +49,81 @@
           />
         </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Notification Types</p>
-        <SettingsRow label="New Feedback" description="When someone submits feedback to your projects">
+        <SettingsRow label="New Feedback" description="When someone submits feedback to your projects" stack>
+          <SettingsNotificationChannels
+            preference="newFeedback"
+            label="new feedback"
+            :preferences="preferences"
+            :disabled="!preferences.newFeedback"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.newFeedback"
             @update:model-value="updatePreference('newFeedback', $event)"
           />
         </SettingsRow>
-        <SettingsRow label="Status Changes" description="When a feedback item's status is updated">
+        <SettingsRow label="Status Changes" description="When a feedback item's status is updated" stack>
+          <SettingsNotificationChannels
+            preference="statusChanges"
+            label="status changes"
+            :preferences="preferences"
+            :disabled="!preferences.statusChanges"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.statusChanges"
             @update:model-value="updatePreference('statusChanges', $event)"
           />
         </SettingsRow>
-        <SettingsRow label="New Comments" description="When someone comments on feedback in your projects">
+        <SettingsRow label="New Comments" description="When someone comments on feedback in your projects" stack>
+          <SettingsNotificationChannels
+            preference="newComments"
+            label="new comments"
+            :preferences="preferences"
+            :disabled="!preferences.newComments"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.newComments"
             @update:model-value="updatePreference('newComments', $event)"
           />
         </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Inbox</p>
-        <SettingsRow label="Conversation Assigned" description="When an inbox conversation is assigned to you">
+        <SettingsRow label="Conversation Assigned" description="When an inbox conversation is assigned to you" stack>
+          <SettingsNotificationChannels
+            preference="conversationAssigned"
+            label="conversation assignments"
+            :preferences="preferences"
+            :disabled="!preferences.conversationAssigned"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.conversationAssigned"
             @update:model-value="updatePreference('conversationAssigned', $event)"
           />
         </SettingsRow>
-        <SettingsRow label="Mentions" description="When a teammate mentions you in an inbox conversation">
+        <SettingsRow label="Mentions" description="When a teammate mentions you in an inbox conversation" stack>
+          <SettingsNotificationChannels
+            preference="conversationMentions"
+            label="inbox mentions"
+            :preferences="preferences"
+            :disabled="!preferences.conversationMentions"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.conversationMentions"
             @update:model-value="updatePreference('conversationMentions', $event)"
           />
         </SettingsRow>
         <p class="bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground">Tasks</p>
-        <SettingsRow label="Task Assigned" description="When someone assigns you a task">
+        <SettingsRow label="Task Assigned" description="When someone assigns you a task" stack>
+          <SettingsNotificationChannels
+            preference="taskAssigned"
+            label="task assignments"
+            :preferences="preferences"
+            :disabled="!preferences.taskAssigned"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.taskAssigned"
             aria-label="Task assignment notifications"
@@ -83,14 +131,28 @@
             @update:model-value="updatePreference('taskAssigned', $event)"
           />
         </SettingsRow>
-        <SettingsRow label="Task Mentions" description="When someone mentions you in a task or its comments">
+        <SettingsRow label="Task Mentions" description="When someone mentions you in a task or its comments" stack>
+          <SettingsNotificationChannels
+            preference="taskMentions"
+            label="task mentions"
+            :preferences="preferences"
+            :disabled="!preferences.taskMentions"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.taskMentions"
             data-testid="pref-task-mentions"
             @update:model-value="updatePreference('taskMentions', $event)"
           />
         </SettingsRow>
-        <SettingsRow label="Tasks you follow" description="Status changes, comments and assignee changes">
+        <SettingsRow label="Tasks you follow" description="Status changes, comments and assignee changes" stack>
+          <SettingsNotificationChannels
+            preference="taskFollowing"
+            label="followed task updates"
+            :preferences="preferences"
+            :disabled="!preferences.taskFollowing"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.taskFollowing"
             data-testid="pref-task-following"
@@ -117,6 +179,13 @@
           >
             <option v-for="hour in reminderHours" :key="hour.value" :value="hour.value">{{ hour.label }}</option>
           </select>
+          <SettingsNotificationChannels
+            preference="taskDueReminders"
+            label="due-date reminders"
+            :preferences="preferences"
+            :disabled="!preferences.taskDueReminders"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.taskDueReminders"
             data-testid="pref-task-due-reminders"
@@ -126,7 +195,15 @@
         <SettingsRow
           label="GitHub sync"
           description="GitHub issues imported as tasks for you, and conflicts between your tasks and their issues"
+          stack
         >
+          <SettingsNotificationChannels
+            preference="githubSync"
+            label="GitHub sync"
+            :preferences="preferences"
+            :disabled="!preferences.githubSync"
+            @update="updatePreference"
+          />
           <Switch
             :model-value="preferences.githubSync"
             aria-label="GitHub sync notifications"
@@ -149,6 +226,7 @@
 
 <script>
 import { rememberReminderTimeZone } from '~/lib/task-time-zone'
+import { anyEmailChosen, channelPreferenceDefaults } from '~/lib/notification-channels'
 
 export default {
   name: 'SettingsNotifications',
@@ -174,6 +252,7 @@ export default {
         taskReminderHour: 9,
         taskReminderTimeZone: null,
         marketingDigest: true,
+        ...channelPreferenceDefaults(),
       },
       reminderHours: Array.from({ length: 24 }, (_, hour) => ({
         value: hour,
@@ -182,6 +261,10 @@ export default {
     }
   },
   computed: {
+    /** The address field shows while email is on and at least one row sends email. */
+    showEmailAddress() {
+      return this.preferences.emailNotifications !== false && anyEmailChosen(this.preferences)
+    },
     /** The zone reminders use: the one saved (this browser's is saved on load), else UTC. */
     reminderTimeZone() {
       return this.preferences.taskReminderTimeZone || 'UTC'
