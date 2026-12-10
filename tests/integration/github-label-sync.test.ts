@@ -16,7 +16,7 @@ import { taskActivity, taskLabel, taskLabelAssignment } from '../../server/datab
 import { setUserTokenSource } from '../../server/services/github/actor-token'
 import { readGithubAppConfig, type GithubAppConfig } from '../../server/services/github/config'
 import { clearEtagCache } from '../../server/services/github/issues-api'
-import { setLabelMapping } from '../../server/services/github/labels'
+import { connectionLabelMap, setLabelMapping } from '../../server/services/github/labels'
 import { resetQuotas } from '../../server/services/github/quota'
 import { clearLabelCache } from '../../server/services/github/sync-outbound'
 import { runDueSyncOps } from '../../server/services/github/sync-worker'
@@ -568,8 +568,8 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
         .select()
         .from(githubLabelMapping)
         .where(eq(githubLabelMapping.connectionId, connectionId))
-      // Nothing is deleted on a payload's word: the mapping stays until GitHub itself says the label is reserved.
-      expect(mappings).toHaveLength(2)
+      // GitHub confirmed the rename (by node id): the mapping is gone.
+      expect(mappings.map((row) => row.taskLabelId)).toEqual([labels.bug])
     })
 
     it('a push that fails part way waits for its backoff instead of retrying at once', async () => {
@@ -638,6 +638,28 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
       expect(github.calls.filter((call) => isRemove(call))).toHaveLength(1)
     })
 
+    it('after a missed rename into a type label, removing it from another issue keeps that task’s label', async () => {
+      const first = await linkedTask('Rename seen here', ['frontend'])
+      const second = await linkedTask('Rename removed here', ['frontend'])
+      for (const item of [first, second]) {
+        await updateTask(fx.proj.id, item.taskId, fx.ownerId, { addLabelIds: [labels.frontend] })
+      }
+      await runWorker()
+      github.renameLabel(repo, 'frontend', 'type:bug')
+      // No `label` delivery. Issue A is edited (its payload shows the new name); later `type:bug` leaves issue B.
+      await changeOnGithub(first.issue, 'edited', (item) => {
+        item.title = 'Rename seen here, edited'
+      })
+      await changeOnGithub(second.issue, 'unlabeled', (item) => {
+        item.labels = []
+      })
+      expect(await labelNamesOf(first.taskId)).toEqual(['frontend'])
+      expect(await labelNamesOf(second.taskId)).toEqual(['frontend'])
+      await runWorker()
+      expect(await labelNamesOf(second.taskId)).toEqual(['frontend'])
+      expect((await connectionLabelMap(db, connectionId)).rows.map((row) => row.taskLabelId)).toEqual([labels.bug])
+    })
+
     it('a mapping cannot change while a push of its label is on its way', async () => {
       const { taskId } = await linkedTask('In flight')
       const bugId = github.labelOf(repo, 'bug').id
@@ -660,6 +682,9 @@ describe('GitHub label sync (real Postgres, fake GitHub)', () => {
     it('a label renamed on GitHub into a type label is no longer mapped', async () => {
       const renamed = github.renameLabel(repo, 'frontend', 'type:bug')
       await deliver('label', { action: 'edited', label: renamed, changes: { name: { from: 'frontend' } } })
+      // Suspended at once; the repository read that follows asks GitHub and removes it.
+      expect((await connectionLabelMap(db, connectionId)).rows.map((row) => row.taskLabelId)).toEqual([labels.bug])
+      await runWorker()
       const mappings = await db
         .select()
         .from(githubLabelMapping)

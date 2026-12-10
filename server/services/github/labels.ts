@@ -19,6 +19,7 @@ import { lockTaskSpaces, projectSpace } from '~/server/services/tasks/space'
 import { installationAuth } from './actor-token'
 import type { GithubAppConfig } from './config'
 import { labelNodes } from './graphql'
+import { GithubApiError } from './http'
 import { getRepository, listRepositoryLabels, type CallContext, type GithubLabelPayload } from './issues-api'
 import { issueLabelRefs, prefixed, sortedIds, type GithubIssuePayload } from './mapping'
 import { enqueueSyncOp } from './outbox'
@@ -807,28 +808,70 @@ export async function confirmPushLabels(
 }
 
 /**
- * The connection's mappings for a delivered or read issue (08B), without those whose label the issue shows under a
- * type or priority name (renamed on GitHub, perhaps its `label` delivery missed): for this merge such a label counts as
- * unmapped on both sides, so the task keeps its label. Nothing is deleted on a payload's word (it may be older than a
- * rename back); the `label` webhook, the listing and the check before a push drop a mapping that really is reserved.
+ * Takes mappings out of the sync until GitHub confirms their label by node id (08B): `verified_at` is cleared, so they
+ * do nothing in any merge or push of the connection, and a `repo_read` of the connection is queued, which confirms
+ * them (`verifyPendingMappings`: renamed back → active again; really reserved or deleted → removed). Used when a
+ * payload names a mapped label as reserved: the payload may be older than a rename back, so nothing is deleted on its
+ * word, and no issue applies a stale mapping meanwhile.
+ */
+export async function suspendMappings(tx: Tx, connectionId: string, githubLabelIds: number[]): Promise<void> {
+  if (!githubLabelIds.length) return
+  const suspended = await tx
+    .update(githubLabelMapping)
+    .set({ verifiedAt: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(githubLabelMapping.connectionId, connectionId),
+        inArray(githubLabelMapping.githubLabelId, githubLabelIds),
+        isNotNull(githubLabelMapping.verifiedAt)
+      )
+    )
+    .returning({ id: githubLabelMapping.id })
+  if (suspended.length) await enqueueSyncOp(tx, { kind: 'repo_read', connectionId, keepDue: true })
+}
+
+/**
+ * The connection's verified mappings for a delivered or read issue (08B). A mapped label the issue shows under a type
+ * or priority name (renamed on GitHub, perhaps its `label` delivery missed) is suspended for the whole connection
+ * (`suspendMappings`) and left out here, so the task keeps its label and no other issue applies the stale mapping.
+ * Call in the delivery's transaction (repository lock held).
  */
 export async function mapForIssue(
-  executor: Tx | typeof db,
+  tx: Tx,
   connectionId: string,
   issue: Pick<GithubIssuePayload, 'labels'>
 ): Promise<LabelMap> {
-  const map = await connectionLabelMap(executor, connectionId)
-  const renamed = new Set(
-    issueLabelRefs(issue)
-      .filter(
-        (label) =>
-          label.id !== null &&
-          map.byGithubId.has(label.id) &&
-          (prefixed(label.name, 'type') !== null || prefixed(label.name, 'priority') !== null)
-      )
-      .map((label) => label.id as number)
+  const map = await connectionLabelMap(tx, connectionId)
+  const renamed = issueLabelRefs(issue)
+    .filter(
+      (label) =>
+        label.id !== null &&
+        map.byGithubId.has(label.id) &&
+        (prefixed(label.name, 'type') !== null || prefixed(label.name, 'priority') !== null)
+    )
+    .map((label) => label.id as number)
+  if (!renamed.length) return map
+  await suspendMappings(tx, connectionId, renamed)
+  return labelMapOf(map.rows.filter((row) => !renamed.includes(row.githubLabelId)))
+}
+
+/**
+ * Confirms the connection's suspended or not yet confirmed mappings with GitHub (run by the connection's `repo_read`).
+ * Throws when GitHub cannot be asked, so the op retries with its backoff.
+ */
+export async function verifyPendingMappings(config: GithubAppConfig, connectionId: string): Promise<void> {
+  const [row] = await db
+    .select({ connection: githubRepoConnection, organizationId: githubInstallation.organizationId })
+    .from(githubRepoConnection)
+    .innerJoin(githubInstallation, eq(githubInstallation.id, githubRepoConnection.installationRowId))
+    .where(eq(githubRepoConnection.id, connectionId))
+  if (!row) return
+  const { checked } = await verifyMappings(
+    config,
+    { id: row.connection.projectId, organizationId: row.organizationId },
+    row.connection
   )
-  return renamed.size ? labelMapOf(map.rows.filter((row) => !renamed.has(row.githubLabelId))) : map
+  if (!checked) throw new GithubApiError(502, 'GitHub could not confirm the mapped labels')
 }
 
 /** No mappings (a link without a connection, or a personal task). */
@@ -946,17 +989,12 @@ export async function applyLabelEvent(
         and(eq(githubRepoConnection.repoId, input.repoId), eq(githubInstallation.organizationId, input.organizationId))
       )
     if (reservedReason(name, { own: null, elsewhere: routes.map((row) => row.labelFilter) })) {
-      // Renamed into a type, priority or routing label: it means that now, so the mappings go (as for a delete).
-      await tx.delete(githubLabelMapping).where(
-        inArray(
-          githubLabelMapping.id,
-          mappings.map((row) => row.mapping.id)
-        )
-      )
-      for (const row of mappings) {
-        await afterMappingChange(tx, { projectId: row.projectId, repoId: input.repoId }, [labelId], { read: false })
+      // Renamed into a type, priority or routing label: the mappings stop syncing now and GitHub is asked for the label
+      // (a delivery may arrive after a rename back): still reserved, they go; renamed back, they work again.
+      for (const connectionId of new Set(mappings.map((row) => row.mapping.connectionId))) {
+        await suspendMappings(tx, connectionId, [labelId])
       }
-      return false
+      return true
     }
     await tx
       .update(githubLabelMapping)

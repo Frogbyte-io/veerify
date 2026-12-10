@@ -34,6 +34,7 @@ import {
   type VerifiedRepository,
 } from './sync-outbound'
 import { connectionSharesContent, visibilityOf } from './sharing'
+import { verifyPendingMappings } from './labels'
 
 /**
  * Reads from GitHub the worker runs in the background (Stage 07B): an issue whose order of deliveries was unclear
@@ -205,6 +206,8 @@ export async function readRepositoryOp(config: GithubAppConfig, op: SyncOpRow): 
   if (connection.suspendedAt) return deferFor(PAUSED_RETRY_MS, 'The GitHub app is suspended')
   const wait = quotaWait(connection.installationRowId)
   if (wait) return wait
+  // Label mappings taken out of the sync (08B) are confirmed or removed by GitHub's answer for their labels.
+  await verifyPendingMappings(config, connection.id)
   const auth = await installationAuth(config, connection.installationRowId, connection.repoId)
   let repository: { id: number; full_name: string; private?: boolean; visibility?: string }
   try {
